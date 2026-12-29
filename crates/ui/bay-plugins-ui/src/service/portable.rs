@@ -11,7 +11,6 @@ use bay_runtime::{
     plugin_install, plugin_policy as policy,
     plugin_process::{HostEvent, PluginHost, Turn},
 };
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -40,13 +39,14 @@ impl Instance {
     pub(super) fn approved(&self) -> bool {
         approvals().is_some_and(|path| plugin_install::still_approved(&path, &self.package))
     }
-    fn flush_event(&mut self) {
+    fn flush_event(&mut self, desktop: &dyn super::PluginHost) {
         if self.event_pending.is_none()
             && let Some(event) = self.dirty.as_ref()
             && let Ok(n) = self.host.send(json!({"kind":"event","event":event}), false)
         {
             self.event_pending = Some(n);
             self.dirty = None;
+            desktop.count("plugin_changes_sent");
         }
     }
 }
@@ -218,7 +218,7 @@ pub(super) fn start(
                             if p.event_pending == Some(turn.id) {
                                 p.event_pending = None;
                             }
-                            p.flush_event();
+                            p.flush_event(desktop.as_ref());
                         }
                     });
                     if turn.kind != "event" || error.is_some() {
@@ -346,12 +346,6 @@ pub(super) fn settings(id: &str, generation: u64, data: &Value) -> bool {
     .unwrap_or(true)
 }
 
-fn fingerprint(snapshot: &Value) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    snapshot.to_string().hash(&mut hasher);
-    hasher.finish()
-}
-
 /// No wakeups while idle. Coalesce notifications while a handler is busy.
 pub(super) fn changed(host: &dyn super::PluginHost, cx: &App) {
     let store = host.store(cx);
@@ -367,10 +361,9 @@ pub(super) fn changed(host: &dyn super::PluginHost, cx: &App) {
     let Ok(scope) = plugin_browser::scope(store) else {
         return;
     };
-    let Ok(snapshot) = plugin_browser::snapshot(store) else {
+    let Ok(hash) = plugin_browser::change_fingerprint(store) else {
         return;
     };
-    let hash = fingerprint(&snapshot);
     MODEL.with_borrow_mut(|m| {
         for live in m.running.values_mut() {
             let Some(p) = live.portable.as_mut() else {
@@ -384,8 +377,11 @@ pub(super) fn changed(host: &dyn super::PluginHost, cx: &App) {
                 continue;
             }
             p.last = Some(hash);
+            if p.dirty.is_some() {
+                host.count("plugin_changes_coalesced");
+            }
             p.dirty = Some(p.journal.changed());
-            p.flush_event();
+            p.flush_event(host);
         }
     });
 }
@@ -505,9 +501,9 @@ async fn dispatch(
         }),
         "page.control" => page::control(desktop, id, turn, args, cx).await,
         "events.subscribe" if name == "browser.changed" => {
-            let snapshot = cx.update(|cx| plugin_browser::snapshot(desktop.store(cx)))?;
+            let hash = cx.update(|cx| plugin_browser::change_fingerprint(desktop.store(cx)))?;
             instance(id, turn, |p| {
-                p.last = Some(fingerprint(&snapshot));
+                p.last = Some(hash);
                 p.subscribed = true;
                 Ok(Value::Null)
             })

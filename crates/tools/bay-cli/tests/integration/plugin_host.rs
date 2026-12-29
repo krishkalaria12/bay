@@ -8,7 +8,7 @@ use bay_runtime::{
 };
 use bay_state::{
     Browser,
-    store::{CreateWindow, resolve_typed},
+    store::{CreateWindow, NewTab, resolve_typed},
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -32,6 +32,28 @@ fn approved_organizer_restores_layout_observes_events_and_stops() {
     });
     let scope = plugin_browser::scope(&b).unwrap();
     plugin_browser::mutate(&mut b,json!({"windowId":scope.0,"profileId":scope.1,"action":"open","url":"https://example.com","background":true})).unwrap();
+    // Start subscribed above the snapshot limit, then exercise ordinary commands
+    // with the same two original tabs after the extra tabs are gone.
+    let mut large = b.clone();
+    for i in 2..2000 {
+        large
+            .new_tab(
+                &scope.0,
+                NewTab {
+                    url: Some(format!("https://example.org/{i}")),
+                    index: Some(i),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    assert!(
+        plugin_browser::snapshot(&large)
+            .unwrap_err()
+            .contains("message limit")
+    );
+    let baseline = std::cell::Cell::new(None);
     let (host, events) =
         PluginHost::spawn(Path::new(env!("CARGO_BIN_EXE_bay")), 7, &entry).unwrap();
     let receive = |b: &mut Browser, expected: u64| {
@@ -57,6 +79,13 @@ fn approved_organizer_restores_layout_observes_events_and_stops() {
                         }
                         "events.subscribe" => {
                             assert_eq!(args["name"], "browser.changed");
+                            assert!(plugin_policy::browser(
+                                &manifest,
+                                CapabilityKind::BrowserRead,
+                                &scope
+                            ));
+                            assert_eq!(plugin_browser::scope(b).unwrap(), scope);
+                            baseline.set(Some(plugin_browser::change_fingerprint(b).unwrap()));
                             Value::Null
                         }
                         "browser.snapshot" => {
@@ -99,7 +128,35 @@ fn approved_organizer_restores_layout_observes_events_and_stops() {
             }
         }
     };
-    receive(&mut b, 0);
+    receive(&mut large, 0);
+    let last = large
+        .list_ids(&large.windows[&scope.0].space_id)
+        .last()
+        .unwrap()
+        .clone();
+    let mut journal = plugin_policy::Journal::new("epoch".into());
+    let mut previous = baseline.get().unwrap();
+    for i in 1..=2 {
+        large.tabs[&last].title = format!("Updated {i}");
+        let hash = plugin_browser::change_fingerprint(&large).unwrap();
+        assert_ne!(hash, previous);
+        previous = hash;
+        assert!(plugin_install::still_approved(&approvals, &package));
+        let n = host
+            .send(json!({"kind":"event","event":journal.changed()}), false)
+            .unwrap();
+        assert_eq!(
+            receive(&mut large, n).1,
+            [format!("Layout changed epoch:{i}")]
+        );
+    }
+    assert_eq!(
+        journal.since(Some("epoch:1"))["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let command = |b: &mut Browser, id: &str| {
         let n = host
             .send(json!({"kind":"command","id":id,"args":{}}), true)
@@ -114,13 +171,6 @@ fn approved_organizer_restores_layout_observes_events_and_stops() {
     command(&mut b, "restore");
     let snapshot = plugin_browser::snapshot(&b).unwrap();
     assert_eq!(snapshot["splits"][0]["tabIds"], ids);
-    let n = host
-        .send(
-            json!({"kind":"event","event":{"name":"browser.changed","cursor":"epoch:2"}}),
-            false,
-        )
-        .unwrap();
-    assert_eq!(receive(&mut b, n).1, ["Layout changed epoch:2"]);
     host.stop();
     assert!(
         host.send(json!({"kind":"command","id":"restore"}), true)

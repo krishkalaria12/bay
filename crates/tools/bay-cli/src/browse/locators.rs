@@ -165,8 +165,12 @@ pub fn steps_to_json(steps: &[LocatorStep]) -> Value {
 /// Shared JS function body injected into isolated-world evaluations to resolve a `LocatorStep[]`
 /// chain (including open shadow roots) and return `{ ok, x, y, width, height, tag, type, disabled,
 /// coveredBy, outsideViewport, count, element }`.
-pub const JS_RESOLVE_LOCATOR_HELPER: &str = r#"
+pub const JS_RESOLVE_LOCATOR_HELPER: &str = concat!(
+    r#"
 const __bayResolveSteps = (steps) => {
+"#,
+    include_str!("labels.js"),
+    r#"
   const allUnder = (root) => {
     const out = [];
     const stack = [root];
@@ -208,7 +212,7 @@ const __bayResolveSteps = (steps) => {
     const a = el.getAttribute('aria-label') || '';
     if (a) return a.trim();
     if (el.id) {
-      const lab = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      const lab = _labelFor(el.id);
       if (lab) return (lab.textContent || '').replace(/\s+/g, ' ').trim();
     }
     const wrap = el.closest('label');
@@ -301,7 +305,8 @@ const __bayResolveSteps = (steps) => {
   }
   return roots;
 };
-"#;
+"#
+);
 
 /// The control behind an `@eN` locator, or `None` for any other locator. A ref only counts on the page it was given out
 /// on: the same selector on the next page can be another control.
@@ -435,4 +440,79 @@ fn compound_selectors_are_not_labels() {
             matches!(parse_locator(selector, None, true).as_slice(), [LocatorStep::Css(s)] if s == selector)
         );
     }
+}
+
+#[test]
+fn named_buttons_share_a_single_document_scan_and_keep_match_order() {
+    let runtime = rquickjs::Runtime::new().unwrap();
+    let context = rquickjs::Context::full(&runtime).unwrap();
+    context.with(|ctx| {
+        let fixture = r#"
+            let scans = 0;
+            const buttons = Array.from({length: 5000}, (_, i) => ({
+                nodeType: 1, tagName: 'BUTTON', id: 'r' + i, children: [],
+                getAttribute: () => null, closest: () => null, textContent: 'Reply ' + i
+            }));
+            const document = {
+                body: { nodeType: 1, tagName: 'BODY', getAttribute: () => null, children: buttons },
+                querySelectorAll(selector) {
+                    if (selector !== 'label[for]') throw Error(selector);
+                    scans++;
+                    return [];
+                }
+            };
+            const role = {kind: 'role', role: 'button'};
+            const unnamed = __bayResolveSteps([role]);
+            const before = scans;
+            const named = __bayResolveSteps([{...role, name: 'reply 42'}]);
+            const expected = buttons.filter(b => b.id.startsWith('r42'));
+            JSON.stringify([before, scans, unnamed.length, named.length, named.every((b,i) => b === expected[i])])
+        "#;
+        let result = ctx.eval::<String, _>(format!("{JS_RESOLVE_LOCATOR_HELPER}{fixture}")).unwrap();
+        assert_eq!(result, "[0,1,5000,111,true]");
+    });
+}
+
+#[test]
+fn labels_use_first_exact_for_then_wrapping_labels_and_refresh_between_queries() {
+    let runtime = rquickjs::Runtime::new().unwrap();
+    let context = rquickjs::Context::full(&runtime).unwrap();
+    context.with(|ctx| {
+        let fixture = r#"
+            const odd = '3 "a]#b\\c\n☃';
+            const label = (id, textContent) => ({ getAttribute: key => key === 'for' ? id : null, textContent });
+            const labels = [label(odd, ' First \n label '), label(odd, 'Later'), label('empty', '')];
+            const field = (key, id, aria) => ({
+                nodeType: 1, tagName: 'INPUT', children: [], key, id, hidden: key === 'hidden',
+                getAttribute: attr => attr === 'aria-label' ? aria : null,
+                closest: sel => sel === 'label' ? {textContent: 'Wrapped'} : null
+            });
+            const fields = [
+                field('one', odd), field('hidden', odd), field('aria', odd, 'Different'),
+                field('empty', 'empty'), field('implicit', ''), field('case', odd.toUpperCase())
+            ];
+            let scans = 0;
+            const document = {
+                body: { nodeType: 1, tagName: 'BODY', getAttribute: () => null, children: fields,
+                        shadowRoot: { children: [field('shadow', odd)] } },
+                querySelectorAll(selector) {
+                    if (selector !== 'label[for]') throw Error(selector);
+                    scans++;
+                    return labels;
+                }
+            };
+            const find = value => __bayResolveSteps([{kind:'label', value}]).map(el => el.key);
+            const partial = find('first');
+            const later = find('later');
+            const wrapped = find('wrapped');
+            const aria = find('different');
+            labels.reverse();
+            JSON.stringify([partial, later, wrapped, aria, find('later'), scans])
+        "#;
+        let result = ctx.eval::<String, _>(format!("{JS_RESOLVE_LOCATOR_HELPER}{fixture}")).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&result).unwrap(),
+            json!([["one", "hidden", "shadow"], [], ["implicit", "case"], ["aria"], ["one", "hidden", "shadow"], 5])
+        );
+    });
 }
