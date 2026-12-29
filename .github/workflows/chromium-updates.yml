@@ -2,20 +2,29 @@ name: Chromium security updates
 
 on:
   schedule:
-    - cron: "31 3 * * *"
+    - cron: "31 * * * *"
   workflow_dispatch:
+
+concurrency:
+  group: chromium-updates
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   desktop:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Compare Bay with Chrome Stable and CEF
+      - name: Track Chromium security fixes, Stable and ungoogled releases
         shell: bash
-        run: python3 scripts/check_chromium.py | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHROMIUM_SECURITY_CONTACT: ${{ vars.CHROMIUM_SECURITY_CONTACT || github.repository_owner }}
+        run: python3 scripts/check_chromium.py --sync-issue | tee -a "$GITHUB_STEP_SUMMARY"
