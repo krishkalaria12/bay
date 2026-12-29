@@ -13,6 +13,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/values.h"
+#include "bay/core/nn_pending_site_change.h"
 #include "components/favicon/core/favicon_driver_observer.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "components/zoom/zoom_observer.h"
@@ -52,6 +53,7 @@ class TabObserver final : public content::WebContentsObserver,
   void DidStopLoading() override;
   void LoadProgressChanged(double progress) override;
   void DidStartNavigation(content::NavigationHandle* handle) override;
+  void DidRedirectNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void DidFailLoad(content::RenderFrameHost* frame,
                    const GURL& url,
@@ -99,6 +101,7 @@ class TabObserver final : public content::WebContentsObserver,
       zoom_observation_{this};
   bool initial_state_sent_ = false;
   int document_epoch_ = 0;
+  nncore::PendingSiteChange pending_site_change_;
   bool crashed_ = false;
   bool discarded_ = false;
   double pinch_scale_ = 1;

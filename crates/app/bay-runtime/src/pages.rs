@@ -794,6 +794,7 @@ impl Pages {
         self.clear_pending(tab_id);
         let live = LivePatch {
             is_loading: Some(n.is_loading),
+            pending_site_change: Some(n.pending_site_change),
             can_go_back: Some(n.can_go_back),
             can_go_forward: Some(n.can_go_forward),
             theme_color: Some(n.theme_color),
@@ -915,6 +916,9 @@ pub struct Navigation {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub is_loading: bool,
+    /// Chromium keeps the current URL visible during some cross-site requests.
+    #[serde(default)]
+    pub pending_site_change: bool,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub theme_color: Option<String>,
     /// The page the view has committed to (WebKit's only): not `url` while a navigation is pending.

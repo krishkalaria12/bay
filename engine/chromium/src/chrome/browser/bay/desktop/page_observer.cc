@@ -127,6 +127,7 @@ base::DictValue TabObserver::NavigationState(const GURL& url) const {
       .Set("url", url.spec())
       .Set("title", base::UTF16ToUTF8(contents->GetTitle()))
       .Set("isLoading", contents->IsLoading())
+      .Set("pendingSiteChange", pending_site_change_.pending())
       .Set("documentEpoch", document_epoch_)
       .Set("networkAuthentication", network_authentication)
       .Set("themeColor", has_theme
@@ -207,12 +208,18 @@ void TabObserver::LoadProgressChanged(double progress) {
 }
 void TabObserver::DidStartNavigation(content::NavigationHandle* handle) {
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+    pending_site_change_.Start(handle);
     document_epoch_ = document_epoch_ == 0x7fffffff ? 0 : document_epoch_ + 1;
     last_load_error_.reset();
     State();
   }
 }
+void TabObserver::DidRedirectNavigation(content::NavigationHandle* handle) {
+  if (pending_site_change_.Redirect(handle))
+    State();
+}
 void TabObserver::DidFinishNavigation(content::NavigationHandle* handle) {
+  pending_site_change_.Finish(handle);
   if (!handle->IsInPrimaryMainFrame() || !CanEmit())
     return;
   if (handle->IsDownload()) {
