@@ -450,10 +450,20 @@ pub struct CommandBarSource {
 }
 
 impl CommandBarSource {
+    /// The amount of row storage to release when this index is retired.
+    pub fn row_count(&self) -> usize {
+        self.history_len
+            + self.suggestions.tabs.len()
+            + self.suggestions.bookmarks.len()
+            + self.suggestions.cleaned.len()
+    }
+
     fn add_history(&mut self, history: &[HistoryEntry], templates: &SearchTemplates) {
         self.history_len = history.len();
         let mut ranked = HashMap::<SearchKey, usize>::new();
         let rows = &mut self.suggestions.history;
+        rows.reserve(history.len());
+        self.visits.reserve(history.len());
         // The store supplies newest first. Keep that URL for Enter and every alias for Forget.
         for h in history {
             self.visits.insert(h.url.clone(), h.last_visit.0);

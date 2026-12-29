@@ -622,6 +622,7 @@ impl Render for CommandBar {
         let role = SurfaceRole::Palette;
         let Some(shown) = surface_presence("command-bar-shown", role, open, window, cx) else {
             self.drawn.shown = 0.;
+            self.release_source(cx);
             return div().into_any_element();
         };
         let theme = bay_parts::page::page_theme(self.host.store(cx), &self.window_id, window);
