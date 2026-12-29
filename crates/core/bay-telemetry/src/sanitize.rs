@@ -185,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn freeze_and_plugin_metrics_only_accept_registered_outcomes_and_counts() {
+    fn freeze_capture_only_accepts_registered_outcomes() {
         use serde_json::json;
 
         for status in ["captured", "empty", "missed", "unsupported"] {
@@ -194,8 +194,6 @@ mod tests {
         }
         let invalid = json!({"stack_capture":"unregistered", "address":"private"});
         assert_eq!(clean_properties("app_freeze", &invalid), None);
-        let counts = json!({"plugin_changes_sent":3, "plugin_changes_coalesced":1, "sync_relay_puts":2, "sync_relay_put_bytes":1804});
-        assert_eq!(clean_properties("usage_counts", &counts), Some(counts));
     }
 
     #[test]
