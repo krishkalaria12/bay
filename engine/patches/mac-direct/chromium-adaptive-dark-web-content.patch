@@ -1,0 +1,57 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 5f066b6..08777c9 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -4039,6 +4039,12 @@ bool ChromeContentBrowserClient::ShouldDenyRequestOnCertificateError(
+ }
+ #endif
+
++// Bay's Adaptive Dark Mode (chrome/browser/bay/nn_adaptive_dark.cc): whether a
++// page is darkened. Null until the app first sets the policy.
++extern bool (*g_bay_adaptive_dark_web_content)(content::WebContents* contents);
++bool (*g_bay_adaptive_dark_web_content)(content::WebContents* contents) =
++    nullptr;
++
+ namespace {
+
+ bool ShouldDisableForcedColorsForWebContent(content::WebContents* contents,
+@@ -4193,6 +4199,12 @@ GetPreferredColorScheme(const WebPreferences& web_prefs,
+               : blink::mojom::PreferredColorScheme::kLight;
+     }
+   }
++  // A darkened page prefers dark, so one with its own dark style shows it and
++  // Blink's forced darkening leaves it alone.
++  if (g_bay_adaptive_dark_web_content &&
++      g_bay_adaptive_dark_web_content(web_contents)) {
++    preferred_color_scheme = blink::mojom::PreferredColorScheme::kDark;
++  }
+   return {preferred_color_scheme, preferred_root_scrollbar_color_scheme};
+ }
+
+@@ -5115,6 +5127,11 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
+
+   web_prefs->is_xslt_deprecation_banner_suppressed =
+       prefs->GetBoolean(prefs::kXSLTDeprecationBannerSuppressed);
++
++  if (g_bay_adaptive_dark_web_content) {
++    web_prefs->force_dark_mode_enabled =
++        g_bay_adaptive_dark_web_content(web_contents);
++  }
+ }
+
+ bool ChromeContentBrowserClientParts::OverrideWebPreferencesAfterNavigation(
+@@ -5204,6 +5221,14 @@ bool ChromeContentBrowserClient::OverrideWebPreferencesAfterNavigation(
+       web_prefs->preferred_root_scrollbar_color_scheme !=
+           old_preferred_root_scrollbar_color_scheme;
+
++  // Decided again on every committed navigation, so a site's own choice
++  // applies from the new page's first style.
++  if (g_bay_adaptive_dark_web_content) {
++    const bool adaptive_dark = g_bay_adaptive_dark_web_content(web_contents);
++    prefs_changed |= web_prefs->force_dark_mode_enabled != adaptive_dark;
++    web_prefs->force_dark_mode_enabled = adaptive_dark;
++  }
++
+ #if BUILDFLAG(IS_ANDROID)
+   if (auto* theme_client =
+           night_mode::WebContentsThemeClient::FromWebContents(web_contents)) {

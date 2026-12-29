@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stages NNCore for the GPUI app (scripts/gpui/build-app.sh): a copy of Chrome's framework built with engine/nncore,
+# Stages BayEngine for the GPUI app (scripts/gpui/build-app.sh): a copy of Chrome's framework built with engine/nncore,
 # signed ad hoc with its helpers. bay-engine links the staged copy and build-app.sh clones it into the bundle.
 #
 # Each build stages into its own NNCORE_STAGE_DIR (target/nncore/NNCoreFramework by default), so builds running in
@@ -13,8 +13,11 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
-chromium_src=${CHROMIUM_SRC:-${CB:-$HOME/chromium-build}/chromium_git/chromium/src}
-src=${NNCORE_FRAMEWORK:-$chromium_src/out/Release_GN_arm64/Chromium Framework.framework}
+if [[ -z "${CHROMIUM_SRC:-}" && -z "${CB:-}" ]]; then
+  CB=$(python3 "$repo/scripts/mac_engine.py" --print-root)
+fi
+chromium_src=${CHROMIUM_SRC:-$CB/chromium_git/chromium/src}
+src=${NNCORE_FRAMEWORK:-$(python3 "$repo/scripts/mac_engine.py" --print-framework "$chromium_src")}
 dest=${NNCORE_STAGE_DIR:-$repo/target/nncore/NNCoreFramework}
 cache=${NNCORE_STAGE_CACHE:-$repo/target/nncore/staged}
 name="Chromium Framework"
@@ -39,7 +42,7 @@ if [[ "${1:-}" == --publish ]]; then
   exit 0
 fi
 
-[[ -d "$src" ]] || { echo "error: no NNCore framework at $src (engine/nncore/apply.sh, then build chrome_framework)" >&2; exit 1; }
+[[ -d "$src" ]] || { echo "error: no BayEngine framework at $src (engine/nncore/apply.sh, then build chrome_framework)" >&2; exit 1; }
 # Which engine build: where it is, and when its binary and its resources (which can change alone) were written and
 # their sizes.
 key_of() { printf '%s %s' "$1" "$(cd "$1/Versions/Current" && stat -f '%m %z' "$name" Resources/resources.pak)" | shasum -a 256 | cut -c1-16; }

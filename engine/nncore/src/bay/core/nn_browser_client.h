@@ -12,6 +12,7 @@
 
 #include "bay/core/nn_page_channel.h"
 #include "bay/filter/nn_request_filter.h"
+#include "build/build_config.h"
 #include "chrome/browser/chrome_content_browser_client.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
@@ -163,14 +164,20 @@ class SharedContentBrowserClient : public ChromeContentBrowserClient {
                            mojo::NullRemote(), std::move(options.header_client));
   }
 
+#if BUILDFLAG(IS_MAC)
+  void ConfigureNetworkContextParams(
+#else
   bool ConfigureNetworkContextParams(
+#endif
       content::BrowserContext* context,
       bool in_memory,
       const base::FilePath& relative_partition_path,
       network::mojom::NetworkContextParams* network_context_params,
       cert_verifier::mojom::CertVerifierCreationParams*
           cert_verifier_creation_params) override {
+#if !BUILDFLAG(IS_MAC)
     const bool result =
+#endif
         ChromeContentBrowserClient::ConfigureNetworkContextParams(
             context, in_memory, relative_partition_path, network_context_params,
             cert_verifier_creation_params);
@@ -182,7 +189,9 @@ class SharedContentBrowserClient : public ChromeContentBrowserClient {
       network_context_params->restore_old_session_cookies = true;
       network_context_params->persist_session_cookies = true;
     }
+#if !BUILDFLAG(IS_MAC)
     return result;
+#endif
   }
 };
 

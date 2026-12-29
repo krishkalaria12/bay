@@ -48,7 +48,6 @@
 #include "bay/core/nn_page_channel.h"
 #include "bay/core/nn_peek_links.h"
 #include "bay/filter/nn_request_filter.h"
-#include "bay/core/nn_strings.h"
 #include "content/public/browser/web_contents_view_delegate.h"
 #include "bay/core/renderer/nn_content_renderer_client.h"
 #include "third_party/blink/public/common/switches.h"
@@ -244,8 +243,7 @@ class NNBrowserMainExtraParts : public ChromeBrowserMainExtraParts {
   }
 };
 
-// Chrome's main parts, plus the one thing CEF took out: Chrome running its main loop.
-// (CEF bypasses StartupBrowserCreator and runs a loop of its own.)
+// Supply the run loop when the host skips Chrome's startup window.
 class NNBrowserMainParts : public content::BrowserMainParts {
  public:
   explicit NNBrowserMainParts(std::unique_ptr<content::BrowserMainParts> chrome)
@@ -405,16 +403,6 @@ void NNMainDelegate::PreSandboxStartup() {
     g_bay_user_agent_brand = "Google Chrome";
   }
   ChromeMainDelegate::PreSandboxStartup();
-}
-
-void NNMainDelegate::CreateThreadPool(std::string_view name) {
-  ChromeMainDelegate::CreateThreadPool(name);
-  // Started as early as Chrome starts it: once the thread pool exists.
-  sampling_profiler_ = std::make_unique<MainThreadStackSamplingProfiler>();
-}
-
-ui::ResourceBundle::Delegate* NNMainDelegate::GetResourceBundleDelegate() {
-  return ProductStrings();
 }
 
 content::ContentRendererClient* NNMainDelegate::CreateContentRendererClient() {

@@ -4,7 +4,7 @@ Bay is one browser on five platforms. Logic is written once and shared. Each pla
 
 | Platform | UI | Engine | Shared code it links |
 | --- | --- | --- | --- |
-| macOS | GPUI (`crates/ui/bay-app`) | Chromium as NNCore (`engine/nncore`) | the Rust workspace, statically |
+| macOS | GPUI (`crates/ui/bay-app`) | Chromium as BayEngine (`engine/nncore`) | the Rust workspace, statically |
 | Windows, Linux | the same GPUI app | Chromium with Bay's host (`engine/chromium`) | `crates/ffi/bay-desktop-app` |
 | iPhone | SwiftUI (`apps/ios`) | WebKit | `bay-core` through UniFFI |
 | Android | Compose (`apps/android`) | Bay's own Chromium (`engine/android`) | `bay-core` through UniFFI, `bay-adblock` through JNI |
@@ -15,7 +15,7 @@ Bay is one browser on five platforms. Logic is written once and shared. Each pla
 crates/        Bay's Rust: one Cargo workspace (root Cargo.toml, one Cargo.lock), in layers (below)
 engine/        Chromium changes, kept as source here and copied into the Chromium tree (engine/chromium/apply.py)
   patches/     the patch series, by platform (series)
-  nncore/      the macOS engine framework (NNCore), the shared C++ in //bay/core:portable
+  nncore/      the macOS engine framework (BayEngine), the shared C++ in //bay/core:portable
   chromium/    the Windows and Linux host, and the files apply.py copies into Chromium
   android/     Android's engine additions
 apps/          ios/ and android/ (phone apps), sync-relay/ (a Cloudflare Worker), cli/, web/, videos/
@@ -37,7 +37,7 @@ calls straight in the core, with no Rust host above to give the time, are listed
 | Layer | What goes there | Crates |
 | --- | --- | --- |
 | `core` | Portable data work: parsing, formats, crypto, list bookkeeping, the store. No GPUI, no async runtime, no network, no clock. The host gives results, time and unlocked secrets. A crate may read and write its own files in a folder the host names. | bay-core, bay-state, bay-theme, bay-sync, bay-sync-protocol, bay-adblock, bay-lists, bay-import, bay-plugins, bay-live |
-| `platform` | The OS and the engine, kept thin: the engine's interface and its NNCore/Chromium implementation, and Keychain/DPAPI/Secret Service. | bay-engine-api, bay-engine, bay-secrets |
+| `platform` | The OS and the engine, kept thin: the engine's interface and its BayEngine/Chromium implementation, and Keychain/DPAPI/Secret Service. | bay-engine-api, bay-engine, bay-secrets |
 | `app` | The desktop app's headless orchestration: plans the store asks for (windows, pages, engine calls), sync, and the dev harness's in-app side (bay-dev, linked only with bay-app's `harness` feature, which no released build has). Deterministic and tested against the store alone. | bay-runtime, bay-script-engine, bay-sync-engine, bay-dev |
 | `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-calendar, bay-capture, bay-command-bar, bay-extensions, bay-host, bay-import-ui, bay-library, bay-live-ui, bay-media, bay-new-tab, bay-onboarding, bay-pages, bay-parts, bay-platform, bay-plugins-ui, bay-settings, bay-space-panel, bay-translate, bay-widgets |
 | `ffi` | The static libraries the native hosts link. | bay-desktop (C ABI of the core crates), bay-desktop-app (that plus the GPUI app) |
@@ -57,7 +57,7 @@ input / host events ─▶ bay-app (GPUI views) ─▶ bay-state store ─▶ ef
                     │                                                            │
                     ▼                                                            ▼
      bay-platform: GPUI on the host's windows,            bay-engine-api::Engine
-     the host's services (files, dialogs, menus…)        (bay-engine: NNCore or the Chromium host)
+     the host's services (files, dialogs, menus…)        (bay-engine: BayEngine or the Chromium host)
 ```
 
 - **The store** (`bay-state`, built on `bay-core`) holds the browser's state and saves it. Commands change the
@@ -65,7 +65,7 @@ input / host events ─▶ bay-app (GPUI views) ─▶ bay-state store ─▶ ef
 - **bay-runtime** turns effects into plain operations. `engine_requests` turns them into engine calls. Other
   modules plan the windows and pages to match the store, and turn host reports back into store commands. None of
   this needs GPUI or an engine, so it all runs in `cargo test`.
-- **bay-platform** is each desktop's host adapter. On macOS it sits over NNCore and Swift. On Windows and Linux it
+- **bay-platform** is each desktop's host adapter. On macOS it sits over BayEngine and Swift. On Windows and Linux it
   sits over the Chromium host. Each capability (files, dialogs, menus, services, …) is one module with the same items
   on every desktop. bay-platform does not depend on the app: the app passes its callbacks once at startup
   (`bay_platform::hooks`), before any host operation runs. On Windows and Linux the browser calls the app's
@@ -131,7 +131,7 @@ shared controls with them. A screen uses those controls and names; it types no v
   declaration of Rust.
 - **UniFFI** (phones): `bay-core` builds as a staticlib for iOS (`apps/ios/scripts/build-core.sh`) and as a cdylib for
   Android (Gradle's cargo-ndk task). `uniffi-bindgen` generates the bindings at the same UniFFI version.
-- **Engine ABI**: NNCore's `nn_*` services, versioned in `engine/nncore/src/bay/core/public/nncore_engine.h`. The
+- **Engine ABI**: BayEngine's stable `nn_*` services, versioned in `engine/nncore/src/bay/core/public/nncore_engine.h`. The
   app may call only the services in `bay_engine_api::SERVICES`, and `scripts/windows/generate-engine-calls.py`
   generates the Windows/Linux call table from that list.
 

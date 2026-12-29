@@ -2,17 +2,12 @@
 // instead of ChromeMainDelegate; engine/nncore/apply.sh adds that hook). In the browser
 // process it gives Chrome a content client whose main parts run Chromium's own message
 // loop for the app, the way Chrome does, and tell the host when the engine is up.
-//
-// While CEF shares the tree, its patches move a few things out of Chrome (CEF does them
-// itself): the sampling profiler, honouring --user-data-dir, the main run loop and the
-// AppController that keeps the app alive with no windows. We put back what we need here.
 
 #ifndef BAY_CORE_NN_MAIN_DELEGATE_H_
 #define BAY_CORE_NN_MAIN_DELEGATE_H_
 
 #include <optional>
 #include <string>
-#include <string_view>
 
 #include "base/functional/callback.h"
 #include "build/build_config.h"
@@ -31,7 +26,6 @@ class NNMainDelegate : public ChromeMainDelegate {
 #if BUILDFLAG(IS_MAC)
   // Recheck the host profile gate after Chrome applies chrome://flags.
   std::optional<int> PostEarlyInitialization(InvokedIn invoked_in) override;
-  void CreateThreadPool(std::string_view name) override;
 #endif
   void PreSandboxStartup() override;
 #if BUILDFLAG(IS_WIN)
@@ -39,9 +33,10 @@ class NNMainDelegate : public ChromeMainDelegate {
 #endif
   content::ContentBrowserClient* CreateContentBrowserClient() override;
   content::ContentRendererClient* CreateContentRendererClient() override;
-  // Chrome's strings say Bay (nn_strings.h). A CEF-added virtual: after CEF, a
-  // two-line hook where ChromeMainDelegate initialises the ResourceBundle.
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  // The desktop WebUI source pipeline supplies this virtual.
   ui::ResourceBundle::Delegate* GetResourceBundleDelegate() override;
+#endif
 };
 
 // The browser process's lifetime, for the ObjC API.

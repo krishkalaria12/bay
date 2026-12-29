@@ -647,8 +647,7 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   return @{
     @"pid" : @(NSProcessInfo.processInfo.processIdentifier),
     @"dataDirectory" : gDataDirectory ?: @"",
-    @"cefVersion" : @"nncore",
-    @"engine" : @"nncore",
+    @"engine" : @"BayEngine",
     @"chromiumVersion" : engine.chromiumVersion ?: @"",
     @"liveBrowsers" : @0,
     @"popupWindows" : @(nncore_host::PopupWindowCount()),

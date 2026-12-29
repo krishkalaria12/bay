@@ -105,7 +105,14 @@ elif [ "$distribution" = 0 ] && [ "$harness" = 0 ]; then
   exit 1
 fi
 cp "$cargo_target/$target_dir/bay-plugin-network" "$contents/MacOS/"
-cp -cR "$framework" "$contents/Frameworks/" 2>/dev/null || cp -R "$framework" "$contents/Frameworks/"
+if [[ "$distribution" = 0 && "$framework" != "$default_framework" ]]; then
+  # A raw GN output lacks the sealed resources macOS expects. Sign a private
+  # copy just as we do for the default build, leaving the original untouched.
+  NNCORE_STAGE_DIR="$contents/Frameworks" "$repo/packages/chromium/scripts/stage-framework.sh"
+  rm -f "$contents/Frameworks/.stamp"
+else
+  cp -cR "$framework" "$contents/Frameworks/" 2>/dev/null || cp -R "$framework" "$contents/Frameworks/"
+fi
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$workspace/crates/ui/bay-app/Cargo.toml" | head -1)
 build=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 1)
@@ -195,4 +202,7 @@ fi
 codesign --force --sign - "$contents/MacOS/bay-plugin-network"
 codesign --force --sign - "$contents/MacOS/$executable"
 codesign --force --sign - "$app"
+if [[ "$distribution" = 0 ]]; then
+  codesign --verify --deep --strict "$app"
+fi
 echo "$app"

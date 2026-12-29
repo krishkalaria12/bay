@@ -102,8 +102,11 @@ archive="$dist/Bay.xcarchive"
 app="$dist/export/Bay.app"
 zip="$dist/Bay-$version.zip"
 dmg="$dist/Bay-$version.dmg"
-chromium_src="${CHROMIUM_SRC:-$HOME/chromium-build/chromium_git/chromium/src}"
-framework_src="${NNCORE_FRAMEWORK:-$chromium_src/out/Release_GN_arm64/Chromium Framework.framework}"
+framework_src="${NNCORE_FRAMEWORK:-}"
+if [[ -z "$framework_src" && "$phase" != sign && "$phase" != check ]]; then
+  chromium_src=${CHROMIUM_SRC:-$(python3 "$root/scripts/mac_engine.py" --print-root)/chromium_git/chromium/src}
+  framework_src=$(python3 "$root/scripts/mac_engine.py" --print-framework "$chromium_src")
+fi
 framework_engine="${NNCORE_FRAMEWORK_ENGINE:-}"
 provisioning_profile="${RELEASE_PROVISIONING_PROFILE:-}"
 build_input="${RELEASE_BUILD_INPUT:-}"

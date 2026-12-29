@@ -111,6 +111,10 @@ jobs:
             elif [ "$DRY_RUN" = true ]; then echo "- dry run: a release candidate, nothing published"
             else echo "- publishes"; fi
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check shipping Chromium for missing High or Critical fixes
+        if: steps.plan.outputs.skip != 'true'
+        shell: bash
+        run: python3 scripts/check_chromium.py --gate --prebuilt | tee -a "$GITHUB_STEP_SUMMARY"
 
   checks:
     name: Format, lint, types and tests

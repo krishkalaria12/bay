@@ -1,5 +1,5 @@
 // The macOS host's side of the shared Cast dialog (nn_cast_dialogs.cc): the
-// cef::WantsCastDialog / HandleCastDialog seams, the host's dictionaries and a profile's
+// bay_engine::WantsCastDialog / HandleCastDialog seams, the host's dictionaries and a profile's
 // Cast routes.
 
 #include "bay/core/nn_cast_dialog.h"

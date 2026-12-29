@@ -17,6 +17,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "bay/core/nn_permission_flow.h"
+#include "build/build_config.h"
 #include "chrome/browser/file_system_access/file_system_access_permission_request_manager.h"
 #include "chrome/browser/permissions/system/system_permission_settings.h"
 #include "chrome/browser/ui/permission_bubble/permission_prompt.h"
@@ -29,6 +30,11 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_MAC)
+extern std::unique_ptr<permissions::PermissionPrompt> (*g_bay_permission_prompt)(
+    content::WebContents*, permissions::PermissionPrompt::Delegate*, bool*);
+#endif
 
 // Set here, defined in Chrome's restore bubble (engine/nncore/apply.sh).
 extern bool (*g_bay_file_system_restore_prompt)(
@@ -409,7 +415,11 @@ bool AskToRestoreFiles(
 
 void Install(Host host) {
   TheHost() = std::move(host);
+#if BUILDFLAG(IS_MAC)
+  g_bay_permission_prompt = &CreatePrompt;
+#else
   SetCreatePermissionPromptFunction(&CreatePrompt);
+#endif
   g_bay_file_system_restore_prompt = &AskToRestoreFiles;
 }
 

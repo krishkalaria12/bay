@@ -112,7 +112,8 @@ async function checkLayout(layout) {
       }
       await stop();
       await start();
-      const again = await shownPanes(four);
+      // Restored panes can appear with the host as their label before the page title arrives.
+      const again = await shownPanes((panes) => four(panes) && names(panes).every((name) => tabs.some(({ id }) => id === name)));
       assert.deepEqual(names(again), ["First", "Third", "Second", "Fourth"]);
       assert.deepEqual(bounds(again), resized);
       console.log("Passed opening, resizing and restoring four panes");

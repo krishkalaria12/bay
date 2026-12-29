@@ -234,13 +234,13 @@ const char* TypeOf(const network::ResourceRequest& request) {
   }
 }
 
-// A request that goes without its cookies whatever its credentials mode. Only CEF's net_cookie_flags.patch (desktop)
-// has the load flag for that; Android's engine is plain Chromium, where the credentials mode alone decides.
+// The Windows and Linux source pipelines still provide a separate cookie
+// suppression flag. Upstream Chromium uses the request's credentials mode.
 bool DoesNotSendCookies(const network::ResourceRequest& request) {
-#if BUILDFLAG(IS_ANDROID)
-  return false;
-#else
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   return request.load_flags & net::LOAD_DO_NOT_SEND_COOKIES;
+#else
+  return false;
 #endif
 }
 

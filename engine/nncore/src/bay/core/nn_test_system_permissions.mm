@@ -14,6 +14,7 @@
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/permissions/system/platform_handle.h"
 #include "chrome/browser/permissions/system/system_permission_settings.h"
+#include "chrome/common/chrome_version.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 
 namespace nncore {
@@ -45,6 +46,11 @@ class TestSystemPermissions : public system_permission_settings::PlatformHandle 
   bool IsAllowed(ContentSettingsType type) override {
     return IsMedia(type) ? !denied_ && granted_[type] : Real()->IsAllowed(type);
   }
+#if CHROME_VERSION_MAJOR >= 159
+  bool HasInitializedPermissionState(ContentSettingsType type) const override {
+    return IsMedia(type) || Real()->HasInitializedPermissionState(type);
+  }
+#endif
   void IsDeniedFresh(ContentSettingsType type,
                      system_permission_settings::SystemPermissionDeniedCallback
                          callback) override {

@@ -1,0 +1,72 @@
+diff --git a/chrome/browser/ui/autofill/address_bubbles_controller.cc b/chrome/browser/ui/autofill/address_bubbles_controller.cc
+index f422e81..688cd05 100644
+--- a/chrome/browser/ui/autofill/address_bubbles_controller.cc
++++ b/chrome/browser/ui/autofill/address_bubbles_controller.cc
+@@ -29,6 +29,7 @@
+ #include "chrome/browser/ui/autofill/update_address_bubble_controller.h"
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/desktop_to_mobile_promos/ios_promos_utils.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/grit/theme_resources.h"
+@@ -49,6 +50,17 @@ namespace autofill {
+
+ namespace {
+
++// Bay: FindBrowserWindowWithWebContents finds a BrowserView only; a Browser
++// without one (BayEngine's) has its own BrowserWindow, which shows the bubbles.
++BrowserWindow* FindBubbleWindow(content::WebContents* web_contents) {
++  if (BrowserWindow* window =
++          BrowserWindow::FindBrowserWindowWithWebContents(web_contents)) {
++    return window;
++  }
++  return BrowserWindow::FromBrowser(
++      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents));
++}
++
+ AutofillBubbleBase* ShowSaveBubble(
+     const AutofillProfile& profile,
+     AutofillClient::SaveAddressBubbleType save_address_bubble_type,
+@@ -58,8 +70,11 @@ AutofillBubbleBase* ShowSaveBubble(
+   auto controller = std::make_unique<SaveAddressBubbleController>(
+       delegate, web_contents, profile, save_address_bubble_type);
+
+-  return BrowserWindow::FindBrowserWindowWithWebContents(web_contents)
+-      ->GetAutofillBubbleHandler()
++  auto* browser_window = FindBubbleWindow(web_contents);
++  if (!browser_window) {
++    return nullptr;
++  }
++  return browser_window->GetAutofillBubbleHandler()
+       ->ShowSaveAddressProfileBubble(web_contents, std::move(controller),
+                                      shown_by_user_gesture);
+ }
+@@ -72,8 +87,11 @@ AutofillBubbleBase* ShowUpdateBubble(
+     base::WeakPtr<AddressBubbleControllerDelegate> delegate) {
+   auto update_controller = std::make_unique<UpdateAddressBubbleController>(
+       delegate, web_contents, profile, original_profile);
+-  return BrowserWindow::FindBrowserWindowWithWebContents(web_contents)
+-      ->GetAutofillBubbleHandler()
++  auto* browser_window = FindBubbleWindow(web_contents);
++  if (!browser_window) {
++    return nullptr;
++  }
++  return browser_window->GetAutofillBubbleHandler()
+       ->ShowUpdateAddressProfileBubble(
+           web_contents, std::move(update_controller), shown_by_user_gesture);
+ }
+@@ -83,8 +101,11 @@ AutofillBubbleBase* ShowSignInPromo(content::WebContents* web_contents,
+                                     const AutofillProfile& autofill_profile) {
+   // TODO(crbug.com/381390420): Expose the `AutofillBubbleHandler` in
+   // `BrowserWindowInterface` and use that instead.
+-  return BrowserWindow::FindBrowserWindowWithWebContents(web_contents)
+-      ->GetAutofillBubbleHandler()
++  auto* browser_window = FindBubbleWindow(web_contents);
++  if (!browser_window) {
++    return nullptr;
++  }
++  return browser_window->GetAutofillBubbleHandler()
+       ->ShowAddressSignInPromo(web_contents, autofill_profile);
+ }
+ #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)

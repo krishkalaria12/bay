@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "The desktop app's engine: Chromium (NNCore) started, its windows and tabs, and the input routing GPUI needs."
+description = "The desktop app's engine: Chromium (BayEngine) started, its windows and tabs, and the input routing GPUI needs."
 
 # The native library's test binary would load Chrome's framework outside an app bundle. The separate host target
 # tests only portable values and decoding, without referencing the native library.

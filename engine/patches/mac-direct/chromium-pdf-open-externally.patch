@@ -1,0 +1,300 @@
+diff --git a/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn b/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
+index 2a36346..23bdcc5 100644
+--- a/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
++++ b/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
+@@ -18,6 +18,7 @@ source_set("pdf_viewer_private") {
+
+   deps = [
+     "//base",
++    "//base:i18n",
+     "//chrome/browser/extensions",
+     "//chrome/browser/glic",
+     "//chrome/browser/pdf",
+@@ -42,6 +43,9 @@ source_set("pdf_viewer_private") {
+       "//chrome/browser/ui/save_to_drive",
+     ]
+   }
++  if (is_win) {
++    deps += [ "//ui/base" ]
++  }
+ }
+
+ source_set("browser_tests") {
+diff --git a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
+index 4bcd161..e343e61 100644
+--- a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
++++ b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
+@@ -7,16 +7,24 @@
+ #include <cmath>
+ #include <memory>
+
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/i18n/file_util_icu.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/numerics/safe_conversions.h"
++#include "base/process/kill.h"
++#include "base/process/launch.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/task/thread_pool.h"
+ #include "base/values.h"
++#include "build/build_config.h"
+ #include "chrome/browser/glic/public/glic_enabling.h"
+ #include "chrome/browser/glic/public/glic_keyed_service.h"
+ #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+ #include "chrome/browser/glic/public/glic_provider_spec.h"
+ #include "chrome/browser/pdf/pdf_pref_names.h"
++#include "chrome/browser/platform_util.h"  // nogncheck
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+ #include "chrome/common/extensions/api/pdf_viewer_private.h"
+@@ -51,6 +59,10 @@
+ #include "extensions/common/error_utils.h"
+ #endif  // BUILDFLAG(ENABLE_PDF_SAVE_TO_DRIVE)
+
++#if BUILDFLAG(IS_WIN)
++#include "ui/base/win/shell.h"
++#endif
++
+ namespace extensions {
+
+ namespace {
+@@ -64,6 +76,7 @@ namespace SetPdfPluginAttributes =
+     api::pdf_viewer_private::SetPdfPluginAttributes;
+
+ namespace SetPdfDocumentTitle = api::pdf_viewer_private::SetPdfDocumentTitle;
++namespace OpenExternally = api::pdf_viewer_private::OpenExternally;
+
+ // Check if the current URL is allowed based on a list of allowlisted domains.
+ bool IsUrlAllowedToEmbedLocalFiles(const GURL& current_url,
+@@ -390,4 +403,129 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
+   return RespondNow(NoArguments());
+ }
+
++namespace {
++
++// Bay: a document handed to the system's PDF app. The file sits in its own
++// temporary folder, so its name is the document's own; the system clears the
++// folder.
++base::FilePath WriteDocumentForOpening(std::string file_name,
++                                       std::vector<uint8_t> data) {
++  base::FilePath::StringType name =
++      base::FilePath::FromUTF8Unsafe(file_name).BaseName().value();
++  base::i18n::ReplaceIllegalCharactersInPath(&name, '_');
++  if (name.empty() || name == FILE_PATH_LITERAL(".") ||
++      name == FILE_PATH_LITERAL("..")) {
++    name = FILE_PATH_LITERAL("document.pdf");
++  }
++  base::FilePath path(name);
++  if (!path.MatchesExtension(FILE_PATH_LITERAL(".pdf"))) {
++    path = path.AddExtension(FILE_PATH_LITERAL("pdf"));
++  }
++  base::FilePath directory;
++  if (!base::CreateNewTempDirectory(FILE_PATH_LITERAL("Bay PDF"),
++                                    &directory)) {
++    return base::FilePath();
++  }
++  path = directory.Append(path);
++  if (!base::WriteFile(path, data)) {
++    return base::FilePath();
++  }
++  return path;
++}
++
++#if BUILDFLAG(IS_MAC)
++bool OpenDocumentInPreview(std::string file_name, std::vector<uint8_t> data) {
++  base::FilePath path =
++      WriteDocumentForOpening(std::move(file_name), std::move(data));
++  if (path.empty()) {
++    return false;
++  }
++  base::Process process = base::LaunchProcess(
++      std::vector<std::string>{"/usr/bin/open", "-a", "Preview", path.value()},
++      base::LaunchOptions());
++  if (!process.IsValid()) {
++    return false;
++  }
++  // `open` hands the file to Launch Services and exits: with an error when
++  // that fails.
++  int exit_code = 0;
++  if (!process.WaitForExitWithTimeout(base::Seconds(30), &exit_code)) {
++    base::EnsureProcessTerminated(std::move(process));
++    return false;
++  }
++  return exit_code == 0;
++}
++#elif BUILDFLAG(IS_WIN)
++bool OpenDocumentInDefaultApp(std::string file_name,
++                              std::vector<uint8_t> data) {
++  base::FilePath path =
++      WriteDocumentForOpening(std::move(file_name), std::move(data));
++  return !path.empty() && ui::win::OpenFileViaShell(path);
++}
++#endif
++
++}  // namespace
++
++PdfViewerPrivateOpenExternallyFunction::
++    PdfViewerPrivateOpenExternallyFunction() = default;
++
++PdfViewerPrivateOpenExternallyFunction::
++    ~PdfViewerPrivateOpenExternallyFunction() = default;
++
++ExtensionFunction::ResponseAction
++PdfViewerPrivateOpenExternallyFunction::Run() {
++  std::optional<OpenExternally::Params> params =
++      OpenExternally::Params::Create(args());
++  EXTENSION_FUNCTION_VALIDATE(params);
++
++#if BUILDFLAG(IS_MAC)
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::MayBlock(), base::WithBaseSyncPrimitives(),
++       base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&OpenDocumentInPreview, std::move(params->file_name),
++                     std::move(params->data)),
++      base::BindOnce(&PdfViewerPrivateOpenExternallyFunction::OnOpened, this));
++#elif BUILDFLAG(IS_WIN)
++  // The shell may need a COM apartment, as platform_util::OpenItem() says.
++  base::ThreadPool::CreateCOMSTATaskRunner(
++      {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})
++      ->PostTaskAndReplyWithResult(
++          FROM_HERE,
++          base::BindOnce(&OpenDocumentInDefaultApp,
++                         std::move(params->file_name),
++                         std::move(params->data)),
++          base::BindOnce(&PdfViewerPrivateOpenExternallyFunction::OnOpened,
++                         this));
++#else
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&WriteDocumentForOpening, std::move(params->file_name),
++                     std::move(params->data)),
++      base::BindOnce(
++          [](scoped_refptr<PdfViewerPrivateOpenExternallyFunction> function,
++             Profile* profile, const base::FilePath& path) {
++            if (path.empty()) {
++              function->OnOpened(false);
++              return;
++            }
++            platform_util::OpenItem(
++                profile, path, platform_util::OPEN_FILE,
++                base::BindOnce([](platform_util::OpenOperationResult result) {
++                  return result == platform_util::OPEN_SUCCEEDED;
++                }).Then(base::BindOnce(&PdfViewerPrivateOpenExternallyFunction::
++                                           OnOpened,
++                                       function)));
++          },
++          scoped_refptr<PdfViewerPrivateOpenExternallyFunction>(this),
++          Profile::FromBrowserContext(browser_context())));
++#endif
++  return RespondLater();
++}
++
++void PdfViewerPrivateOpenExternallyFunction::OnOpened(bool opened) {
++  Respond(opened ? NoArguments() : Error("Could not open the document."));
++}
++
+ }  // namespace extensions
+diff --git a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
+index d7783ba..aadd770 100644
+--- a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
++++ b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
+@@ -129,6 +129,28 @@ class PdfViewerPrivateGlicSummarizeFunction : public ExtensionFunction {
+   ResponseAction Run() override;
+ };
+
++// Bay: opens the viewer's document in the system's PDF app.
++class PdfViewerPrivateOpenExternallyFunction : public ExtensionFunction {
++ public:
++  DECLARE_EXTENSION_FUNCTION("pdfViewerPrivate.openExternally",
++                             PDFVIEWERPRIVATE_OPENEXTERNALLY)
++
++  PdfViewerPrivateOpenExternallyFunction();
++  PdfViewerPrivateOpenExternallyFunction(
++      const PdfViewerPrivateOpenExternallyFunction&) = delete;
++  PdfViewerPrivateOpenExternallyFunction& operator=(
++      const PdfViewerPrivateOpenExternallyFunction&) = delete;
++
++ protected:
++  ~PdfViewerPrivateOpenExternallyFunction() override;
++
++  // Override from ExtensionFunction:
++  ResponseAction Run() override;
++
++ private:
++  void OnOpened(bool opened);
++};
++
+ }  // namespace extensions
+
+ #endif  // CHROME_BROWSER_EXTENSIONS_API_PDF_VIEWER_PRIVATE_PDF_VIEWER_PRIVATE_API_H_
+diff --git a/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts b/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
+index d434815..1250af5 100644
+--- a/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
++++ b/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
+@@ -29,6 +29,7 @@ export interface PdfViewerPrivateProxy {
+   saveToDrive(saveRequestType?: SaveRequestType): void;
+   // </if>
+   glicSummarize(): void;
++  openExternally(fileName: string, data: ArrayBuffer): Promise<void>;
+   setPdfDocumentTitle(title: string): void;
+ }
+
+@@ -54,6 +55,10 @@ export class PdfViewerPrivateProxyImpl implements PdfViewerPrivateProxy {
+     chrome.pdfViewerPrivate.glicSummarize();
+   }
+
++  openExternally(fileName: string, data: ArrayBuffer): Promise<void> {
++    return chrome.pdfViewerPrivate.openExternally(fileName, data);
++  }
++
+   setPdfDocumentTitle(title: string): void {
+     chrome.pdfViewerPrivate.setPdfDocumentTitle(title);
+   }
+diff --git a/chrome/common/extensions/api/pdf_viewer_private.idl b/chrome/common/extensions/api/pdf_viewer_private.idl
+index 863815c..f105dea 100644
+--- a/chrome/common/extensions/api/pdf_viewer_private.idl
++++ b/chrome/common/extensions/api/pdf_viewer_private.idl
+@@ -185,6 +185,14 @@ namespace pdfViewerPrivate {
+
+     // Notifies the browser to summarize the PDF via Glic.
+     static void glicSummarize();
++
++    // Bay: writes `data`, the document as it is now, to a temporary file
++    // named `fileName` and opens it in the system's PDF app (Preview on
++    // macOS).
++    static void openExternally(
++        DOMString fileName,
++        ArrayBuffer data,
++        optional VoidCallback callback);
+   };
+
+   interface Events {
+diff --git a/extensions/browser/extension_function_histogram_value.h b/extensions/browser/extension_function_histogram_value.h
+index 147494c..e3b33b8 100644
+--- a/extensions/browser/extension_function_histogram_value.h
++++ b/extensions/browser/extension_function_histogram_value.h
+@@ -2057,6 +2057,7 @@ enum HistogramValue {
+   EXPERIMENTALAIDATA_GETAPCSNAPSHOT = 1992,
+   EXPERIMENTALAIDATA_GETTEXTSURROUNDINGSELECTION = 1993,
+   CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO = 1994,
++  PDFVIEWERPRIVATE_OPENEXTERNALLY = 1995,
+   // Last entry: Add new entries above, then run:
+   // tools/metrics/histograms/update_extension_histograms.py
+   ENUM_BOUNDARY
+diff --git a/tools/typescript/definitions/pdf_viewer_private.d.ts b/tools/typescript/definitions/pdf_viewer_private.d.ts
+index c8dc307..10c3ef2 100644
+--- a/tools/typescript/definitions/pdf_viewer_private.d.ts
++++ b/tools/typescript/definitions/pdf_viewer_private.d.ts
+@@ -114,6 +114,8 @@ declare global {
+       export function setPdfPluginAttributes(attributes: PdfPluginAttributes):
+           void;
+       export function glicSummarize(): void;
++      export function openExternally(fileName: string, data: ArrayBuffer):
++          Promise<void>;
+       export const onSave: ChromeEvent<(url: string) => void>;
+       // <if expr="enable_pdf_save_to_drive">
+       export const onSaveToDriveProgress:

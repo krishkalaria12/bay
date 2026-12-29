@@ -19,7 +19,7 @@ class MediaRouterUI;
 
 namespace nncore {
 
-// The cef::WantsCastDialog / HandleCastDialog seams (nn_seams.mm).
+// The bay_engine::WantsCastDialog / HandleCastDialog seams (nn_seams.mm).
 bool WantsCastDialog(content::WebContents* initiator);
 bool HandleCastDialog(content::WebContents* initiator, media_router::MediaRouterUI* ui);
 // Chrome's Cast dialog for a tab (as its toolbar button).

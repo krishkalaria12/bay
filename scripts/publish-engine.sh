@@ -7,7 +7,7 @@
 #
 #   scripts/publish-engine.sh [--dry-run] [<Chromium Framework.framework>]
 #
-# The framework defaults to $CHROMIUM_SRC/out/Release_GN_arm64 (~/chromium-build/chromium_git/chromium/src). It must
+# The framework defaults to the standard build, falling back to the optimized build when needed. It must
 # be fresh (scripts/lib/engine-fresh.sh) and engine/ committed and pushed. --dry-run packs into dist/engine-<tree:12>
 # and prints the gh commands and the table line, publishing nothing.
 set -euo pipefail
@@ -19,7 +19,8 @@ if [ "${BAY_PACK_LOCKED:-}" != 1 ]; then
 fi
 repo="krishkalaria12/bay"
 table="$root/packages/chromium/prebuilt-engines.tsv"
-chromium_src="${CHROMIUM_SRC:-$HOME/chromium-build/chromium_git/chromium/src}"
+source "$root/engine/patches/build/env.sh"
+chromium_src="$CHROMIUM_SRC"
 die() { echo "error: $*" >&2; exit 1; }
 dry=0 framework=""
 while [ $# -gt 0 ]; do
@@ -30,7 +31,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-framework="${framework:-$chromium_src/out/Release_GN_arm64/Chromium Framework.framework}"
+framework=${framework:-$(python3 "$root/scripts/mac_engine.py" --print-framework "$chromium_src")}
 problem() { if [ "$dry" = 1 ]; then echo "warning: $*" >&2; else die "$*"; fi; }
 run() {
   printf '+'; printf ' %q' "$@"; echo
@@ -39,6 +40,8 @@ run() {
 
 [ -f "$framework/Versions/Current/Chromium Framework" ] || die "no Chromium Framework at $framework"
 [[ " $(lipo "$framework/Versions/Current/Chromium Framework" -archs) " == *" arm64 "* ]] || die "$framework has no arm64 slice"
+[ "$chromium_src" = "$CB/chromium_git/chromium/src" ] || die "CHROMIUM_SRC and CB disagree"
+python3 "$root/scripts/mac_engine.py" --verify || die "wrong BayEngine source or incomplete preparation"
 tree="$(git -C "$root" rev-parse HEAD:engine)"
 short="${tree:0:12}"
 tag="engine-$short"
@@ -66,7 +69,7 @@ echo "$sha  $(basename "$archive")" >"$archive.sha256"
 line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "$tree" "$tag" "$sha" "$commit" "$chromium" "$args" "$binary")"
 
 echo "==> Publish"
-notes="Bay's engine (NNCore's Chromium Framework, unstripped) for engine/ tree $tree (commit $commit), for release builds without a Chromium tree (packages/chromium/scripts/fetch-engine.sh). Not an app release."
+notes="Bay's engine (BayEngine's Chromium Framework, unstripped) for engine/ tree $tree (commit $commit), for release builds without a Chromium tree (packages/chromium/scripts/fetch-engine.sh). Not an app release."
 if [ "$dry" = 1 ] || ! gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
   run gh release create "$tag" -R "$repo" --prerelease --latest=false --target "$commit" --title "Engine $short" --notes "$notes"
 fi

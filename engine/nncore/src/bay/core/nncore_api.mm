@@ -119,7 +119,6 @@
 #include "bay/core/nn_device_choosers.h"
 #include "bay/core/nn_cast_dialog.h"
 #include "bay/core/nn_cast_dialogs.h"
-#include "bay/core/nn_context_menu.h"
 #include "bay/core/nn_desktop_capture.h"
 #include "bay/core/nn_devtools_call.h"
 #include "bay/core/nn_host_visibility.h"
@@ -794,7 +793,6 @@ extern "C" __attribute__((visibility("default"))) int NNCoreMain(
         nncore::InstallPermissionPrompts();
         nncore::StartMediaCaptureObserver();
         nncore::InstallExternalAppPrompts();
-        nncore::InstallContextMenuShowHandler();
         nncore::StartPictureInPictureObserver();
         nncore::StartHostVisibility();
         [g_delegate engineDidStart];
@@ -1502,8 +1500,8 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   }
   NavigateParams params(browser, GURL(base::SysNSStringToUTF8(url)),
                         ui::PAGE_TRANSITION_TYPED);
-  params.disposition = foreground ? WindowOpenDisposition::kNewForegroundTab
-                                  : WindowOpenDisposition::kNewBackgroundTab;
+  params.disposition = foreground ? ui::mojom::WindowOpenDisposition::kNewForegroundTab
+                                  : ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
   params.window_action = NavigateParams::WindowAction::kNoAction;
   // Reported as the host asked: Chrome makes the first tab of a Browser a foreground one,
   // and each profile has its own Browser here, so a background tab would read as shown.
@@ -1708,8 +1706,8 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   base::AutoReset<nncore::WindowHost::PendingOpen> pending(
       &_host->pending_open(),
       nncore::WindowHost::PendingOpen{
-          foreground ? WindowOpenDisposition::kNewForegroundTab
-                     : WindowOpenDisposition::kNewBackgroundTab,
+          foreground ? ui::mojom::WindowOpenDisposition::kNewForegroundTab
+                     : ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
           nullptr});
   content::WebContents* contents = chrome::AddRestoredTab(
       browser, navigations, browser->GetTabStripModel()->count(), selected,
@@ -1744,8 +1742,8 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   base::AutoReset<nncore::WindowHost::PendingOpen> pending(
       &_host->pending_open(),
       nncore::WindowHost::PendingOpen{
-          foreground ? WindowOpenDisposition::kNewForegroundTab
-                     : WindowOpenDisposition::kNewBackgroundTab,
+          foreground ? ui::mojom::WindowOpenDisposition::kNewForegroundTab
+                     : ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
           contents->GetWeakPtr()});
   TabStripModel* model = browser->GetTabStripModel();
   model->InsertWebContentsAt(model->count(), std::move(copy),
@@ -2194,10 +2192,10 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
   if (host) {
     pending.emplace(&host->pending_open(),
                     nncore::WindowHost::PendingOpen{
-                        WindowOpenDisposition::kNewForegroundTab,
+                        ui::mojom::WindowOpenDisposition::kNewForegroundTab,
                         _contents->GetWeakPtr()});
   }
-  popups->ShowBlockedPopup(id_number, WindowOpenDisposition::kNewForegroundTab);
+  popups->ShowBlockedPopup(id_number, ui::mojom::WindowOpenDisposition::kNewForegroundTab);
 }
 
 - (BOOL)executeChromeCommand:(int)command {

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Bay's changes to the CEF/Chromium tree, in the order `series` gives.
+"""Bay's changes to the Chromium tree, in the order `series` gives.
 
-  series.py apply [--phase cef|chromium|layer]   apply to the tree; skips what is already applied
+  series.py apply                                apply to the tree; skips what is already applied
   series.py check [--keep DIR]                   apply the whole series to a scratch copy of the base and
                                                  compare the result with the tree, byte for byte
-  series.py capture-base [--phase cef|chromium]  record the files the series touches as they are now (run
-                                                 just before applying that phase to a fresh or rebased tree)
+  series.py capture-base                         record the files the series touches as they are now (run
+                                                 just before applying Bay patches to a fresh or rebased tree)
   series.py refresh                              bring a built tree up to the series after a step changed: write
                                                  each touched file the series leaves differently, and put back
                                                  the base of each file no step touches any more
@@ -13,9 +13,9 @@
                                                  remake a patch: edit there, diff against --until the line above)
   series.py files                                every path the series touches, by step
 
-The base is the tree as CEF's own patches, ungoogled-chromium and domain substitution leave it, before any line of
-`series`: ~/chromium-build/series-base (NN_SERIES_BASE), one file per touched path, relative to chromium/src (CEF's
-files under cef/). `check` exits 0 when every step applies strictly (git apply: no fuzz) and the result equals the
+The base is the tree as host hooks, ungoogled-chromium and domain substitution leave it, before any line of
+`series`: ~/chromium-build/series-base (NN_SERIES_BASE), one file per touched path, relative to chromium/src.
+`check` exits 0 when every step applies strictly (git apply: no fuzz) and the result equals the
 tree; 1 with a report otherwise. It writes nothing outside its scratch directory.
 
 Environment: CHROMIUM_SRC (default ~/chromium-build/chromium_git/chromium/src), NN_SERIES_BASE.
@@ -49,16 +49,15 @@ class Step:
 
     @property
     def patch(self):
+        if self.target == "mac" and self.kind == "chromium":
+            override = os.path.join(HERE, "mac-direct", self.name)
+            if os.path.isfile(override):
+                return override
         return os.path.join(HERE, self.name)
-
-    @property
-    def root(self):
-        """Where the step's paths are relative to, inside a tree."""
-        return "cef" if self.kind == "cef" else ""
 
     def created(self):
         """Paths (relative to chromium/src) the step's patch creates: they aren't in the tree before it."""
-        if self.kind not in ("cef", "chromium"):
+        if self.kind != "chromium":
             return set()
         out, new = set(), False
         for line in Path(self.patch).read_text(encoding="utf-8", errors="surrogateescape").splitlines():
@@ -66,17 +65,17 @@ class Step:
                 new = line.strip() == "--- /dev/null"
             m = re.match(r"^\+\+\+ (?:b/)?(\S+)", line)
             if m and new:
-                out.add(os.path.join(self.root, m.group(1)))
+                out.add(m.group(1))
         return out
 
     def paths(self):
         """(path relative to chromium/src, is_dir) for everything the step writes."""
-        if self.kind in ("cef", "chromium"):
+        if self.kind == "chromium":
             out = []
             for line in Path(self.patch).read_text(encoding="utf-8", errors="surrogateescape").splitlines():
                 m = re.match(r"^\+\+\+ (?:b/)?(\S+)", line)
                 if m and m.group(1) != "/dev/null":
-                    out.append((os.path.join(self.root, m.group(1)), False))
+                    out.append((m.group(1), False))
             return dedupe(out)
         return layer_paths(os.path.join(REPO, self.name), self.target)
 
@@ -133,10 +132,10 @@ def read_series(target=None):
             continue
         fields = line.split()
         if len(fields) != 3:
-            sys.exit(f"series:{n}: expected `cef|chromium|layer all|mac|win|linux|android[,platform...] <name>`: {raw.rstrip()}")
+            sys.exit(f"series:{n}: expected `chromium|layer all|mac|win|linux|android[,platform...] <name>`: {raw.rstrip()}")
         kind, platforms, name = fields
         selected = platforms.split(",")
-        if (kind not in ("cef", "chromium", "layer") or
+        if (kind not in ("chromium", "layer") or
                 (platforms != "all" and not set(selected) <= supported) or
                 len(selected) != len(set(selected))):
             sys.exit(f"series:{n}: invalid kind or platform: {raw.rstrip()}")
@@ -176,7 +175,7 @@ def normalize_windows_patch_files(step, tree):
     # Use the patches' LF bytes in both the live tree and scratch replay, so
     # strict validation sees the same input as application. Never touch layers
     # or binary files, or alter the recorded pre-patch baseline.
-    if step.kind not in ("cef", "chromium") or step.target != "win":
+    if step.kind != "chromium" or step.target != "win":
         return
     for relative, _ in step.paths():
         path = Path(tree, relative)
@@ -194,7 +193,7 @@ def apply_step(step, tree, strict=True):
         p = run(layer_command(step), REPO, env)
         return None if p.returncode == 0 else (p.stderr or p.stdout).strip()
     normalize_windows_patch_files(step, tree)
-    cwd = os.path.join(tree, step.root)
+    cwd = tree
     p = run(["git", "apply", "--whitespace=nowarn", step.patch], cwd)
     if p.returncode == 0:
         return None
@@ -210,7 +209,7 @@ def apply_step(step, tree, strict=True):
 
 
 def reverses(step, tree):
-    cwd = os.path.join(tree, step.root)
+    cwd = tree
     return run(["git", "apply", "--check", "-R", step.patch], cwd).returncode == 0 or \
         run(["patch", "-p1", "--dry-run", "-R", "-s", "-f", "-i", step.patch], cwd).returncode == 0
 
@@ -227,7 +226,7 @@ def is_applied(step, tree, later=()):
     paths = {path for path, _ in step.paths()}
     overlapping = []
     for other in later:
-        if other.kind != "layer" and other.root == step.root and paths & {path for path, _ in other.paths()}:
+        if other.kind != "layer" and paths & {path for path, _ in other.paths()}:
             overlapping.append(other)
             paths |= {path for path, _ in other.paths()}
     if not overlapping:
@@ -237,13 +236,8 @@ def is_applied(step, tree, later=()):
             copy_path(tree, scratch, path)
         for other in reversed(overlapping):
             # A later step that isn't in the tree doesn't reverse; it leaves the copy as it is.
-            run(["git", "apply", "-R", "--whitespace=nowarn", other.patch], os.path.join(scratch, other.root))
+            run(["git", "apply", "-R", "--whitespace=nowarn", other.patch], scratch)
         return reverses(step, scratch)
-
-
-def phase_of(step):
-    """Step 2 applies CEF's tree; step 4 (after ungoogled and domain substitution) the rest."""
-    return "cef" if step.kind == "cef" else "chromium"
 
 
 def touched(steps):
@@ -266,8 +260,7 @@ def copy_path(src_root, dst_root, path, missing_ok=True):
 def base_from_git(path, out):
     """A touched file the base doesn't have (a hook added after the base was captured): the checkout's own
     git HEAD, right when nothing upstream (CEF's patches, ungoogled, domain substitution) changes it."""
-    repo, rel = (os.path.join(SRC, "cef"), path[4:]) if path.startswith("cef/") else (SRC, path)
-    p = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=repo, capture_output=True)
+    p = subprocess.run(["git", "show", f"HEAD:{path}"], cwd=SRC, capture_output=True)
     if p.returncode:
         return False
     os.makedirs(os.path.dirname(os.path.join(out, path)), exist_ok=True)
@@ -288,20 +281,18 @@ def cmd_files(args):
 def cmd_apply(args):
     steps = read_series(args.platform)
     for index, step in enumerate(steps):
-        if args.phase and phase_of(step) != args.phase:
-            continue
         normalize_windows_patch_files(step, SRC)
         if step.kind != "layer" and is_applied(step, SRC, steps[index + 1:]):
             print(f"already applied {step.name}")
             continue
-        error = apply_step(step, SRC, strict=False)
+        error = apply_step(step, SRC, strict=step.target == "mac")
         if error:
             sys.exit(f"error: {step} does not apply:\n{error}")
         print(f"applied {step}")
 
 
 def cmd_capture_base(args):
-    steps = [s for s in read_series(args.platform) if not args.phase or phase_of(s) == args.phase]
+    steps = read_series(args.platform)
     created = set().union(*(s.created() for s in steps))
     # Not a layer's own directory, or a file a patch adds: absent before the series.
     paths = [path for path, is_dir in touched(steps) if not is_dir and path not in created and
@@ -443,13 +434,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("apply")
-    p.add_argument("--phase", choices=["cef", "chromium"])
+    p.add_argument("--phase", choices=["chromium"], help=argparse.SUPPRESS)
     p = sub.add_parser("check")
     p.add_argument("--keep", metavar="DIR", help="scratch directory to keep")
     p.add_argument("-v", "--verbose", action="store_true")
     sub.add_parser("refresh")
     p = sub.add_parser("capture-base")
-    p.add_argument("--phase", choices=["cef", "chromium"])
+    p.add_argument("--phase", choices=["chromium"], help=argparse.SUPPRESS)
     p.add_argument("--force", action="store_true", help="replace files already captured")
     p = sub.add_parser("materialize")
     p.add_argument("--until", required=True)

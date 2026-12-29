@@ -86,7 +86,7 @@ The data stays in `~/Library/Application Support/in.krishkalaria.bay`, including
 It has no dev harness: the build and the signature checks fail if the executable contains `dev-eval.js`. Films and
 benchmarks that drive the app use `scripts/gpui/build-app.sh --release` instead of a released copy.
 Development bundles keep their `.gpui` identity and separate scratch data. An ad-hoc distribution still requires
-`BAY_DATA_DIR`; NNCore refuses an unsigned build access to the installed profile.
+`BAY_DATA_DIR`; BayEngine refuses an unsigned build access to the installed profile.
 
 ### iCloud Passwords and passkeys
 
@@ -117,7 +117,7 @@ ask first or leave stalled protected video in Chromium. Explicit Chromium choice
 
 ### Local candidate
 
-Build a local ad-hoc candidate without publishing, using an available NNCore engine. The distribution builder fetches
+Build a local ad-hoc candidate without publishing, using a locally built BayEngine framework. The distribution builder fetches
 and verifies the pinned Sparkle archive with `scripts/gpui/fetch-sparkle.sh`, or accepts `SPARKLE_FRAMEWORK`:
 
 ```bash
@@ -128,8 +128,8 @@ BAY_VERSION=1.7.1-nightly.1 BAY_BUILD=46.1 BAY_UPDATE_CHANNEL=nightly \
 ## CI
 
 - **plan** works out the version (the next nightly, or checks a stable's against `MARKETING_VERSION`, its notes and
-  that it isn't out yet), skips a nightly when nothing changed, and fails at once if `engine/`'s tree has no prebuilt
-  engine.
+  that it isn't out yet), skips a nightly when nothing changed, requires a prebuilt engine for the exact `engine/`
+  tree and checks [Chromium security fixes](#engines) before the build.
 - **checks** covers formatting, lint, types, release shell syntax, the telemetry worker and mobile page scripts.
 - **build**, on `macos-26` with the newest released Xcode, with no secrets: fetches the engine for this exact
   `engine/` tree, installs the pinned Rust toolchain, fetches Sparkle, and runs
@@ -165,12 +165,33 @@ A dry run without the notary secrets builds unnotarized; the others are required
 
 ### Engines
 
-The daily **Chromium security updates** workflow compares the desktop pin with Chrome Stable
-for Apple silicon and checks the corresponding CEF branch. Run `python3 scripts/check_chromium.py`
-locally. A lagging pin fails this independent check even when [CEF skips the milestone](https://github.com/chromiumembedded/cef/blob/master/docs/branches_and_building.md).
-Review [desktop security announcements](https://chromereleases.googleblog.com/search/label/Desktop)
-for applicable fixes. An absent CEF branch requires a backport review. A beta branch alone is insufficient
-to move the release pin. Validate a matching CEF revision, ungoogled patches and all desktop builds before shipping.
+The [Chromium security updates workflow](../.github/workflows/chromium-updates.yml) runs hourly at minute 31 UTC
+and on manual dispatch from the default branch. It compares `chromium` and `ungoogledVersion` in
+`engine/patches/build/engine-lock.json` with the [Apple silicon Stable rollout](https://developer.chrome.com/docs/web-platform/versionhistory/reference)
+serving over half of users, [desktop Stable announcements](https://chromereleases.googleblog.com/feeds/posts/default/-/Desktop%20Update/Stable%20updates)
+and the [latest ungoogled release](https://github.com/ungoogled-software/ungoogled-chromium/releases/latest).
+The checker switches to `engine/patches/build/mac-engine-lock.json` when the committed engine tree
+has a unique row in `packages/chromium/prebuilt-engines.tsv` with the same Chromium commit.
+Until then it reports the macOS build as a candidate. Release planning uses `--gate --prebuilt` and
+requires this match before allowing the macOS release.
+
+The workflow maintains one GitHub issue, updates its severity and reopens it for later updates. A new Critical
+fix or reported exploitation in the wild triggers an urgent comment mentioning the repository owner. Set the
+`CHROMIUM_SECURITY_CONTACT` Actions variable to a GitHub username or `org/team` to route mentions elsewhere.
+Keep the bot's tracking markers intact. The issue closes once a complete check confirms both shipping pins
+cover the tracked versions. Missing data or a disappearing update leaves the issue open.
+
+Run `python3 scripts/check_chromium.py` locally for the report (exit 1 for drift, 2 for incomplete metadata).
+For local releases run `python3 scripts/check_chromium.py --gate` before packaging. Release planning runs the
+same security check for nightlies, stable builds and dry runs. It compares the shipping pin with the earliest
+Mac build in each recent desktop Stable announcement, even during staged rollouts. A newer build with an
+explicit High or Critical CVE rating blocks release (exit 1). Routine version and ungoogled drift are advisory.
+If the security feed is unavailable or unreadable, planning stops with an incomplete check (exit 2). Retry
+after restoring access or updating the parser. Run `python3 -m unittest scripts/test_check_chromium.py` offline.
+
+The checker uses published release metadata. It cannot establish individual backports, platform applicability or
+undisclosed fixes. Review linked announcements, validate the ungoogled patches and test the desktop builds before
+updating the shipping pin.
 
 The app links a prebuilt Chromium Framework, which a runner can't build. Build it here (BUILDING.md), then
 
