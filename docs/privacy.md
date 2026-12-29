@@ -60,6 +60,11 @@ after the follow-up ends, and new events stop carrying the report reference.
 
 ## Services you turn on or choose
 
+Search suggestions are on by default on desktop. While you type in a regular window, Bay can send text
+to your selected search engine or a site you search directly. Bay filters likely addresses, passwords,
+keys and long numbers before requesting suggestions. These checks can miss sensitive text. Turn off
+search suggestions to stop these requests. When you submit a search, the provider receives the query.
+
 | Host | When | Why |
 | --- | --- | --- |
 | suggestqueries.google.com | Typing in the address bar, with suggestions on and Google as your engine | Search suggestions |

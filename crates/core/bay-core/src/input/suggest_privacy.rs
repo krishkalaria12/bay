@@ -1,6 +1,5 @@
-//! What the phones may send to a search engine or a site for suggestions. An engine sees every keystroke this lets
-//! through, so an address, an email address or anything that could be a password or a key stays on the phone. A word
-//! held back by mistake only costs its web suggestions; the search itself still works.
+//! Keep likely addresses, passwords and keys out of engine and site suggestions on desktop and mobile.
+//! Holding back a word by mistake only costs its web suggestions. The search itself still works.
 
 use super::Pattern;
 use super::engines::should_fetch_suggestions;
@@ -144,23 +143,21 @@ fn ends_word(c: char) -> bool {
     c.is_whitespace() || (!c.is_ascii() && class(c).is_none())
 }
 
-/// The words to send, when nothing in them should stay on the phone.
-pub(super) fn words_to_send(text: &str) -> Option<&str> {
-    let words = should_fetch_suggestions(text)?;
-    let kept = fixup_url(words).is_some()
+/// Check the words after trimming and removing a leading forced-search marker.
+pub(super) fn looks_sensitive(words: &str) -> bool {
+    fixup_url(words).is_some()
         || PARTIAL_ADDRESS.is_match(words)
         || NAMED_SECRET.is_match(words)
         || KNOWN_KEY.is_match(words)
         || LONG_NUMBER.is_match(words)
-        || words.split(ends_word).any(looks_like_password);
-    (!kept).then_some(words)
+        || words.split(ends_word).any(looks_like_password)
 }
 
-/// Whether `text` may leave the phone while it is typed. `suggestions_request_url` and `scope_suggest_request` ask
-/// this themselves; the apps need it only for a source of their own.
+/// Whether `text` may leave the device while it is typed. The engine and site request builders already
+/// check this, so apps need it only for a source of their own.
 #[uniffi::export]
 pub fn may_send_for_suggestions(text: &str) -> bool {
-    words_to_send(text).is_some()
+    should_fetch_suggestions(text).is_some()
 }
 
 #[cfg(test)]
@@ -168,8 +165,15 @@ mod tests {
     use super::may_send_for_suggestions as may_send;
 
     #[test]
-    fn sensitive_inputs_stay_on_the_phone() {
-        let sent: Vec<_> = [
+    fn sensitive_inputs_never_produce_engine_or_site_requests() {
+        use crate::input::bangs::{bang_named, current_bangs};
+        use crate::input::engines::{built_in_engines, suggest_request_url};
+        use crate::input::scope_suggest::scope_suggest_request;
+        use crate::input::site_search::bang_scope;
+
+        let engine = &built_in_engines()[0];
+        let site = bang_scope(&bang_named("!yt", &current_bangs()).unwrap());
+        for text in [
             "https://example.com/reset?token=1",
             "http://",
             "example.com",
@@ -231,11 +235,15 @@ mod tests {
             "4111 1111 1111 1111",
             "4111111111111111",
             "DE89 3704 0044 0532 0130 00",
-        ]
-        .into_iter()
-        .filter(|text| may_send(text))
-        .collect();
-        assert!(sent.is_empty(), "{sent:?}");
+        ] {
+            assert!(!may_send(text), "{text}");
+            assert_eq!(suggest_request_url(engine, text), None, "{text}");
+            assert_eq!(
+                scope_suggest_request(site.clone(), text.into()),
+                None,
+                "{text}"
+            );
+        }
     }
 
     #[test]
