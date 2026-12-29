@@ -700,6 +700,30 @@ pub unsafe extern "C" fn bay_lists_stand_in(
     })
 }
 
+/// Whether the applied stand-in covers every selected list currently on disk.
+/// Run on the list queue after applying it, before starting missing downloads.
+///
+/// # Safety
+/// Each string must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_lists_stand_in_matches(
+    directory: *const c_char,
+    bundled: *const c_char,
+    lists: *const c_char,
+) -> bool {
+    guard(false, || {
+        // SAFETY: as the caller's.
+        let (Some(directory), Some(bundled), Some(sources)) = (
+            unsafe { read(directory) },
+            unsafe { read(bundled) },
+            unsafe { sources_of(lists) },
+        ) else {
+            return false;
+        };
+        files::stand_in_matches(Path::new(&directory), Path::new(&bundled), &sources)
+    })
+}
+
 /// What a build did, for the host's log: `{"lists": n, "ms": n, "source": "cache" | "standIn" | "lists",
 /// "resources": bool}`.
 ///
@@ -1369,7 +1393,11 @@ mod tests {
 
             let bundled = directory.path().join("bundled");
             std::fs::create_dir(&bundled).unwrap();
-            std::fs::write(bundled.join("a.txt"), "||ads.example^\n").unwrap();
+            std::fs::copy(
+                files::list_path(directory.path(), "a"),
+                bundled.join("a.txt"),
+            )
+            .unwrap();
             let source = ListSource {
                 id: "a".to_owned(),
                 hosts: false,
@@ -1378,6 +1406,9 @@ mod tests {
             let bundled = text(bundled.to_str().unwrap());
             survives_a_panic("stand_in", || {
                 no_build(bay_lists_stand_in(dir, bundled.as_ptr(), selected, NONE))
+            });
+            survives_a_panic("stand_in_matches", || {
+                !bay_lists_stand_in_matches(dir, bundled.as_ptr(), selected)
             });
             survives_a_panic("build", || {
                 no_build(bay_lists_build(dir, selected, NONE, true))
@@ -1467,6 +1498,10 @@ mod tests {
                 (
                     "stand_in",
                     no_build(bay_lists_stand_in(NONE, NONE, NONE, NONE)),
+                ),
+                (
+                    "stand_in_matches",
+                    !bay_lists_stand_in_matches(NONE, NONE, NONE),
                 ),
                 (
                     "built_report",

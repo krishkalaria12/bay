@@ -5,12 +5,12 @@
 //! - `engine.dat`, `engine.key`, `engine.lists.json`: the compiled engine, the key it was built for and its lists.
 //!
 //! The app may bundle a stand-in engine beside its lists (`engine.dat` and `engine.json`, [`write_stand_in`]), which
-//! blocks from a new profile's first page while the lists there compile ([`stand_in`]).
+//! blocks from a new profile's first page. If the inputs match, it can stay live ([`stand_in_matches`]).
 //!
 //! Everything here blocks on the disk; the hosts call it off their main threads.
 
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::UNIX_EPOCH;
@@ -60,7 +60,7 @@ pub enum Stored {
 pub enum Source {
     /// Loaded from `engine.dat`.
     Cache,
-    /// The app's stand-in engine: replace it with [`build`]'s.
+    /// The app's stand-in engine. Replace it unless [`stand_in_matches`].
     StandIn,
     /// Compiled from the lists.
     Lists,
@@ -206,6 +206,10 @@ fn feed_timestamp(data: &[u8]) -> Option<&[u8]> {
     {
         return None;
     }
+    timestamp_header(data)
+}
+
+fn timestamp_header(data: &[u8]) -> Option<&[u8]> {
     static UPDATED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?m)^! Updated: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\r?$")
             .expect("valid pattern")
@@ -218,6 +222,41 @@ fn feed_timestamp(data: &[u8]) -> Option<&[u8]> {
     )
 }
 
+// A normal update only needs the old header. Before refusing a rollback,
+// verify the old file also has rules so a truncated copy can be repaired.
+fn newer_feed(path: &Path, updated: &[u8]) -> io::Result<bool> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let mut head = Vec::with_capacity(EXPIRES_HEAD);
+    file.take(EXPIRES_HEAD as u64).read_to_end(&mut head)?;
+    if timestamp_header(&head).is_none_or(|old| old <= updated) {
+        return Ok(false);
+    }
+    Ok(feed_timestamp(&std::fs::read(path)?).is_some_and(|old| old > updated))
+}
+
+// Compare even the largest feed without another feed-sized allocation. A short read
+// isn't EOF, and a matching prefix isn't a match.
+fn same_bytes(path: &Path, mut other: impl BufRead) -> io::Result<bool> {
+    let mut file = BufReader::with_capacity(64 * 1024, File::open(path)?);
+    loop {
+        let left = file.fill_buf()?;
+        let right = other.fill_buf()?;
+        let n = left.len().min(right.len());
+        if n == 0 {
+            return Ok(left.len() == right.len());
+        }
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+        file.consume(n);
+        other.consume(n);
+    }
+}
+
 /// Keeps a downloaded list, when it is one, and records when it was fetched (`now`, seconds since 1970).
 pub fn store(directory: &Path, id: &str, body: &[u8], now: f64) -> io::Result<Stored> {
     if !valid_response(body, download_limit(id)) {
@@ -225,21 +264,16 @@ pub fn store(directory: &Path, id: &str, body: &[u8], now: f64) -> io::Result<St
     }
     std::fs::create_dir_all(directory.join("lists"))?;
     let path = list_path(directory, id);
-    let previous = std::fs::read(&path).ok();
+    let changed = !same_bytes(&path, body).unwrap_or(false);
     if matches!(id, "urlhaus-1" | "curben-phishing") {
         // Both feeds use an ISO UTC timestamp. A stale mirror must not replace a newer bundled list.
         let Some(updated) = feed_timestamp(body) else {
             return Ok(Stored::Rejected);
         };
-        if previous
-            .as_deref()
-            .and_then(feed_timestamp)
-            .is_some_and(|old| old > updated)
-        {
+        if changed && newer_feed(&path, updated)? {
             return Ok(Stored::Rejected);
         }
     }
-    let changed = previous.as_deref() != Some(body);
     if changed {
         write_atomically(&path, body)?;
     }
@@ -293,20 +327,18 @@ fn load_engine(path: &Path) -> Option<Blocker> {
     Blocker::deserialize(bytes)
 }
 
-/// Compiles `lists`, each from the file `path` names.
-fn compile(lists: &[ListSource], path: impl Fn(&str) -> PathBuf) -> Blocker {
+fn read_list(path: &Path) -> io::Result<String> {
     // Lossy, so a list with a stray byte that isn't UTF-8 still gives its rules (a strict read would give none).
-    let texts: Vec<String> = lists
-        .iter()
-        .map(|list| {
-            std::fs::read(path(&list.id))
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default()
-        })
-        .collect();
+    std::fs::read(path).map(|bytes| {
+        String::from_utf8(bytes)
+            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+    })
+}
+
+fn compile(lists: &[ListSource], texts: &[String]) -> Blocker {
     let filters: Vec<FilterList> = lists
         .iter()
-        .zip(&texts)
+        .zip(texts)
         .map(|(list, text)| FilterList {
             text,
             hosts: list.hosts,
@@ -324,7 +356,12 @@ fn compile_and_cache(
     ids: &[String],
     key: &str,
 ) -> Blocker {
-    let compiled = compile(present, |id| list_path(directory, id));
+    let texts = present
+        .iter()
+        .map(|list| read_list(&list_path(directory, &list.id)).unwrap_or_default())
+        .collect::<Vec<_>>();
+    let compiled = compile(present, &texts);
+    drop(texts);
     let engine_path = directory.join("engine.dat");
     if write_atomically(&engine_path, &compiled.serialize()).is_err() {
         return compiled;
@@ -413,13 +450,13 @@ pub fn stand_in(
     if ids.iter().any(|id| id == MY_FILTERS) || cache_matches(directory, &ids, &key) {
         return None;
     }
-    let made: StandIn =
-        serde_json::from_slice(&std::fs::read(bundled.join("engine.json")).ok()?).ok()?;
+    let made = manifest(bundled)?;
     if made.format != ENGINE_FORMAT || !made.lists.iter().all(|id| ids.contains(id)) {
         return None;
     }
     let blocker = load_engine(&bundled.join("engine.dat"))?;
-    Some(finish(blocker, made.lists, resources, Source::StandIn))
+    let built = finish(blocker, made.lists, resources, Source::StandIn);
+    (!built.counts.is_empty()).then_some(built)
 }
 
 /// What `engine.json` says of the stand-in beside it.
@@ -427,6 +464,52 @@ pub fn stand_in(
 struct StandIn {
     format: String,
     lists: Vec<String>,
+    // Older bundles can still cover startup but can't prove the parsing mode.
+    #[serde(default)]
+    hosts: Vec<bool>,
+}
+
+fn manifest(bundled: &Path) -> Option<StandIn> {
+    serde_json::from_slice(&std::fs::read(bundled.join("engine.json")).ok()?).ok()
+}
+
+/// Check *after* applying [`stand_in`] so reading large lists never delays protection.
+/// The app bundles the engine, manifest and its input files together. Compare the
+/// profile against those exact inputs, in compile order, including the parser mode.
+/// Missing regional lists still download and require a build when they arrive.
+pub fn stand_in_matches(directory: &Path, bundled: &Path, lists: &[ListSource]) -> bool {
+    let Some(made) = manifest(bundled) else {
+        return false;
+    };
+    if made.format != ENGINE_FORMAT || made.lists.is_empty() || made.lists.len() != made.hosts.len()
+    {
+        return false;
+    }
+    // Reject a different selection before reading any large files. An I/O error
+    // must fail the comparison, never silently omit a selected file.
+    let selected = lists
+        .iter()
+        .filter(|list| list_path(directory, &list.id).try_exists().unwrap_or(true))
+        .map(|list| (&list.id, list.hosts));
+    if lists.iter().any(|list| list.id == MY_FILTERS)
+        || !selected.eq(made.lists.iter().zip(made.hosts))
+    {
+        return false;
+    }
+    for id in made.lists {
+        let Ok(file) = File::open(bundled.join(format!("{id}.txt"))) else {
+            return false;
+        };
+        if !same_bytes(
+            &list_path(directory, &id),
+            BufReader::with_capacity(64 * 1024, file),
+        )
+        .unwrap_or(false)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Compiles those of `lists` with a file in `bundled` (`<id>.txt`) into the stand-in engine beside them, for the app's
@@ -442,13 +525,18 @@ pub fn write_stand_in(bundled: &Path, lists: &[ListSource]) -> io::Result<Vec<St
     if ids.is_empty() {
         return Ok(ids);
     }
-    write_atomically(
-        &bundled.join("engine.dat"),
-        &compile(&present, path).serialize(),
-    )?;
+    // Never certify a list as compiled if reading it failed.
+    let texts = present
+        .iter()
+        .map(|list| read_list(&path(&list.id)))
+        .collect::<io::Result<Vec<_>>>()?;
+    let engine = compile(&present, &texts);
+    drop(texts);
+    write_atomically(&bundled.join("engine.dat"), &engine.serialize())?;
     let made = StandIn {
         format: ENGINE_FORMAT.to_owned(),
         lists: ids.clone(),
+        hosts: present.iter().map(|list| list.hosts).collect(),
     };
     let text = serde_json::to_vec(&made).map_err(io::Error::other)?;
     write_atomically(&bundled.join("engine.json"), &text)?;
@@ -568,6 +656,27 @@ mod tests {
             assert!(!blocked("https://safe.example/bare.example"));
             assert!(!blocked("https://safe.example/login"));
         }
+    }
+
+    #[test]
+    fn a_newer_feed_needs_real_rules_even_when_they_start_after_its_header() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let id = "urlhaus-1";
+        let old = b"! Updated: 2026-12-29T00:00:00Z\n||old.example^$all\n";
+        let mut newer = b"! Updated: 2026-12-30T00:00:00Z\n".to_vec();
+        newer.resize(EXPIRES_HEAD * 2, b'!');
+        seed(dir, None, &ids(&[id]));
+        std::fs::write(list_path(dir, id), &newer).unwrap();
+        assert_eq!(store(dir, id, old, 1.).unwrap(), Stored::Changed);
+        newer.extend_from_slice(b"\n||new.example^$all\n");
+        assert_eq!(store(dir, id, &newer, 2.).unwrap(), Stored::Changed);
+        assert_eq!(store(dir, id, old, 3.).unwrap(), Stored::Rejected);
+        assert_eq!(std::fs::read(list_path(dir, id)).unwrap(), newer);
+        assert_eq!(
+            read_json(&dir.join("lists.json")).unwrap()[id]["fetched"],
+            2.
+        );
     }
 
     #[test]
@@ -761,6 +870,7 @@ mod tests {
         assert_eq!(seed(dir, Some(bundled), &selected), ids(&["DEU-0"]));
         let lists = sources(&["a", "b", "large", "DEU-0"]);
         let first = stand_in(dir, bundled, &lists, None).unwrap();
+        assert!(!stand_in_matches(dir, bundled, &lists));
         assert_eq!(first.source, Source::StandIn);
         let counted: Vec<_> = first.counts.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(counted, ["a", "b"]);
@@ -772,6 +882,139 @@ mod tests {
         assert!(blocks(&built, "ads.example") && blocks(&built, "malware.example"));
         // Next launch the cache answers.
         assert!(stand_in(dir, bundled, &lists, None).is_none());
+    }
+
+    #[test]
+    fn an_exact_bundle_covers_startup_until_a_feed_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let bundled = tempfile::tempdir().unwrap();
+        let bundle = bundled.path();
+        let catalogue = crate::Catalogue::parse(include_str!(
+            "../../../../packages/chromium/macos/filter_lists.json"
+        ));
+        let lists: Vec<_> = catalogue
+            .lists
+            .into_iter()
+            .filter(|list| list.default_on && list.lang.is_none())
+            .map(|list| ListSource {
+                id: list.id,
+                hosts: list.hosts,
+            })
+            .collect();
+        let original = b"! Updated: 2026-12-29T00:00:00Z\n! Expires: 12 h\n||old.example^$all\n";
+        for list in &lists {
+            let body = match list.id.as_str() {
+                "urlhaus-1" => original.to_vec(),
+                "curben-phishing" => {
+                    b"! Updated: 2026-12-29T00:00:00Z\n||curben-phishing.example^$all\n".to_vec()
+                }
+                id if list.hosts => format!("0.0.0.0 {id}.example\n").into_bytes(),
+                id => format!("||{id}.example^\n").into_bytes(),
+            };
+            std::fs::write(bundle.join(format!("{}.txt", list.id)), body).unwrap();
+        }
+        let ids = write_stand_in(bundle, &lists).unwrap();
+        assert!(seed(dir, Some(bundle), &ids).is_empty());
+        assert_eq!(due(dir, &ids, 60.), ids);
+        let resources = bundle.join("resources.json");
+        std::fs::write(&resources, "[]").unwrap();
+        let live = stand_in(dir, bundle, &lists, Some(&resources)).unwrap();
+        assert!(live.resources && stand_in_matches(dir, bundle, &lists));
+        assert_eq!(live.counts.len(), lists.len());
+        assert!(!blocks(&live, "safe.example"));
+
+        // The former unconditional second build on exactly the same inputs.
+        let control = tempfile::tempdir().unwrap();
+        seed(control.path(), Some(bundle), &ids);
+        let compiled = build(control.path(), &lists, Some(&resources), true);
+        assert_eq!(compiled.source, Source::Lists);
+        assert!(control.path().join("engine.dat").exists());
+        assert_eq!(compiled.counts, live.counts);
+        for id in &ids {
+            let host = if id == "urlhaus-1" {
+                "old.example".into()
+            } else {
+                format!("{id}.example")
+            };
+            assert!(blocks(&compiled, &host) && blocks(&live, &host), "{id}");
+        }
+        assert_eq!(
+            store(dir, "urlhaus-1", original, 60.).unwrap(),
+            Stored::Unchanged
+        );
+        assert!(stand_in_matches(dir, bundle, &lists));
+        assert!(!dir.join("engine.dat").exists());
+        assert!(!due(dir, &ids, 60. + 43199.).contains(&"urlhaus-1".into()));
+        assert!(due(dir, &ids, 60. + 43200.).contains(&"urlhaus-1".into()));
+
+        // Same length and timestamp. File metadata and list names alone aren't proof.
+        let updated = b"! Updated: 2026-12-29T00:00:00Z\n! Expires: 12 h\n||new.example^$all\n";
+        assert_eq!(original.len(), updated.len());
+        assert_eq!(
+            store(dir, "urlhaus-1", updated, 43260.).unwrap(),
+            Stored::Changed
+        );
+        assert!(!stand_in_matches(dir, bundle, &lists));
+        let next = build(dir, &lists, Some(&resources), true);
+        assert_eq!(next.source, Source::Lists);
+        assert!(blocks(&next, "new.example") && !blocks(&next, "old.example"));
+        assert!(blocks(&next, "curben-phishing.example"));
+        assert!(stand_in(dir, bundle, &lists, None).is_none());
+        assert_eq!(build(dir, &lists, None, true).source, Source::Cache);
+    }
+
+    #[test]
+    fn only_the_same_inputs_in_the_same_order_can_keep_the_stand_in() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let bundled = tempfile::tempdir().unwrap();
+        let bundle = bundled.path();
+        let mut large = vec![b'!'; 130_000];
+        large.extend_from_slice(b"\n||ads.example^\n");
+        std::fs::write(bundle.join("a.txt"), LIST).unwrap();
+        std::fs::write(bundle.join("b.txt"), &large).unwrap();
+        let lists = sources(&["a", "b"]);
+        let ids = write_stand_in(bundle, &lists).unwrap();
+        seed(dir, Some(bundle), &ids);
+        let fits = |lists: &[ListSource]| stand_in_matches(dir, bundle, lists);
+        assert!(fits(&lists));
+        assert!(!fits(&sources(&["a"])));
+        assert!(!fits(&sources(&["b", "a"])));
+        let mut hosts = lists.clone();
+        hosts[0].hosts = true;
+        assert!(!fits(&hosts));
+        assert!(!fits(&sources(&["a", "b", MY_FILTERS])));
+        let regional = sources(&["a", "b", "DEU-0"]);
+        assert!(
+            fits(&regional),
+            "the missing region still needs downloading"
+        );
+        store(dir, "DEU-0", LIST, 1.).unwrap();
+        assert!(!fits(&regional));
+        store(dir, "custom-123", b"@@||ads.example^\n", 1.).unwrap();
+        let custom = sources(&["a", "b", "custom-123"]);
+        assert!(!fits(&custom));
+        assert!(!blocks(&build(dir, &custom, None, true), "ads.example"));
+
+        let path = list_path(dir, "b");
+        std::fs::write(&path, &large[..large.len() - 1]).unwrap();
+        assert!(!fits(&lists));
+        large.push(b'!');
+        std::fs::write(&path, &large).unwrap();
+        assert!(!fits(&lists));
+        large.pop();
+        large[129_999] = b'#';
+        std::fs::write(&path, &large).unwrap();
+        assert!(!fits(&lists));
+        std::fs::copy(bundle.join("b.txt"), &path).unwrap();
+        assert!(fits(&lists));
+        std::fs::write(
+            bundle.join("engine.json"),
+            json!({"format": ENGINE_FORMAT, "lists": ids}).to_string(),
+        )
+        .unwrap();
+        assert!(!fits(&lists), "legacy manifest has no parsing mode");
     }
 
     #[test]
