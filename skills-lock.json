@@ -57,14 +57,6 @@
       "skillPath": "packages/skills/skills/argent-lens/SKILL.md",
       "computedHash": "90a88bc49b6ccaf3294341d9188604a98cb63b0ccf417e8aecff068ec98cdbdb"
     },
-    "argent-macos-app-interact": {
-      "source": "software-mansion/argent",
-      "ref": "v0.33.0",
-      "commit": "18eeafba0da9e3b6f09f5969e3d187a70f3787d9",
-      "sourceType": "github",
-      "skillPath": "packages/skills/skills/argent-macos-app-interact/SKILL.md",
-      "computedHash": "13b216d3fa3f0f375b6c6f50d0aef2f1c839aa0647d3af22462c262c3807abe6"
-    },
     "argent-metro-debugger": {
       "source": "software-mansion/argent",
       "ref": "v0.33.0",
