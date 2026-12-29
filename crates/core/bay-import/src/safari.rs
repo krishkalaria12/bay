@@ -523,18 +523,12 @@ fn load_export_with_limits(
             zip::ZipArchive::new(file)
                 .map_err(|_| Failure::new("unreadable", "The archive isn’t a zip file"))?,
         );
-        let count = archive.borrow().len();
-        if count > limits.entries {
+        if archive.borrow().len() > limits.entries {
             return Err(export_too_large());
         }
-        for index in 0..count {
+        for (index, entry) in archive.borrow().file_names().enumerate() {
             cancel.check()?;
-            let entry = archive
-                .borrow_mut()
-                .by_index_raw(index)
-                .map_err(|e| Failure::new("unreadable", e.to_string()))?
-                .name()
-                .to_owned();
+            let entry = entry.map_err(|e| Failure::new("unreadable", e.to_string()))?;
             if entry.ends_with('/') || entry.starts_with("__MACOSX/") {
                 continue;
             }

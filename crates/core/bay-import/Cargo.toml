@@ -26,7 +26,7 @@ serde_json.workspace = true
 sha1 = "0.11"
 sha2 = "0.11"
 unicode-normalization = "0.1"
-zip = { version = "2.6", default-features = false, features = ["deflate"] }
+zip.workspace = true
 zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]

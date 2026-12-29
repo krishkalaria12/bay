@@ -107,7 +107,10 @@ mod tests {
         zip(dir, &dest).unwrap();
         assert!(zip(dir, &dest).is_err());
         let zip = zip::ZipArchive::new(fs::File::open(dest).unwrap()).unwrap();
-        assert_eq!(zip.file_names().collect::<Vec<_>>(), ["2026-01-02.jsonl"]);
+        assert_eq!(
+            zip.file_names().collect::<Result<Vec<_>, _>>().unwrap(),
+            ["2026-01-02.jsonl"]
+        );
         let mut text = String::new();
         flate2::read::GzDecoder::new(&gzip(dir).unwrap()[..])
             .read_to_string(&mut text)

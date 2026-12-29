@@ -105,7 +105,7 @@ url = "2"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 zeroize = "1"
 # Another browser's export: Safari's and Takeout's archives.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 # adblock-rust carries one change (third_party/adblock/README.md). GPUI's crates that Bay changes are forks of their
 # 0.3.0 releases (third_party/gpui/README.md); the rest come from crates.io as published.

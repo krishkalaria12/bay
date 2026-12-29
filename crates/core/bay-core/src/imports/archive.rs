@@ -98,7 +98,7 @@ fn unpack(file: &mut File, name: &str, mut remaining: u64) -> Result<Unpacked, E
         let mut entry = archive
             .by_index(index)
             .map_err(|_| ExportReadError::Unreadable)?;
-        let path = entry.name().to_owned();
+        let path = entry.name().map_err(|_| ExportReadError::Unreadable)?;
         if entry.is_dir() || path.starts_with("__MACOSX/") {
             continue;
         }

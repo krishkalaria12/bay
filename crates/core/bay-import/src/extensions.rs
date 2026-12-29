@@ -680,7 +680,10 @@ fn contents(source: &Path) -> std::result::Result<BTreeMap<String, Vec<u8>>, Ref
         let mut entry = archive
             .by_index(index)
             .map_err(|_| Refusal::UnsafeArchive)?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|_| Refusal::UnsafeArchive)?
+            .into_owned();
         if !safe_path(&name) || !seen.insert(folded(&name)) || entry.size() > MAX_ENTRY {
             return Err(Refusal::UnsafeArchive);
         }
