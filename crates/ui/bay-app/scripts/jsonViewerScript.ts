@@ -14,7 +14,7 @@ if (document[KEY] || !/json/i.test(document.contentType || "") || !pre) {
   return;
 }
 const raw = pre.textContent || "";
-// Past a few megabytes the tree would take too long to draw: the raw text stays.
+// Keep the existing limit on parsing and retaining a second copy of the response.
 if (raw.length > 4000000) {
   post("result", "false");
   return;
@@ -40,13 +40,15 @@ shadow.innerHTML =
   "button { font: inherit; padding: 3px 10px; border-radius: 6px; border: 1px solid " + (dark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.15)") + "; background: " + (dark ? "#2c2c2e" : "#fff") + "; color: inherit; cursor: default; }" +
   "button.on { background: " + (dark ? "#3a3a3c" : "#e8e8ea") + "; }" +
   // Its own background, so its colours never sit on a page painted for the other appearance.
-  ".tree { min-height: 100vh; box-sizing: border-box; padding: 10px 14px 40px; font: 12.5px/19px ui-monospace, Menlo, monospace; background: " + (dark ? "#161618" : "#ffffff") + "; color: " + (dark ? "#e6e6e6" : "#1d1d1f") + "; white-space: pre-wrap; word-break: break-word; }" +
-  ".row { padding-left: 16px; }" +
+  ".tree { min-height: 100vh; box-sizing: border-box; padding: 10px 14px 40px; background: " + (dark ? "#161618" : "#ffffff") + "; color: " + (dark ? "#e6e6e6" : "#1d1d1f") + "; }" +
+  ".tree, .measure { font: 12.5px/19px ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; tab-size: min(16px, 2.5vw); }" +
+  ".measure { position: fixed; inset: 0 14px auto; visibility: hidden; contain: layout style paint; }" +
+  ".group { content-visibility: auto; }" +
+  ".tree:empty { display: none; }" +
   ".fold { display: inline-block; width: 14px; margin-left: -14px; text-align: center; opacity: 0.55; user-select: none; }" +
   ".fold:hover { opacity: 1; }" +
-  ".closed > .kids { display: none; }" +
-  ".closed > .summary { display: inline; }" +
-  ".summary { display: none; opacity: 0.55; }" +
+  ".fold::before { content: '▾'; }" +
+  ".closed > .fold::before { content: '▸'; }" +
   ".key { color: " + (dark ? "#9cdcfe" : "#a31515") + "; }" +
   ".key:hover { text-decoration: underline; }" +
   ".string { color: " + (dark ? "#ce9178" : "#0b7a0b") + "; }" +
@@ -56,9 +58,10 @@ shadow.innerHTML =
   "a { color: inherit; }" +
   "</style>" +
   "<div class='bar'><span class='info'></span><button class='collapse'>Collapse All</button><button class='expand'>Expand All</button><button class='raw'>Raw</button></div>" +
-  "<div class='tree'></div>";
+  "<div class='tree'></div><div class='measure'></div>";
 const $ = (s) => shadow.querySelector(s);
 const tree = $(".tree");
+const measure = $(".measure");
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
@@ -84,73 +87,228 @@ const value = (v) => {
   return el("span", typeof v, String(v));
 };
 
-// A node: its key (clicking it copies its path), and its value; objects and arrays fold. Deep trees start folded past
-// the third level, so a big response opens fast and readable.
-const branches = [];
-const node = (key, v, path, depth, last) => {
-  const row = el("div", "row");
+// Walk open branches without recursion. Parents are immutable, so we can replay a
+// group from just its starting parent and child index, even in a very deep tree.
+const GROUP_LINES = 192;
+const root = { item: [data], length: 1, depth: 0 };
+let levels = 3;
+let toggled = new WeakSet();
+const summary = (count, array) => " " + count + (array ? (count === 1 ? " item " : " items ") : count === 1 ? " key " : " keys ");
+const pathFor = (parent, key) => {
+  const parts = [key];
+  while (parent.key !== null) {
+    parts.push(parent.key);
+    parent = parent.parent;
+  }
+  return parts.reverse().reduce(pathOf, "$");
+};
+// Identical tab stops keep wrapping and copied text consistent before and after
+// decoration. Cap the indent so even very deep values stay in the viewport.
+const indents = Array.from({ length: 17 }, (_, n) => "\t".repeat(n));
+const indent = (depth) => indents[Math.min(depth, 16)];
+const row = (parent, key, label, item, tail, count, closed) => {
+  const line = el("div", "row", indent(parent.depth + 1));
+  if (count) {
+    const fold = el("span", "fold");
+    line.classList.toggle("closed", closed);
+    fold.addEventListener("click", () => {
+      if (toggled.has(item)) toggled.delete(item);
+      else toggled.add(item);
+      render();
+    });
+    line.appendChild(fold);
+  }
   if (key !== null) {
-    const k = el("span", "key", typeof key === "number" ? String(key) : JSON.stringify(key));
-    k.title = "Copy path: " + path;
-    k.addEventListener("click", () => send({ type: "copyJsonPath", text: path }));
-    row.appendChild(k);
-    row.appendChild(el("span", "punct", ": "));
+    const k = el("span", "key", label);
+    k.addEventListener("mouseenter", () => { k.title = "Copy path: " + pathFor(parent, key); }, { once: true });
+    k.addEventListener("click", () => send({ type: "copyJsonPath", text: pathFor(parent, key) }));
+    line.appendChild(k);
+    line.appendChild(el("span", "punct", ": "));
   }
-  const comma = last ? "" : ",";
-  if (v && typeof v === "object") {
-    const isArray = Array.isArray(v);
-    const entries = isArray ? v.map((x, i) => [i, x]) : Object.keys(v).map((k) => [k, v[k]]);
-    if (!entries.length) {
-      row.appendChild(el("span", "punct", (isArray ? "[]" : "{}") + comma));
-      return row;
-    }
-    const fold = el("span", "fold", "▾");
-    row.insertBefore(fold, row.firstChild);
-    row.appendChild(el("span", "punct", isArray ? "[" : "{"));
-    row.appendChild(el("span", "summary", " " + entries.length + (isArray ? (entries.length === 1 ? " item " : " items ") : entries.length === 1 ? " key " : " keys ")));
-    const kids = el("div", "kids");
-    const show = (closed) => {
-      row.classList.toggle("closed", closed);
-      fold.textContent = closed ? "▸" : "▾";
-      if (closed || kids.firstChild) return;
-      entries.forEach(([k, x], i) => kids.appendChild(node(k, x, pathOf(path, k), depth + 1, i === entries.length - 1)));
-    };
-    branches.push({ show, depth });
-    row.appendChild(kids);
-    row.appendChild(el("span", "punct", (isArray ? "]" : "}") + comma));
-    fold.addEventListener("click", () => show(!row.classList.contains("closed")));
-    show(true);
-    return row;
-  }
-  row.appendChild(value(v));
-  row.appendChild(el("span", "punct", comma));
-  return row;
+  if (!item || typeof item !== "object") line.appendChild(value(item));
+  line.appendChild(el("span", "punct", tail));
+  return line;
 };
 
-tree.appendChild(node(null, data, "$", 0, true));
+// The same traversal produces either selectable, searchable text or interactive
+// rows. Both include array indices, summaries, commas and closing brackets.
+const walk = (cursor, fragment) => {
+  let { parent, index } = cursor;
+  let text = "";
+  let lines = 0;
+  let longest = 0;
+  while (lines < GROUP_LINES && !(parent === root && index === 1)) {
+    lines++;
+    if (index === parent.length) {
+      const tail = (parent.keys ? "}" : "]") + parent.comma;
+      const end = indent(parent.depth) + tail;
+      if (fragment) fragment.appendChild(el("div", "punct", end));
+      else text += end + "\n";
+      index = parent.index + 1;
+      parent = parent.parent;
+      continue;
+    }
+    const key = parent === root ? null : parent.keys ? parent.keys[index] : index;
+    const item = parent.item[key ?? index];
+    const label = key === null ? "" : typeof key === "number" ? String(key) : JSON.stringify(key);
+    const comma = index === parent.length - 1 ? "" : ",";
+    let tail = comma;
+    let count = 0;
+    let closed = false;
+    let keys;
+    if (item && typeof item === "object") {
+      const array = Array.isArray(item);
+      keys = array ? null : Object.keys(item);
+      count = array ? item.length : keys.length;
+      closed = count > 0 && ((parent.depth >= levels) !== toggled.has(item));
+      tail = array ? "[" : "{";
+      if (!count || closed) tail += (closed ? summary(count, array) : "") + (array ? "]" : "}") + comma;
+    } else if (!fragment) {
+      tail = (typeof item === "string" ? JSON.stringify(item) : String(item)) + comma;
+    }
+    if (fragment) fragment.appendChild(row(parent, key, label, item, tail, count, closed));
+    else {
+      const prefix = indent(parent.depth + 1);
+      longest = Math.max(longest, prefix.length + label.length + 2 + tail.length);
+      text += prefix + (key === null ? "" : label + ": ") + tail + "\n";
+    }
+    if (count && !closed) {
+      parent = { parent, index, key, item, keys, comma, length: count, depth: parent.depth + 1 };
+      index = 0;
+    } else index++;
+  }
+  cursor.parent = parent === root && index === 1 ? null : parent;
+  cursor.index = index;
+  return { text, lines, longest };
+};
+
+// Keep only nearby groups interactive. One group per frame bounds both script
+// work and the layout it triggers. Never replace the nodes of a selection:
+// document.getSelection() alone reports a collapsed caret inside a shadow root.
+const pending = new Map();
+let frame = 0;
+const selected = () => !window.getSelection().isCollapsed || shadow.getSelection?.()?.type === "Range";
+const schedule = () => {
+  if (!frame && pending.size && !selected()) frame = requestAnimationFrame(updateGroup);
+};
+const groups = typeof IntersectionObserver === "function" && new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (target.isConnected && isIntersecting !== !!target.firstElementChild) pending.set(target, isIntersecting);
+    else pending.delete(target);
+  }
+  schedule();
+}, { rootMargin: "100% 0px" });
+const updateGroup = () => {
+  frame = 0;
+  if (selected() || tree.hidden || tree.hasAttribute("aria-busy")) return;
+  for (const [group, visible] of pending) {
+    pending.delete(group);
+    if (!group.isConnected || group.contains(shadow.activeElement)) continue;
+    if (visible) {
+      const fragment = document.createDocumentFragment();
+      walk({ ...group.cursor }, fragment);
+      group.replaceChildren(fragment);
+    } else group.replaceChildren(group.plain);
+    break;
+  }
+  schedule();
+};
+document.addEventListener("selectionchange", schedule);
+
+// Stage a complete replacement in short tasks. The raw source (or previous
+// tree) stays searchable until the swap, and the scrollbar never grows in steps.
+// Raw and subsequent fold commands supersede any unfinished traversal.
+let generation = 0;
+let layoutWidth;
+const render = () => {
+  const current = ++generation;
+  if (groups) groups.disconnect();
+  pending.clear();
+  tree.setAttribute("aria-busy", "true");
+  if (tree.hidden) return;
+  const cursor = { parent: root, index: 0 };
+  const next = document.createDocumentFragment();
+  layoutWidth = window.innerWidth;
+  const width = layoutWidth - 28;
+  walk(cursor, next);
+  const fill = () => {
+    if (current !== generation || !host.isConnected) return;
+    const until = performance.now() + 6;
+    while (cursor.parent) {
+      if (groups) {
+        const start = { ...cursor };
+        const { text, lines, longest } = walk(cursor);
+        const group = el("div", "group", text.slice(0, -1));
+        // Short lines fit without layout. Measure possible wraps in an isolated
+        // box during the same time slice, so End works before visiting each group.
+        let height = lines * 19;
+        if (longest * 16 > width) {
+          measure.textContent = group.textContent;
+          height = measure.offsetHeight;
+          measure.textContent = "";
+        }
+        group.style.containIntrinsicBlockSize = "auto " + height + "px";
+        group.cursor = start;
+        group.plain = group.firstChild;
+        next.appendChild(group);
+      } else walk(cursor, next);
+      if (performance.now() >= until && cursor.parent) {
+        setTimeout(fill, 0);
+        return;
+      }
+    }
+    if (selected()) {
+      document.addEventListener("selectionchange", fill, { once: true });
+      return;
+    }
+    tree.replaceChildren(next);
+    if (groups) for (const group of tree.querySelectorAll(".group")) groups.observe(group);
+    tree.removeAttribute("aria-busy");
+    pre.style.display = "none";
+    document.body.style.margin = "0";
+  };
+  fill();
+};
+
+// Skipped groups retain their intrinsic height until visited. Recompute it once
+// after resizing so wrapping at the old width cannot move the end of the page.
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (layoutWidth !== window.innerWidth && (tree.hasAttribute("aria-busy") || $(".group"))) render();
+  }, 100);
+});
+
 const bytes = new TextEncoder().encode(raw).length;
 const kind = Array.isArray(data) ? data.length + " items" : data === null ? "null" : typeof data === "object" ? Object.keys(data).length + " keys" : typeof data;
 $(".info").textContent = kind + " · " + (bytes > 1024 ? Math.round(bytes / 1024) + " KB" : bytes + " bytes");
-// Opening a branch appends its children to the work list, without recursing.
-const setAll = (levels) => {
-  for (const { show, depth } of branches) show(depth >= levels);
+const setAll = (depth) => {
+  levels = depth;
+  toggled = new WeakSet();
+  render();
 };
-setAll(3);
 $(".collapse").addEventListener("click", () => setAll(1));
 $(".expand").addEventListener("click", () => setAll(Infinity));
 const rawButton = $(".raw");
 rawButton.addEventListener("click", () => {
   const showRaw = !rawButton.classList.contains("on");
   rawButton.classList.toggle("on", showRaw);
-  tree.style.display = showRaw ? "none" : "";
-  pre.style.display = showRaw ? "" : "none";
+  tree.hidden = showRaw;
+  if (showRaw) {
+    generation++;
+    pre.style.display = "";
+  } else {
+    if (tree.firstChild) pre.style.display = "none";
+    if (tree.hasAttribute("aria-busy")) render();
+    else schedule();
+  }
 });
-pre.style.display = "none";
 for (const child of chromeExtras) child.style.display = "none";
-document.body.style.margin = "0";
+// Leave Chrome's pre in place while building: moving it or changing its width
+// would force layout of the entire raw document again before the tree is ready.
 document.body.insertBefore(host, document.body.firstChild);
-// Raw shows below the bar, as Chrome draws it.
-host.after(pre);
 document[KEY] = true;
+render();
 post("result", "true");
 `;
