@@ -8,8 +8,6 @@ mod portal;
 pub(crate) mod split_controls;
 pub(crate) mod split_drop;
 
-use std::time::Duration;
-
 use bay_runtime::layout::toolbar::{self as fit, BUTTON, End};
 use bay_runtime::layout::{Divider, Rect, split_geometry};
 use bay_state::Browser;
@@ -21,10 +19,7 @@ use bay_widgets::ui::{
     key_hint, picture_button, shadow, solid_look, text, typed,
 };
 use bay_widgets::{Icon, color};
-use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, MouseButton, Role, SharedString, div,
-    prelude::*, px,
-};
+use gpui::{AnyElement, Context, Div, MouseButton, Role, SharedString, div, prelude::*, px};
 
 use crate::app::update_store;
 use crate::toolbar_actions;
@@ -444,7 +439,25 @@ fn pane(
     // The app's own pages have no web page to load, find in, swipe or point at.
     if !elsewhere && !blank && internal.is_none() {
         if (!toolbar || fullscreen) && !card.small && loading {
-            body = body.child(load_glow(page_roles));
+            let color = ink(page_roles.text_faint);
+            #[cfg(target_os = "macos")]
+            let composited = !cx.reduce_motion()
+                && view.shell.read(cx).live(tab_id).is_some_and(|live| {
+                    // SAFETY: Live owns the page's NSView, and pane renders on the main thread.
+                    unsafe {
+                        bay_widgets::loading_pill::animate_on_page(
+                            live.page().view(),
+                            live.token(),
+                            color,
+                            window,
+                        )
+                    }
+                });
+            #[cfg(not(target_os = "macos"))]
+            let composited = false;
+            if !composited {
+                body = body.child(bay_widgets::loading_pill::drawn(color));
+            }
         }
         body = body.children(crate::window::find::bar(
             view,
@@ -1071,37 +1084,6 @@ fn status_bubble(theme: &Theme, status: &str, max_width: f32) -> AnyElement {
         .bg(ink(r.panel))
         .shadow(shadow(Depth::Raised, r.dark))
         .truncate()
-        .into_any_element()
-}
-
-/// The loading pill: how thick it is, how short and by how much it grows, and how long that takes.
-const GLOW: f32 = 3.;
-const GLOW_WIDTH: f32 = 30.;
-const GLOW_GROWS: f32 = 34.;
-const GLOW_TURN: Duration = Duration::from_millis(560);
-
-/// Arc's loading pill at the page's top center, for a page without a toolbar (window/PageLoadGlow.tsx).
-fn load_glow(r: &Roles) -> AnyElement {
-    div()
-        .absolute()
-        .top(px(GLOW))
-        .left_0()
-        .right_0()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .h(px(GLOW))
-                .rounded(px(GLOW / 2.))
-                .bg(ink(r.text_faint))
-                .with_animation(
-                    "load-glow",
-                    Animation::new(GLOW_TURN)
-                        .repeat()
-                        .with_easing(gpui::pulsating_between(0., 1.)),
-                    |pill, t| pill.w(px(GLOW_WIDTH + GLOW_GROWS * t)),
-                ),
-        )
         .into_any_element()
 }
 
