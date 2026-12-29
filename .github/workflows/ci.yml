@@ -82,11 +82,13 @@ jobs:
               - ".github/ci-base.sh"
               - ".github/workflows/ci.yml"
             python:
+              - "packages/chromium/scripts/filter-lists.sh"
               - "engine/**"
               - "scripts/**"
               - ".github/ci-base.sh"
               - ".github/workflows/ci.yml"
             rust_desktop:
+              - "packages/chromium/macos/filter_lists.json"
               - "Cargo.*"
               - "rust-toolchain.toml"
               - ".cargo/**"
@@ -229,6 +231,7 @@ jobs:
             engine/patches/test_series.py \
             engine/patches/test_ungoogled.py \
             engine/patches/test_linux_sysroot.py \
+            scripts/test_filter_lists.py \
             scripts/test_macos_engine.py \
             scripts/android/test_engine.py \
             scripts/android/test_package_aar.py \

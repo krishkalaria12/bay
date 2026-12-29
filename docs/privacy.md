@@ -11,6 +11,15 @@ Reserved example names (`example.com`, `*.test`, `*.example`, `localhost`) don't
 that only name sites: `crates/core/bay-core/data/bangs.txt` (search shortcuts and site searches, opened only when you
 type one) and `crates/ui/bay-widgets/assets/lucide-symbols.json` (icon name tables).
 
+## Phishing and malware lists
+
+By default the desktop content blocker checks addresses locally against the Phishing URL Blocklist,
+URLhaus and uBlock Badware rules. Bay downloads list updates from curbengh.github.io,
+malware-filter.gitlab.io and the uBlock mirrors in the [catalogue](../packages/chromium/macos/filter_lists.json).
+These updates send no visited addresses. Saved list selections are preserved. Use **Block known phishing sites** in Privacy & Passwords or choose individual lists under
+Lists and filters → Malware and scams. Pausing the blocker also pauses these checks.
+Chromium does not use Google’s online Safe Browsing lookups. WebKit has a separate deceptive-site warning.
+
 ## Bay's own services
 
 | Host | When | Why |

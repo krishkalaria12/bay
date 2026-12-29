@@ -298,6 +298,22 @@ pub(super) fn pane(
             ))
         })
         .collect();
+    let phishing = state.as_ref().and_then(|s| {
+        s.lists_in("security")
+            .find(|l| l.id == "curben-phishing")
+            .map(|l| s.enabled && l.enabled)
+    });
+    blocking.push(switch_row(
+        roles,
+        "block-phishing",
+        Setting::BlockPhishing,
+        Some("Bay checks addresses on this device against a regularly updated list."),
+        phishing.unwrap_or(false),
+        phishing.is_some(),
+        cx.listener(move |this, _, _, cx| {
+            toggle_list(this, "curben-phishing", phishing == Some(false), cx)
+        }),
+    ));
     blocking.push(page_row(
         roles,
         "filters",

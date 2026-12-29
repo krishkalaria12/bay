@@ -23,10 +23,12 @@
     },
     "blocker_ready": {
       "group": "Speed",
-      "line": "How long after launch ad blocking was ready, and whether it used saved rules, the rules that come with Bay or rules it had to prepare.",
+      "line": "How long after launch ad blocking was ready, and whether it used saved rules, the rules that come with Bay or rules it had to prepare. Whether the phishing and malware lists were enabled and loaded at the startup check.",
       "fields": {
         "ready_ms": "number",
-        "ready_from": ["cache", "stand_in", "lists"]
+        "ready_from": ["cache", "stand_in", "lists"],
+        "phishing_list_active": "boolean",
+        "malware_list_active": "boolean"
       }
     },
     "app_updated": {

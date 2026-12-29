@@ -8,10 +8,6 @@ use std::path::PathBuf;
 
 use bay_lists::{Catalogue, ListSource, files};
 
-/// Three quarters of the default lists' text and of their engine, for addresses of malware rather than of ads and
-/// trackers: it waits for the full engine, so the app carries 11 MB more instead of 45.
-const LEFT_OUT: &str = "urlhaus-1";
-
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
     let (Some(bundled), Some(catalogue)) = (arguments.next(), arguments.next()) else {
@@ -20,7 +16,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let lists: Vec<ListSource> = Catalogue::parse(&std::fs::read_to_string(catalogue)?)
         .lists
         .into_iter()
-        .filter(|list| list.default_on && list.lang.is_none() && list.id != LEFT_OUT)
+        // Include malware and phishing rules while a fresh profile builds its own engine.
+        .filter(|list| list.default_on && list.lang.is_none())
         .map(|list| ListSource {
             id: list.id,
             hosts: list.hosts,

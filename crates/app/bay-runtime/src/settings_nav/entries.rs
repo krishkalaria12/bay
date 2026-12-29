@@ -185,6 +185,7 @@ settings! {
     // privacy
     Passkeys = "privacy.passkeys", "Passkeys", "passkey webauthn sign in webkit security key icloud keychain apple passwords", only WebKit;
     BlockAds = "privacy.blockAds", "Block ads", "ad blocker content";
+    BlockPhishing = "privacy.blockPhishing", "Block known phishing sites", "deceptive sites scam malicious URL list";
     BlockTrackers = "privacy.blockTrackers", "Block trackers", "tracking content";
     SecureDns = "privacy.secureDns", "Secure DNS", "dns over https doh encrypted dns cloudflare quad9 nextdns mullvad resolver";
     WebKitFraudWarnings = "privacy.webKitFraudWarnings", "Warn about deceptive sites", "safe browsing phishing malware fraud webkit", only WebKit;

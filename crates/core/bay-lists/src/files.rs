@@ -22,8 +22,16 @@ use serde_json::{Map, Value, json};
 
 use crate::{ENGINE_FORMAT, MY_FILTERS};
 
-/// The longest list accepted, as both hosts capped downloads.
+/// Keep the general limit for custom lists. The bundled URLhaus feed has grown past 32 MiB.
 const MAX_LIST: usize = 32 * 1024 * 1024;
+
+fn download_limit(id: &str) -> usize {
+    match id {
+        "urlhaus-1" => 64 * 1024 * 1024,
+        _ => MAX_LIST,
+    }
+}
+
 /// The shortest text that can be a list rather than an error.
 const MIN_LIST: usize = 16;
 /// How far into a list its `! Expires:` header is looked for.
@@ -130,7 +138,11 @@ pub fn expires_after(text: &[u8]) -> f64 {
 /// A filter list, not an error page: text that doesn't start like HTML once a byte order mark and whitespace are
 /// skipped. Bytes, not a decoded prefix: a prefix can end inside a multibyte character.
 pub fn looks_like_list(data: &[u8]) -> bool {
-    if !(MIN_LIST..=MAX_LIST).contains(&data.len()) {
+    valid_response(data, MAX_LIST)
+}
+
+fn valid_response(data: &[u8], limit: usize) -> bool {
+    if !(MIN_LIST..=limit).contains(&data.len()) {
         return false;
     }
     let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
@@ -185,14 +197,49 @@ pub fn due(directory: &Path, ids: &[String], now: f64) -> Vec<String> {
         .collect()
 }
 
+fn feed_timestamp(data: &[u8]) -> Option<&[u8]> {
+    // Both security feeds contain anchored URL rules, even when they start with bare domains.
+    // A timestamp alone can survive a truncated response.
+    if !data
+        .split(|&c| c == b'\n')
+        .any(|line| line.starts_with(b"||") && line.contains(&b'.'))
+    {
+        return None;
+    }
+    static UPDATED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^! Updated: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\r?$")
+            .expect("valid pattern")
+    });
+    Some(
+        UPDATED
+            .captures(&data[..data.len().min(EXPIRES_HEAD)])?
+            .get(1)?
+            .as_bytes(),
+    )
+}
+
 /// Keeps a downloaded list, when it is one, and records when it was fetched (`now`, seconds since 1970).
 pub fn store(directory: &Path, id: &str, body: &[u8], now: f64) -> io::Result<Stored> {
-    if !looks_like_list(body) {
+    if !valid_response(body, download_limit(id)) {
         return Ok(Stored::Rejected);
     }
     std::fs::create_dir_all(directory.join("lists"))?;
     let path = list_path(directory, id);
-    let changed = std::fs::read(&path).map_or(true, |old| old != body);
+    let previous = std::fs::read(&path).ok();
+    if matches!(id, "urlhaus-1" | "curben-phishing") {
+        // Both feeds use an ISO UTC timestamp. A stale mirror must not replace a newer bundled list.
+        let Some(updated) = feed_timestamp(body) else {
+            return Ok(Stored::Rejected);
+        };
+        if previous
+            .as_deref()
+            .and_then(feed_timestamp)
+            .is_some_and(|old| old > updated)
+        {
+            return Ok(Stored::Rejected);
+        }
+    }
+    let changed = previous.as_deref() != Some(body);
     if changed {
         write_atomically(&path, body)?;
     }
@@ -494,6 +541,33 @@ mod tests {
             due(dir, &ids(&["a", "b", "never"]), 200.0 + 172800.0),
             ids(&["a", "never"])
         );
+    }
+
+    #[test]
+    fn only_urlhaus_accepts_large_updates_and_security_feeds_cannot_roll_back() {
+        assert!(download_limit("urlhaus-1") >= 38_000_000);
+        assert_eq!(download_limit("custom-list"), 32 * 1024 * 1024);
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        for id in ["curben-phishing", "urlhaus-1"] {
+            let new = b"! Updated: 2026-12-29T00:00:00Z\nbare.example\n||unsafe.example^$all\n";
+            let old = b"! Updated: 2026-10-14T00:00:00Z\n||old.example^$all\n";
+            assert_eq!(store(dir, id, new, 1.0).unwrap(), Stored::Changed);
+            for body in [
+                old.as_slice(),
+                b"Service unavailable, try again later",
+                b"! Updated: 2026-12-30T00:00:00Z\n",
+            ] {
+                assert_eq!(store(dir, id, body, 2.0).unwrap(), Stored::Rejected);
+            }
+            assert_eq!(std::fs::read(list_path(dir, id)).unwrap(), new);
+            let built = build(dir, &sources(&[id]), None, false);
+            let blocked = |url| built.blocker.should_block(url, url, "document", "GET");
+            assert!(blocked("https://unsafe.example/login"));
+            assert!(blocked("https://bare.example/login"));
+            assert!(!blocked("https://safe.example/bare.example"));
+            assert!(!blocked("https://safe.example/login"));
+        }
     }
 
     #[test]

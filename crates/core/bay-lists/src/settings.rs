@@ -328,6 +328,22 @@ mod tests {
     }
 
     #[test]
+    fn desktop_defaults_cover_phishing_and_malware_and_honor_saved_choices() {
+        let catalogue = Catalogue::parse(include_str!(
+            "../../../../packages/chromium/macos/filter_lists.json"
+        ));
+        let mut settings = Settings::load(None, &catalogue, &[]);
+        for id in ["ublock-badware", "urlhaus-1", "curben-phishing"] {
+            assert!(settings.selected.iter().any(|selected| selected == id));
+        }
+        settings.set_list("curben-phishing", false);
+        assert_eq!(
+            Settings::load(Some(&settings.to_json()), &catalogue, &[]),
+            settings
+        );
+    }
+
+    #[test]
     fn no_saved_settings_turn_on_the_defaults_for_the_languages() {
         let settings = Settings::load(None, &catalogue(), &ids(&["de-DE"]));
         assert!(settings.enabled);

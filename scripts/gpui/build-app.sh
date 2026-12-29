@@ -168,6 +168,7 @@ stand_in_cache="$workspace/target/gpui-stand-in"
 stand_in_key=$(
   {
     shasum -a 256 "$glue/filter_lists.json"
+    shasum -a 256 "$workspace/crates/core/bay-lists/examples/stand-in-engine.rs"
     shasum -a 256 "$contents/Resources/FilterLists"/*.txt
     (cd "$workspace" && find crates/core/bay-lists/src crates/core/bay-adblock/src -type f -name '*.rs' | sort | xargs shasum -a 256)
   } | shasum -a 256 | awk '{print $1}'
