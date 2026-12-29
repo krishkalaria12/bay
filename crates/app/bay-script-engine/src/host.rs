@@ -18,15 +18,38 @@ const MAX_OUTPUT: usize = 256 * 1024;
 const MAX_CALLS: usize = 64;
 const TURN: Duration = Duration::from_millis(250);
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 /// Runs the child protocol until EOF, a fatal transport error, or a poisoned generation.
-pub fn serve() -> io::Result<()> {
-    run(BufReader::new(io::stdin()), io::stdout(), false)
+///
+/// # Safety
+/// On macOS call only at startup of a dedicated child, before threads or
+/// owned handles other than stdio. The sandbox closes inherited descriptors.
+pub unsafe fn serve() -> io::Result<()> {
+    // SAFETY: the caller guarantees exclusive ownership of inherited descriptors.
+    unsafe { serve_child(false) }
 }
 
 /// Scratch turns use the desktop bridge and execution limits, returning a
 /// cumulative CLI report after loading and after each simulated picker event.
-pub fn serve_scratch() -> io::Result<()> {
-    run(BufReader::new(io::stdin()), io::stdout(), true)
+///
+/// # Safety
+/// On macOS call only at startup of a dedicated child, before threads or
+/// owned handles other than stdio. The sandbox closes inherited descriptors.
+pub unsafe fn serve_scratch() -> io::Result<()> {
+    // SAFETY: the caller guarantees exclusive ownership of inherited descriptors.
+    unsafe { serve_child(true) }
+}
+
+unsafe fn serve_child(scratch: bool) -> io::Result<()> {
+    // Apply once in the dedicated child, before reading even the start frame.
+    #[cfg(target_os = "macos")]
+    // SAFETY: the process startup requirements are passed through from the entry points.
+    unsafe {
+        sandbox::enter()?
+    };
+    run(BufReader::new(io::stdin()), io::stdout(), scratch)
 }
 
 fn read_frame(input: &mut impl BufRead, limit: usize) -> io::Result<Option<Value>> {

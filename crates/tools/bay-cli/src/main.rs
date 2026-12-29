@@ -434,10 +434,14 @@ fn main() {
         std::process::exit(i32::from(bay_plugin_network::serve().is_err()));
     }
     if args == ["--internal-plugin-host"] {
-        std::process::exit(i32::from(bay_script_engine::host::serve().is_err()));
+        // SAFETY: dedicated plugin child, before other startup or threads.
+        let result = unsafe { bay_script_engine::host::serve() };
+        std::process::exit(i32::from(result.is_err()));
     }
     if args == [plugin_test::HOST] {
-        std::process::exit(i32::from(plugin_test::host().is_err()));
+        // SAFETY: dedicated plugin child, before other startup or threads.
+        let result = unsafe { bay_script_engine::host::serve_scratch() };
+        std::process::exit(i32::from(result.is_err()));
     }
     if args == [bay_cli::browse::DAEMON_ARG] {
         std::process::exit(bay_cli::browse::daemon::run_daemon_entrypoint());

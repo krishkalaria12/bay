@@ -199,7 +199,8 @@ fn scratch_interrupts_loops_and_recovers_after_failure() {
         String::from_utf8_lossy(&run.stdout).contains("deadline exceeded"),
         "{run:?}"
     );
-    assert!(scratch("console.log('recovered')").status.success());
+    let recovered = scratch("console.log('recovered')");
+    assert!(recovered.status.success(), "{recovered:?}");
 }
 
 #[test]

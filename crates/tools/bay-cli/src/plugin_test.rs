@@ -17,10 +17,6 @@ use tokio::process::Command;
 
 pub const HOST: &str = "--internal-plugin-test-host";
 
-pub fn host() -> io::Result<()> {
-    bay_script_engine::host::serve_scratch()
-}
-
 struct Profile<'a> {
     manifest: &'a Manifest,
     picker: Option<String>,

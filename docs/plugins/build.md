@@ -21,7 +21,8 @@ to check the types if you have TypeScript installed.
 ## Scratch testing
 
 `bay plugins test` validates a v2 package and runs its entry in a fresh QuickJS process without installing
-it or changing approvals. Use trusted code. The child has a cleared environment and no additional OS sandbox.
+it or changing approvals. Use trusted code. The child has a cleared environment. On macOS it must enter the
+same OS sandbox as desktop plugins before reading the entry. Other platforms have no additional OS sandbox.
 It checks grants against disposable storage, private files and simulated folder selection, clipboard and
 secrets. Browser access, network, processes, timers and workers require desktop testing.
 

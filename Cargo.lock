@@ -1366,6 +1366,7 @@ dependencies = [
 name = "bay-script-engine"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "oxc_allocator",
  "oxc_ast",
  "oxc_codegen",
@@ -1377,6 +1378,7 @@ dependencies = [
  "rquickjs",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

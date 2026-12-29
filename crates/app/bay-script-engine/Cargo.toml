@@ -18,5 +18,11 @@ oxc_span = "0.161"
 oxc_sourcemap = "10.0.1"
 oxc_transformer = "0.161"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

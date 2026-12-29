@@ -6,7 +6,9 @@ fn main() {
         .skip(1)
         .eq([std::ffi::OsString::from("--internal-plugin-host")])
     {
-        std::process::exit(i32::from(bay_script_engine::host::serve().is_err()));
+        // SAFETY: dedicated plugin child, before other startup or threads.
+        let result = unsafe { bay_script_engine::host::serve() };
+        std::process::exit(i32::from(result.is_err()));
     }
     #[cfg(target_os = "macos")]
     std::process::exit(bay_app::run(std::env::args()));
