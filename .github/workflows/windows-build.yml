@@ -315,7 +315,7 @@ jobs:
           cache-on-failure: true
       - name: Build app
         run: python scripts/windows/build-app.py --engine dist/windows-engine --output dist/windows-app
-      - name: Check Bay opens a window
+      - name: Check the staged browser opens a window and renders a page
         # Required for a release.
         continue-on-error: ${{ needs.plan.outputs.publish != 'true' }}
         run: pwsh -File scripts/windows/smoke.ps1 -AppPath dist/windows-app/Bay.exe
@@ -340,10 +340,10 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Package for the Microsoft Store
-        # New, and the Store isn't set up yet, so a failure doesn't stop the installer. The identity is Partner Center's
-        # (docs/releasing.md › Microsoft Store); without it the package is for sideloading only.
+        # Without the Partner Center identity the package is for sideloading only.
+        # Keep standalone installer publishing independent of Store checks.
         id: msix
-        continue-on-error: true
+        continue-on-error: ${{ needs.plan.outputs.publish == 'true' }}
         env:
           BAY_MSIX_NAME: ${{ vars.BAY_MSIX_NAME }}
           BAY_MSIX_PUBLISHER: ${{ vars.BAY_MSIX_PUBLISHER }}
@@ -353,9 +353,37 @@ jobs:
           & scripts/windows/package.ps1 -Version $env:VERSION -Msix -OutputDirectory dist/windows-msix
           $package = Get-Item "dist/windows-msix/Bay-$env:VERSION-windows-x64.msix"
           & scripts/windows/sideload-msix.ps1 -Package $package.FullName
+      - name: Install and browse with the Store package
+        # The Appx module is native to Windows PowerShell. Only trust the
+        # certificate just generated on this disposable runner.
+        shell: powershell
+        id: store_test
+        if: steps.msix.outcome == 'success'
+        continue-on-error: ${{ needs.plan.outputs.publish == 'true' }}
+        env:
+          PACKAGE_NAME: ${{ vars.BAY_MSIX_NAME || 'BayBrowser.Bay' }}
+        run: |
+          if (Get-AppxPackage -Name $env:PACKAGE_NAME) { throw 'Expected a clean runner' }
+          $cert = Import-Certificate -FilePath dist/windows-msix/Bay-sideload.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+          try {
+            Add-AppxPackage -Path "dist/windows-msix/Bay-$env:VERSION-windows-x64-sideload.msix"
+            & scripts/windows/smoke-msix.ps1 -PackageName $env:PACKAGE_NAME
+          } finally {
+            try { Get-AppxPackage -Name $env:PACKAGE_NAME | Remove-AppxPackage }
+            finally { Remove-Item -LiteralPath "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" }
+          }
+      - name: Keep the sideload copy for diagnosis if the installed test failed
+        if: ${{ !cancelled() && steps.store_test.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: bay-windows-sideload-failed-test
+          path: |
+            dist/windows-msix/*-sideload.msix
+            dist/windows-msix/Bay-sideload.cer
+          compression-level: 0
       - uses: actions/upload-artifact@v7
         # The Store's package, and a signed copy with its certificate to install by hand.
-        if: steps.msix.outcome == 'success'
+        if: steps.store_test.outcome == 'success'
         with:
           name: bay-windows-msix
           path: dist/windows-msix/

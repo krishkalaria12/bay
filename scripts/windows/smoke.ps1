@@ -31,7 +31,7 @@ $previousData = $env:BAY_DATA_DIR
 $process = $null
 try {
     $env:BAY_DATA_DIR = $data
-    $arguments = @("--user-data-dir=`"$data`"", '--enable-features=Webium,SurfaceEmbed', '--enable-logging', "--log-file=`"$log`"")
+    $arguments = @("--user-data-dir=`"$data`"", '--enable-logging', "--log-file=`"$log`"")
     $process = Start-Process -FilePath $AppPath -ArgumentList $arguments -WorkingDirectory $directory -PassThru
     $deadline = (Get-Date).AddSeconds($StartupSeconds)
     $windowAppeared = $false
@@ -42,11 +42,14 @@ try {
         if ($process.MainWindowHandle -ne [IntPtr]::Zero) { $windowAppeared = $true; break }
     }
     if (-not $windowAppeared) { throw "Bay did not create a desktop window in $StartupSeconds seconds" }
-    # Time for the app to start and fail if it will.
-    Start-Sleep -Seconds 5
+    # Exercise the same navigation as the installed MSIX, with this scratch
+    # profile explicitly selected on both invocations.
+    & python (Join-Path $PSScriptRoot 'smoke_page.py') $AppPath "--user-data-dir=$data"
+    if ($LASTEXITCODE) { throw 'The staged app failed page navigation' }
     $process.Refresh()
     if ($process.HasExited) { throw "Bay exited after creating its window: $($process.ExitCode)" }
-    Write-Output 'Liveness passed: Bay created a desktop window and remained running'
+    if (-not $process.Responding) { throw 'Bay stopped responding after navigation' }
+    Write-Output 'The staged app opened a window and rendered the test page'
 } finally {
     $env:BAY_DATA_DIR = $previousData
     if ($process) {
