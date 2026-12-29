@@ -27,7 +27,7 @@ use gpui::{
 
 use super::page::placeholder;
 use super::sections::{Action, Body, body, section_action, tab_row};
-use super::{LibraryState, start, state};
+use super::{LibraryState, rows, start, state};
 use crate::Host;
 
 const ADDRESS_LIGHTS_Y: f32 = 26.75;
@@ -359,7 +359,7 @@ impl LibrarySidebar {
             return Notice::no_matches(r).into_any_element();
         }
         let columns: Vec<AnyElement> = columns
-            .iter()
+            .into_iter()
             .map(|column| self.space(column, theme, r, query, cx))
             .collect();
         let (host, w) = (self.host.clone(), self.window_id.clone());
@@ -399,7 +399,7 @@ impl LibrarySidebar {
 
     fn space(
         &mut self,
-        column: &SpaceColumn,
+        column: SpaceColumn,
         theme: &Theme,
         r: &Roles,
         query: &str,
@@ -445,66 +445,66 @@ impl LibrarySidebar {
             let (host, w, id) = (host.clone(), w.clone(), id.clone());
             move |_, _, cx| host.space_menu(&w, &id, cx)
         });
-        let folders: Vec<AnyElement> = column
-            .folders
-            .iter()
-            .map(|(id, name)| {
-                let name = if name.is_empty() { "New Folder" } else { name };
-                let switch = switch.clone();
-                ListRow::new(
-                    SharedString::from(format!("library-col-folder-{id}")),
-                    name.to_owned(),
-                    r,
-                )
-                .lead(
-                    div()
-                        .flex_none()
-                        .size(px(space::BLOCK))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new("folder")
-                                .size(TextRole::Body.size())
-                                .color(ink(r.icon)),
-                        ),
-                )
-                .on_click(move |_, _, cx| switch(cx))
-                .into_any_element()
-            })
-            .collect();
-        let mut rows = |ids: &[String]| -> Vec<(String, AnyElement)> {
-            let tabs: Vec<_> = ids
-                .iter()
-                .filter_map(|id| host.store(cx).tabs.get(id).cloned())
-                .collect();
-            tabs.iter()
-                .map(|tab| {
-                    let row = tab_row(&host, &w, tab, r, cx).into_any_element();
-                    (tab.id.clone(), row)
-                })
-                .collect()
-        };
-        let (pinned, open) = (rows(&column.pinned), rows(&column.open));
-        let line = (!folders.is_empty() || !pinned.is_empty()) && !open.is_empty();
-        let nothing = folders.is_empty() && pinned.is_empty() && open.is_empty();
         let position = self.positions.get(&id, query);
-        if nothing {
+        let items = rows::column(&column);
+        let list = if items.len() == 1 {
             position.clear();
-        }
-        let first_open = folders.len() + pinned.len() + usize::from(line);
-        let kept = column.folders.iter().map(|(id, _)| id);
-        let keys = kept
-            .chain(pinned.iter().map(|(id, _)| id))
-            .enumerate()
-            .chain((first_open..).zip(open.iter().map(|(id, _)| id)));
-        let list = position
-            .children(SharedString::from(format!("library-col-list-{id}")), keys)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(px(space::TIGHT))
-            .pb(px(space::SMALL));
+            text(TextRole::Support, r.text_second, "No tabs")
+                .px(px(space::SMALL + space::TIGHT))
+                .py(px(space::LABEL))
+                .into_any_element()
+        } else {
+            let roles = *r;
+            let first_open = items.len() - 1 - column.open.len();
+            rows::list(
+                format!("library-col-list-{id}"),
+                &position,
+                &items,
+                move |at, _, cx| {
+                    let place = div().size_full().px(px(space::TIGHT));
+                    if let Some((id, name)) = column.folders.get(at) {
+                        let name = if name.is_empty() { "New Folder" } else { name };
+                        let switch = switch.clone();
+                        let folder = ListRow::new(
+                            SharedString::from(format!("library-col-folder-{id}")),
+                            name.to_owned(),
+                            &roles,
+                        )
+                        .lead(
+                            div()
+                                .flex_none()
+                                .size(px(space::BLOCK))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new("folder")
+                                        .size(TextRole::Body.size())
+                                        .color(ink(roles.icon)),
+                                ),
+                        )
+                        .on_click(move |_, _, cx| switch(cx));
+                        return place.child(folder).into_any_element();
+                    }
+                    let tab = if at < first_open {
+                        let Some(id) = column.pinned.get(at - column.folders.len()) else {
+                            return place
+                                .flex()
+                                .flex_col()
+                                .child(separator(&roles))
+                                .into_any_element();
+                        };
+                        Some(id)
+                    } else {
+                        column.open.get(at - first_open)
+                    };
+                    let tab = tab.and_then(|id| host.store(cx).tabs.get(id)).cloned();
+                    place
+                        .children(tab.map(|tab| tab_row(&host, &w, &tab, &roles, cx)))
+                        .into_any_element()
+                },
+            )
+        };
         div()
             .flex_none()
             .w(px(SPACE_COLUMN as f32))
@@ -525,19 +525,7 @@ impl LibrarySidebar {
                     .child(name)
                     .child(menu),
             )
-            .child(
-                list.children(folders)
-                    .children(pinned.into_iter().map(|(_, row)| row))
-                    .when(line, |d| d.child(separator(r)))
-                    .children(open.into_iter().map(|(_, row)| row))
-                    .when(nothing, |d| {
-                        d.child(
-                            text(TextRole::Support, r.text_second, "No tabs")
-                                .px(px(space::SMALL))
-                                .py(px(space::LABEL)),
-                        )
-                    }),
-            )
+            .child(list)
             .into_any_element()
     }
 }

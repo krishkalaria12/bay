@@ -158,7 +158,12 @@ pub(super) fn file_row(
         })
 }
 
-pub(super) fn thumbnail(path: &str, roles: &Roles, cx: &mut App) -> AnyElement {
+pub(super) fn thumbnail(
+    path: &str,
+    roles: &Roles,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let color = ink(roles.icon);
     let photo = move || {
         Icon::new("photo")
@@ -167,7 +172,7 @@ pub(super) fn thumbnail(path: &str, roles: &Roles, cx: &mut App) -> AnyElement {
             .into_any_element()
     };
     let image = super::images::file_there(path, cx)
-        .then(|| super::images::get(path, cx))
+        .then(|| super::images::get(path, window, cx))
         .flatten();
     let Some(image) = image else {
         return photo();
@@ -229,7 +234,7 @@ pub fn preview(
         )
     };
     let screenshots = if open {
-        super::screenshots::rows(host, window_id, &r, SHOWN, cx)
+        super::screenshots::rows(host, window_id, &r, SHOWN, window, cx)
     } else {
         Vec::new()
     };
@@ -253,7 +258,7 @@ pub fn preview(
         .iter()
         .map(|(id, name, path)| {
             let id = format!("recent-media-{id}");
-            let picture = thumbnail(path, &r, cx);
+            let picture = thumbnail(path, &r, window, cx);
             file_row(id, name, path, picture, window_id, &r, cx)
         })
         .collect();

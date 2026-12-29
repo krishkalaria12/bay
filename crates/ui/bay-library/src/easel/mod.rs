@@ -4,6 +4,7 @@
 //! edit from elsewhere (another window, a rename) comes back in.
 
 mod files;
+mod images;
 mod live;
 mod paint;
 
@@ -1204,7 +1205,7 @@ impl EaselPage {
         let on = theme.roles(Ground::Color(&self.editor.document.background));
         let snapshot = paint::Snapshot::of(&self.editor);
         let surface = canvas(
-            move |b, _, cx| {
+            move |b, window, cx| {
                 bounds.set(b);
                 me.update(cx, |page, cx| {
                     let size = (
@@ -1216,9 +1217,11 @@ impl EaselPage {
                         cx.notify();
                     }
                 });
+                let images = snapshot.prepare_images(b, window, cx);
+                (snapshot, images)
             },
-            move |b, _, window, cx| {
-                paint::paint(&snapshot, b, &on, window, cx);
+            move |b, (snapshot, images), window, cx| {
+                paint::paint(&snapshot, &images, b, &on, window, cx);
                 // A drag goes on past the canvas's edge, and ends wherever the button comes up.
                 let moving = painted.clone();
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {

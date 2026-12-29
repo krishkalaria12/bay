@@ -11,7 +11,7 @@ use bay_runtime::library::doc::Easel;
 use gpui::Window;
 use resvg::{tiny_skia, usvg};
 
-use super::paint::{image_shown, measure};
+use super::paint::measure;
 
 /// The system's fonts, read once for every export.
 fn fonts() -> Arc<usvg::fontdb::Database> {
@@ -29,7 +29,12 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
 /// The Easel as PNG bytes and its size (EaselDrawing.render); none when there's nothing to draw.
 pub fn render_png(doc: &Easel, window: &Window) -> Option<(Vec<u8>, u32, u32)> {
     let measure = |text: &str, size: f64| measure(window, text, size);
-    let shown = picture(doc, &image_shown, &measure)?;
+    // Export reads the original files, independent of what the canvas has decoded or clipped.
+    let shown = picture(
+        doc,
+        &|path| bay_parts::drawing::decode_image(path).is_some(),
+        &measure,
+    )?;
     let options = usvg::Options {
         fontdb: fonts(),
         ..Default::default()

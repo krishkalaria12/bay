@@ -6,6 +6,7 @@ mod button;
 mod images;
 mod page;
 mod recent;
+mod rows;
 mod saving;
 mod screenshots;
 mod sections;
