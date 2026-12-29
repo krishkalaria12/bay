@@ -217,6 +217,7 @@ pub fn short_sha256_hex(data: &[u8], hex_len: usize) -> String {
 
 // A warm daemon holds the approved WebSocket. Knowing its socket name must
 // never be enough to use it, and it never needs the native wire token here.
+#[cfg(unix)]
 pub(super) fn daemon_token() -> Option<String> {
     #[cfg(target_os = "macos")]
     if let Some(key) = crate::control_client::client_key() {

@@ -1061,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn every_example_command_in_skill_docs_parses_through_real_cli() {
+    fn skill_examples_match_the_platform_cli() {
         let docs = [
             ("SKILL.md", skills::SKILL_MD),
             ("references/browse.md", skills::BROWSE_MD),
@@ -1070,7 +1070,15 @@ mod tests {
         let mut checked = 0usize;
         for (doc_name, text) in docs {
             for argv in skills::extract_shell_bay_commands(text) {
-                Cli::try_parse_from(&argv).unwrap_or_else(|err| {
+                let parsed = Cli::try_parse_from(&argv);
+                if !cfg!(target_os = "macos") && argv == ["bay", "pair"] {
+                    // The control reference labels pairing as macOS-only.
+                    assert!(
+                        matches!(parsed, Err(err) if err.kind() == clap::error::ErrorKind::InvalidSubcommand)
+                    );
+                    continue;
+                }
+                parsed.unwrap_or_else(|err| {
                     panic!("example command in {doc_name} failed CLI parse: {argv:?}\n{err}")
                 });
                 checked += 1;
