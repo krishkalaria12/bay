@@ -165,6 +165,13 @@ A dry run without the notary secrets builds unnotarized; the others are required
 
 ### Engines
 
+The daily **Chromium security updates** workflow compares the desktop pin with Chrome Stable
+for Apple silicon and checks the corresponding CEF branch. Run `python3 scripts/check_chromium.py`
+locally. A lagging pin fails this independent check even when [CEF skips the milestone](https://github.com/chromiumembedded/cef/blob/master/docs/branches_and_building.md).
+Review [desktop security announcements](https://chromereleases.googleblog.com/search/label/Desktop)
+for applicable fixes. An absent CEF branch requires a backport review. A beta branch alone is insufficient
+to move the release pin. Validate a matching CEF revision, ungoogled patches and all desktop builds before shipping.
+
 The app links a prebuilt Chromium Framework, which a runner can't build. Build it here (BUILDING.md), then
 
 ```bash

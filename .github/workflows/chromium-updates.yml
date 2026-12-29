@@ -1,0 +1,21 @@
+name: Chromium security updates
+
+on:
+  schedule:
+    - cron: "31 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare Bay with Chrome Stable and CEF
+        shell: bash
+        run: python3 scripts/check_chromium.py | tee -a "$GITHUB_STEP_SUMMARY"

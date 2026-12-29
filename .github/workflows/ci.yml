@@ -235,6 +235,7 @@ jobs:
             engine/patches/test_linux_sysroot.py \
             scripts/test_prebuilt_engine.py \
             scripts/test_filter_lists.py \
+            scripts/test_check_chromium.py \
             scripts/test_macos_engine.py \
             scripts/android/test_engine.py \
             scripts/android/test_package_aar.py \
