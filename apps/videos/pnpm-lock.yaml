@@ -4,6 +4,10 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  ws@8.21.0: 8.23.0
+  zod@4.5.4: 4.6.6
+
 importers:
 
   .:
@@ -784,8 +788,8 @@ packages:
       typescript:
         optional: true
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   css-loader@7.1.4:
@@ -1331,8 +1335,8 @@ packages:
     engines: {node: '>= 8'}
     hasBin: true
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1349,8 +1353,8 @@ packages:
   yallist@4.0.0:
     resolution: {integrity: sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A==}
 
-  zod@4.5.4:
-    resolution: {integrity: sha512-sC95tT5iHHH9gtpj6A81kh+NEaRAUFN+qlUPDUbRfOMvNf5QCBqsb3WgvnpVtK5Y+4UfA6KqufotuTvMGiTlsA==}
+  zod@4.6.6:
+    resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
 snapshots:
 
@@ -1743,7 +1747,7 @@ snapshots:
   '@remotion/elevenlabs@4.0.539':
     dependencies:
       '@remotion/captions': 4.0.539
-      zod: 4.5.4
+      zod: 4.6.6
 
   '@remotion/licensing@4.0.539': {}
 
@@ -1760,12 +1764,12 @@ snapshots:
       react: 19.2.3
       react-dom: 19.2.3(react@19.2.3)
       remotion: 4.0.539(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
-      zod: 4.5.4
+      zod: 4.6.6
 
   '@remotion/openai-whisper@4.0.539':
     dependencies:
       '@remotion/captions': 4.0.539
-      zod: 4.5.4
+      zod: 4.6.6
 
   '@remotion/paths@4.0.539(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
     dependencies:
@@ -1789,7 +1793,7 @@ snapshots:
       react-dom: 19.2.3(react@19.2.3)
       remotion: 4.0.539(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       source-map: 0.8.0
-      ws: 8.21.0
+      ws: 8.23.0
     optionalDependencies:
       '@remotion/compositor-darwin-arm64': 4.0.539
       '@remotion/compositor-darwin-x64': 4.0.539
@@ -1814,7 +1818,7 @@ snapshots:
 
   '@remotion/studio-protocol@4.0.539':
     dependencies:
-      zod: 4.5.4
+      zod: 4.6.6
 
   '@remotion/studio-server@4.0.539(postcss@8.5.32)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.9.3)':
     dependencies:
@@ -1833,7 +1837,7 @@ snapshots:
       recast: 0.23.21
       remotion: 4.0.539(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       semver: 7.5.3
-      zod: 4.5.4
+      zod: 4.6.6
     transitivePeerDependencies:
       - '@minify-html/node'
       - '@remotion/video-matting'
@@ -1892,7 +1896,7 @@ snapshots:
       react-dom: 19.2.3(react@19.2.3)
       remotion: 4.0.539(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       semver: 7.5.3
-      zod: 4.5.4
+      zod: 4.6.6
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -2234,7 +2238,7 @@ snapshots:
     optionalDependencies:
       typescript: 5.9.3
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -2340,7 +2344,7 @@ snapshots:
 
   execa@5.1.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       get-stream: 6.0.1
       human-signals: 2.1.0
       is-stream: 2.0.1
@@ -2711,10 +2715,10 @@ snapshots:
     dependencies:
       isexe: 2.0.0
 
-  ws@8.21.0: {}
+  ws@8.23.0: {}
 
   yallist@3.1.1: {}
 
   yallist@4.0.0: {}
 
-  zod@4.5.4: {}
+  zod@4.6.6: {}
