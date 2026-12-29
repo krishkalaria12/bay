@@ -612,6 +612,7 @@ NNCORE_EXPORT
 @property(readonly) NSString* url;
 @property(readonly) NSString* title;
 @property(readonly) BOOL loading;
+@property(readonly) BOOL pendingSiteChange;
 @property(readonly) double progress;
 @property(readonly, nullable) NSImage* favicon;
 @property(readonly) BOOL canGoBack;

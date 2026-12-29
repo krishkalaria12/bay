@@ -1,6 +1,14 @@
 //! A tab's icon before its page has one (components/ui/primitives.tsx FaviconFallback): the host's initial.
 
 use bay_core::input::idn::display_host;
+use bay_state::Browser;
+
+/// Keep the page's icon for cancellation, but bypass every site-derived icon
+/// (including cache hits and bundled icons) while a different site is pending.
+pub fn show_globe(b: &Browser, tab_id: &str) -> bool {
+    b.live.get(tab_id).is_some_and(|l| l.pending_site_change)
+        && b.tabs.get(tab_id).is_some_and(|t| t.custom_icon.is_none())
+}
 
 /// The parts before a site's name that say nothing about it.
 const PLAIN_PARTS: [&str; 5] = ["www.", "web.", "app.", "open.", "m."];

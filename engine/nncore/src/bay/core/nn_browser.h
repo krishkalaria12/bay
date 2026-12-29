@@ -15,6 +15,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
+#include "bay/core/nn_pending_site_change.h"
 #include "cef/libcef/browser/chrome/browser_delegate.h"
 #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
@@ -399,12 +400,14 @@ class TabBridge : public content::WebContentsObserver,
   // Reports tabWillClose once, for a close the host didn't ask for.
   void ReportWillClose();
   const GURL& favicon_url() const { return favicon_url_; }
+  bool pending_site_change() const { return pending_site_change_.pending(); }
 
   // content::WebContentsObserver:
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) override;
   void DidChangeVisibleSecurityState() override;
   void WasDiscarded() override;
   void DidStartNavigation(content::NavigationHandle* handle) override;
+  void DidRedirectNavigation(content::NavigationHandle* handle) override;
   // Requests the content blocker stopped (ERR_BLOCKED_BY_CLIENT): batched per turn.
   void ResourceLoadComplete(
       content::RenderFrameHost* render_frame_host,
@@ -482,6 +485,7 @@ class TabBridge : public content::WebContentsObserver,
   NSDictionary* __strong popup_features_ = nil;
   bool observing_favicon_ = false;
   raw_ptr<find_in_page::FindTabHelper> find_helper_ = nullptr;
+  PendingSiteChange pending_site_change_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 

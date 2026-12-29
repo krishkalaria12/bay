@@ -2571,6 +2571,10 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
   return _contents ? NS(_contents->GetTitle()) : @"";
 }
 
+- (BOOL)pendingSiteChange {
+  return _contents && nncore::TabBridge::GetOrCreate(_contents)->pending_site_change();
+}
+
 - (BOOL)loading {
   return _contents && _contents->IsLoading();
 }

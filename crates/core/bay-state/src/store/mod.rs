@@ -135,6 +135,8 @@ impl Clock {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabLive {
     pub is_loading: bool,
+    /// The visible address still belongs to the site the tab is leaving.
+    pub pending_site_change: bool,
     pub progress: f64,
     pub can_go_back: bool,
     pub can_go_forward: bool,

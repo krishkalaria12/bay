@@ -2205,6 +2205,15 @@ impl Shell {
                 };
                 let counted = self.nonprivate_tab(&tab_id).is_some();
                 if counted {
+                    if matches!(&event, PageEvent::Navigation(n) if n.pending_site_change && n.is_loading)
+                        && !self
+                            .store
+                            .live
+                            .get(&tab_id)
+                            .is_some_and(|l| l.pending_site_change)
+                    {
+                        crate::diagnostics::hit("favicon_pending_site_changes");
+                    }
                     crate::diagnostics::page_event(token, &event, &payload, || {
                         bay_runtime::lifecycle::shown_tabs(&self.store).contains(&tab_id)
                     });

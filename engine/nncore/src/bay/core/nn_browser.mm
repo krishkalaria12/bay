@@ -1392,11 +1392,20 @@ void TabBridge::DidStartNavigation(content::NavigationHandle* handle) {
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
     rule_blocked_urls_.clear();
   }
+  const bool site_changed = pending_site_change_.Start(handle);
   // A discarded tab reloads when it's next shown or navigated.
   if (discarded_ && handle->IsInPrimaryMainFrame() &&
       !web_contents()->WasDiscarded()) {
     discarded_ = false;
     [tab_ notify:@selector(tabDidChangeDiscarded:)];
+  } else if (site_changed) {
+    [tab_ notify:@selector(tabDidChangeNavigationState:)];
+  }
+}
+
+void TabBridge::DidRedirectNavigation(content::NavigationHandle* handle) {
+  if (pending_site_change_.Redirect(handle)) {
+    [tab_ notify:@selector(tabDidChangeNavigationState:)];
   }
 }
 
@@ -1598,6 +1607,7 @@ void TabBridge::ReportBlocked() {
 }
 
 void TabBridge::DidFinishNavigation(content::NavigationHandle* handle) {
+  pending_site_change_.Finish(handle);
   EnsureFaviconObserved();
   EnsureZoomObserved();
   base::WeakPtr<TabBridge> alive = weak_factory_.GetWeakPtr();

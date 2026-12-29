@@ -1320,6 +1320,7 @@ const char kPageReportsKey = 0;
         @"canGoBack" : @(_tab.canGoBack),
         @"canGoForward" : @(_tab.canGoForward),
         @"isLoading" : @(_tab.loading),
+        @"pendingSiteChange" : @([_tab respondsToSelector:@selector(pendingSiteChange)] && _tab.pendingSiteChange),
         @"networkAuthentication" : @([_networkAuthenticationURL isEqualToString:url]),
         @"themeColor" : theme ?: NSNull.null,
         @"themeColorSource" : themeSource ?: NSNull.null,

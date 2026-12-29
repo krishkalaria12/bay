@@ -197,6 +197,46 @@ fn favicons_follow_the_current_document_and_accept_removal_reports() {
 }
 
 #[test]
+fn a_pending_site_change_masks_the_old_icon_until_cancellation_or_commit() {
+    use bay_runtime::tab_icon::show_globe;
+
+    let mut b = browser();
+    let source = "https://a.example/";
+    let (_, tab) = window(&mut b, source);
+    let mut pages = Pages::default();
+    let icon = "https://a.example/icon.png";
+    b.favicon_changed(&tab, icon);
+    let pending = || {
+        event(
+            "navigation",
+            json!({"url":source,"isLoading":true,"pendingSiteChange":true}),
+        )
+    };
+
+    pages.apply(&mut b, &tab, pending(), false);
+    assert!(show_globe(&b, &tab));
+    assert_eq!(b.tabs[&tab].url, source);
+    assert_eq!(b.tabs[&tab].favicon.as_deref(), Some(icon));
+    b.tabs[&tab].custom_icon = Some("⭐".into());
+    assert!(!show_globe(&b, &tab));
+    b.tabs[&tab].custom_icon = None;
+
+    let cancelled = event("navigation", json!({"url":source,"isLoading":false}));
+    pages.apply(&mut b, &tab, cancelled, false);
+    assert!(!show_globe(&b, &tab));
+    assert_eq!(b.tabs[&tab].favicon.as_deref(), Some(icon));
+
+    pages.apply(&mut b, &tab, pending(), false);
+    let commit = event(
+        "navigation",
+        json!({"url":"https://b.example/","isLoading":true}),
+    );
+    pages.apply(&mut b, &tab, commit, false);
+    assert!(!show_globe(&b, &tab));
+    assert!(b.tabs[&tab].favicon.is_none());
+}
+
+#[test]
 fn reopening_a_split_gives_every_unowned_pane_a_page_in_the_destination_window() {
     let mut b = browser();
     let (original, first) = window(&mut b, "https://first.example/");

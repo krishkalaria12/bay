@@ -786,7 +786,11 @@ impl RowContext {
         width: f32,
         cx: &mut Context<BrowserWindow>,
     ) -> Option<(crate::engine::Favicon, bool)> {
-        let tab = self.shell.read(cx).store.tabs.get(id).cloned()?;
+        let store = &self.shell.read(cx).store;
+        if bay_runtime::tab_icon::show_globe(store, id) {
+            return None;
+        }
+        let tab = store.tabs.get(id).cloned()?;
         if super::tab_icon::pull_request(&tab).is_some() {
             return None;
         }
@@ -1905,7 +1909,16 @@ fn inked_favicon(
     gray: bool,
     cx: &mut App,
 ) -> AnyElement {
-    let (space, url, favicon, custom, status) = match shell.read(cx).store.tabs.get(tab_id) {
+    let store = &shell.read(cx).store;
+    if bay_runtime::tab_icon::show_globe(store, tab_id) {
+        return div()
+            .id("pending-site-icon")
+            .role(Role::Image)
+            .aria_label("Loading another site")
+            .child(super::tab_icon::fallback("", size, theme))
+            .into_any_element();
+    }
+    let (space, url, favicon, custom, status) = match store.tabs.get(tab_id) {
         Some(t) => (
             t.space_id.clone(),
             t.url.clone(),

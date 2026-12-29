@@ -32,6 +32,7 @@ pub struct TabPatch {
 #[derive(Clone, Debug, Default)]
 pub struct LivePatch {
     pub is_loading: Option<bool>,
+    pub pending_site_change: Option<bool>,
     pub progress: Option<f64>,
     pub can_go_back: Option<bool>,
     pub can_go_forward: Option<bool>,
@@ -69,6 +70,10 @@ fn apply(t: &mut Tab, p: TabPatch) {
 
 fn apply_live(l: &mut TabLive, p: LivePatch) {
     set(&mut l.is_loading, p.is_loading);
+    set(&mut l.pending_site_change, p.pending_site_change);
+    if !l.is_loading {
+        l.pending_site_change = false;
+    }
     set(&mut l.progress, p.progress);
     set(&mut l.can_go_back, p.can_go_back);
     set(&mut l.can_go_forward, p.can_go_forward);

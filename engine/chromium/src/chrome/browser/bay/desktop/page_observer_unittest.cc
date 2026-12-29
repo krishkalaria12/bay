@@ -11,6 +11,7 @@
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/test/navigation_simulator.h"
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -55,6 +56,25 @@ class PageObserverTest : public ChromeRenderViewHostTestHarness {
   std::vector<std::pair<std::string, base::DictValue>> events_;
   const base::DictValue empty_;
 };
+
+TEST_F(PageObserverTest, PendingSiteChangeFollowsRedirectsAndCancellation) {
+  auto navigation = content::NavigationSimulator::CreateRendererInitiated(
+      GURL("https://before.test/link"), main_rfh());
+  auto pending = [this] {
+    return Last("onNavigationChange").FindBool("pendingSiteChange");
+  };
+  navigation->Start();
+  EXPECT_EQ(pending(), false);
+  navigation->Redirect(GURL("https://other.test/"));
+  EXPECT_EQ(pending(), true);
+  EXPECT_EQ(*Last("onNavigationChange").FindString("url"), "https://before.test/");
+  navigation->Redirect(GURL("https://before.test/return"));
+  EXPECT_EQ(pending(), false);
+  navigation->Redirect(GURL("https://other.test/again"));
+  EXPECT_EQ(pending(), true);
+  navigation->AbortFromRenderer();
+  EXPECT_EQ(pending(), false);
+}
 
 TEST_F(PageObserverTest, InPlaceDiscardEmitsOneDiscardAndOneReadyOnWakeup) {
   web_contents()->NotifyWasDiscarded();
