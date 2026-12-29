@@ -1,4 +1,4 @@
-//! Holding the modifiers of a numbered shortcut reveals its current target without taking focus.
+//! Holding the Space shortcut modifier reveals the keys in the Space switcher.
 use crate::window::BrowserWindow;
 use bay_theme::Theme;
 use bay_theme::design::{TextRole, corner};
@@ -10,7 +10,6 @@ use std::{collections::BTreeMap, time::Duration};
 pub(crate) struct Hints {
     ticket: u64,
     held: Option<Modifiers>,
-    pub tabs: BTreeMap<String, String>,
     pub spaces: BTreeMap<String, String>,
 }
 
@@ -27,12 +26,12 @@ impl BrowserWindow {
         hints.ticket = hints.ticket.wrapping_add(1);
         let ticket = hints.ticket;
         hints.held = None;
-        if !hints.tabs.is_empty() || !hints.spaces.is_empty() {
-            hints.tabs.clear();
+        if !hints.spaces.is_empty() {
             hints.spaces.clear();
             cx.notify();
         }
-        if !(held.control || held.platform || held.shift || held.alt) {
+        // Space shortcuts use Control on macOS and Alt on Windows and Linux.
+        if !(held.control || held.alt) {
             return;
         }
         cx.spawn(async move |view, cx| {
@@ -55,21 +54,11 @@ impl BrowserWindow {
         let hints = &mut self.sidebar.hints;
         let Some(held) = hints.held else { return };
         let b = &self.shell.read(cx).store;
-        let keys = crate::menu_bar::numbered_keys(b, held);
-        hints.tabs = bay_runtime::shortcuts::tab_keys(&b.numbered_tabs(&self.id), &keys);
-        hints.spaces = b
-            .space_order
-            .iter()
-            .filter_map(|s| {
-                keys.get(&format!("switchSpace|{s}"))
-                    .map(|key| (s.clone(), key.clone()))
-            })
-            .collect();
+        hints.spaces = crate::menu_bar::space_hint_keys(b, held);
     }
 }
 
-/// A numbered shortcut's key over what it goes to: a tab in the sidebar or across the top, or a space. It's as big as
-/// their icons, which it stands in for.
+/// The shortcut key over a Space's icon.
 pub(crate) fn badge(label: &str, size: f32, theme: &Theme) -> AnyElement {
     typed(div(), TextRole::Badge)
         .size(px(size))

@@ -520,7 +520,6 @@ fn dock(
         .into_any_element()
 }
 
-/// The tab's icon with its badges, or its shortcut's number while the keys for it are held.
 fn favicon(
     view: &BrowserWindow,
     theme: &Theme,
@@ -528,9 +527,6 @@ fn favicon(
     size: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    if let Some(key) = view.sidebar.hints.tabs.get(tab_id) {
-        return crate::sidebar::hints::badge(key, size, theme);
-    }
     crate::sidebar::rows::tab_favicon(&view.shell, theme, tab_id, size, true, cx)
 }
 

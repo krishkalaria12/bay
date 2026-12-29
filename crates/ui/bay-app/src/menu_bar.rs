@@ -1533,18 +1533,21 @@ fn native_items(
     items
 }
 
-/// Resolve the same menu accelerators the host installs. Dynamic Space IDs follow the menu order.
-pub(crate) fn numbered_keys(b: &Browser, modifiers: gpui::Modifiers) -> BTreeMap<String, String> {
+/// Resolve the Space switcher's hints from the menu accelerators the host installs.
+pub(crate) fn space_hint_keys(b: &Browser, modifiers: gpui::Modifiers) -> BTreeMap<String, String> {
     fn collect(items: &[MenuItem], held: &[&str], result: &mut BTreeMap<String, String>) {
         for item in items {
             if let Some(children) = &item.children {
                 collect(children, held, result);
             }
-            let Some(id) = item.id.as_ref() else { continue };
-            if !(id.starts_with("selectTab|")
-                || id == "selectLastTab"
-                || id.starts_with("switchSpace|"))
-                || item.modifiers.len() != held.len()
+            let Some(id) = item
+                .id
+                .as_deref()
+                .and_then(|id| id.strip_prefix("switchSpace|"))
+            else {
+                continue;
+            };
+            if item.modifiers.len() != held.len()
                 || !item
                     .modifiers
                     .iter()
@@ -1554,7 +1557,7 @@ pub(crate) fn numbered_keys(b: &Browser, modifiers: gpui::Modifiers) -> BTreeMap
             {
                 continue;
             }
-            result.insert(id.clone(), item.key.to_uppercase());
+            result.insert(id.to_owned(), item.key.to_uppercase());
         }
     }
     let held = [

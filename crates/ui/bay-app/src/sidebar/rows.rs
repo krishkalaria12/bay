@@ -44,7 +44,6 @@ const DROP_LINE: f32 = 2.;
 
 /// What every row needs, read once per frame.
 pub struct RowContext {
-    hints: std::collections::BTreeMap<String, String>,
     view: WeakEntity<BrowserWindow>,
     shell: Entity<Shell>,
     pub(super) window_id: String,
@@ -124,7 +123,6 @@ impl RowContext {
         let roles = theme.roles(Ground::Window);
         let look = crate::plugins::mods::look(b, &view.id);
         Self {
-            hints: view.sidebar.hints.tabs.clone(),
             view: cx.entity().downgrade(),
             shell: view.shell.clone(),
             window_id: view.id.clone(),
@@ -475,9 +473,6 @@ impl RowContext {
         gray: bool,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
-        if let Some(key) = self.hints.get(tab_id) {
-            return super::hints::badge(key, self.metrics.icon as f32, &self.theme);
-        }
         inked_favicon(&self.shell, &self.theme, tab_id, size, true, gray, cx)
     }
 
@@ -595,7 +590,7 @@ impl RowContext {
         let hovered = self.hovered_tile.as_deref() == Some(id);
         let pressed = self.pressed_tile.as_deref() == Some(id);
         let badge = self.badges.value(id, crate::motion::now()) as f32;
-        let picture = (selected && !self.hints.contains_key(id))
+        let picture = selected
             .then(|| self.selected_tile(id, tile_width as f32, cx))
             .flatten();
         let icon_size = self.tile_icon();
