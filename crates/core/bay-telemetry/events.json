@@ -1,5 +1,6 @@
 {
   "disclosures": {
+    "Usage": "Total sync relay upload attempts and their combined encrypted size in bytes, including retries. No file names or contents.",
     "With everything": "Shared diagnostics include random install, session and event IDs, time, app and engine versions, build, channel, operating system, architecture, environment and any active report reference. Raw events expire after 14 days on the free plan, crashes, freezes and logs after 90 days. Daily totals are kept indefinitely.",
     "The local copy": "Bay keeps up to seven days of diagnostic events on this computer, limited to 8 MB. Reports you submit are kept separately. Report attachments expire after 180 days.",
     "Never": "Automatic diagnostics exclude page addresses, page contents, search terms, passwords and the text you type."
@@ -376,6 +377,8 @@
         "imports_failed": "number",
         "sync_enabled": "number",
         "sync_disabled": "number",
+        "sync_relay_puts": "number",
+        "sync_relay_put_bytes": "number",
         "sidebar_drops": "number",
         "space_swipe_previews": "number",
         "fullscreen_pip_with_frame": "number",

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bay_core::sync::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Relay};
 use bay_core::sync::stand_in::StandInRelay;
 use bay_state::{Browser, DataDir};
 use serde_json::{Value, json};
@@ -19,7 +20,7 @@ use crate::folder::Folders;
 use crate::host::{Host, StoreWork};
 use bay_secrets::SecretError;
 
-struct TestHost {
+pub(super) struct TestHost {
     store: Mutex<Browser>,
     name: String,
 }
@@ -37,7 +38,7 @@ impl TestHost {
         })
     }
 
-    fn with<T>(&self, work: impl FnOnce(&mut Browser) -> T) -> T {
+    pub(super) fn with<T>(&self, work: impl FnOnce(&mut Browser) -> T) -> T {
         work(&mut self.store.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
@@ -95,11 +96,11 @@ impl KeyStore for MemoryKeys {
     }
 }
 
-struct Device {
-    host: Arc<TestHost>,
+pub(super) struct Device {
+    pub(super) host: Arc<TestHost>,
     data: PathBuf,
     keys: Arc<MemoryKeys>,
-    engine: Engine,
+    pub(super) engine: Engine,
     ui: Arc<Mutex<SyncUi>>,
 }
 
@@ -146,12 +147,14 @@ impl Device {
 
     /// The same device after a restart: its store, data folder and key store, a new engine.
     fn restart(&mut self, root: &Path) -> bool {
+        self.restart_with_relay(root, None)
+    }
+
+    fn restart_with_relay(&mut self, root: &Path, relay: Option<Relay>) -> bool {
         self.ui = Arc::new(Mutex::new(SyncUi::default()));
-        self.engine = Engine::new(
-            self.host.clone(),
-            setup(root, &self.data, self.keys.clone(), None),
-            self.ui.clone(),
-        );
+        let mut config = setup(root, &self.data, self.keys.clone(), None);
+        config.relay = relay;
+        self.engine = Engine::new(self.host.clone(), config, self.ui.clone());
         self.engine.start()
     }
 
@@ -172,7 +175,7 @@ impl Device {
     }
 }
 
-fn bookmarks(host: &TestHost) -> Vec<(String, String)> {
+pub(super) fn bookmarks(host: &TestHost) -> Vec<(String, String)> {
     host.with(|b| {
         b.bookmarks
             .nodes
@@ -261,7 +264,7 @@ fn a_pin_moved_between_scopes_is_still_extracted_after_both_scopes_apply() {
 }
 
 /// Two devices on one chain: A set it up, B joined with the phrase. Both cycled until each has the other's.
-fn pair(root: &Path) -> (Device, Device, String) {
+pub(super) fn pair(root: &Path) -> (Device, Device, String) {
     let folder = root.join("Bay Sync").to_string_lossy().into_owned();
     let mut a = Device::new(root, "A");
     a.engine.turn_on(&folder).unwrap();
@@ -550,6 +553,8 @@ fn quitting_locked_sync_preserves_unreadable_state_and_journal_paths() {
         std::fs::write(path.join("keep"), "preserve").unwrap();
         assert!(!a.restart(root.path()));
         assert_eq!(a.ui().status, SyncStatus::Locked);
+        assert!(a.engine.recovery_words().is_none());
+        assert!(a.engine.entropy().is_none());
 
         a.engine.prepare_quit().unwrap();
 
@@ -708,4 +713,244 @@ fn phone_admission_retries_after_losing_connectivity() {
     assert!(block_on(handle.let_phone_in()).unwrap());
     assert!(!block_on(handle.let_phone_in()).unwrap());
     handle.close();
+}
+
+#[derive(Default)]
+struct UnreliableRelay {
+    relay: StandInRelay,
+    puts: Mutex<Vec<String>>,
+    fail_after_accepting: Mutex<Option<bool>>,
+}
+
+#[async_trait::async_trait]
+impl HttpClient for UnreliableRelay {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        if request.method == "PUT" {
+            self.puts
+                .lock()
+                .unwrap()
+                .push(request.url.rsplit('/').next().unwrap().to_owned());
+            let failure = *self.fail_after_accepting.lock().unwrap();
+            if let Some(accepted) = failure {
+                if accepted {
+                    self.relay.send(request).await?;
+                }
+                return Err(HttpError::Offline {
+                    reason: "connection dropped".into(),
+                });
+            }
+        }
+        self.relay.send(request).await
+    }
+}
+
+#[test]
+fn relay_cannot_publish_before_the_journal_write_succeeds() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("Bay Sync");
+    let http = Arc::new(UnreliableRelay::default());
+    let relay = Relay::new("https://relay.test", http.clone());
+    let mut a = Device::new(root.path(), "A");
+    a.engine.turn_on(&folder.to_string_lossy()).unwrap();
+    assert!(a.restart_with_relay(root.path(), Some(relay)));
+    a.engine.set_relay(true);
+    a.cycle();
+    a.cycle();
+    http.puts.lock().unwrap().clear();
+    let path = a.data.join(JOURNAL_FILE);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    a.host
+        .with(|b| b.update_settings([("searchEngine".into(), json!("duckduckgo"))]));
+    for _ in 0..2 {
+        assert!(a.engine.cycle(false).is_err());
+        assert!(http.puts.lock().unwrap().is_empty());
+    }
+    std::fs::remove_dir(&path).unwrap();
+    a.cycle();
+    assert_eq!(http.puts.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn relay_retries_one_durable_name_per_edit_across_crash_quit_and_restart() {
+    use bay_core::sync::scope::LogFile;
+    use bay_core::sync::transport::{RelayTransport, Transport};
+    use bay_sync::SyncKeys;
+    use futures::executor::block_on;
+    use std::collections::HashSet;
+
+    for (accepted, second_edit) in [(false, false), (true, false), (false, true), (true, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("Bay Sync");
+        let http = Arc::new(UnreliableRelay::default());
+        let relay = Relay::new("https://relay.test", http.clone());
+        let mut a = Device::new(root.path(), "A");
+        a.engine.turn_on(&folder.to_string_lossy()).unwrap();
+        a.cycle();
+        a.cycle();
+        assert!(a.restart_with_relay(root.path(), Some(relay.clone())));
+        a.engine.set_relay(true);
+        a.cycle();
+        let keys = Arc::new(SyncKeys::new(a.engine.entropy().unwrap()));
+        let vault = crate::Vault::new(&folder, keys.clone());
+        let remote = RelayTransport::new(keys.clone(), relay.clone());
+        let before = vault.read("app", &[]).unwrap().present;
+        let initial_version = block_on(remote.state()).unwrap().unwrap().version;
+        let saved_doc = a.file(SYNC_DOC);
+        let saved_state = a.file(STATE_FILE);
+        http.puts.lock().unwrap().clear();
+        *http.fail_after_accepting.lock().unwrap() = Some(accepted);
+        a.host
+            .with(|b| b.update_settings([("searchEngine".into(), json!("duckduckgo"))]));
+        assert!(a.engine.cycle(false).is_err());
+        let first = http.puts.lock().unwrap()[0].clone();
+        let file = folder
+            .join(&keys.chain_tag)
+            .join(keys.scope_tag("app"))
+            .join(format!("{first}.nns"));
+        let sealed = std::fs::read(&file).unwrap();
+
+        // Simulate termination immediately after the PUT, before metadata or state could be saved.
+        std::fs::write(a.data.join(SYNC_DOC), saved_doc).unwrap();
+        std::fs::write(a.data.join(STATE_FILE), saved_state).unwrap();
+        assert!(a.restart_with_relay(root.path(), Some(relay.clone())));
+        for i in 0..20 {
+            let before_retry = (a.file(STATE_FILE), a.file(JOURNAL_FILE));
+            if second_edit && i == 5 {
+                a.host
+                    .with(|b| b.update_settings([("searchEngine".into(), json!("bing"))]));
+            }
+            assert!(a.engine.cycle(false).is_err());
+            assert_eq!(a.ui().status, SyncStatus::Stalled);
+            // Each seal uses a new nonce, so unchanged ciphertext rules out another state write.
+            if i != 0 && i != 11 && !(second_edit && i == 5) {
+                assert!(before_retry == (a.file(STATE_FILE), a.file(JOURNAL_FILE)));
+            }
+            if i == 10 {
+                a.engine.prepare_quit().unwrap();
+                assert!(a.restart_with_relay(root.path(), Some(relay.clone())));
+            }
+        }
+        assert_eq!(vault.read("app", &before).unwrap().files.len(), 1);
+        assert!(std::fs::read(&file).unwrap() == sealed);
+        assert!(http.puts.lock().unwrap().iter().all(|id| id == &first));
+        assert!(!a.file(JOURNAL_FILE).is_empty());
+        http.puts.lock().unwrap().clear();
+        *http.fail_after_accepting.lock().unwrap() = None;
+        assert!(a.restart_with_relay(root.path(), Some(relay)));
+        a.cycle();
+        a.cycle();
+        let puts = http.puts.lock().unwrap().clone();
+        let expected = if second_edit { 2 } else { 1 };
+        assert_eq!(puts.len(), expected);
+        assert_eq!(puts[0], first);
+        assert_eq!(puts.iter().collect::<HashSet<_>>().len(), expected);
+        assert_eq!(
+            block_on(remote.state()).unwrap().unwrap().version,
+            initial_version + expected as u64
+        );
+        assert!(a.file(JOURNAL_FILE).is_empty());
+        let remote_logs: HashMap<_, _> = block_on(remote.read("app", &before))
+            .unwrap()
+            .files
+            .into_iter()
+            .collect();
+        let local_logs: HashMap<_, _> = vault
+            .read("app", &before)
+            .unwrap()
+            .files
+            .into_iter()
+            .collect();
+        assert_eq!(remote_logs, local_logs);
+        assert_eq!(remote_logs.len(), expected);
+        let logs: Vec<_> = puts
+            .iter()
+            .map(|id| {
+                let payload = &remote_logs[id];
+                assert!(!payload.contains("\"fileId\""));
+                serde_json::from_str::<LogFile>(payload).unwrap()
+            })
+            .collect();
+        assert_eq!(logs[0].ops[0].v, Some(json!({"v":"duckduckgo"})));
+        if second_edit {
+            assert_eq!(logs[1].seq, logs[0].seq + 1);
+            assert_eq!(logs[1].ops[0].v, Some(json!({"v":"bing"})));
+        }
+    }
+}
+
+#[test]
+fn recovery_reads_bypass_a_blocked_relay_but_never_a_queued_stop() {
+    use futures::executor::block_on;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct BlockOnce {
+        relay: StandInRelay,
+        entered: mpsc::Sender<()>,
+        release: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpClient for BlockOnce {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            if let Some(release) = self.release.lock().unwrap().take() {
+                self.entered.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            self.relay.send(request).await
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("A");
+    std::fs::create_dir_all(&data).unwrap();
+    let mut config = setup(root.path(), &data, Arc::new(MemoryKeys::default()), None);
+    let (entered, blocked) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    config.relay = Some(Relay::new(
+        "https://relay.test",
+        Arc::new(BlockOnce {
+            relay: StandInRelay::default(),
+            entered,
+            release: Mutex::new(Some(wait)),
+        }),
+    ));
+    let handle = crate::start(TestHost::new("A"), config);
+    let folder = root.path().join("Bay Sync");
+    block_on(handle.turn_on(&folder.to_string_lossy()))
+        .unwrap()
+        .unwrap();
+    let words = block_on(handle.recovery_words()).unwrap().unwrap();
+    let key = block_on(handle.entropy()).unwrap().unwrap();
+    assert!(bay_sync::phrase_words(&key) == words);
+    handle.set_relay(true);
+    blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+    // Both answers must already be ready while the worker is still blocked inside send().
+    assert!(handle.recovery_words().try_recv().unwrap() == Some(Some(words)));
+    assert!(handle.entropy().try_recv().unwrap() == Some(Some(key)));
+    let stopped = handle.stop(false);
+    let mut after_stop = handle.clone().recovery_words();
+    assert!(after_stop.try_recv().unwrap().is_none());
+    release.send(()).unwrap();
+    block_on(stopped).unwrap();
+    assert!(block_on(after_stop).unwrap().is_none());
+    assert!(block_on(handle.entropy()).unwrap().is_none());
+    block_on(handle.turn_on(&folder.to_string_lossy()))
+        .unwrap()
+        .unwrap();
+    assert!(block_on(handle.entropy()).unwrap().unwrap() != key);
+    block_on(handle.prepare_quit()).unwrap().unwrap();
+    assert!(block_on(handle.recovery_words()).unwrap().is_none());
+    handle.resume_after_quit();
+    let current = block_on(handle.entropy()).unwrap().unwrap();
+    block_on(handle.sync_now()).unwrap();
+    crate::Vault::new(&folder, Arc::new(bay_sync::SyncKeys::new(current)))
+        .delete_chain()
+        .unwrap();
+    block_on(handle.sync_now()).unwrap();
+    assert_eq!(handle.ui().status, SyncStatus::Reset);
+    assert!(block_on(handle.recovery_words()).unwrap().is_none());
+    handle.close();
+    assert!(block_on(handle.entropy()).is_err());
 }

@@ -10,8 +10,8 @@ use bay_core::sync::hlc::Clock;
 use bay_core::sync::http::Relay;
 use bay_core::sync::pairing::{FindProblem, Joining};
 use bay_core::sync::scope::{
-    Adapter, CycleResult, LogFile, Persist, ScopeOptions, ScopeState, restore_journal, sync_scope,
-    visible, written_seq,
+    Adapter, CycleResult, FileKind, LogFile, Persist, ScopeOptions, ScopeState, restore_journal,
+    sync_scope, visible, written_seq,
 };
 use bay_core::sync::transport::{RelayTransport, Transport};
 use bay_state::store::{DEFAULT_SPACE_ID, is_incognito_space};
@@ -21,6 +21,7 @@ use bay_sync::{SyncKeys, random_bytes};
 use bay_sync::{base64, from_base64};
 use futures::executor::block_on;
 use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::adapters::{
@@ -152,30 +153,68 @@ pub struct Setup {
     pub relay: Option<Relay>,
 }
 
-/// Batches numbered since the sealed state was last saved, kept until a saved state has them: a batch is in here, on
-/// disk, before it's written to the folder, so a crash can't reuse its seq.
-type JournalMap = IndexMap<String, Vec<LogFile>>;
+/// The random name is local journal metadata. Older journals acquire one before their next write.
+/// Keep the batch flat so older readers can still recover it and wire logs stay unchanged.
+#[derive(Clone, Deserialize, Serialize)]
+struct JournalEntry {
+    #[serde(flatten)]
+    batch: LogFile,
+    #[serde(rename = "fileId", default = "SyncKeys::new_file_id")]
+    file_id: String,
+}
+
+type JournalMap = IndexMap<String, Vec<JournalEntry>>;
 
 /// The mirror's files seen on both sides, as a cycle changes them.
 type Mirror = Arc<Mutex<MirrorState>>;
 
-struct Journal {
+pub(crate) struct Journal {
     dir: DataDir,
     entries: Mutex<JournalMap>,
-    on_disk: Mutex<bool>,
+    status: Mutex<JournalStatus>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JournalStatus {
+    Empty,
+    NeedsWrite,
+    Saved,
 }
 
 impl Journal {
+    /// Only journaled logs reuse a name. Snapshots and files copied from a peer have their own names.
+    pub(crate) fn log_id(&self, scope: &str, payload: &str) -> std::io::Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Header {
+            kind: FileKind,
+            device: String,
+            seq: Option<i64>,
+        }
+        let header: Header = serde_json::from_str(payload)?;
+        if header.kind != FileKind::Log {
+            return Ok(None);
+        }
+        self.entries()
+            .get(scope)
+            .and_then(|entries| {
+                entries.iter().find(|entry| {
+                    entry.batch.device == header.device && Some(entry.batch.seq) == header.seq
+                })
+            })
+            .map(|entry| Some(entry.file_id.clone()))
+            .ok_or_else(|| std::io::Error::other("Missing sync batch in the journal"))
+    }
+
     fn entries(&self) -> std::sync::MutexGuard<'_, JournalMap> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set_on_disk(&self, on: bool) {
-        *self.on_disk.lock().unwrap_or_else(PoisonError::into_inner) = on;
+    fn set_status(&self, status: JournalStatus) {
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     }
 
-    fn on_disk(&self) -> bool {
-        *self.on_disk.lock().unwrap_or_else(PoisonError::into_inner)
+    fn status(&self) -> JournalStatus {
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -220,7 +259,7 @@ impl Engine {
         let journal = Arc::new(Journal {
             dir: setup.dir.clone(),
             entries: Mutex::new(IndexMap::new()),
-            on_disk: Mutex::new(false),
+            status: Mutex::new(JournalStatus::Empty),
         });
         Self {
             host,
@@ -344,8 +383,8 @@ impl Engine {
     }
 
     fn forget(&mut self, account: &str) {
-        self.setup.keys.delete(account);
         self.keys = None;
+        self.setup.keys.delete(account);
     }
 
     fn open_sealed(&self, name: &str) -> Result<Option<Value>, String> {
@@ -394,8 +433,8 @@ impl Engine {
                 .get(&scope)
                 .into_iter()
                 .flatten()
-                .filter(|f| f.device == device)
-                .cloned()
+                .filter(|entry| entry.batch.device == device)
+                .map(|entry| entry.batch.clone())
                 .collect();
             let state = scopes.entry(scope.clone()).or_default();
             restore_journal(
@@ -409,7 +448,12 @@ impl Engine {
             self.doc.clock = Some(clock.last());
         }
         let restored_journal = !journal.is_empty();
-        self.journal.set_on_disk(restored_journal);
+        // A legacy journal may just have been assigned names. Always persist them before replay.
+        self.journal.set_status(if restored_journal {
+            JournalStatus::NeedsWrite
+        } else {
+            JournalStatus::Empty
+        });
         *self.journal.entries() = journal;
         self.clear_scopes();
         self.scopes = scopes;
@@ -421,6 +465,29 @@ impl Engine {
     fn mark_scope_dirty(&mut self, scope: &str) {
         self.scopes_dirty = true;
         self.scope_json_cache.remove(scope);
+    }
+
+    fn keep_scope(
+        &mut self,
+        scope: &str,
+        state: ScopeState,
+        existed: bool,
+        result: &Result<CycleResult, String>,
+    ) {
+        // A failed cycle can have made partial progress. Compare that scope alone with the
+        // cached serialization before resealing every scope on each unchanged offline retry.
+        if existed
+            && result.is_err()
+            && let Ok(json) = serde_json::to_string(&state)
+        {
+            if self.scope_json_cache.get(scope) != Some(&json) {
+                self.scopes_dirty = true;
+                self.scope_json_cache.insert(scope.into(), json);
+            }
+        } else if !existed || result.as_ref().map_or(true, |cycle| cycle.mutated) {
+            self.mark_scope_dirty(scope);
+        }
+        self.scopes.insert(scope.into(), state);
     }
 
     fn clear_scopes(&mut self) {
@@ -442,9 +509,22 @@ impl Engine {
                 let mut entries = journal.entries();
                 let list = entries.entry(scope.clone()).or_default();
                 for file in state.journal.iter().flatten() {
-                    if !list.iter().any(|f| f.seq == file.seq) {
-                        list.push(file.clone());
+                    if let Some(entry) = list.iter().find(|entry| {
+                        entry.batch.seq == file.seq && entry.batch.device == file.device
+                    }) {
+                        if &entry.batch != file {
+                            return Err("Conflicting saved sync batches".into());
+                        }
+                    } else {
+                        journal.set_status(JournalStatus::NeedsWrite);
+                        list.push(JournalEntry {
+                            batch: file.clone(),
+                            file_id: SyncKeys::new_file_id(),
+                        });
                     }
+                }
+                if journal.status() == JournalStatus::Saved {
+                    return Ok(());
                 }
                 serde_json::to_string(&serde_json::json!({ "journal": &*entries }))
                     .map_err(|e| e.to_string())?
@@ -454,7 +534,7 @@ impl Engine {
                 .dir
                 .write(JOURNAL_FILE, &seal_local(&keys, &text))
                 .map_err(|e| e.to_string())?;
-            journal.set_on_disk(true);
+            journal.set_status(JournalStatus::Saved);
             Ok(())
         }))
     }
@@ -464,19 +544,19 @@ impl Engine {
             let mut entries = self.journal.entries();
             entries.retain(|scope, list| {
                 let floor = saved.get(scope).copied().unwrap_or(0);
-                list.retain(|f| f.seq > floor);
+                list.retain(|entry| entry.batch.seq > floor);
                 !list.is_empty()
             });
             entries.is_empty()
         };
-        if self.journal.on_disk() && empty {
+        if self.journal.status() != JournalStatus::Empty && empty {
             self.clear_journal();
         }
     }
 
     fn clear_journal(&self) {
         self.journal.entries().clear();
-        self.journal.set_on_disk(false);
+        self.journal.set_status(JournalStatus::Empty);
         if !self.quit_paused && self.metadata_error.is_none() {
             let _ = self.setup.dir.write(JOURNAL_FILE, "");
         }
@@ -573,7 +653,8 @@ impl Engine {
         let seqs: IndexMap<String, i64> = self
             .scopes
             .iter()
-            .map(|(k, s)| (k.clone(), s.seq))
+            // Keep pending file names through restart, even when the state already has the ops.
+            .map(|(k, s)| (k.clone(), written_seq(s)))
             .collect();
         match self.setup.dir.write(STATE_FILE, &seal_local(&keys, &state)) {
             // Only once the state is on disk may the journal entries it covers go.
@@ -607,9 +688,12 @@ impl Engine {
                 .entries()
                 .iter()
                 .map(|(scope, files)| {
-                    let floor = self.scopes.get(scope).map_or(0, |s| s.seq);
-                    let left: Vec<LogFile> =
-                        files.iter().filter(|f| f.seq > floor).cloned().collect();
+                    let floor = self.scopes.get(scope).map_or(0, written_seq);
+                    let left: Vec<_> = files
+                        .iter()
+                        .filter(|entry| entry.batch.seq > floor)
+                        .cloned()
+                        .collect();
                     (scope.clone(), left)
                 })
                 .filter(|(_, files)| !files.is_empty())
@@ -650,7 +734,11 @@ impl Engine {
             } else {
                 IndexMap::new()
             };
-            self.journal.set_on_disk(!journal.is_empty());
+            self.journal.set_status(if journal.is_empty() {
+                JournalStatus::Empty
+            } else {
+                JournalStatus::Saved
+            });
             *self.journal.entries() = journal;
         }
         Ok(())
@@ -946,7 +1034,9 @@ impl Engine {
 
     /// The folder, and with the relay on, the folder mirrored to the relay so phones read the same chain.
     fn transport(&self, folder: &str) -> Result<(Box<dyn Transport>, Option<Mirror>), String> {
-        let on_folder = FolderTransport(self.vault(folder)?);
+        let mut vault = self.vault(folder)?;
+        vault.journal = Some(self.journal.clone());
+        let on_folder = FolderTransport(vault);
         match (&self.setup.relay, self.doc.relay == Some(true), &self.keys) {
             (Some(relay), true, Some(keys)) => {
                 let state = Arc::new(Mutex::new(self.doc.mirror.clone().unwrap_or_default()));
@@ -1036,13 +1126,9 @@ impl Engine {
             device,
             &options,
         );
-        let app_mutated = !app_existed || result.as_ref().map_or(true, |r| r.mutated);
         let joined = app.joined;
         let mut pending = app.pending;
-        self.scopes.insert(APP_SCOPE.into(), app);
-        if app_mutated {
-            self.mark_scope_dirty(APP_SCOPE);
-        }
+        self.keep_scope(APP_SCOPE, app, app_existed, &result);
         self.keep_mirror(&mirror);
         result?;
         if joined {
@@ -1084,12 +1170,8 @@ impl Engine {
                 device,
                 &options,
             );
-            let scope_mutated = !scope_existed || result.as_ref().map_or(true, |r| r.mutated);
             pending += state.pending;
-            self.scopes.insert(scope.clone(), state);
-            if scope_mutated {
-                self.mark_scope_dirty(&scope);
-            }
+            self.keep_scope(&scope, state, scope_existed, &result);
             self.keep_mirror(&mirror);
             result?;
             if retire {
@@ -1473,13 +1555,17 @@ impl Engine {
 
     // MARK: Recovery kit
 
-    /// The recovery phrase's words, while the key is here.
+    /// A failed state load can leave keys in memory even though sync is locked.
+    pub(crate) fn recovery_key(&self) -> Option<&Arc<SyncKeys>> {
+        self.keys.as_ref().filter(|_| self.runs())
+    }
+
     pub fn recovery_words(&self) -> Option<Vec<String>> {
-        Some(phrase_words(self.keys.as_ref()?.entropy()))
+        Some(phrase_words(self.recovery_key()?.entropy()))
     }
 
     pub fn entropy(&self) -> Option<[u8; 32]> {
-        self.keys.as_ref().map(|k| *k.entropy())
+        self.recovery_key().map(|k| *k.entropy())
     }
 
     /// Stops for good, as the app goes (stopSyncEngine).
@@ -1533,6 +1619,20 @@ mod perf_regression_tests {
 
     use super::*;
     use crate::tests::MemoryKeys as MemKeys;
+
+    #[test]
+    fn journal_names_are_optional_for_old_readers_and_old_writers() {
+        let legacy = serde_json::json!({
+            "v": 1, "kind": "log", "device": "d", "seq": 42, "at": 1234, "ops": []
+        });
+        let entry: JournalEntry = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(bay_sync::is_tag(&entry.file_id));
+        let saved = serde_json::to_value(&entry).unwrap();
+        let restored: JournalEntry = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(entry.file_id, restored.file_id);
+        let old_reader: LogFile = serde_json::from_value(saved).unwrap();
+        assert_eq!(serde_json::to_value(old_reader).unwrap(), legacy);
+    }
 
     struct TestHost {
         store: Mutex<Browser>,

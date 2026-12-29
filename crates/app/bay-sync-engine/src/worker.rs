@@ -1,14 +1,15 @@
 //! Sync's thread: when a cycle runs (a few seconds after an edit, every quarter minute otherwise, at
-//! once when asked) and everything else asked of sync, one at a time. Nothing cancels a cycle under way: a request
-//! waits for it.
+//! once when asked) and changes to sync, one at a time. Recovery reads can use the current unlocked
+//! key while the worker waits for the network.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use bay_core::sync::pairing::Joining;
+use bay_sync::{SyncKeys, phrase_words};
 use futures::channel::oneshot;
 
 use crate::engine::{Engine, Found, PhraseOutcome, Setup, SyncStatus, SyncUi};
@@ -38,12 +39,35 @@ enum Request {
     Close,
 }
 
+impl Request {
+    fn changes_recovery_access(&self) -> bool {
+        matches!(
+            self,
+            Self::TurnOn(..)
+                | Self::EnterPhrase(..)
+                | Self::Stop(..)
+                | Self::PrepareQuit(..)
+                | Self::ResumeAfterQuit
+                | Self::Close
+        )
+    }
+}
+
+/// Never extend the key's lifetime across requests or keep a second copy of its entropy.
+/// While any transition is queued, recovery requests follow it on the same FIFO as before.
+#[derive(Default)]
+struct Recovery {
+    key: Weak<SyncKeys>,
+    pending: usize,
+}
+
 /// The app's hold on sync: what it shows, and what it can ask. Cheap to clone; answers come back as futures.
 #[derive(Clone)]
 pub struct SyncHandle {
     requests: Sender<Request>,
     ui: Arc<Mutex<SyncUi>>,
     running: Arc<AtomicBool>,
+    recovery: Arc<Mutex<Recovery>>,
 }
 
 impl SyncHandle {
@@ -67,6 +91,12 @@ impl SyncHandle {
     }
 
     fn send(&self, request: Request) {
+        if request.changes_recovery_access() {
+            self.recovery
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pending += 1;
+        }
         let _ = self.requests.send(request);
     }
 
@@ -138,13 +168,30 @@ impl SyncHandle {
         self.send(Request::ForgetPhone);
     }
 
+    fn read_recovery<T>(
+        &self,
+        read: impl FnOnce(&[u8; 32]) -> T,
+        queued: impl FnOnce(Reply<Option<T>>) -> Request,
+    ) -> oneshot::Receiver<Option<T>> {
+        let recovery = self.recovery.lock().unwrap_or_else(PoisonError::into_inner);
+        if recovery.pending != 0 {
+            drop(recovery);
+            return self.ask(queued);
+        }
+        let value = recovery.key.upgrade().map(|key| read(key.entropy()));
+        drop(recovery);
+        let (reply, answer) = oneshot::channel();
+        let _ = reply.send(value);
+        answer
+    }
+
     pub fn recovery_words(&self) -> oneshot::Receiver<Option<Vec<String>>> {
-        self.ask(Request::RecoveryWords)
+        self.read_recovery(phrase_words, Request::RecoveryWords)
     }
 
     /// The chain's key, for the recovery kit's QR code.
     pub fn entropy(&self) -> oneshot::Receiver<Option<[u8; 32]>> {
-        self.ask(Request::Entropy)
+        self.read_recovery(|entropy| *entropy, Request::Entropy)
     }
 
     /// Everything accepted on disk before Bay quits; nothing more is written until `resume_after_quit`.
@@ -171,8 +218,13 @@ pub fn start(host: Arc<dyn Host>, setup: Setup) -> SyncHandle {
     let running = Arc::new(AtomicBool::new(false));
     let (requests, received) = channel();
     let engine = Engine::new(host, setup, ui.clone());
+    let recovery = Arc::new(Mutex::new(Recovery {
+        pending: 1, // Startup unlocks and verifies the saved state.
+        ..Recovery::default()
+    }));
     let worker = Worker {
         engine,
+        recovery: recovery.clone(),
         running: running.clone(),
         due: None,
         waiters: Vec::new(),
@@ -191,11 +243,13 @@ pub fn start(host: Arc<dyn Host>, setup: Setup) -> SyncHandle {
         requests,
         ui,
         running,
+        recovery,
     }
 }
 
 struct Worker {
     engine: Engine,
+    recovery: Arc<Mutex<Recovery>>,
     running: Arc<AtomicBool>,
     due: Option<Instant>,
     /// Sync Now's callers, answered once the cycle ran.
@@ -206,6 +260,16 @@ struct Worker {
 }
 
 impl Worker {
+    fn recovery_transition_done(&self) {
+        let mut recovery = self.recovery.lock().unwrap_or_else(PoisonError::into_inner);
+        recovery.key = self
+            .engine
+            .recovery_key()
+            .map(Arc::downgrade)
+            .unwrap_or_default();
+        recovery.pending -= 1;
+    }
+
     fn run(mut self, requests: &Receiver<Request>) {
         if self.engine.start() {
             self.initialized = true;
@@ -213,6 +277,7 @@ impl Worker {
         } else {
             self.initialized = self.engine.status() != SyncStatus::Locked;
         }
+        self.recovery_transition_done();
         loop {
             let request = match self.due {
                 None => match requests.recv() {
@@ -230,8 +295,12 @@ impl Worker {
                     }
                 }
             };
+            let transition = request.changes_recovery_access();
             if !self.handle(request) {
                 break;
+            }
+            if transition {
+                self.recovery_transition_done();
             }
         }
         self.engine.close();
@@ -241,13 +310,9 @@ impl Worker {
         if !self.engine.runs() {
             return;
         }
-        // An explicit request can't be pushed back by ordinary edits.
-        let delay = if self.waiters.is_empty() {
-            delay.max(1)
-        } else {
-            0
-        };
-        self.due = Some(Instant::now() + Duration::from_millis(delay));
+        // Coalesce edits into the first edit's window. Never postpone startup, a poll or Sync Now.
+        let due = Instant::now() + Duration::from_millis(delay.max(1));
+        self.due = Some(self.due.map_or(due, |scheduled| scheduled.min(due)));
     }
 
     fn cycle(&mut self) {
@@ -286,7 +351,14 @@ impl Worker {
 
     fn handle(&mut self, request: Request) -> bool {
         match request {
-            Request::Schedule(delay) => self.schedule(delay),
+            Request::Schedule(delay) => {
+                self.schedule(delay);
+                // recv_timeout(0) still returns a queued message. A busy store may never
+                // leave the channel empty long enough for a timeout.
+                if self.due.is_some_and(|due| due <= Instant::now()) {
+                    self.cycle();
+                }
+            }
             Request::Now(reply) => {
                 if self.engine.runs() {
                     self.waiters.push(reply);
@@ -377,5 +449,53 @@ impl Worker {
             Request::Close => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{bookmarks, pair};
+
+    #[test]
+    fn queued_edits_cannot_starve_an_unrelated_bookmark_or_sync_now() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, mut b, _) = pair(root.path());
+        let mut worker = Worker {
+            engine: a.engine,
+            recovery: Arc::default(),
+            running: Arc::default(),
+            due: None,
+            waiters: Vec::new(),
+            initialized: true,
+            phone: None,
+        };
+        worker.schedule(CYCLE_MS);
+        worker.schedule(AFTER_EDIT_MS);
+        let first_due = worker.due;
+        a.host.with(|browser| {
+            browser.add_bookmark(
+                "default",
+                "https://example.org/new",
+                "New",
+                None,
+                None,
+                None,
+            );
+        });
+        for _ in 0..1_000 {
+            worker.schedule(AFTER_EDIT_MS);
+        }
+        assert_eq!(worker.due, first_due);
+
+        // Model an elapsed deadline with more edit notifications still waiting in the channel.
+        worker.due = Some(Instant::now());
+        worker.handle(Request::Schedule(AFTER_EDIT_MS));
+        b.engine.cycle(false).unwrap();
+        assert!(bookmarks(&b.host).contains(&("https://example.org/new".into(), "New".into())));
+        let (reply, mut answer) = oneshot::channel();
+        worker.handle(Request::Now(reply));
+        worker.handle(Request::Schedule(AFTER_EDIT_MS));
+        assert_eq!(answer.try_recv().unwrap(), Some(()));
     }
 }

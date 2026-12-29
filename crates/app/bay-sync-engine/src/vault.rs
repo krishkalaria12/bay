@@ -13,6 +13,8 @@ use bay_core::sync::transport::{Listing, Transport, TransportError};
 use bay_sync::SyncKeys;
 use bay_sync::is_tag;
 
+use crate::engine::Journal;
+
 const SUFFIX: &str = ".nns";
 /// A file iCloud Drive has only listed, before macOS 14 made them look like any other.
 const PLACEHOLDER: &str = ".nns.icloud";
@@ -20,6 +22,7 @@ const PLACEHOLDER: &str = ".nns.icloud";
 pub struct Vault {
     folder: PathBuf,
     keys: Arc<SyncKeys>,
+    pub(crate) journal: Option<Arc<Journal>>,
 }
 
 impl Vault {
@@ -27,6 +30,7 @@ impl Vault {
         Self {
             folder: folder.into(),
             keys,
+            journal: None,
         }
     }
 
@@ -61,7 +65,27 @@ impl Vault {
     }
 
     pub fn write(&self, scope: &str, payload: &str) -> io::Result<String> {
-        let id = SyncKeys::new_file_id();
+        let id = if let Some(journal) = &self.journal
+            && let Some(id) = journal.log_id(scope, payload)?
+        {
+            if !is_tag(&id) {
+                return Err(io::Error::other("Invalid sync journal file name"));
+            }
+            // The relay may have timed out after the coordinated rename. Reuse the local
+            // copy without another cloud write, but never trust a file by name alone.
+            let path = self.scope(scope).join(format!("{id}{SUFFIX}"));
+            if path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+                && !files::needs_download(&path)
+                && let Ok(sealed) = files::read(&path)
+                && let Ok(plain) = self.keys.open(&sealed, &self.keys.scope_tag(scope), &id)
+                && plain == payload.as_bytes()
+            {
+                return Ok(id);
+            }
+            id
+        } else {
+            SyncKeys::new_file_id()
+        };
         self.write_as(scope, &id, payload)?;
         Ok(id)
     }
