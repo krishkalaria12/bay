@@ -144,6 +144,13 @@ entitlements, so passkeys saved in the Chrome profile (Touch ID) aren't availabl
 security key still work. An ad hoc build never opens your installed data (it picks a scratch folder unless
 `BAY_DATA_DIR` names one): it can't read the real keychain key, so it would drop your sign-ins there.
 
+Only a distribution build with Bay’s Developer ID signature can use the installed profile and its original
+`v10` Bay Safe Storage key. Test launches need a nonempty `BAY_DATA_DIR` separate from that profile. Even a
+signed build uses Chromium’s mock Keychain there. The host ignores data directory overrides in argv and
+`BAY_CHROMIUM_SWITCHES`. NNCore checks Chromium’s effective directory and mock switch again before opening
+Safe Storage. A mismatch leaves the key unavailable. The installed profile path below the account home
+cannot contain symlinks.
+
 After changing Rust, Swift or Objective-C++, run `pnpm start` again.
 
 ## Checks

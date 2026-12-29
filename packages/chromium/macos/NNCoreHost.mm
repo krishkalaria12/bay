@@ -2,7 +2,7 @@
 // [NSApp run]); the app's delegate starts inside it once the engine is up. There is no external pump and no
 // second Chromium: NSApp is Chrome's BrowserCrApplication, and NNCore makes -terminate: follow Cocoa's
 // applicationShouldTerminate: contract, so the app's own quit flow (ShellApp.shouldTerminate) runs as on CEF.
-#import <Security/Security.h>
+#import "NNProfileSecurity.h"
 #import <objc/runtime.h>
 
 #import "NNCoreInternal.h"
@@ -11,8 +11,8 @@
 #import "NNCoreStartup.h"
 #import "NNCoreWebView.h"
 
-#include <cctype>
-#include <cstring>
+#include <pwd.h>
+#include <unistd.h>
 #include <string>
 #include <vector>
 
@@ -55,27 +55,13 @@ NSString *DirectoryName(NSString *name) {
 // used by earlier releases. Chromium upgrades profile data in place. The release carryover
 // test exercises this path on a copy of a previous release's data.
 NSString *InstalledDataDirectory() {
-  NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
-  NSString *bundleId = NSBundle.mainBundle.bundleIdentifier ?: @"in.krishkalaria.bay";
-  return [[support stringByAppendingPathComponent:bundleId] stringByAppendingPathComponent:@"Chromium"];
-}
-
-// Signed by a team (a Developer ID release): only those use the login keychain, as the CEF releases did. The Safe
-// Storage item trusts the signed app, so an ad hoc build reading it would make macOS ask for the password.
-bool IsTeamSigned() {
-  static bool cached = false;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    SecCodeRef code = nullptr;
-    if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess) return;
-    CFDictionaryRef info = nullptr;
-    OSStatus status = SecCodeCopySigningInformation((SecStaticCodeRef)code, kSecCSSigningInformation, &info);
-    CFRelease(code);
-    if (status != errSecSuccess || !info) return;
-    cached = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier) != nullptr;
-    CFRelease(info);
-  });
-  return cached;
+  // An overridden home must not move the installed profile or hide a scratch alias of it.
+  struct passwd entry, *account = nullptr;
+  char buffer[16384];
+  if (getpwuid_r(getuid(), &entry, buffer, sizeof(buffer), &account) || !account || !account->pw_dir) return nil;
+  NSString *home = [NSString stringWithUTF8String:account->pw_dir];
+  if (!home.absolutePath) return nil;
+  return [home stringByAppendingPathComponent:@"Library/Application Support/in.krishkalaria.bay/Chromium"];
 }
 
 }  // namespace
@@ -99,9 +85,10 @@ bool IsTeamSigned() {
 
 namespace {
 NNCoreBootstrapDelegate *gBootstrap;
+nncore_host::ProfileMode gProfileMode = nncore_host::ProfileMode::Denied;
+bool gInstalledKeychainAuthorized = false;
 // How far AppKit's own launch got ([NSApp finishLaunching], inside Chromium's loop): the app delegate gets each
 // launch callback exactly once, from AppKit if it hasn't sent it yet, else from launchApp.
-bool gScratchDataDir = false;
 bool gAppKitWillFinish = false;
 bool gAppKitDidFinish = false;
 NSString *gPreloadedPageScript;
@@ -134,12 +121,20 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
 
 @implementation NNCoreHostEngineDelegate
 
+- (BOOL)allowKeyProviderForDirectory:(NSString *)directory mockKeychain:(BOOL)mock {
+  const bool allowed = nncore_host::AllowKeyProvider(gProfileMode, InstalledDataDirectory(),
+                                                     gDataDirectory, directory, mock);
+  // The independent password reader used for sync must obey Chromium's final decision too.
+  gInstalledKeychainAuthorized = allowed && !mock;
+  return allowed;
+}
+
 - (void)engineDidStart {
   NSLog(@"[nncore] engine started (Chromium %@)", NNCoreEngine.sharedEngine.chromiumVersion);
   gStarted = YES;
   nncore_host::InstallActivationGuardsLate();
   // Again, over any handlers Chrome installed while it started.
-  if (gScratchDataDir && nncore_host::Background())
+  if (gProfileMode == nncore_host::ProfileMode::Scratch && nncore_host::Background())
     nncore_host::InstallTestCrashGuard([gDataDirectory stringByDeletingLastPathComponent]);
   NNCoreEngine *engine = NNCoreEngine.sharedEngine;
   // Personal ("") is always Chrome's Default profile directory, whichever profile Chrome used last.
@@ -265,28 +260,22 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
 
 + (int)runWithArgc:(int)argc argv:(char **)argv delegate:(id<NSApplicationDelegate> (^)(void))makeDelegate {
   const char *dataDir = getenv("BAY_DATA_DIR");
-  // A data dir from the environment is a test or development instance's scratch one: it keeps off the login
-  // keychain too. Without one, a team-signed release uses the installed app's (InstalledDataDirectory), and any other
-  // build refuses: a development build, or an ad hoc one, which can't read the real keychain key and so would drop
-  // the installed data's cookies (an ad hoc `pnpm start` signed the owner out of everything on 2026-10-13). The
-  // environment stays as it is: the app's other modules read BAY_DATA_DIR as "a test instance" (documents, sync
-  // keys, telemetry, the update feed).
-  gScratchDataDir = dataDir && *dataDir;
-#if DEBUG
-  const bool installedDataAllowed = false;
-#else
-  const bool installedDataAllowed = IsTeamSigned();
-#endif
-  if (!gScratchDataDir && !installedDataAllowed) {
+  // A development build must supply a scratch folder. Never fall back to the installed
+  // folder with a mock key: Chromium drops cookies and passwords it cannot decrypt.
+  const auto mode = nncore_host::SelectProfile(dataDir);
+  NSString *installed = InstalledDataDirectory();
+  if (!installed || mode == nncore_host::ProfileMode::Denied ||
+      (mode == nncore_host::ProfileMode::Installed && !nncore_host::InstalledPathAllowed(installed))) {
     fprintf(stderr, "[nncore] set BAY_DATA_DIR to a scratch directory\n");
     return 1;
   }
   gMakeDelegate = [makeDelegate copy];
-  NSString *scratch = gScratchDataDir ? @(dataDir) : nil;
+  NSString *scratch = dataDir ? [NSString stringWithUTF8String:dataDir] : nil;
+  if (dataDir && !scratch.length) return 1;
   // A relative data dir is the launcher's working directory's (launchd starts the app in "/"), as NNIsolation reads it.
   if (scratch && !scratch.absolutePath)
     scratch = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:scratch];
-  gDataDirectory = scratch ? [scratch.stringByStandardizingPath stringByAppendingPathComponent:@"Chromium"] : InstalledDataDirectory();
+  gDataDirectory = scratch ? [scratch.stringByStandardizingPath stringByAppendingPathComponent:@"Chromium"] : installed;
   NSError *dirError;
   if (![NSFileManager.defaultManager createDirectoryAtPath:gDataDirectory withIntermediateDirectories:YES attributes:nil error:&dirError]) {
     // Chrome would abort on it (a crash report, and macOS's dialog): say why and stop.
@@ -294,6 +283,12 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
             dirError.localizedDescription.UTF8String ?: "");
     return 1;
   }
+  if (scratch && !nncore_host::SeparateScratchDirectory(gDataDirectory, installed)) {
+    fprintf(stderr, "[nncore] scratch data must be separate from installed data\n");
+    return 1;
+  }
+  gProfileMode = mode;
+  gInstalledKeychainAuthorized = false;
   nncore_host::InstallTestCrashGuard(scratch && nncore_host::Background() ? scratch.stringByStandardizingPath : nil);
   nncore_host::InstallActivationGuardsEarly();
   nncore_host::PrepareContentBlocker();
@@ -378,11 +373,6 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
       // (packages/cefPatches does the same, a4ffd530).
       "--profile-directory=Default",
   };
-  // Test instances (a scratch data dir) and ad hoc builds keep off the login keychain, as the CEF releases did. Never
-  // anything else: the installed data's cookies and passwords are encrypted with the real key, and Chrome drops what
-  // it can't decrypt. (The release's carryover check runs the installed-data path on ad hoc copies.)
-  const bool mockKeychain = gScratchDataDir || !IsTeamSigned();
-  if (mockKeychain) extra.push_back("--use-mock-keychain");
   nncore_host::PrepareStartup(gDataDirectory, extra);
   // A background (test) instance shares the screen with the owner's windows: when one of theirs covers it, Chrome
   // marks its pages hidden (WebContentsOcclusionCheckerMac / macOS occlusion) and drops their input, so a run's
@@ -408,64 +398,7 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   // navigated; the tab-capture picker after Chrome picked the tab, and Chrome's autofill dropdown refuses to open over
   // a visible dialog). Chrome's own tests of both dialogs use the switch for the same reason.
   if (getenv("BAY_BACKGROUND")) extra.push_back("--disable-modal-animations");
-  // Chrome's switches that answer capture prompts by themselves pick the fake list's "default" microphone, which is the
-  // Mac's real one: a test instance never takes them.
-  auto autoAccepts = [](const char *sw) {
-    return getenv("BAY_BACKGROUND") && (!strncmp(sw, "--use-fake-ui-for-media-stream", 30) ||
-                                              !strncmp(sw, "--auto-accept-camera-and-microphone-capture", 43));
-  };
-  // DevTools, extra switches and argv reach Chrome only on its mock keychain, where the real Safe Storage key can't be
-  // read. On the real one they would open the owner's profile to whoever started the app (cookies decrypted over CDP,
-  // saved passwords filled into a page) without Touch ID; the engine's browser process also drops every switch that
-  // could, however it's spelled (nn_main_delegate.cc).
-  if (const char *port = getenv("BAY_REMOTE_DEBUGGING_PORT"); port && mockKeychain) {
-    extra.push_back(std::string("--remote-debugging-port=") + port);
-    extra.push_back("--remote-allow-origins=*");
-  }
-  if (const char *switches = getenv("BAY_CHROMIUM_SWITCHES"); switches && mockKeychain) {
-    auto mergeFeatureSwitch = [&](const std::string &full, const char *prefix) -> bool {
-      const size_t len = strlen(prefix);
-      if (full.compare(0, len, prefix) != 0) return false;
-      const std::string added = full.substr(len);
-      if (added.empty()) return true;
-      for (std::string &existing : extra) {
-        if (existing.compare(0, len, prefix) == 0) {
-          if (existing.size() > len) existing += ",";
-          existing += added;
-          return true;
-        }
-      }
-      extra.push_back(full);
-      return true;
-    };
-    NSString *all = [@" " stringByAppendingString:@(switches)];
-    for (NSString *item in [all componentsSeparatedByString:@" --"]) {
-      NSString *sw = [item stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-      std::string full = std::string("--") + sw.UTF8String;
-      if (!sw.length || autoAccepts(full.c_str())) continue;
-      if (mergeFeatureSwitch(full, "--enable-features=")) continue;
-      if (mergeFeatureSwitch(full, "--disable-features=")) continue;
-      extra.push_back(full);
-    }
-  }
-  // Cocoa's argument-domain defaults ("-NSAppSleepDisabled YES", as the perf bench passes) are AppKit's, read from the
-  // process's own arguments: Chrome would take the value for a URL to open, so its command line goes without them.
-  // The host's switches go first, right after the program: Chrome stops reading switches at a "--", and the data dir
-  // must never be lost to one (PreSandboxStartup CHECKs that Chrome has it).
-  std::vector<const char *> args = {argc > 0 && argv[0] ? argv[0] : "Bay"};
-  for (const std::string &s : extra) args.push_back(s.c_str());
-  for (int i = 1; mockKeychain && i < argc; i++) {
-    const char *arg = argv[i];
-    if (!arg) break;
-    const bool cocoaDefault = arg[0] == '-' && arg[1] != '-' && isalpha((unsigned char)arg[1]) &&
-                              strncmp(arg, "-psn_", 5) != 0 && i + 1 < argc;
-    if (cocoaDefault) {
-      i++;
-      continue;
-    }
-    if (autoAccepts(arg)) continue;
-    args.push_back(arg);
-  }
+  auto args = nncore_host::LaunchArguments(gProfileMode, extra, argc, argv);
   static NNCoreHostEngineDelegate *engineDelegate = [NNCoreHostEngineDelegate new];
   return [NNCoreEngine runWithArgc:(int)args.size() argv:args.data() delegate:engineDelegate];
 }
@@ -700,7 +633,7 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
 }
 
 + (BOOL)usesMockKeychain {
-  return gScratchDataDir || !IsTeamSigned();
+  return !gInstalledKeychainAuthorized;
 }
 
 + (NSString *)dataDirectory {

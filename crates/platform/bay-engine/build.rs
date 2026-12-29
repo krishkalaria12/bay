@@ -55,6 +55,7 @@ const SHARED_SWIFT: [&str; 19] = [
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=BAY_DISTRIBUTION");
     println!("cargo:rerun-if-env-changed=NNCORE_FRAMEWORK");
     println!("cargo:rerun-if-env-changed=SPARKLE_FRAMEWORK");
     println!("cargo:rustc-check-cfg=cfg(bay_engine_stub)");
@@ -142,6 +143,8 @@ fn main() {
         .warnings(false);
     if env::var("PROFILE").as_deref() == Ok("debug") {
         build.define("DEBUG", "1");
+    } else if env::var("BAY_DISTRIBUTION").as_deref() == Ok("1") {
+        build.define("BAY_DISTRIBUTION", "1");
     }
     let sparkle = sparkle_path(&repo.join("packages"));
     if sparkle.join("Sparkle").is_file()

@@ -134,6 +134,9 @@ typedef char* _Nullable (*NNCoreScriptletSource)(const char* frameURL, const cha
 // The browser process is up: profiles, services, extensions. Create windows from here on.
 - (void)engineDidStart;
 @optional
+// Before opening Safe Storage, confirm Chromium's effective directory and
+// parsed Keychain mode match this launch. No answer means unavailable.
+- (BOOL)allowKeyProviderForDirectory:(NSString*)directory mockKeychain:(BOOL)mock;
 // Chromium is about to return from its run loop (quit finished).
 - (void)engineWillShutDown;
 // A quit was cancelled (a page's beforeunload, the downloads prompt, the host answering

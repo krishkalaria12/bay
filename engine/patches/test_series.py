@@ -160,6 +160,11 @@ class PlatformRoutingTests(unittest.TestCase):
         # every earlier version would be dropped.
         self.assertIn('-              "v11", kCustomUserDataSalt));', text)
         self.assertIn("-            features::kKeychainKeyProviderUserDataDirProtection) ||", text)
+        # No host decision or a rejected effective directory leaves v10 unavailable.
+        self.assertIn("+    if (g_bay_allow_key_provider &&", text)
+        self.assertIn("+        g_bay_allow_key_provider(directory)) {", text)
+        self.assertIn("          std::make_unique<os_crypt_async::KeychainKeyProvider>());", text)
+        self.assertIn('std::make_unique<UnavailableKeyProvider>("v10"));', text)
         for name in ('+const char kDefaultServiceName[] = "Bay Safe Storage"', '+const char kDefaultAccountName[] = "Bay"'):
             self.assertIn(name, text)
 

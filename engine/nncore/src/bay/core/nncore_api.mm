@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/task/thread_pool.h"
@@ -30,6 +31,7 @@
 #include "chrome/common/content_restriction.h"
 #include "chrome/common/pref_names.h"
 #include "content/public/common/url_utils.h"
+#include "components/os_crypt/common/os_crypt_switches.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "pdf/buildflags.h"
@@ -464,6 +466,8 @@ std::unique_ptr<ActionPopup>& CurrentPopup() {
 
 }  // namespace
 
+// The macOS provider gate in chromium-safe-storage-name.patch.
+extern bool (*g_bay_allow_key_provider)(const base::FilePath&);
 // The window-creation hook in Chrome's Browser constructor (engine/nncore/apply.sh).
 extern BrowserWindow* (*g_bay_browser_window_factory)(Browser*);
 // HistoryTabHelper's eligibility hook (engine/nncore/apply.sh).
@@ -754,6 +758,14 @@ extern "C" __attribute__((visibility("default"))) int NNCoreMain(
   }
 
   g_delegate = delegate;
+  g_bay_allow_key_provider = [](const base::FilePath& directory) {
+    const bool mock = base::CommandLine::ForCurrentProcess()->HasSwitch(
+        os_crypt::switches::kUseMockKeychain);
+    return [g_delegate respondsToSelector:
+                           @selector(allowKeyProviderForDirectory:mockKeychain:)] &&
+           [g_delegate allowKeyProviderForDirectory:NS(directory.value())
+                                       mockKeychain:mock];
+  };
   g_engine = [[NNCoreEngine alloc] init];
   g_bay_browser_window_factory = &WindowForChromeBrowser;
   nncore::InstallRuleMatchedHook();
@@ -818,6 +830,7 @@ extern "C" __attribute__((visibility("default"))) int NNCoreMain(
   args.push_back("--no-first-run");
   args.push_back("--no-default-browser-check");
   int rv = ChromeMain(static_cast<int>(args.size()), args.data());
+  g_bay_allow_key_provider = nullptr;
   g_delegate = nil;
   return rv;
 }
