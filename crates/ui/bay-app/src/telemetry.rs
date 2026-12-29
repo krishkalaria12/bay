@@ -328,9 +328,10 @@ fn ensure_started() {
             change(|c| {
                 c.resource["engine_version"] = json!(version);
                 if let Some(launch) = c.launch.as_mut() {
-                    launch.engine_match = info["engine"]
-                        .as_str()
-                        .map(|name| name.eq_ignore_ascii_case("nncore"));
+                    launch.engine_match = info["engine"].as_str().map(|name| {
+                        name.eq_ignore_ascii_case("BayEngine")
+                            || name.eq_ignore_ascii_case("nncore")
+                    });
                 }
             });
         }

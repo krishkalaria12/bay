@@ -6,10 +6,10 @@ index 6a6b6db55..41749e461 100644
      return;
    }
  
-+#if BUILDFLAG(ENABLE_CEF)
-+  // Bay: a window the CEF client shows its own UI in stays open without
++#if BUILDFLAG(IS_MAC)
++  // Bay: a window the Bay host shows its own UI in stays open without
 +  // tabs, unless it is closing.
-+  if (cef_delegate() && cef_delegate()->KeepsWindowWithoutTabs() &&
++  if (bay_delegate() && bay_delegate()->KeepsWindowWithoutTabs() &&
 +      !UnloadController::From(this)->is_attempting_to_close_browser()) {
 +    return;
 +  }
@@ -25,8 +25,8 @@ index e9012019f..fbd21aad2 100644
  #include "content/public/browser/web_contents.h"
  #include "extensions/buildflags/buildflags.h"
  
-+#if BUILDFLAG(ENABLE_CEF)
-+#include "cef/libcef/browser/chrome/browser_delegate.h"
++#if BUILDFLAG(IS_MAC)
++#include "bay/core/bay_engine_hooks.h"  // nogncheck
 +#endif
 +
  #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -36,10 +36,10 @@ index e9012019f..fbd21aad2 100644
  }
  
  void UnloadController::TabStripEmpty() {
-+#if BUILDFLAG(ENABLE_CEF)
++#if BUILDFLAG(IS_MAC)
 +  // Bay: see Browser::TabStripEmpty. The window stays open for new tabs.
-+  if (!is_attempting_to_close_browser() && browser_->cef_delegate() &&
-+      browser_->cef_delegate()->KeepsWindowWithoutTabs()) {
++  if (!is_attempting_to_close_browser() && browser_->bay_delegate() &&
++      browser_->bay_delegate()->KeepsWindowWithoutTabs()) {
 +    return;
 +  }
 +#endif
@@ -62,11 +62,11 @@ index e032fddae..b7409f412 100644
    if (browser) {
      switch (browser->GetType()) {
        case BrowserWindowInterface::Type::TYPE_NORMAL:
-+#if BUILDFLAG(ENABLE_CEF)
-+        // Bay: a normal browser that shows no tab strip (a CEF client's
-+        // own window, CefBrowserSettings.client_window) lays out like a popup;
++#if BUILDFLAG(IS_MAC)
++        // Bay: a normal browser that shows no tab strip (a Bay host's
++        // own window) lays out like a popup;
 +        // the tabbed layout expects the tabbed toolbar.
-+        if (browser->cef_delegate() &&
++        if (browser->bay_delegate() &&
 +            !WindowFeatureController::From(browser)->SupportsWindowFeature(
 +                WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
 +          return std::make_unique<BrowserViewPopupLayoutImpl>(
@@ -85,8 +85,8 @@ index ee592ac9d..3ab08b8ab 100644
  // ends.
  @property(assign, nonatomic) BOOL deferInputContextActivation;
 +// Bay: a view the embedder added as a subview of this one to show its
-+// own UI over the widget's views (CEF_NN_CLIENT_WINDOW in CEF's
-+// include/cef_bay.h). Hit testing and accessibility ask it first, so
++// own UI over the widget's views (BayEngine in the
++// macOS host). Hit testing and accessibility ask it first, so
 +// the points it covers reach its views and assistive technologies see its
 +// tree rather than the widget's views underneath.
 +@property(weak, nonatomic) NSView* bayEmbeddedView;

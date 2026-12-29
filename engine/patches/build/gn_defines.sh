@@ -1,6 +1,4 @@
-# GN args for the Bay CEF build (sourced by the step scripts).
-# CEF adds its own required args (enable_widevine, clang_use_chrome_plugins=false,
-# enable_rlz, enable_cdm_*...) in tools/gn_args.py.
+# Shared baseline for macOS BayEngine builds.
 _gn_args=(
   # Fast release build: no official/LTO/PGO, no DCHECKs, no symbols.
   is_official_build=false
@@ -17,9 +15,8 @@ _gn_args=(
   # Newer SDK than Chromium expects: never fail on warnings.
   treat_warnings_as_errors=false
   fatal_linker_warnings=false
-  # ungoogled-chromium flags.gn (158.0.8127.107-1), the subset that is safe with CEF.
-  # Not used: safe_browsing_mode=0, enable_mdns/enable_service_discovery/enable_reporting=false
-  # (build-breaking risk with CEF; domain substitution already cuts their Google endpoints).
+  # Preserve Safe Browsing, mDNS, service discovery and reporting support.
+  # Domain substitution blocks the upstream reporting endpoints.
   disable_fieldtrial_testing_config=true
   enable_hangout_services_extension=false
   enable_remoting=false

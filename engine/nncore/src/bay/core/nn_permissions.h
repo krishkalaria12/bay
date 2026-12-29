@@ -15,7 +15,7 @@ class WebContents;
 
 namespace nncore {
 
-// Installs NNCore's prompt factory (Chrome's SetCreatePermissionPromptFunction).
+// Installs BayEngine's permission prompt factory.
 void InstallPermissionPrompts();
 
 // "accept" | "deny" | "dismiss"; `remember` keeps the decision for the site (a

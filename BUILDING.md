@@ -44,42 +44,32 @@ The wrapper defaults to four Cargo build jobs and a 500-second wait. Set `CARGO_
 limit. A timeout exits with code 75 and reports the holder. Run the workspace checks once for the final changes.
 Leave long-running app sessions outside the lock so other worktrees can build.
 
-## 1. Download the engine sources
+## 1. Prepare BayEngine
 
-To keep an older engine build, first run `export CB="$HOME/chromium-build-158"` and keep that
-variable set for the download, incremental builds and app staging. The default is `~/chromium-build`.
+BayEngine builds the macOS Chromium framework directly from a Stable tag. The macOS candidate
+pins Chromium 159.0.8154.113 and the matching ungoogled patch series in
+[mac-engine-lock.json](engine/patches/build/mac-engine-lock.json). The release monitor continues
+to check the shipping pin in `engine-lock.json` until a validated framework is promoted.
+The other platforms continue to use their own pinned builds.
+
+Use a separate directory for each source revision. Keep `CB` set for builds and app staging.
 
 ```bash
-scripts/download-engine
+export CB="$HOME/chromium-build-159"
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+scripts/download-engine --prepare
 ```
 
-This downloads the pinned CEF/Chromium 158.0.8127.108 source and its tools into the selected directory. It
-doesn't compile anything. If the first Git fetch is interrupted, run it again: the script keeps the
-incomplete folder aside and starts over. Run it only once; after the first engine build, use the
-incremental command in step 2.
+Without `--prepare`, the command only syncs the pinned repositories, dependencies and tools.
+Preparation installs the macOS hooks, privacy patches, domain substitutions and Bay layers,
+checks the result against a clean replay, then generates the arm64 build. Rerun after a network
+failure. If a privacy phase was interrupted, keep that tree for diagnosis and choose a fresh `CB`.
+The legacy CEF checkout is never reset. Use the same environment with
+`source engine/patches/build/env.sh` for manual series commands.
 
 ## 2. Compile the engine
 
-Prepare the downloaded tree and build Chrome's framework once:
-
-```bash
-export NN_REPO="$PWD"
-export CB="${CB:-$HOME/chromium-build}"
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-
-scripts/agent/locked chromium -- bash -c '
-  set -e
-  bash "$CB/scripts/02-cef-patch-and-gen.sh"
-  python3 "$CB/scripts/03-ungoogled.py"
-  bash "$CB/scripts/04-domain-substitution.sh"
-  "$NN_REPO/scripts/agent/engine-build" -- -j 4 chrome_framework
-'
-```
-
-The first build takes several hours. `-j 4` keeps memory use within 16 GB of RAM; with more memory, raise
-it or leave it out.
-
-After that, rebuild only what changed:
+The first build takes several hours. Four jobs suit a 16 GB Mac. Use the same command for incremental builds.
 
 ```bash
 scripts/agent/engine-build -- -j 4 chrome_framework
@@ -90,17 +80,19 @@ first. Edit those folders in the repo, never the copies under the engine build d
 
 ### Compare an optimized macOS engine
 
-After the standard build, use the same checkout and environment to build a second framework. The
-`--optimized` flag fetches the Apple silicon profile pinned in Chromium's `chrome/build/mac-arm.pgo.txt`.
-GN imports the standard build's `args.gn` and overrides only `is_official_build=true`, `use_thin_lto=true`
-and `chrome_pgo_phase=2`. A failed profile fetch stops the build. The default build, app staging and
-prebuilt engine published for releases stay on the standard configuration.
+Follow the [optimization and benchmark guide](docs/engine-optimization.md) before promoting a candidate.
+
+You can build just the optimized framework after preparation. Run
+`scripts/agent/engine-build --optimized -- -j 2 chrome_framework`. The optimized build imports the
+standard configuration's generated `args.gn` and enables official build settings, ThinLTO, Chromium PGO
+and V8 builtins optimization. A failed profile fetch stops the build. Local staging, release packaging
+and engine publishing use the standard framework if present and otherwise select the optimized build.
+When both exist, set `NNCORE_FRAMEWORK` for staging or pass the framework path to `scripts/publish-engine.sh`.
 
 For a quick [compile check](docs/screenshots/engine-optimizations.png), run
 `scripts/agent/engine-build --optimized -- -j 4 obj/base/base/alias.o obj/base/base/aligned_memory.o`.
 A full build takes hours and needs room for a second output directory and the ThinLTO cache.
-Chromium 158 budgets 20 GiB per local macOS ThinLTO link plus 10 GiB in reserve
-(`build/toolchain/concurrent_links.gni`). Lowering Ninja's job count alone does not cap linker memory.
+Lowering Ninja's job count alone does not cap linker memory.
 
 Build both release apps from the same revision, with no edits between builds.
 
@@ -147,7 +139,7 @@ security key still work. An ad hoc build never opens your installed data (it pic
 Only a distribution build with Bay’s Developer ID signature can use the installed profile and its original
 `v10` Bay Safe Storage key. Test launches need a nonempty `BAY_DATA_DIR` separate from that profile. Even a
 signed build uses Chromium’s mock Keychain there. The host ignores data directory overrides in argv and
-`BAY_CHROMIUM_SWITCHES`. NNCore checks Chromium’s effective directory and mock switch again before opening
+`BAY_CHROMIUM_SWITCHES`. BayEngine checks Chromium’s effective directory and mock switch again before opening
 Safe Storage. A mismatch leaves the key unavailable. The installed profile path below the account home
 cannot contain symlinks.
 

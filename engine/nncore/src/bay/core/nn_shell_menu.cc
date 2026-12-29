@@ -18,6 +18,7 @@
 #include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/common/chrome_version.h"
 #include "components/vector_icons/vector_icons.h"
 #include "skia/ext/image_operations.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -60,7 +61,11 @@ const gfx::VectorIcon* Symbol(std::string_view name) {
       base::MakeFixedFlatMap<std::string_view, const gfx::VectorIcon*>({
           {"arrow.clockwise", &vector_icons::kRefreshIcon},
           {"arrow.counterclockwise", &vector_icons::kRefreshIcon},
+#if CHROME_VERSION_MAJOR >= 159
+          {"arrow.down", &vector_icons::kArrowDownwardIcon},
+#else
           {"arrow.down", &::kArrowDownwardIcon},
+#endif
           {"arrow.down.doc", &vector_icons::kDownloadIcon},
           {"arrow.left.arrow.right", &vector_icons::kSyncIcon},
           {"arrow.triangle.2.circlepath", &vector_icons::kRefreshIcon},

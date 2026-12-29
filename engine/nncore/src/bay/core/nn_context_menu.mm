@@ -3,13 +3,11 @@
 #import <AppKit/AppKit.h>
 #include <os/log.h>
 
-#include <map>
 #include <string>
 #include <vector>
 
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
-#include "base/no_destructor.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/renderer_context_menu/render_view_context_menu.h"
@@ -51,20 +49,10 @@ NNCoreTab* TabOf(content::WebContents* contents) {
              : nil;
 }
 
-class NNContextMenu;
-
-// Our menus alive now, so the show handler can tell when a callback into the host destroyed
-// the one it is showing (a tab closed from the host's side, say).
-std::map<const RenderViewContextMenu*, base::WeakPtr<NNContextMenu>>& LiveMenus() {
-  static base::NoDestructor<std::map<const RenderViewContextMenu*, base::WeakPtr<NNContextMenu>>>
-      menus;
-  return *menus;
-}
-
 class NNContextMenu : public RenderViewContextMenuMacCocoa {
  public:
   using RenderViewContextMenuMacCocoa::RenderViewContextMenuMacCocoa;
-  ~NNContextMenu() override { LiveMenus().erase(this); }
+  void Show() override;
 
   // After Init(): Chrome's items for UI our Browsers have none of (nn_page_menu, shared with Windows and Linux).
   // Picking Create QR Code dereferenced the missing ToolbarButtonProvider and the app vanished.
@@ -72,7 +60,6 @@ class NNContextMenu : public RenderViewContextMenuMacCocoa {
 
   // After Init(): the host's items for a selection.
   void AddHostItems() {
-    LiveMenus()[this] = weak_factory_.GetWeakPtr();
     const std::u16string& selection = params().selection_text;
     NNCoreTab* tab = TabOf(source_web_contents_);
     id<NNCoreTabDelegate> delegate = tab.delegate;
@@ -346,75 +333,65 @@ bool FindPicked(ui::MenuModel* model,
   return false;
 }
 
-}  // namespace
-
-void InstallContextMenuShowHandler() {
-  // Background (test) instances, and BAY_CONTEXT_MENU_LOG (CEF's menu log, release
-  // builds too): the menu goes to the host instead of the screen.
+void NNContextMenu::Show() {
   if (!getenv("BAY_BACKGROUND") && !getenv("BAY_CONTEXT_MENU_LOG")) {
+    RenderViewContextMenuMacCocoa::Show();
     return;
   }
-  RenderViewContextMenu::RegisterMenuShowHandlerCallback(
-      base::BindRepeating([](RenderViewContextMenu* menu) {
-        auto live = LiveMenus().find(menu);
-        if (live == LiveMenus().end()) {
-          return false;
-        }
-        base::WeakPtr<NNContextMenu> weak = live->second;
-        NNCoreTab* tab = TabOf(menu->GetWebContents());
-        id<NNCoreTabDelegate> delegate = tab.delegate;
-        const bool runs = [delegate respondsToSelector:@selector(tab:runContextMenu:)];
-        if (!runs && ![delegate respondsToSelector:@selector(tab:didShowContextMenu:)]) {
-          return false;
-        }
-        ui::SimpleMenuModel* model =
-            const_cast<ui::SimpleMenuModel*>(&menu->menu_model());
-        NSNumber* command = nil;
-        NSNumber* flags = nil;
-        NSArray* path = nil;
-        if (runs) {
-          NSDictionary* picked = [delegate tab:tab
-                                runContextMenu:@{
-                                  @"items" : DescribeMenu(model),
-                                  @"url" : base::SysUTF8ToNSString(
-                                      menu->params().page_url.spec()),
-                                  @"link" : base::SysUTF8ToNSString(
-                                      menu->params().link_url.spec()),
-                                }];
-          command = [picked[@"command"] isKindOfClass:NSNumber.class] ? picked[@"command"] : nil;
-          flags = [picked[@"flags"] isKindOfClass:NSNumber.class] ? picked[@"flags"] : nil;
-          path = [picked[@"path"] isKindOfClass:NSArray.class] ? picked[@"path"] : nil;
-        } else {
-          [delegate tab:tab didShowContextMenu:DescribeMenu(model)];
-        }
-        // The host may have closed the tab (and the menu with it) meanwhile.
-        if (!weak) {
-          return true;
-        }
-        // Not shown: closed at once, then the pick runs, as a Mac menu closes before its
-        // item's action. It runs as a click on it would (MenuControllerCocoa's
-        // itemSelected:): ActivatedAt on the model that owns it, which for a top-level item
-        // is the menu's own ExecuteCommand.
-        ui::MenuModel* owner = nullptr;
-        size_t index = 0;
-        const bool found =
-            command && FindPicked(model, path, command.intValue, &owner, &index);
-        // Which model runs it, in the system log ([nncore-menu]): a submenu's first item
-        // names it.
-        if (command && getenv("BAY_CONTEXT_MENU_LOG")) {
-          const std::string where =
-              !found            ? "not found"
-              : owner == model ? "top level"
-                               : "submenu [" + base::UTF16ToUTF8(owner->GetLabelAt(0)) + ", …]";
-          os_log(OS_LOG_DEFAULT, "[nncore-menu] pick %d: %{public}s", command.intValue,
-                 where.c_str());
-        }
-        menu->MenuClosed(model);
-        if (weak && found && owner->IsEnabledAt(index)) {
-          owner->ActivatedAt(index, flags.intValue);
-        }
-        return true;
-      }));
+  base::WeakPtr<NNContextMenu> weak = weak_factory_.GetWeakPtr();
+  NNCoreTab* tab = TabOf(GetWebContents());
+  id<NNCoreTabDelegate> delegate = tab.delegate;
+  const bool runs = [delegate respondsToSelector:@selector(tab:runContextMenu:)];
+  if (!runs && ![delegate respondsToSelector:@selector(tab:didShowContextMenu:)]) {
+    RenderViewContextMenuMacCocoa::Show();
+    return;
+  }
+  ui::SimpleMenuModel* model = &menu_model_;
+  NSNumber* command = nil;
+  NSNumber* flags = nil;
+  NSArray* path = nil;
+  if (runs) {
+    NSDictionary* picked = [delegate tab:tab
+                          runContextMenu:@{
+                            @"items" : DescribeMenu(model),
+                            @"url" : base::SysUTF8ToNSString(
+                                params().page_url.spec()),
+                            @"link" : base::SysUTF8ToNSString(
+                                params().link_url.spec()),
+                          }];
+    command = [picked[@"command"] isKindOfClass:NSNumber.class] ? picked[@"command"] : nil;
+    flags = [picked[@"flags"] isKindOfClass:NSNumber.class] ? picked[@"flags"] : nil;
+    path = [picked[@"path"] isKindOfClass:NSArray.class] ? picked[@"path"] : nil;
+  } else {
+    [delegate tab:tab didShowContextMenu:DescribeMenu(model)];
+  }
+  // The host may have closed the tab (and the menu with it) meanwhile.
+  if (!weak) {
+    return;
+  }
+  // Not shown: closed at once, then the pick runs, as a Mac menu closes before its
+  // item's action. It runs as a click on it would (MenuControllerCocoa's
+  // itemSelected:): ActivatedAt on the model that owns it, which for a top-level item
+  // is the menu's own ExecuteCommand.
+  ui::MenuModel* owner = nullptr;
+  size_t index = 0;
+  const bool found =
+      command && FindPicked(model, path, command.intValue, &owner, &index);
+  // Which model runs it, in the system log ([nncore-menu]): a submenu's first item
+  // names it.
+  if (command && getenv("BAY_CONTEXT_MENU_LOG")) {
+    const std::string where =
+        !found            ? "not found"
+        : owner == model ? "top level"
+                         : "submenu [" + base::UTF16ToUTF8(owner->GetLabelAt(0)) + ", …]";
+    os_log(OS_LOG_DEFAULT, "[nncore-menu] pick %d: %{public}s", command.intValue,
+           where.c_str());
+  }
+  MenuClosed(model);
+  if (weak && found && owner->IsEnabledAt(index)) {
+    owner->ActivatedAt(index, flags.intValue);
+  }
 }
 
+}  // namespace
 }  // namespace nncore

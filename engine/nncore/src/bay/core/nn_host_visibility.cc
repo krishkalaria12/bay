@@ -36,6 +36,17 @@ class HostVisibility : public content::WebContentsUserData<HostVisibility> {
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(HostVisibility);
 
+// TabDialogManager moved from TabFeatures to tab user data in Chromium 159.
+template <typename Manager, typename Tab>
+Manager* DialogManagerFor(Tab* tab) {
+  if constexpr (requires { Manager::From(tab); }) {
+    return Manager::From(tab);
+  } else {
+    auto* features = tab->GetTabFeatures();
+    return features ? features->tab_dialog_manager() : nullptr;
+  }
+}
+
 int Answer(content::WebContents* contents) {
   std::optional<bool> shown = ShownByHost(contents);
   return shown ? *shown : -1;
@@ -64,12 +75,9 @@ void NoteTabShownByHost(content::WebContents* contents, bool shown) {
   }
   // A tab-modal dialog (TabDialogManager) shows exactly while its page does.
   if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents)) {
-    if (auto* features = tab->GetTabFeatures()) {
-      if (auto* dialogs = features->tab_dialog_manager()) {
-        if (dialogs->UpdateDialogVisibility()) {
-          dialogs->UpdateModalDialogBounds();
-        }
-      }
+    if (auto* dialogs = DialogManagerFor<tabs::TabDialogManager>(tab);
+        dialogs && dialogs->UpdateDialogVisibility()) {
+      dialogs->UpdateModalDialogBounds();
     }
   }
 }

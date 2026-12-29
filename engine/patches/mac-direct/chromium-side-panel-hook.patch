@@ -1,0 +1,82 @@
+diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils.cc b/chrome/browser/ui/extensions/extension_side_panel_utils.cc
+index c78f519..7a766b8 100644
+--- a/chrome/browser/ui/extensions/extension_side_panel_utils.cc
++++ b/chrome/browser/ui/extensions/extension_side_panel_utils.cc
+@@ -14,6 +14,11 @@
+ #include "content/public/browser/web_contents.h"
+ #include "extensions/common/extension_id.h"
+
++#include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "bay/core/bay_engine_hooks.h"  // nogncheck
++#endif
++
+ namespace extensions::side_panel_util {
+
+ namespace {
+@@ -53,6 +58,13 @@ bool IsKeyActiveInRegistry(SidePanelRegistry* registry,
+ // Defined in extension_side_panel_utils.h
+ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
+                               const ExtensionId& extension_id) {
++#if BUILDFLAG(IS_MAC)
++  // The Bay host may draw extension side panels itself.
++  if (bay_engine::HandleExtensionSidePanel(browser_window, nullptr, extension_id,
++                                    /*open=*/true)) {
++    return;
++  }
++#endif
+   if (!browser_window) {
+     return;
+   }
+@@ -71,6 +83,12 @@ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
+ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
+                                   content::WebContents* web_contents,
+                                   const ExtensionId& extension_id) {
++#if BUILDFLAG(IS_MAC)
++  if (bay_engine::HandleExtensionSidePanel(&browser_window, web_contents, extension_id,
++                                    /*open=*/true)) {
++    return;
++  }
++#endif
+   SidePanelUI* side_panel_ui = SidePanelUI::From(&browser_window);
+   if (!side_panel_ui) {
+     return;
+@@ -144,6 +162,12 @@ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
+ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
+                                       content::WebContents& web_contents,
+                                       const ExtensionId& extension_id) {
++#if BUILDFLAG(IS_MAC)
++  if (bay_engine::HandleExtensionSidePanel(&browser_window, &web_contents, extension_id,
++                                    /*open=*/true)) {
++    return;
++  }
++#endif
+   SidePanelEntry::Key extension_key =
+       SidePanelEntry::Key(SidePanelEntry::Id::kExtension, extension_id);
+
+@@ -171,6 +195,12 @@ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
+ // Declared in extension_side_panel_utils.h
+ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
+                                    const ExtensionId& extension_id) {
++#if BUILDFLAG(IS_MAC)
++  if (bay_engine::HandleExtensionSidePanel(browser_window, nullptr, extension_id,
++                                    /*open=*/false)) {
++    return;
++  }
++#endif
+   if (!browser_window) {
+     return;
+   }
+@@ -208,6 +238,12 @@ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
+ void CloseContextualExtensionSidePanel(BrowserWindowInterface* browser_window,
+                                        content::WebContents* web_contents,
+                                        const ExtensionId& extension_id) {
++#if BUILDFLAG(IS_MAC)
++  if (bay_engine::HandleExtensionSidePanel(browser_window, web_contents, extension_id,
++                                    /*open=*/false)) {
++    return;
++  }
++#endif
+   if (!browser_window || !web_contents) {
+     return;
+   }

@@ -172,7 +172,7 @@ jobs:
           pnpm turbo run test --filter=@bay/mobile-pagescripts
           node --test "apps/android/scripts/*.test.ts"
           node --test crates/app/bay-runtime/src/page_interactions.test.mjs
-          node --test packages/chromium/macos/theme_sampler.test.mjs
+          node --test packages/chromium/macos/theme_sampler.test.mjs scripts/benchmarks/engine.test.mjs
       - name: Shell script syntax
         run: |
           for script in scripts/gpui/build-app.sh scripts/gpui/test-start.sh scripts/release/gpui-archive.sh scripts/release.sh scripts/release/sign-developer-id.sh; do
@@ -230,6 +230,8 @@ jobs:
       - name: Engine and patch script tests
         run: |
           python3 -m unittest \
+            engine/patches/test_direct_privacy.py \
+            scripts/test_mac_engine.py \
             engine/patches/test_series.py \
             engine/patches/test_ungoogled.py \
             engine/patches/test_linux_sysroot.py \

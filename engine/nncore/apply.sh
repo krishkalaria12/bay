@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Puts NNCore into the Chromium tree: copies src/bay/core/ to //bay/core (the content blocker's filters it builds on,
-# //bay/filter, are engine/shared's) and adds its hooks:
-# a dep of the macOS //chrome:chrome_dll on //bay/core (Chrome's framework then links
-# our layer), ChromeMain making NNCore's main delegate, Browser asking NNCore for the window of a
-# Browser Chrome makes itself, HistoryTabHelper asking NNCore which tabs are history,
-# declarativeNetRequest telling it which rules matched a tab's requests and when an extension's
-# rulesets are in force, fewer idle wakeups (CPU sampling, the disk check, Bluetooth polling and the
-# phone scan for passkeys), and four
-# CHECKs made tolerant of Browsers without a BrowserView (CEF's and Chrome's behaviour unchanged).
+# Install BayEngine's macOS layer after apply-hooks.sh and the patch series.
+# The framework links //bay/core. ChromeMain creates the host delegate and
+# the remaining hooks connect Chromium UI, history, extensions and idle work.
 # Idempotent. Never touches
 # args.gn; the next autoninja re-runs gn by itself.
 #
@@ -18,7 +12,13 @@
 #   scripts/agent/locked chromium -- autoninja -C out/Release_GN_arm64 chrome_framework
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-src=${CHROMIUM_SRC:-$HOME/chromium-build/chromium_git/chromium/src}
+if [[ -z "${CHROMIUM_SRC:-}" ]]; then
+  source "$here/../patches/build/env.sh"
+fi
+src=$CHROMIUM_SRC
+
+# Reject legacy or unprepared trees before rsync can change the installed layer.
+"$here/apply-hooks.sh" --check "$src"
 
 if [[ "${1:-}" == --check ]]; then
   diff -r "$here/src/bay/core" "$src/bay/core" >/dev/null &&
@@ -29,7 +29,6 @@ if [[ "${1:-}" == --check ]]; then
     grep -q 'Bay: NNCore' "$src/chrome/browser/ui/sad_tab_controller.cc" &&
     grep -q 'g_bay_external_protocol_dialog(' "$src/chrome/browser/external_protocol/external_protocol_handler.cc" &&
     grep -q 'nncore::NNMainDelegate' "$src/chrome/app/chrome_main.cc" &&
-    grep -q 'Bay: NNCore' "$src/chrome/browser/ui/browser_window/internal/browser_window_features.cc" &&
     grep -q 'Bay: NNCore' "$src/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc" &&
     grep -q 'Bay: NNCore' "$src/chrome/browser/ui/toasts/toast_controller.cc" &&
     grep -q 'Bay: NNCore shows no toast' "$src/chrome/browser/ui/toasts/toast_controller.cc" &&
@@ -41,6 +40,7 @@ if [[ "${1:-}" == --check ]]; then
     grep -q 'g_bay_extension_installed(' "$src/chrome/browser/ui/extensions/extension_install_ui_desktop.cc" &&
     grep -q 'g_bay_prompts_without_tab' "$src/chrome/browser/download/download_crx_util.cc" &&
     grep -q 'g_bay_tab_shown_by_host' "$src/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_strip_observer_helper.cc" &&
+    grep -q 'g_bay_permission_prompt(web_contents' "$src/chrome/browser/ui/views/permissions/permission_prompt_factory.cc" &&
     grep -q 'g_bay_permission_tab_shown' "$src/components/permissions/permission_request_manager.cc" &&
     grep -q 'g_bay_user_agent_brand' "$src/components/embedder_support/user_agent_utils.cc" &&
     grep -q 'BayHostVisibilityChanged' "$src/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_strip_observer_helper.h" &&
@@ -77,8 +77,7 @@ open(path, "w").write(s[:at] + hook + s[at:])
 print("hooked //chrome:chrome_dll")
 PY
 
-# ChromeMain (chrome/app/chrome_main.cc, compiled only into Chrome's framework, never by
-# CEF) makes NNCore's delegate, a ChromeMainDelegate, for every process.
+# ChromeMain makes the BayEngine delegate for every process.
 python3 - "$src/chrome/app/chrome_main.cc" <<'PY'
 import sys
 path = sys.argv[1]
@@ -100,44 +99,6 @@ open(path, "w").write(s)
 print("hooked ChromeMain")
 PY
 
-# Two CEF-added functions in Chrome's BrowserWindowFeatures CHECK that every Browser has a
-# BrowserView; ours don't. Without one they now do nothing (CEF's Browsers always have one,
-# so CEF behaves as before).
-python3 - "$src/chrome/browser/ui/browser_window/internal/browser_window_features.cc" <<'PY'
-import sys
-path = sys.argv[1]
-s = open(path).read()
-if "Bay: NNCore" in s:
-    sys.exit(0)
-old1 = """void BrowserWindowFeatures::InitPostTabModelConstruction(
-    BrowserWindowInterface* interface) {
-  auto* browser_view = BrowserView::GetBrowserViewForBrowser(interface);
-  CHECK(browser_view);
-"""
-new1 = """void BrowserWindowFeatures::InitPostTabModelConstruction(
-    BrowserWindowInterface* interface) {
-  auto* browser_view = BrowserView::GetBrowserViewForBrowser(interface);
-  // Bay: NNCore's Browsers have no BrowserView (engine/nncore).
-  if (!browser_view) {
-    return;
-  }
-"""
-old2 = """  auto* browser_view = BrowserView::GetBrowserViewForBrowser(interface);
-  CHECK(browser_view);
-
-  if (auto cef_delegate = browser_view->browser()->cef_delegate()) {
-    cef_delegate->OnWebContentsCreated(target_contents);
-  }"""
-new2 = """  // Bay: NNCore's Browsers have no BrowserView (engine/nncore).
-  if (auto cef_delegate = interface->cef_delegate()) {
-    cef_delegate->OnWebContentsCreated(target_contents);
-  }"""
-assert old1 in s and old2 in s
-s = s.replace(old1, new1).replace(old2, new2)
-open(path, "w").write(s)
-print("hooked BrowserWindowFeatures")
-PY
-
 # Reading mode's side panel controller CHECKs that only tests have a Browser without a side
 # panel UI. A viewless Browser has none (until NNCore implements SidePanelUI, as Dia does).
 python3 - "$src/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc" <<'PY'
@@ -150,9 +111,8 @@ old = """    if (!webui_browser::IsWebUIBrowserEnabled()) {
       CHECK_IS_TEST();
     }"""
 new = """    // Bay: NNCore's Browsers have no BrowserView, so no side panel UI.
-    // (Every Browser has a delegate under NNCore; CEF's always have a side panel.)
     if (!webui_browser::IsWebUIBrowserEnabled() &&
-        !browser_window_interface->cef_delegate()) {
+        !browser_window_interface->bay_delegate()) {
       CHECK_IS_TEST();
     }"""
 assert s.count(old) == 1
@@ -173,10 +133,9 @@ old = """    if (!webui_browser::IsWebUIBrowserEnabled()) {
       CHECK_IS_TEST();
     }"""
 new = """    // Bay: NNCore's Browsers have no BrowserView to anchor a toast to.
-    // (Every Browser has a delegate under NNCore; CEF's always have a view.)
     if (!webui_browser::IsWebUIBrowserEnabled() &&
         !(browser_window_interface_ &&
-          browser_window_interface_->cef_delegate())) {
+          browser_window_interface_->bay_delegate())) {
       CHECK_IS_TEST();
     }"""
 assert s.count(old) == 1
@@ -197,7 +156,7 @@ old = """bool ToastController::MaybeShowToast(ToastParams params) {
   if (!CanShowToast(params.toast_id)) {"""
 new = """bool ToastController::MaybeShowToast(ToastParams params) {
   // Bay: NNCore shows no toast without an anchor, before any state is set.
-  if (browser_window_interface_ && browser_window_interface_->cef_delegate()) {
+  if (browser_window_interface_ && browser_window_interface_->bay_delegate()) {
     const ToastSpecification* spec =
         toast_registry_->GetToastSpecification(params.toast_id);
     if (!spec || !GetAnchorView(spec->is_global_scope())) {
@@ -213,8 +172,7 @@ PY
 
 # A Browser Chrome makes itself (chrome.windows.create, an incognito window, undocked DevTools,
 # document Picture in Picture) asks NNCore for its window before Chrome builds a BrowserView:
-# NNCore may host it in one of the app's windows. The factory is only ever set by NNCore, so
-# CEF (which compiles this file too) behaves as before.
+# NNCore may host it in one of the app's windows.
 python3 - "$src/chrome/browser/ui/browser.cc" <<'PY2'
 import sys
 path = sys.argv[1]
@@ -224,17 +182,13 @@ if "g_bay_browser_window_factory" in s:
 old_ctor = "Browser::Browser(BrowserWindowCreateParams params)\n"
 decl = ("// Bay: NNCore (engine/nncore) supplies the window of a Browser it hosts.\n"
         "BrowserWindow* (*g_bay_browser_window_factory)(Browser*) = nullptr;\n\n")
-old = """  features_->Init(this);
-
-  window_ =
+old = """  window_ =
       custom_window
           ? std::unique_ptr<BrowserWindow, BrowserWindowDeleter>(custom_window)
           : BrowserWindow::CreateBrowserWindow(this, user_gesture,
                                                in_tab_dragging);
 """
-new = """  features_->Init(this);
-
-  // Bay: NNCore may host a Browser Chrome makes itself.
+new = """  // Bay: NNCore may host a Browser Chrome makes itself.
   BrowserWindow* const hosted_window =
       !custom_window && g_bay_browser_window_factory
           ? g_bay_browser_window_factory(this)
@@ -279,7 +233,7 @@ PY2
 # entries (BrowserAutofillManager), saved passwords (PasswordAutofillManager, the manual
 # fallback), so the host hears of all of them (tab:didShowAutofillSuggestions:); also when its
 # search bar couldn't take focus in an app that isn't active (Chrome then doesn't count it
-# shown, though it is on screen). Only NNCore sets the hook, so CEF behaves as before.
+# shown, though it is on screen). Only NNCore sets the hook.
 python3 - "$src/chrome/browser/ui/autofill/autofill_popup_controller_impl.cc" <<'PY2'
 import sys
 path = sys.argv[1]
@@ -331,7 +285,7 @@ PY2
 # base: with NNCore's translucent page background (the host's pageBackgroundColor), every
 # navigation that swapped views after the last page reported its background lost it. With the
 # hook set, the opacity follows the colours the embedder set, as SetBackgroundColor's does.
-# Only NNCore sets the hook, so CEF behaves as before.
+# Only NNCore sets the hook.
 python3 - "$src/content/browser/renderer_host/render_widget_host_view_base.cc" <<'PY2'
 import sys
 path = sys.argv[1]
@@ -371,7 +325,7 @@ PY2
 # Chrome's "Open <app>?" dialog for a link to another app (mailto: aside, which Chrome opens
 # unasked) asks NNCore first, before the Mac's "no app for this scheme" check: for the host's
 # tabs the host shows its own (and launches through Chrome on "open"). Only NNCore sets the
-# hook, so CEF behaves as before.
+# hook.
 python3 - "$src/chrome/browser/external_protocol/external_protocol_handler.cc" <<'PY2'
 import sys
 path = sys.argv[1]
@@ -410,7 +364,7 @@ PY2
 
 # HistoryTabHelper asks NNCore whether a tab's navigations are history: the host's own pages
 # (the content blocker's hidden extension page, extension popups and side panels) never are,
-# as CEF's Alloy browsers never were. Only NNCore sets the hook, so CEF behaves as before.
+# Only NNCore sets the hook.
 python3 - "$src/chrome/browser/history/history_tab_helper.cc" <<'PY2'
 import sys
 path = sys.argv[1]
@@ -442,7 +396,7 @@ PY2
 # declarativeNetRequest's ActionTracker tells NNCore of each rule an extension's ruleset applied
 # to a tab's request (block, redirect…), as it counts them for the action's badge: the host's
 # blocked count follows what was stopped, redirects to a stand-in included. Only NNCore sets
-# the hook, so CEF behaves as before.
+# the hook.
 python3 - "$src/extensions/browser/api/declarative_net_request/action_tracker.cc" <<'PY2'
 import sys
 path = sys.argv[1]
@@ -479,7 +433,7 @@ PY2
 # Chrome skipped them all as "checksum not found" and the content blocker had no rules in a new
 # profile until its service worker turned its lists on again. Now they're indexed on that first
 # load (as Chrome indexes a ruleset enabled after install) and their checksums kept. Only NNCore
-# loads component extensions with rulesets and sets the hook, so CEF behaves as before.
+# loads component extensions with rulesets and sets the hook.
 python3 - "$src/extensions/browser/api/declarative_net_request/rules_monitor_service.cc" <<'PY2'
 import sys
 path = sys.argv[1]
@@ -559,9 +513,9 @@ s = open(path).read()
 if "Bay: NNCore" in s:
     sys.exit(0)
 old_inc = '#include "components/tabs/public/tab_interface.h"\n'
-new_inc = old_inc + ('\n#include "cef/libcef/features/features.h"\n'
-                     '#if BUILDFLAG(ENABLE_CEF)\n'
-                     '#include "cef/libcef/browser/chrome/hidden_from_extensions.h"  // nogncheck\n'
+new_inc = old_inc + ('\n#include "build/build_config.h"\n'
+                     '#if BUILDFLAG(IS_MAC)\n'
+                     '#include "bay/core/bay_engine_hooks.h"  // nogncheck\n'
                      '#endif\n')
 old = """  if (restrict_to_normal_browsers &&
       browser.GetType() != BrowserWindowInterface::TYPE_NORMAL) {
@@ -569,9 +523,9 @@ old = """  if (restrict_to_normal_browsers &&
   }
 """
 new = old + """
-#if BUILDFLAG(ENABLE_CEF)
+#if BUILDFLAG(IS_MAC)
   // Bay: NNCore. The host's own hidden pages are no extension's window.
-  if (cef::IsHiddenFromExtensions(&browser)) {
+  if (bay_engine::IsHiddenFromExtensions(&browser)) {
     return false;
   }
 #endif
@@ -648,7 +602,7 @@ PY2
 # Client hints and navigator.userAgentData name the browser by its product name, which a
 # Chromium-branded build leaves out ("Chromium" and the GREASE brand only). Meet and other sites
 # gate features on a "Google Chrome" brand, which Chrome-based browsers (Arc, Dia) report. With
-# the hook set, the brand list is Chrome's. Only NNCore sets the hook, so CEF behaves as before.
+# the hook set, the brand list is Chrome's. Only NNCore sets the hook.
 python3 - "$src/components/embedder_support/user_agent_utils.cc" <<'PY2'
 import sys
 path = sys.argv[1]
@@ -785,6 +739,35 @@ open(path, "w").write(s)
 print("hooked auto picture-in-picture's tab strip observer")
 PY2
 
+# A hosted tab asks BayEngine for a permission prompt before Chrome looks for
+# a BrowserView. Ordinary tabs continue through Chrome's own prompt selection.
+python3 - "$src/chrome/browser/ui/views/permissions/permission_prompt_factory.cc" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+source = path.read_text()
+if "g_bay_permission_prompt" in source:
+    sys.exit(0)
+anchor = """std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPrompt(
+    content::WebContents* web_contents,
+    permissions::PermissionPrompt::Delegate* delegate) {
+"""
+hook = """std::unique_ptr<permissions::PermissionPrompt> (*g_bay_permission_prompt)(
+    content::WebContents*, permissions::PermissionPrompt::Delegate*, bool*) = nullptr;
+
+""" + anchor + """  if (g_bay_permission_prompt) {
+    bool use_chrome = true;
+    auto prompt = g_bay_permission_prompt(web_contents, delegate, &use_chrome);
+    if (!use_chrome) {
+      return prompt;
+    }
+  }
+
+"""
+assert source.count(anchor) == 1
+path.write_text(source.replace(anchor, hook))
+PY
+
 # Permission prompts follow the tab strip's active tab: a split's other pane (shown, not the strip's
 # active tab) couldn't prompt until focused, and a page under the host's own page (New Tab, another
 # Space) could. With the hook set, a tab the host reported (engine/nncore nn_host_visibility.h) can
@@ -897,7 +880,7 @@ path = sys.argv[1]
 s = open(path).read()
 if "g_bay_tab_shown_by_host" in s:
     sys.exit(0)
-old_ns = "namespace tabs {\n\nclass TabDialogWidgetObserver"
+old_ns = "namespace tabs {\n"
 decl = """// Bay: NNCore (engine/nncore) shows tabs itself: 1 shown, 0 hidden, -1 the strip decides.
 extern int (*g_bay_tab_shown_by_host)(content::WebContents*);
 

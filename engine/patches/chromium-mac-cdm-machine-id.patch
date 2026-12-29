@@ -1,0 +1,68 @@
+diff --git a/chrome/browser/media/BUILD.gn b/chrome/browser/media/BUILD.gn
+--- a/chrome/browser/media/BUILD.gn
++++ b/chrome/browser/media/BUILD.gn
+@@ -542,6 +542,8 @@
+       }
+       if (enable_rlz) {
+         deps += [ "//rlz:rlz_lib" ]
++      } else if (is_mac) {
++        deps += [ "//rlz:cdm_machine_id" ]
+       }
+     }
+
+diff --git a/chrome/browser/media/cdm_storage_id.cc b/chrome/browser/media/cdm_storage_id.cc
+--- a/chrome/browser/media/cdm_storage_id.cc
++++ b/chrome/browser/media/cdm_storage_id.cc
+@@ -21,11 +21,11 @@
+ #endif
+
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+-#if BUILDFLAG(ENABLE_RLZ)
++#if BUILDFLAG(ENABLE_RLZ) || BUILDFLAG(IS_MAC)
+ #include "rlz/lib/machine_id.h"
+ #else
+-#error "RLZ must be enabled on Windows/Mac"
+-#endif  // BUILDFLAG(ENABLE_RLZ)
++#error "RLZ must be enabled on Windows"
++#endif
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+
+ namespace {
+diff --git a/rlz/BUILD.gn b/rlz/BUILD.gn
+--- a/rlz/BUILD.gn
++++ b/rlz/BUILD.gn
+@@ -32,6 +32,25 @@
+   ]
+ }
+
++# Preserve the macOS CDM storage ID without linking RLZ reporting or its store.
++if (is_mac && !enable_rlz) {
++  source_set("cdm_machine_id") {
++    visibility = [ "//chrome/browser/media:impl" ]
++    sources = [
++      "lib/crc8.cc",
++      "lib/crc8.h",
++      "lib/machine_id.cc",
++      "lib/machine_id.h",
++      "mac/lib/machine_id_mac.cc",
++    ]
++    deps = [
++      ":rlz_utils",
++      "//base",
++    ]
++    frameworks = [ "IOKit.framework" ]
++  }
++}
++
+ if (enable_rlz_support) {
+   source_set("rlz_lib_no_network") {
+     sources = [
+@@ -201,7 +220,7 @@
+   }
+ }
+
+-if (!is_ios && !is_android) {
++if (enable_rlz_support && !is_ios && !is_android) {
+   executable("rlz_id") {
+     sources = [ "examples/rlz_id.cc" ]
+     deps = [

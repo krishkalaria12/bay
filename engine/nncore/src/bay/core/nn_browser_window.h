@@ -22,6 +22,8 @@
 #include "chrome/browser/ui/find_bar/find_bar.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+#include "chrome/common/chrome_version.h"
+#include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 
 class Browser;
 class DevtoolsUIController;
@@ -181,6 +183,10 @@ class NNFindBar : public FindBar {
   gfx::Range GetSelectedRange() const override;
   void UpdateUIForFindResult(const find_in_page::FindNotificationDetails& result,
                              const std::u16string& find_text) override {}
+#if CHROME_VERSION_MAJOR >= 159
+  bool IsMatchCase() const override { return match_case_; }
+  void SetMatchCase(bool match_case) override { match_case_ = match_case; }
+#endif
   void AudibleAlert() override {}
   bool IsFindBarVisible() const override;
   void RestoreSavedFocus() override {}
@@ -195,6 +201,9 @@ class NNFindBar : public FindBar {
  private:
   raw_ptr<FindBarController> controller_ = nullptr;
   std::u16string find_text_;
+#if CHROME_VERSION_MAJOR >= 159
+  bool match_case_ = false;
+#endif
   bool visible_ = false;
 };
 
@@ -269,7 +278,7 @@ class NNBrowserWindow : public BrowserWindow, public ExclusiveAccessContext {
   void FocusToolbar() override {}
   void ToolbarSizeChanged(bool is_animating) override {}
   void TabDraggingStatusChanged(bool is_dragging) override {}
-  void LinkOpeningFromGesture(WindowOpenDisposition disposition) override {}
+  void LinkOpeningFromGesture(ui::mojom::WindowOpenDisposition disposition) override {}
   void FocusAppMenu() override {}
   bool IsTabStripEditable() const override;
   void DisableTabStripEditingForTesting() override {}

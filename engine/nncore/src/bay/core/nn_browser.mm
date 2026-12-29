@@ -84,25 +84,25 @@ extern void (*g_bay_dnr_rule_matched)(
 
 namespace nncore {
 
-const char* DispositionName(WindowOpenDisposition disposition) {
+const char* DispositionName(ui::mojom::WindowOpenDisposition disposition) {
   switch (disposition) {
-    case WindowOpenDisposition::kCurrentTab:
+    case ui::mojom::WindowOpenDisposition::kCurrentTab:
       return "current_tab";
-    case WindowOpenDisposition::kSingletonTab:
+    case ui::mojom::WindowOpenDisposition::kSingletonTab:
       return "singleton_tab";
-    case WindowOpenDisposition::kNewForegroundTab:
+    case ui::mojom::WindowOpenDisposition::kNewForegroundTab:
       return "foreground_tab";
-    case WindowOpenDisposition::kNewBackgroundTab:
+    case ui::mojom::WindowOpenDisposition::kNewBackgroundTab:
       return "background_tab";
-    case WindowOpenDisposition::kNewPopup:
+    case ui::mojom::WindowOpenDisposition::kNewPopup:
       return "popup";
-    case WindowOpenDisposition::kNewWindow:
+    case ui::mojom::WindowOpenDisposition::kNewWindow:
       return "window";
-    case WindowOpenDisposition::kNewPictureInPicture:
+    case ui::mojom::WindowOpenDisposition::kNewPictureInPicture:
       return "picture_in_picture";
-    case WindowOpenDisposition::kOffTheRecord:
+    case ui::mojom::WindowOpenDisposition::kOffTheRecord:
       return "off_the_record";
-    case WindowOpenDisposition::kNewSplitView:
+    case ui::mojom::WindowOpenDisposition::kNewSplitView:
       return "split_view";
     default:
       return "other";
@@ -371,7 +371,7 @@ Browser* WindowHost::BrowserFor(Profile* profile) {
   params.window = window;
   params.omit_from_session_restore = true;
   params.should_trigger_session_restore = false;
-  params.cef_params = base::MakeRefCounted<NNCreateParams>(GetWeakPtr());
+  params.bay_host = GetWeakPtr();
   Browser* browser = static_cast<Browser*>(CreateBrowserWindow(std::move(params)));
   window->AttachBrowser(browser);
   AddBrowser(browser);
@@ -704,7 +704,7 @@ void WindowHost::OnTabStripModelChanged(
       bridge->EnsureFaviconObserved();
       bridge->EnsurePopupsObserved();
       bridge->EnsureZoomObserved();
-      std::optional<WindowOpenDisposition> disposition =
+      std::optional<ui::mojom::WindowOpenDisposition> disposition =
           bridge->TakeOpenDisposition();
       content::WebContents* source = bridge->open_source();
       if (!disposition && pending_open_.disposition) {
@@ -713,7 +713,7 @@ void WindowHost::OnTabStripModelChanged(
         bridge->set_open(*disposition, source);
       }
       if (!disposition && g_bay_devtools_new_window_target) {
-        disposition = WindowOpenDisposition::kNewWindow;
+        disposition = ui::mojom::WindowOpenDisposition::kNewWindow;
       }
       if (!source) {
         tabs::TabInterface* opener_tab =
@@ -724,8 +724,8 @@ void WindowHost::OnTabStripModelChanged(
           source ? TabBridge::GetOrCreate(source)->tab() : nil;
       if (!disposition) {
         disposition = tab_strip_model->active_index() == inserted.index
-                          ? WindowOpenDisposition::kNewForegroundTab
-                          : WindowOpenDisposition::kNewBackgroundTab;
+                          ? ui::mojom::WindowOpenDisposition::kNewForegroundTab
+                          : ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
       }
       if ([delegate respondsToSelector:@selector
                     (window:didInsertTab:opener:disposition:)]) {
@@ -889,16 +889,10 @@ void WindowHost::QuitCancelled() {
 
 // --- NNBrowserDelegate ------------------------------------------------------------------
 
-NNBrowserDelegate::NNBrowserDelegate(Browser* browser,
-                                     base::WeakPtr<WindowHost> host)
-    : browser_(browser), host_(host), is_ours_(!!host) {}
+NNBrowserDelegate::NNBrowserDelegate(base::WeakPtr<WindowHost> host)
+    : host_(host), is_ours_(!!host) {}
 
 NNBrowserDelegate::~NNBrowserDelegate() = default;
-
-std::unique_ptr<content::WebContents> NNBrowserDelegate::AddWebContents(
-    std::unique_ptr<content::WebContents> new_contents) {
-  return new_contents;
-}
 
 bool NNBrowserDelegate::KeepsWindowWithoutTabs() const {
   // A profile's Browser stays while its window is open, tabs or not; the host decides.
@@ -919,8 +913,8 @@ void NNBrowserDelegate::DevToolsDockChanged(content::WebContents* inspected,
 }
 
 NNBrowserDelegate* DelegateFor(const BrowserWindowInterface* browser) {
-  // Every Browser's delegate is ours: NNCore defines cef::BrowserDelegate::Create.
-  return browser ? static_cast<NNBrowserDelegate*>(browser->cef_delegate())
+  // Every Browser's delegate is ours: NNCore defines bay_engine::BrowserDelegate::Create.
+  return browser ? static_cast<NNBrowserDelegate*>(browser->bay_delegate())
                  : nullptr;
 }
 
@@ -949,14 +943,14 @@ NNWebContentsDelegate::NNWebContentsDelegate(
 NNWebContentsDelegate::~NNWebContentsDelegate() = default;
 
 namespace {
-bool IsWindowDisposition(WindowOpenDisposition d) {
-  return d == WindowOpenDisposition::kNewPopup ||
-         d == WindowOpenDisposition::kNewWindow;
+bool IsWindowDisposition(ui::mojom::WindowOpenDisposition d) {
+  return d == ui::mojom::WindowOpenDisposition::kNewPopup ||
+         d == ui::mojom::WindowOpenDisposition::kNewWindow;
 }
-bool IsNewTabDisposition(WindowOpenDisposition d) {
+bool IsNewTabDisposition(ui::mojom::WindowOpenDisposition d) {
   return IsWindowDisposition(d) ||
-         d == WindowOpenDisposition::kNewForegroundTab ||
-         d == WindowOpenDisposition::kNewBackgroundTab;
+         d == ui::mojom::WindowOpenDisposition::kNewForegroundTab ||
+         d == ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
 }
 }  // namespace
 
@@ -986,7 +980,7 @@ content::WebContents* NNWebContentsDelegate::OpenURLFromTab(
   base::AutoReset<WindowHost::PendingOpen> pending(&host->pending_open(),
                                                    std::move(open));
   if (IsWindowDisposition(params.disposition)) {
-    tab_params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    tab_params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
   }
   return BrowserWebContentsDelegate::OpenURLFromTab(
       source, tab_params, std::move(navigation_handle_callback));
@@ -996,7 +990,7 @@ content::WebContents* NNWebContentsDelegate::AddNewContents(
     content::WebContents* source,
     std::unique_ptr<content::WebContents> new_contents,
     const GURL& target_url,
-    WindowOpenDisposition disposition,
+    ui::mojom::WindowOpenDisposition disposition,
     const blink::mojom::WindowFeatures& window_features,
     bool user_gesture,
     bool* was_blocked) {
@@ -1012,7 +1006,7 @@ content::WebContents* NNWebContentsDelegate::AddNewContents(
     // relationship and all). Keep them as a tab of ours.
     TabBridge* bridge = TabBridge::GetOrCreate(new_contents.get());
     bridge->set_open(disposition, source);
-    if (disposition == WindowOpenDisposition::kNewPopup) {
+    if (disposition == ui::mojom::WindowOpenDisposition::kNewPopup) {
       // The host may give a popup a window of its own, sized and placed as asked.
       NSMutableDictionary* features = [NSMutableDictionary dictionary];
       const gfx::Rect& bounds = window_features.bounds;
@@ -1031,7 +1025,7 @@ content::WebContents* NNWebContentsDelegate::AddNewContents(
       bridge->set_popup_features(features);
     }
     if (IsWindowDisposition(disposition)) {
-      disposition = WindowOpenDisposition::kNewForegroundTab;
+      disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
     }
   }
   return BrowserWebContentsDelegate::AddNewContents(
@@ -1205,8 +1199,8 @@ void TabBridge::OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) {
   find_helper_ = nullptr;
 }
 
-std::optional<WindowOpenDisposition> TabBridge::TakeOpenDisposition() {
-  std::optional<WindowOpenDisposition> d = open_disposition_;
+std::optional<ui::mojom::WindowOpenDisposition> TabBridge::TakeOpenDisposition() {
+  std::optional<ui::mojom::WindowOpenDisposition> d = open_disposition_;
   open_disposition_.reset();
   return d;
 }

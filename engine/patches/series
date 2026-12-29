@@ -1,31 +1,19 @@
-# The order Bay's changes go into the CEF/Chromium tree.
+# The order Bay's changes go into the Chromium tree.
 #
 # Every step has an explicit platform: all, mac, win, linux, android, or a comma list (win,linux). `all` means every
 # desktop platform; Android's engine takes only the steps that name it, so a desktop
 # patch never reaches it by default. Select with series.py --platform after the command.
 #
-#   cef <patch>       a patch to CEF's own tree (chromium/src/cef), step 2, before CEF's gclient hook
-#   chromium <patch>  a patch to chromium/src, after ungoogled-chromium and domain substitution (step 4)
+#   chromium <patch>  a patch to chromium/src, after ungoogled-chromium and domain substitution
 #   layer <dir>       our own files, copied in by <dir>/apply.sh (engine/<layer>/src mirrors chromium/src)
 #
 # Lines run top to bottom; a patch is made against the tree as every line above it leaves it.
+# mac-direct/ overrides a shared 158 patch when building against the macOS Stable tag.
 # One concern per patch, named for it; a new patch goes where it belongs, not where its name sorts.
 
-cef mac cef-chrome-tabs.patch
-cef mac cef-tab-capture.patch
-cef mac cef-tab-state.patch
-cef mac cef-ui-surfaces.patch
-cef mac cef-ui-triggers.patch
-cef mac cef-window-client.patch
-cef mac cef-window-keys.patch
-cef mac cef-window-translucent.patch
-cef mac cef-window-devtools.patch
-cef mac cef-devtools-toolbox.patch
-cef mac cef-media-router-shutdown.patch
-cef mac cef-media-source.patch
-cef mac cef-alloy-history.patch
-cef mac cef-bay-layer.patch
-
+# ungoogled adds the old download proto path, then removes it only when disabling Safe Browsing.
+chromium mac chromium-safe-browsing-proto.patch
+chromium mac chromium-mac-cdm-machine-id.patch
 chromium mac chromium-autofill-card-touchbar.patch
 chromium all chromium-autofill-address-bubble-window.patch
 chromium mac chromium-browser-view-hosted-fullscreen.patch

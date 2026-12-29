@@ -16,7 +16,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "bay/core/nn_pending_site_change.h"
-#include "cef/libcef/browser/chrome/browser_delegate.h"
+#include "bay/core/bay_engine_hooks.h"
 #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/favicon/core/favicon_driver_observer.h"
@@ -33,7 +33,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "ui/views/widget/widget_observer.h"
-#include "ui/base/window_open_disposition.h"
+#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 
@@ -60,7 +60,7 @@ namespace nncore {
 
 class NNBrowserWindow;
 
-const char* DispositionName(WindowOpenDisposition disposition);
+const char* DispositionName(ui::mojom::WindowOpenDisposition disposition);
 
 // One NSWindow (a Views widget, so Chrome's bubbles and sheets attach to it) and the
 // Browsers of every profile shown in it.
@@ -130,7 +130,7 @@ class WindowHost : public TabStripModelObserver,
   // rewrites popups and windows into tabs of our Browser; the host still learns what the
   // page asked for).
   struct PendingOpen {
-    std::optional<WindowOpenDisposition> disposition;
+    std::optional<ui::mojom::WindowOpenDisposition> disposition;
     base::WeakPtr<content::WebContents> source;
   };
   // Set for the duration of one OpenURLFromTab (base::AutoReset: re-entrant safe).
@@ -198,28 +198,16 @@ class WindowHost : public TabStripModelObserver,
   base::WeakPtrFactory<WindowHost> weak_factory_{this};
 };
 
-// Passed to Browser::Create through BrowserWindowCreateParams::cef_params: marks the
-// Browser as one of ours and names its window.
-class NNCreateParams : public cef::BrowserDelegate::CreateParams {
- public:
-  explicit NNCreateParams(base::WeakPtr<WindowHost> host)
-      : host(std::move(host)) {}
-  base::WeakPtr<WindowHost> host;
-
- private:
-  ~NNCreateParams() override = default;
-};
-
-// Every Browser gets one (Chrome's hooks call cef::BrowserDelegate::Create for each).
+// Every Browser gets one (Chrome's hooks call bay_engine::BrowserDelegate::Create for each).
 // Browsers Chrome makes on its own (an undocked DevTools window, chrome.windows.create)
 // have no host, and keep Chrome's behaviour until one adopts them (AdoptIntoHost).
-class NNBrowserDelegate : public cef::BrowserDelegate {
+class NNBrowserDelegate : public bay_engine::BrowserDelegate {
  public:
-  NNBrowserDelegate(Browser* browser, base::WeakPtr<WindowHost> host);
+  explicit NNBrowserDelegate(base::WeakPtr<WindowHost> host);
   ~NNBrowserDelegate() override;
 
   WindowHost* host() const { return host_.get(); }
-  bool is_ours() const { return is_ours_; }
+  bool is_ours() const override { return is_ours_; }
   // A Browser Chrome made itself that the host took into one of its windows (before
   // Chrome sets up the Browser's WebContentsDelegate).
   void AdoptIntoHost(base::WeakPtr<WindowHost> host) {
@@ -227,28 +215,13 @@ class NNBrowserDelegate : public cef::BrowserDelegate {
     is_ours_ = true;
   }
 
-  // cef::BrowserDelegate:
-  std::unique_ptr<content::WebContents> AddWebContents(
-      std::unique_ptr<content::WebContents> new_contents) override;
-  void OnWebContentsCreated(content::WebContents* new_contents) override {}
-  void OnPopupWebContentsCreated(
-      content::WebContents* source_contents,
-      const content::GlobalRenderFrameHostId& opener_id,
-      const std::string& frame_name,
-      const GURL& target_url,
-      content::WebContents* new_contents) override {}
-  void SetAsDelegate(content::WebContents* web_contents,
-                     bool set_delegate) override {}
-  void UpdateDraggableRegions(
-      const std::vector<blink::mojom::DraggableRegionPtr>& regions,
-      content::WebContents* contents) override {}
+  // bay_engine::BrowserDelegate:
   bool KeepsWindowWithoutTabs() const override;
   bool AllowsDockedDevTools() const override;
   void DevToolsDockChanged(content::WebContents* inspected,
                            content::WebContents* devtools) override;
 
  private:
-  raw_ptr<Browser> browser_;
   base::WeakPtr<WindowHost> host_;
   bool is_ours_;
 };
@@ -327,7 +300,7 @@ class NNWebContentsDelegate : public BrowserWebContentsDelegate {
       content::WebContents* source,
       std::unique_ptr<content::WebContents> new_contents,
       const GURL& target_url,
-      WindowOpenDisposition disposition,
+      ui::mojom::WindowOpenDisposition disposition,
       const blink::mojom::WindowFeatures& window_features,
       bool user_gesture,
       bool* was_blocked) override;
@@ -350,11 +323,11 @@ class TabBridge : public content::WebContentsObserver,
   NNCoreTab* tab() const { return tab_; }
   // How the page that opened this tab asked for it (Chrome's tab-strip opener is the
   // active tab, which need not be the page that opened it).
-  void set_open(WindowOpenDisposition d, content::WebContents* source) {
+  void set_open(ui::mojom::WindowOpenDisposition d, content::WebContents* source) {
     open_disposition_ = d;
     open_source_ = source ? source->GetWeakPtr() : nullptr;
   }
-  std::optional<WindowOpenDisposition> TakeOpenDisposition();
+  std::optional<ui::mojom::WindowOpenDisposition> TakeOpenDisposition();
   content::WebContents* open_source() const { return open_source_.get(); }
   // A page's popup (window.open with a size, NEW_POPUP): what it asked for, as
   // -[NNCoreTab popupFeatures] answers it ({x, y, width, height}, each only if given).
@@ -480,7 +453,7 @@ class TabBridge : public content::WebContentsObserver,
   int blocked_pending_ = 0;
   GURL blocked_last_url_;
   bool will_close_reported_ = false;
-  std::optional<WindowOpenDisposition> open_disposition_;
+  std::optional<ui::mojom::WindowOpenDisposition> open_disposition_;
   base::WeakPtr<content::WebContents> open_source_;
   NSDictionary* __strong popup_features_ = nil;
   bool observing_favicon_ = false;

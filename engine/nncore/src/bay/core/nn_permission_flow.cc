@@ -1,6 +1,7 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "bay/core/nn_permission_flow.h"
 
+#include "chrome/common/chrome_version.h"
 #include "components/permissions/embedded_permission_prompt_flow_model.h"
 
 namespace nncore {
@@ -59,7 +60,9 @@ const char* PermissionKindName(permissions::RequestType type) {
     case RequestType::kIdleDetection:
       return "idleDetection";
     case RequestType::kStorageAccess:
+#if CHROME_VERSION_MAJOR < 159
     case RequestType::kTopLevelStorageAccess:
+#endif
       return "storageAccess";
     case RequestType::kWindowManagement:
       return "windowManagement";

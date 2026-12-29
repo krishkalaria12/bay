@@ -1,0 +1,32 @@
+diff --git a/chrome/browser/extensions/extension_install_prompt.cc b/chrome/browser/extensions/extension_install_prompt.cc
+index cc38a6456..83acc59f4 100644
+--- a/chrome/browser/extensions/extension_install_prompt.cc
++++ b/chrome/browser/extensions/extension_install_prompt.cc
+@@ -34,6 +34,11 @@
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/gfx/image/image_skia_rep.h"
+
++#include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "bay/core/bay_engine_hooks.h"  // nogncheck
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+
+ using extensions::Extension;
+@@ -291,6 +296,15 @@ void ExtensionInstallPrompt::ShowConfirmation() {
+   if (AutoConfirmPromptIfEnabled())
+     return;
+
++#if BUILDFLAG(IS_MAC)
++  // The Bay host may show its own install prompt.
++  if (bay_engine::HandleExtensionInstallPrompt(
++          profile_, show_params_->GetParentWebContents(), *prompt_,
++          &done_callback_)) {
++    return;
++  }
++#endif
++
+   if (show_dialog_callback_.is_null())
+     show_dialog_callback_ = GetDefaultShowDialogCallback();
+   // TODO(crbug.com/40625151): Use OnceCallback and eliminate the need for

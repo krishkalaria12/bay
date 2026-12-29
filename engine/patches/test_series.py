@@ -16,6 +16,19 @@ SPEC.loader.exec_module(series)
 
 
 class PlatformRoutingTests(unittest.TestCase):
+    def test_mac_build_uses_only_direct_hooks(self):
+        mac = series.read_series("mac")
+        self.assertEqual({s.kind for s in mac}, {"chromium", "layer"})
+        for step in mac:
+            if step.kind == "chromium":
+                with self.subTest(patch=step.name):
+                    self.assertNotRegex(Path(step.patch).read_text(), r'cef/|cef::|ENABLE_CEF|cef_delegate')
+        overrides = set((HERE / "mac-direct").glob("*.patch"))
+        self.assertTrue(overrides)
+        self.assertLessEqual(overrides, {Path(s.patch) for s in mac})
+        for platform in ("win", "linux", "android"):
+            self.assertFalse(overrides.intersection(Path(s.patch) for s in series.read_series(platform)))
+
     def test_crashpad_handler_patch_is_linux_only(self):
         name = "chromium-crashpad-handler-linux.patch"
         self.assertIn(name, {step.name for step in series.read_series("linux")})

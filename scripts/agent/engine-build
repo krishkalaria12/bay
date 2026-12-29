@@ -12,14 +12,14 @@
 #   3. each apply.py --check (the tree matches the repo);
 #   4. engine/patches/series.py check (the patch series reproduces the tree; ~5 s, no writes outside a scratch
 #      dir; --no-series-check skips it while you're remaking a patch);
-#   5. autoninja -C out/Release_GN_arm64 <target…> in ~/chromium-build/chromium_git/chromium/src, with
+#   5. autoninja -C out/Release_GN_arm64 <target…> in ~/chromium-build-159/chromium_git/chromium/src, with
 #      engine/patches/build/env.sh's environment (depot_tools on PATH, DEPOT_TOOLS_UPDATE=0).
 # Targets default to chrome_framework. --optimized builds an official ThinLTO + PGO candidate in a separate
-# out/Release_GN_arm64_optimized directory. Staging still uses the standard framework unless NNCORE_FRAMEWORK is set.
+# out/Release_GN_arm64_optimized directory. Staging prefers the standard framework when both exist.
 # --wait is how long to wait for the lock (locked's default: 500 s). A real build can take far longer than the
 # Bash tool's 10 minutes: run this with run_in_background and act on the notification.
 # Requires a prepared standard build. Never gn clean, gclient sync or touch out/ by hand.
-# CHROMIUM_SRC moves the tree (default ~/chromium-build/chromium_git/chromium/src), as for apply.sh and series.py.
+# CB selects the build root for all layers and series checks.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -86,6 +86,12 @@ step() {
 }
 
 [[ -d "$src/$out" ]] || { echo "engine-build: FAILED: no $src/$out (this script only builds incrementally)" >&2; exit 1; }
+if [[ -d "$src/cef" ]]; then
+  echo "engine-build: legacy CEF checkout. Prepare BayEngine in a new CB directory." >&2
+  exit 1
+fi
+[[ "$src" == "$CB/chromium_git/chromium/src" ]] || { echo "engine-build: CHROMIUM_SRC and CB disagree" >&2; exit 1; }
+step "verify BayEngine inputs" python3 "$repo/scripts/mac_engine.py" --verify
 step "engine/chromium/apply.py" python3 "$repo/engine/chromium/apply.py"
 step "engine/shared/apply.py" python3 "$repo/engine/shared/apply.py"
 step "engine/nncore/apply.py" python3 "$repo/engine/nncore/apply.py"
@@ -97,16 +103,8 @@ if [[ -n "$series_check" ]]; then
 fi
 step "cd $src" cd "$src"
 if [[ -n "$optimized" ]]; then
-  # Fetch the checkout's chrome/build/mac-arm.pgo.txt pin after domain substitution.
-  step "fetch arm64 PGO profile" python3 tools/update_pgo_profiles.py --target=mac-arm update \
-    --gs-url-base=chromium-optimization-profiles/pgo_profiles
-  # Import the exact CEF-merged baseline so both builds inherit the same Bay settings.
-  baseline=$out
-  out=${baseline}_optimized
-  step "gn gen $out" gn gen "$out" --args="import(\"//$baseline/args.gn\")
-is_official_build = true
-use_thin_lto = true
-chrome_pgo_phase = 2"
+  step "prepare optimized engine" "$here/prepare-optimized" "$out"
+  out=${out}_optimized
 fi
 step "autoninja -C $out ${targets[*]}" autoninja -C "$out" "${targets[@]}"
 echo "engine-build: built ${targets[*]} in $src/$out" >&2

@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""From Chromium src, prepare a separate optimized macOS arm64 GN output."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+V8_PGO = Path("v8/tools/builtins-pgo")
+# V8 intentionally uses the x64 graph profile for arm64 on macOS (v8/BUILD.gn).
+BUILTINS = V8_PGO / "profiles/x64.profile"
+
+
+def chromium_profile():
+    pin = Path("chrome/build/mac-arm.pgo.txt").read_text().strip()
+    match = re.fullmatch(r"chrome-mac-arm-(?:main|\d+)-\d+-([0-9a-f]{40})-[0-9a-f]{40}\.profdata", pin)
+    if not match:
+        raise ValueError(f"unexpected mac-arm.pgo.txt pin {pin!r}")
+    subprocess.run([sys.executable, "tools/update_pgo_profiles.py", "--target=mac-arm", "update",
+                    "--gs-url-base=chromium-optimization-profiles/pgo_profiles"], check=True)
+    # The updater trusts existing files. Check the content hash in the pinned name on cache hits too.
+    profile = Path("chrome/build/pgo_profiles") / pin
+    digest = hashlib.sha1()
+    with profile.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != match[1]:
+        raise ValueError(f"PGO checksum mismatch for {profile}")
+    print(f"Verified Chromium PGO {pin}", flush=True)
+    return profile
+
+
+def v8_profile():
+    header = Path("v8/include/v8-version.h").read_text()
+    fields = dict(re.findall(r"^#define V8_(\w+) (\d+)$", header, re.M))
+    version = ".".join(fields[key] for key in ("MAJOR_VERSION", "MINOR_VERSION", "BUILD_NUMBER", "PATCH_LEVEL"))
+    if version.endswith(".0.0"):
+        raise ValueError(f"V8 {version} has no published builtins profiles")
+    # Match Chromium's DEPS hook. V8's standalone depot_tools path isn't populated in Chromium.
+    command = [sys.executable, V8_PGO / "download_profiles.py", "download",
+               "--depot-tools", "third_party/depot_tools", "--check-v8-revision"]
+    meta = BUILTINS.parent / "meta.json"
+    if meta.is_file() and not (BUILTINS.is_file() and BUILTINS.stat().st_size):
+        command.append("--force")  # A metadata-only cache would otherwise count as a hit.
+    subprocess.run(command, check=True)
+    metadata = json.loads(meta.read_text())
+    if metadata["version"] != version:
+        raise ValueError(f"wrong builtins version in {meta}, expected {version}")
+    data = BUILTINS.read_text()
+    if not re.search(r"^builtin_hash,[^,\n]+,-?\d+$", data, re.M) or not re.search(
+            r"^block_hint,[^,\n]+,\d+,\d+,[01]$", data, re.M):
+        raise ValueError(f"missing hashes or branch hints in {BUILTINS}")
+    print(f"Verified V8 {version} builtins at {metadata['revision']}", flush=True)
+
+
+def check_graph(out, profile):
+    # Check the generated commands too. V8's default profile selection can quietly turn off.
+    compiler = (out / "obj/base/base.ninja").read_text().splitlines()
+    flags = next((line.split() for line in compiler if line.startswith("cflags = ")), [])
+    required = {"--target=arm64-apple-macos", "-flto=thin", f"-fprofile-use=../../{profile}"}
+    if not required.issubset(flags):
+        raise ValueError(f"missing arm64 compile flags: {sorted(required.difference(flags))}")
+    framework = (out / "obj/chrome/chrome_framework_shared_library.ninja").read_text()
+    if not re.search(r"^ +ldflags = .*?-flto=thin(?: |$)", framework, re.M) or "-Wcrl,strip" in framework or ".dSYM/" in framework:
+        raise ValueError("expected an unstripped ThinLTO framework without dSYMs")
+    # Check this before a multi-hour build. Chromium normally gets the CDM
+    # machine ID through RLZ, which Bay disables.
+    if ("obj/chrome/browser/media/impl/cdm_storage_id.o" not in framework or
+            "obj/rlz/cdm_machine_id/machine_id_mac.o" not in framework or
+            "obj/rlz/rlz_lib/" in framework):
+        raise ValueError("expected local macOS CDM storage IDs with RLZ reporting disabled")
+    with (out / "toolchain.ninja").open() as graph:
+        for line in graph:
+            if "./mksnapshot " in line and "--target_os=mac --target_arch=arm64" in line:
+                if (f"--turbo-profiling-input ../../{BUILTINS} " in line and
+                        "--abort-on-bad-builtin-profile-data" in line):
+                    return
+    raise ValueError(f"macOS arm64 mksnapshot must consume {BUILTINS} and reject incompatible data")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("baseline", help="relative GN output, e.g. out/Release_GN_arm64")
+    baseline = parser.parse_args().baseline
+    if not re.fullmatch(r"out/[A-Za-z0-9_-][A-Za-z0-9_.-]*", baseline):
+        parser.error("expected a relative out/<config> directory")
+    out = Path(baseline + "_optimized")
+    if not (Path(baseline) / "args.gn").is_file() or out.is_symlink() or (out / "args.gn").is_symlink():
+        parser.error("missing baseline args.gn or symlinked optimized output")
+    profile = chromium_profile()
+    v8_profile()
+    args = f'''import("//{baseline}/args.gn")
+is_official_build = true
+use_thin_lto = true
+chrome_pgo_phase = 2
+v8_enable_builtins_optimization = true
+enable_stripping = false
+enable_dsyms = false'''
+    subprocess.run(["gn", "gen", out, "--fail-on-unused-args", f"--args={args}"], check=True)
+    check_graph(out, profile)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"prepare-optimized: {error}")

@@ -5,7 +5,7 @@
 
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
-#include "cef/libcef/browser/chrome/hidden_from_extensions.h"  // nogncheck
+#include "bay/core/bay_engine_hooks.h"  // nogncheck
 #endif
 #include "chrome/browser/bay/nn_cli_token_policy_internal.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -55,7 +55,7 @@ bool IsPrivilegedContents(content::WebContents* contents) {
     return true;
   }
 #if BUILDFLAG(IS_MAC)
-  return cef::IsHiddenFromExtensions(browser);
+  return bay_engine::IsHiddenFromExtensions(browser);
 #else
   // Bay's document and coordinator are privileged WebUI contents. The token
   // connection must never attach to either, even in a normal Bay window.

@@ -18,10 +18,6 @@ namespace nncore {
 std::unique_ptr<content::WebContentsViewDelegate> CreateViewDelegate(
     content::WebContents* contents);
 
-// In background mode (BAY_BACKGROUND, as the app's hidden test runs) a menu is
-// reported to the host (tab:didShowContextMenu:) instead of shown.
-void InstallContextMenuShowHandler();
-
 }  // namespace nncore
 
 #endif  // BAY_CORE_NN_CONTEXT_MENU_H_

@@ -26,8 +26,10 @@ def main() -> int:
             print(json.dumps([["bay/core", True]]))
         else:
             import re
+            from hooks import hooks as embedding_hooks
             script = (here / "apply.sh").read_text()
-            hooks = sorted(set(re.findall(r'\$src/([^"\s]+)', script)))
+            hooks = sorted(set(re.findall(r'\$src/([^"\s]+)', script)) |
+                           {path for path, _, _ in embedding_hooks()})
             print(json.dumps([["bay/core", True]] + [[p, False] for p in hooks if not p.startswith("bay") and not p.endswith("/")]))
         return 0
     if not web_host:

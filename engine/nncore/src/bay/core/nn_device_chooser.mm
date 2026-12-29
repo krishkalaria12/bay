@@ -1,5 +1,5 @@
 // The macOS host's side of the shared device choosers (nn_device_choosers.cc): the
-// cef::HandleDeviceChooser seam, the host's dictionaries and the test Bluetooth chooser.
+// bay_engine::HandleDeviceChooser seam, the host's dictionaries and the test Bluetooth chooser.
 
 #include "bay/core/nn_device_chooser.h"
 

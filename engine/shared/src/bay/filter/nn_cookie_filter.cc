@@ -9,6 +9,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/common/chrome_version.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -157,6 +158,16 @@ class CookieFactoryClient
     }
     BindLoader(std::move(receiver), std::move(target));
   }
+
+#if CHROME_VERSION_MAJOR >= 159
+  void OnLoaderFailedWithRemoteEndpoint(
+      int32_t request_id,
+      const net::IPEndPoint& remote_endpoint) override {
+    if (target_.is_bound()) {
+      target_->OnLoaderFailedWithRemoteEndpoint(request_id, remote_endpoint);
+    }
+  }
+#endif
 
   void OnLoaderForCorsPreflightCreated(
       const network::ResourceRequest& request,

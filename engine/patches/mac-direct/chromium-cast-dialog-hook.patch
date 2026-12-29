@@ -1,0 +1,43 @@
+diff --git a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
+index 56ff5edad..e44b711cc 100644
+--- a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
++++ b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
+@@ -30,6 +30,11 @@
+ #include "ui/display/types/display_constants.h"
+ #include "ui/views/bubble/bubble_anchor.h"
+
++#include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "bay/core/bay_engine_hooks.h"  // nogncheck
++#endif
++
+ using content::WebContents;
+
+ namespace media_router {
+@@ -63,6 +68,14 @@ bool MediaRouterDialogControllerViews::ShowMediaRouterDialogForPresentation(
+   if (!weak_this || !blocker) {
+     return false;
+   }
++#if BUILDFLAG(IS_MAC)
++  // The Bay host's own Cast dialog takes Presentation API requests too
++  // (CreateMediaRouterDialog with the start presentation context).
++  if (bay_engine::WantsCastDialog(initiator())) {
++    return MediaRouterDialogController::ShowMediaRouterDialogForPresentation(
++        std::move(context));
++  }
++#endif
+ #if BUILDFLAG(IS_CHROMEOS)
+   // On ChromeOS, presentation UI is delegated to Ash's shelf/system tray
+   // (which is outside the browser window and does not track widget lifetime
+@@ -88,5 +101,11 @@ void MediaRouterDialogControllerViews::CreateMediaRouterDialog(
+       Profile::FromBrowserContext(initiator()->GetBrowserContext());
+
+   InitializeMediaRouterUI();
++#if BUILDFLAG(IS_MAC)
++  // The Bay host may show its own Cast dialog, driven by |ui_|.
++  if (bay_engine::HandleCastDialog(initiator(), ui_.get())) {
++    return;
++  }
++#endif
+   BrowserWindowInterface* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(initiator());

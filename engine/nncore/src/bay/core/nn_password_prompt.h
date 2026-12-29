@@ -1,6 +1,4 @@
-// Chrome's password bubble, for the host's own UI: what it would show (JS PasswordPrompt,
-// packages/cef/src/WebView.tsx) and the host's answer, as CEF's GetPasswordPrompt and
-// ResolvePasswordPrompt (cef/libcef/browser/chrome/chrome_browser_host_impl.cc).
+// Chrome's password bubble data and the host's answer.
 
 #ifndef BAY_CORE_NN_PASSWORD_PROMPT_H_
 #define BAY_CORE_NN_PASSWORD_PROMPT_H_
