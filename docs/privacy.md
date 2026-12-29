@@ -17,8 +17,10 @@ By default the desktop content blocker checks addresses locally against the Phis
 URLhaus and uBlock Badware rules. Bay downloads list updates from curbengh.github.io,
 malware-filter.gitlab.io and the uBlock mirrors in the [catalogue](../packages/chromium/macos/filter_lists.json).
 These updates send no visited addresses. Saved list selections are preserved. Use **Block known phishing sites** in Privacy & Passwords or choose individual lists under
-Lists and filters → Malware and scams. Pausing the blocker also pauses these checks.
-Chromium does not use Google’s online Safe Browsing lookups. WebKit has a separate deceptive-site warning.
+Lists and filters → Malware and scams. Selected security lists keep updating and checking addresses in
+Chromium and WebKit when you turn off ad blocking or pause it for a site or tab.
+Chromium does not use Google’s online Safe Browsing lookups. WebKit also has its own deceptive-site warning.
+On WebKit, Bay may only see a redirect destination after the server has received the request.
 
 ## Bay's own services
 

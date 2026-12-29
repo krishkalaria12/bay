@@ -57,9 +57,12 @@ extern NSNotificationName const NNCoreContentBlockerChangedNotification;
 // paused on (read at once, so a page reloaded after a pause gets it), and the key of the chosen lists' rules.
 // {"enabled": bool, "paused": [host…]}
 + (NSDictionary<NSString *, id> *)webKitRulesState NS_SWIFT_NAME(webKitRulesState());
-+ (void)webKitRulesKey:(void (^)(NSString *key))completion NS_SWIFT_NAME(webKitRulesKey(_:));
++ (BOOL)webKitBlocksPage:(NSString *)url method:(NSString *)method NS_SWIFT_NAME(webKitBlocksPage(_:method:));
++ (void)webKitRulesKeyForSecurity:(BOOL)security completion:(void (^)(NSString *key))completion
+    NS_SWIFT_NAME(webKitRulesKey(security:completion:));
 // One WKContentRuleList JSON array per chunk (seconds for the default lists, off the main thread); null if unreadable.
-+ (void)webKitRules:(void (^)(NSArray<NSString *> *_Nullable chunks))completion NS_SWIFT_NAME(webKitRules(_:));
++ (void)webKitRulesForSecurity:(BOOL)security completion:(void (^)(NSArray<NSString *> *_Nullable chunks))completion
+    NS_SWIFT_NAME(webKitRules(security:completion:));
 + (void)state:(void (^)(NSDictionary<NSString *, id> *state))completion NS_SWIFT_NAME(state(_:));
 + (void)setEnabled:(BOOL)enabled completion:(void (^)(NSString *_Nullable error))completion NS_SWIFT_NAME(setEnabled(_:completion:));
 + (void)setList:(NSString *)listId enabled:(BOOL)enabled completion:(void (^)(NSString *_Nullable error))completion NS_SWIFT_NAME(setList(_:enabled:completion:));

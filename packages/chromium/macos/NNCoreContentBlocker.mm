@@ -317,7 +317,7 @@ void RebuildForList(NSString *listId, void (^completion)(BOOL downloaded)) {
 
 // Lists past their expiry are fetched again; the engine is rebuilt if any changed.
 void UpdateLists() {
-  NSString *ids = StringFrom(bay_lists_selected_ids(Lists()));
+  NSString *ids = StringFrom(bay_lists_update_ids(Lists()));
   dispatch_async(Work(), ^{
     NSArray<NSString *> *due =
         JSONFrom(bay_lists_due(Directory().fileSystemRepresentation, ids.UTF8String, NSDate.date.timeIntervalSince1970));
@@ -338,7 +338,7 @@ void UpdateLists() {
 
 void ScheduleUpdates(double after) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    if (bay_lists_enabled(Lists())) UpdateLists();
+    UpdateLists();
     ScheduleUpdates(bay_lists_update_every_seconds());
   });
 }
@@ -454,21 +454,31 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
   };
 }
 
-+ (void)webKitRulesKey:(void (^)(NSString *))completion {
++ (BOOL)webKitBlocksPage:(NSString *)url method:(NSString *)method {
+  const char *page = url.UTF8String;
+  const auto &hooks = bay_blocker::kFilterHooks;
+  const auto *hop = hooks.prepare(page, page, "document", method.UTF8String, 0);
+  if (!hop) return NO;
+  const bool blocked = hooks.match(hop, page, nullptr, "document", nullptr, nullptr);
+  hooks.release(hop);
+  return blocked;
+}
+
++ (void)webKitRulesKeyForSecurity:(BOOL)security completion:(void (^)(NSString *))completion {
   NSString *lists = StringFrom(bay_lists_selected(Lists()));
   completion = [completion copy];
   dispatch_async(Work(), ^{
-    NSString *key = StringFrom(bay_lists_webkit_key(Directory().fileSystemRepresentation, lists.UTF8String, nullptr));
+    NSString *key = StringFrom(bay_lists_webkit_key(Directory().fileSystemRepresentation, lists.UTF8String, nullptr, security));
     // No key: WebKit pages keep the rules they have, rather than compiling some under an empty one.
     if (key) dispatch_async(dispatch_get_main_queue(), ^{ completion(key); });
   });
 }
 
-+ (void)webKitRules:(void (^)(NSArray<NSString *> *_Nullable))completion {
++ (void)webKitRulesForSecurity:(BOOL)security completion:(void (^)(NSArray<NSString *> *_Nullable))completion {
   NSString *lists = StringFrom(bay_lists_selected(Lists()));
   completion = [completion copy];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    NSString *rules = StringFrom(bay_lists_webkit_rule_chunks(Directory().fileSystemRepresentation, lists.UTF8String, nullptr));
+    NSString *rules = StringFrom(bay_lists_webkit_rule_chunks(Directory().fileSystemRepresentation, lists.UTF8String, nullptr, security));
     NSArray<NSString *> *chunks = rules && !rules.length ? @[] : [rules componentsSeparatedByString:@"\n"];
     dispatch_async(dispatch_get_main_queue(), ^{ completion(chunks); });
   });

@@ -96,6 +96,14 @@ static void Respond(NSString *path, NSString *text) {
 static BOOL Blocks(const char *url, const char *top = "https://site.example/") {
   return Filter(url, "https://site.example/", top, "image", "GET", nullptr, nullptr);
 }
+static BOOL PreparedBlocks(const char *url, const char *type, const char *top) {
+  const auto &hooks = bay_blocker::kFilterHooks;
+  const auto *hop = hooks.prepare(url, url, type, "GET", 0);
+  Require(hop != nullptr, "a request was prepared");
+  BOOL blocked = hooks.match(hop, url, top, type, nullptr, nullptr);
+  hooks.release(hop);
+  return blocked;
+}
 static BOOL Selected(NSString *listId) { return [JSONFrom(bay_lists_selected_ids(Lists())) containsObject:listId]; }
 static NSDictionary *SavedSettings() {
   NSData *data = [NSData dataWithContentsOfFile:[Directory() stringByAppendingPathComponent:@"settings.json"]];
@@ -111,12 +119,16 @@ static void Setup() {
   [@{@"CFBundleIdentifier": @"bay.content-blocker.tests", @"CFBundlePackageType": @"BNDL"} writeToFile:[testRoot stringByAppendingPathComponent:@"Fixture.bundle/Contents/Info.plist"] atomically:YES];
   NSArray *lists = @[
     @{@"id": @"easylist", @"defaultOn": @YES, @"urls": @[@"https://fixture.test/easylist"]},
+    @{@"id": @"curben-phishing", @"category": @"security", @"defaultOn": @YES, @"urls": @[@"https://fixture.test/phishing"]},
+    @{@"id": @"urlhaus-1", @"category": @"security", @"defaultOn": @YES, @"urls": @[@"https://fixture.test/malware"]},
     @{@"id": @"FRA-0", @"lang": @"fr", @"urls": @[@"https://fixture.test/french"]},
     @{@"id": @"DEU-0", @"lang": @"de", @"urls": @[@"https://fixture.test/german"]}
   ];
   NSData *catalogue = [NSJSONSerialization dataWithJSONObject:@{@"lists": lists} options:0 error:nil];
   [catalogue writeToFile:[resources stringByAppendingPathComponent:@"filter_lists.json"] atomically:YES];
   [@"||ads.example^\n! Expires: 4 days\n" writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/easylist.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  [@"phish.example\n" writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/curben-phishing.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  [@"||shared.example/malware^$all\n" writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/urlhaus-1.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
   [NSFileManager.defaultManager createDirectoryAtPath:[resources stringByAppendingPathComponent:@"ContentBlocker"] withIntermediateDirectories:YES attributes:nil error:nil];
   [@"[]" writeToFile:[resources stringByAppendingPathComponent:@"ContentBlocker/blocker-resources.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
   // A stand-in engine as scripts/gpui/build-app.sh makes one, with a rule of its own to tell it by.
@@ -162,10 +174,34 @@ int main(int argc, char **argv) {
 
     [NNCoreContentBlocker setAllowed:YES onHost:@"site.example" completion:^(NSString *error) { Require(!error, "pause succeeds"); }];
     Require(!Blocks("https://ads.example/pixel", "https://child.site.example/"), "pause covers subdomains");
+    Require(Blocks("https://phish.example/pixel", "https://child.site.example/"), "a site pause keeps phishing protection");
+    Require(PreparedBlocks("https://shared.example/malware", "subdocument", "https://site.example/"), "a paused site keeps malware checks");
     [NNCoreContentBlocker setAllowed:NO onHost:@"child.site.example" completion:^(NSString *error) { Require(!error, "resume succeeds"); }];
     Require(Blocks("https://ads.example/pixel"), "resuming a child removes its covering pause");
+    [NNCoreContentBlocker setAllowed:YES onHost:@"phish.example" completion:^(NSString *error) { Require(!error, "site pause succeeds"); }];
+    Require(nncore_host::ContentBlockerBlocksPage(@"https://phish.example/"), "a pause on the destination cannot skip its warning");
+    [NNCoreContentBlocker setAllowed:NO onHost:@"phish.example" completion:^(NSString *error) { Require(!error, "site pause ends"); }];
+    Require(!PreparedBlocks("https://ads.example/", "document", nullptr), "a tab pause skips ordinary rules");
+    Require(PreparedBlocks("https://phish.example/", "document", nullptr), "a tab pause keeps phishing checks");
+    Require(PreparedBlocks("https://shared.example/malware", "script", nullptr), "a tab pause keeps malware checks");
+    Require(!PreparedBlocks("https://shared.example/public", "script", nullptr), "URL rules leave unrelated paths alone");
     [NNCoreContentBlocker setEnabled:NO completion:^(NSString *error) { Require(!error, "disable succeeds"); }];
     Require(!Blocks("https://ads.example/pixel"), "disabled blocker allows requests");
+    Require(nncore_host::ContentBlockerBlocksPage(@"https://phish.example/"), "disabling ad blocking keeps phishing warnings");
+    Require([NNCoreContentBlocker webKitBlocksPage:@"https://phish.example/" method:@"GET"], "WebKit checks the same security lists");
+    Require(![NNCoreContentBlocker webKitBlocksPage:@"https://ads.example/" method:@"GET"], "WebKit's warning excludes ordinary rules");
+    Require(PreparedBlocks("https://shared.example/malware", "document", "https://shared.example/"), "malware checks survive global off");
+    [NNCoreContentBlocker setPageAllowed:YES onHost:@"phish.example" remember:NO completion:^(NSString *error) { Require(!error, "override succeeds"); }];
+    Require(!nncore_host::ContentBlockerBlocksPage(@"https://phish.example/"), "Visit Anyway still works with ad blocking off");
+    Require(![NNCoreContentBlocker webKitBlocksPage:@"https://phish.example/" method:@"GET"], "WebKit honors Visit Anyway");
+    Require(!PreparedBlocks("https://phish.example/", "document", nullptr), "Visit Anyway still works during a tab pause");
+    Require(Blocks("https://phish.example/pixel"), "Visit Anyway does not exempt subresources");
+    [NNCoreContentBlocker setPageAllowed:NO onHost:@"phish.example" remember:NO completion:^(NSString *error) { Require(!error, "override ends"); }];
+    __block BOOL deselected = NO;
+    [NNCoreContentBlocker setList:@"curben-phishing" enabled:NO completion:^(NSString *error) { Require(!error, "phishing turns off"); deselected = YES; }];
+    Until(^BOOL { return deselected; }, "security list change applied");
+    Require(!nncore_host::ContentBlockerBlocksPage(@"https://phish.example/"), "explicit security opt-out works");
+    Require(nncore_host::ContentBlockerBlocksPage(@"https://shared.example/malware"), "other selected security lists remain active");
     [NNCoreContentBlocker setEnabled:YES completion:^(NSString *error) { Require(!error, "enable succeeds"); }];
     Require(Blocks("https://ads.example/pixel"), "re-enabling restores existing rules immediately");
     puts("PASS: pause, resume and enabled state control live requests");

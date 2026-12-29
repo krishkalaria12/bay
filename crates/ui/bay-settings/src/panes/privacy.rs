@@ -245,11 +245,11 @@ fn toggle_category(
         .confirm_in(options, cx, |_, cx| blocker_steps(steps, cx));
 }
 
-/// A list turned on turns the blocker on too (enableFilterList).
+/// Only ordinary lists turn the ad blocker on with them.
 fn toggle_list(view: &SettingsWindow, id: &str, on: bool, cx: &mut Context<SettingsWindow>) {
-    let blocker_off = matches!(view.data.blocker.value.as_ref(), Some(Some(b)) if !b.enabled);
+    let enable_blocker = matches!(view.data.blocker.value.as_ref(), Some(Some(b)) if b.enabling_list_turns_on_blocker(id));
     let mut steps = vec![("setList", json!({ "id": id, "enabled": on }))];
-    if on && blocker_off {
+    if on && enable_blocker {
         steps.push(("setEnabled", json!({ "enabled": true })));
     }
     blocker_steps(steps, cx);
@@ -301,13 +301,13 @@ pub(super) fn pane(
     let phishing = state.as_ref().and_then(|s| {
         s.lists_in("security")
             .find(|l| l.id == "curben-phishing")
-            .map(|l| s.enabled && l.enabled)
+            .map(|l| s.list_on(l))
     });
     blocking.push(switch_row(
         roles,
         "block-phishing",
         Setting::BlockPhishing,
-        Some("Bay checks addresses on this device against a regularly updated list."),
+        Some("Bay checks addresses on this device even when ad blocking is off or paused."),
         phishing.unwrap_or(false),
         phishing.is_some(),
         cx.listener(move |this, _, _, cx| {
@@ -320,7 +320,7 @@ pub(super) fn pane(
         Some("Cookie banners, annoyances and scams, your own rules, and sites left alone."),
         state
             .as_ref()
-            .map(|s| count_on(s.lists.iter().map(|list| s.enabled && list.enabled))),
+            .map(|s| count_on(s.lists.iter().map(|list| s.list_on(list)))),
         cx,
     ));
     let mut sites = vec![
@@ -378,8 +378,8 @@ pub(super) fn filters(
     out.extend(host_section(
         view,
         roles,
-        "Sites without blocking",
-        "Turned off from a site’s controls. Blocking applies to subdomains too.",
+        "Sites without ad blocking",
+        "Pauses include subdomains. Selected phishing and malware lists still apply.",
         &state.allowed_hosts,
         "setAllowed",
         cx,
@@ -388,7 +388,7 @@ pub(super) fn filters(
         view,
         roles,
         "Blocked sites you allowed",
-        "You chose to visit these despite a filter list. Bay still blocks ads on them.",
+        "You chose to visit these despite a warning. Bay still checks requests from these pages.",
         &state.allowed_pages,
         "setPageAllowed",
         cx,

@@ -176,6 +176,7 @@ pub unsafe extern "C" fn bay_blocker_new_with_permissions(
             .collect();
         let lists: Vec<FilterList> = (0..count)
             .map(|i| FilterList {
+                security: false,
                 text: &texts[i],
                 hosts: !hosts.is_null() && *hosts.add(i),
                 permissions: if permissions.is_null() {
@@ -386,6 +387,18 @@ pub unsafe extern "C" fn bay_filter_match(
             match_answer(blocker.match_prepared(hop))
         })
     }
+}
+
+/// Only the selected security lists, for a request where ordinary blocking is paused.
+///
+/// # Safety
+/// The blocker and hop must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_security_blocked(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+) -> bool {
+    unsafe { with_hop(blocker, hop, false, Blocker::security_blocked) }
 }
 
 fn match_answer(result: crate::RequestMatch) -> BayBlockerMatch {
@@ -1570,6 +1583,15 @@ mod tests {
                 };
                 survives_a_panic(name, || ask(blocker, hop));
             }
+            let security = Blocker::from_lists(&[FilterList {
+                text: "||ads.example^",
+                hosts: false,
+                permissions: 0,
+                security: true,
+            }]);
+            survives_a_panic("filter_security_blocked", || {
+                !bay_filter_security_blocked(&security, ad)
+            });
             for hop in [hop, page, ad, script] {
                 bay_filter_free(hop);
             }
@@ -1654,6 +1676,8 @@ mod tests {
         unsafe {
             let blocker = bay_blocker_new(&RULES.as_ptr(), std::ptr::null(), 1);
             let hop = bay_filter_new(CDN, SITE, SCRIPT, GET, 0);
+            assert!(!bay_filter_security_blocked(std::ptr::null(), hop));
+            assert!(!bay_filter_security_blocked(blocker, std::ptr::null()));
             for (index, (name, ask)) in QUESTIONS.iter().enumerate() {
                 assert!(ask(std::ptr::null(), hop), "{name} without a blocker");
                 if index < HOP_QUESTIONS {

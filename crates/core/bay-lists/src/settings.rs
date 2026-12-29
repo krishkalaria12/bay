@@ -333,6 +333,14 @@ mod tests {
             "../../../../packages/chromium/macos/filter_lists.json"
         ));
         let mut settings = Settings::load(None, &catalogue, &[]);
+        for list in &catalogue.lists {
+            assert_eq!(
+                crate::security_list(&list.id),
+                list.category == "security",
+                "{}",
+                list.id
+            );
+        }
         for id in ["ublock-badware", "urlhaus-1", "curben-phishing"] {
             assert!(settings.selected.iter().any(|selected| selected == id));
         }

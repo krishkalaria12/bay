@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use adblock::Engine;
 use adblock::engine::{SERIALIZED_HEADER_LENGTH, SharedBytes};
-use adblock::lists::{FilterFormat, FilterSet, ParseOptions};
+use adblock::lists::{FilterFormat, FilterSet, ParseOptions, RuleTypes};
 use adblock::request::Request;
 use adblock::resources::{InMemoryResourceStorage, PermissionMask, ResourceType};
 use serde::Serialize;
@@ -15,6 +15,8 @@ pub struct Blocker {
     // RwLock allows concurrent read-only network/cosmetic lookups across all IO/network/renderer threads;
     // only `use_resources` takes a write lock on initialization/reload.
     engine: RwLock<Engine>,
+    /// Selected security lists' network rules, isolated from ordinary exceptions and pauses.
+    security: Option<Engine>,
     /// The lists' `$popup` rules as `$document` rules (crate::adapt), asked about pages a page opens.
     popups: Engine,
     /// The rules adblock-rust can't represent (crate::modifiers): URL skips, response headers, addresses, permissions.
@@ -23,10 +25,10 @@ pub struct Blocker {
     stand_ins: RwLock<HashMap<String, String>>,
 }
 
-/// [`Blocker::serialize`]'s format: this tag, four lengths (u64, little-endian: main engine, popup engine,
-/// plain-exceptions engine, modifier spec JSON), then those pieces, each engine after the zero bytes of
-/// [`engine_padding`]. Earlier formats (`BAY7` and older) are rebuilt.
-const SERIALIZED_TAG: &[u8; 4] = b"BAY8";
+/// [`Blocker::serialize`]'s format: this tag, five lengths (u64, little-endian: main engine, popup engine,
+/// plain-exceptions engine, optional security engine, modifier spec JSON), then those pieces, each engine after the zero bytes of
+/// [`engine_padding`]. Earlier formats (`BAY8` and older) are rebuilt.
+const SERIALIZED_TAG: &[u8; 4] = b"BAY9";
 
 /// How many zero bytes put an engine written at `offset` where its rules start on an 8-byte boundary, for
 /// `Engine::deserialize_shared` to read them in place.
@@ -38,6 +40,8 @@ fn engine_padding(offset: usize) -> usize {
 pub struct FilterList<'a> {
     pub text: &'a str,
     pub hosts: bool,
+    /// Keep blocking network requests from this list when ordinary filtering is paused.
+    pub security: bool,
     /// Permission bit 1 allows uBO's trusted scriptlets; grant only to Bay's uAssets catalogue entries.
     pub permissions: u8,
 }
@@ -84,6 +88,7 @@ impl Blocker {
         Self::from_engines(
             Engine::new_with_filter_set(set),
             plain_engine(&adapted.popups),
+            None,
             Modifiers::new(extracted.spec),
         )
     }
@@ -97,50 +102,76 @@ impl Blocker {
     /// [`Blocker::from_lists`], resolving uBO's `!#if` blocks for `platform` (the mobile engines pass theirs).
     pub fn from_lists_for(lists: &[FilterList], platform: crate::Platform) -> Self {
         let mut set = FilterSet::new(false);
+        let mut security = lists
+            .iter()
+            .any(|l| l.security)
+            .then(|| FilterSet::new(false));
         let mut popups = String::new();
         let mut spec = Spec::default();
         for list in lists {
-            let format = if list.hosts {
-                FilterFormat::Hosts
+            let (format, text) = if list.hosts {
+                (FilterFormat::Hosts, list.text.to_owned())
             } else {
-                FilterFormat::Standard
+                let text = crate::preprocess::preprocess_for(list.text, platform);
+                let extracted = crate::modifiers::extract(&text, list.permissions & 1 != 0);
+                spec.merge(extracted.spec);
+                let adapted = crate::adapt::adapt(&extracted.list);
+                popups.push_str(&adapted.popups);
+                (
+                    FilterFormat::Standard,
+                    crate::adapt::block_documents_of_hostname_rules(&adapted.main),
+                )
             };
-            if list.hosts {
-                set.add_filter_list(
-                    list.text.to_owned(),
-                    ParseOptions {
-                        format,
-                        permissions: PermissionMask::from_bits(list.permissions),
-                        ..ParseOptions::default()
-                    },
-                );
-                continue;
+            let options = ParseOptions {
+                format,
+                permissions: PermissionMask::from_bits(list.permissions),
+                ..ParseOptions::default()
+            };
+            // Preserve the same source indices for per-list counts in both engines.
+            // Keep cosmetic rules in the ordinary engine, including badware's selectors.
+            if let Some(security) = &mut security {
+                if list.security {
+                    let cosmetic = text
+                        .split_inclusive('\n')
+                        .filter(|line| line.contains('#'))
+                        .collect();
+                    set.add_filter_list(
+                        cosmetic,
+                        ParseOptions {
+                            rule_types: RuleTypes::CosmeticOnly,
+                            ..options
+                        },
+                    );
+                    security.add_filter_list(
+                        text,
+                        ParseOptions {
+                            rule_types: RuleTypes::NetworkOnly,
+                            ..options
+                        },
+                    );
+                    continue;
+                }
+                security.add_filter_list(String::new(), options);
             }
-            let text = crate::preprocess::preprocess_for(list.text, platform).into_owned();
-            let extracted = crate::modifiers::extract(&text, list.permissions & 1 != 0);
-            spec.merge(extracted.spec);
-            let adapted = crate::adapt::adapt(&extracted.list);
-            popups.push_str(&adapted.popups);
-            let text = crate::adapt::block_documents_of_hostname_rules(&adapted.main);
-            set.add_filter_list(
-                text,
-                ParseOptions {
-                    format,
-                    permissions: PermissionMask::from_bits(list.permissions),
-                    ..ParseOptions::default()
-                },
-            );
+            set.add_filter_list(text, options);
         }
         Self::from_engines(
             Engine::new_with_filter_set(set),
             plain_engine(&popups),
+            security.map(Engine::new_with_filter_set),
             Modifiers::new(spec),
         )
     }
 
-    fn from_engines(engine: Engine, popups: Engine, modifiers: Modifiers) -> Self {
+    fn from_engines(
+        engine: Engine,
+        popups: Engine,
+        security: Option<Engine>,
+        modifiers: Modifiers,
+    ) -> Self {
         Self {
             engine: RwLock::new(engine),
+            security,
             popups,
             modifiers,
             stand_ins: RwLock::new(HashMap::new()),
@@ -156,22 +187,34 @@ impl Blocker {
         let main = self.engine().serialize();
         let popups = self.popups.serialize();
         let exceptions = self.modifiers.serialize_exceptions();
+        let security = self
+            .security
+            .as_ref()
+            .map(Engine::serialize)
+            .unwrap_or_default();
         let spec = self.modifiers.serialize_spec();
         // At most 7 bytes of padding before each engine.
         let mut data = Vec::with_capacity(
             SERIALIZED_TAG.len()
-                + 32
-                + 3 * 7
+                + 40
+                + 4 * 7
+                + security.len()
                 + main.len()
                 + popups.len()
                 + exceptions.len()
                 + spec.len(),
         );
         data.extend_from_slice(SERIALIZED_TAG);
-        for length in [main.len(), popups.len(), exceptions.len(), spec.len()] {
+        for length in [
+            main.len(),
+            popups.len(),
+            exceptions.len(),
+            security.len(),
+            spec.len(),
+        ] {
             data.extend_from_slice(&(length as u64).to_le_bytes());
         }
-        for engine in [&main, &popups, &exceptions] {
+        for engine in [&main, &popups, &exceptions, &security] {
             data.resize(data.len() + engine_padding(data.len()), 0);
             data.extend_from_slice(engine);
         }
@@ -187,13 +230,14 @@ impl Blocker {
         let (main_length, rest) = rest.split_first_chunk::<8>()?;
         let (popup_length, rest) = rest.split_first_chunk::<8>()?;
         let (exceptions_length, rest) = rest.split_first_chunk::<8>()?;
+        let (security_length, rest) = rest.split_first_chunk::<8>()?;
         let (spec_length, _) = rest.split_first_chunk::<8>()?;
         let section = |start: usize, length: &[u8; 8]| {
             let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
             Some(start..start.checked_add(length)?)
         };
 
-        let header = SERIALIZED_TAG.len() + 32;
+        let header = SERIALIZED_TAG.len() + 40;
         let main = section(header + engine_padding(header), main_length)?;
         let popups = section(
             main.end.checked_add(engine_padding(main.end))?,
@@ -203,7 +247,11 @@ impl Blocker {
             popups.end.checked_add(engine_padding(popups.end))?,
             exceptions_length,
         )?;
-        let spec = data.get(section(exceptions.end, spec_length)?)?;
+        let security = section(
+            exceptions.end.checked_add(engine_padding(exceptions.end))?,
+            security_length,
+        )?;
+        let spec = data.get(section(security.end, spec_length)?)?;
         let read = |range| {
             let mut engine = Engine::default();
             engine
@@ -214,13 +262,19 @@ impl Blocker {
         Some(Self::from_engines(
             read(main)?,
             read(popups)?,
+            if security.is_empty() {
+                None
+            } else {
+                Some(read(security)?)
+            },
             Modifiers::with_exceptions(serde_json::from_slice(spec).ok()?, read(exceptions)?),
         ))
     }
 
     /// Each list's rule counts, in the order the lists were given (kept through serialization).
     pub fn list_counts(&self) -> Vec<ListCounts> {
-        self.engine()
+        let mut counts: Vec<_> = self
+            .engine()
             .get_debug_info()
             .source_info
             .iter()
@@ -228,7 +282,13 @@ impl Blocker {
                 network_filters: source.network_filter_count,
                 cosmetic_filters: source.cosmetic_filter_count,
             })
-            .collect()
+            .collect();
+        if let Some(security) = &self.security {
+            for (count, source) in counts.iter_mut().zip(security.get_debug_info().source_info) {
+                count.network_filters += source.network_filter_count;
+            }
+        }
+        counts
     }
 
     /// Redirect and scriptlet resources, as adblock-rust's `Resource` JSON array. False when it can't be read.
@@ -363,10 +423,29 @@ impl Blocker {
         self.match_prepared(&BayFilterRequest::new(url, source_url, kind, method))
     }
 
+    fn security_blocks_request(&self, request: &Request) -> bool {
+        self.security
+            .as_ref()
+            .is_some_and(|engine| engine.check_network_request(request).should_block())
+    }
+
+    pub(crate) fn security_blocked(&self, hop: &BayFilterRequest) -> bool {
+        self.security.is_some()
+            && hop
+                .parsed()
+                .is_some_and(|request| self.security_blocks_request(request))
+    }
+
     pub(crate) fn match_prepared(&self, hop: &BayFilterRequest) -> RequestMatch {
         let Some(request) = hop.parsed() else {
             return RequestMatch::default();
         };
+        if self.security_blocks_request(request) {
+            return RequestMatch {
+                blocked: true,
+                ..RequestMatch::default()
+            };
+        }
         let result = self.engine().check_network_request(request);
         let engine_blocked = result.should_block();
         // A redirect-rule without a matching block must not redirect an allowed request.
@@ -505,6 +584,9 @@ impl Blocker {
         ) else {
             return false;
         };
+        if self.security_blocks_request(&request) {
+            return true;
+        }
         let engine = self.engine();
         if engine.check_network_request(original).exception.is_some() {
             return false;
@@ -620,6 +702,7 @@ fn load_engine(
     let lists: Vec<FilterList> = texts
         .iter()
         .map(|text| FilterList {
+            security: false,
             text,
             hosts: false,
             permissions: list_permissions(text),
@@ -675,13 +758,25 @@ pub fn content_blocking_rules(lists: &str) -> String {
 /// One compact JSON array per line. Split the ordered rules before encoding
 /// so the host can compile each list without decoding the whole array again.
 pub fn content_blocking_rule_chunks(lists: &str, chunk_size: usize) -> String {
-    let rules = webkit_rules(lists);
+    // WebKit applies exceptions only within one compiled list. Keep the
+    // first-party document exception in every chunk so the navigation delegate
+    // can show the warning and honor Visit Anyway even on large feeds.
+    let mut rules = webkit_rules(lists);
+    let exception = adblock::content_blocking::ignore_previous_fp_documents();
+    let documents = rules.last() == Some(&exception);
+    if documents {
+        rules.pop();
+    }
     let mut bytes = Vec::new();
-    for chunk in rules.chunks(chunk_size.max(1)) {
+    for chunk in rules.chunks(chunk_size.saturating_sub(usize::from(documents)).max(1)) {
         if !bytes.is_empty() {
             bytes.push(b'\n');
         }
-        serde_json::to_writer(&mut bytes, chunk).expect("WebKit rules serialize as JSON");
+        let mut chunk: Vec<_> = chunk.iter().collect();
+        if documents {
+            chunk.push(&exception);
+        }
+        serde_json::to_writer(&mut bytes, &chunk).expect("WebKit rules serialize as JSON");
     }
     String::from_utf8(bytes).expect("JSON is UTF-8")
 }
@@ -713,18 +808,80 @@ mod tests {
     }
 
     #[test]
+    fn security_rules_are_isolated_in_fresh_and_cached_engines() {
+        let blocker = Blocker::from_lists(&[
+            FilterList {
+                text: "||ads.example^\n@@||bad.example^$all\n$removeparam=tracking",
+                hosts: false,
+                permissions: 0,
+                security: false,
+            },
+            FilterList {
+                text: "bad.example\n||shared.example/login^$all\n@@||bad.example/safe^$all\nsite.example##.risk",
+                hosts: false,
+                permissions: 0,
+                security: true,
+            },
+        ]);
+        let cached = Blocker::deserialize(Arc::new(blocker.serialize())).unwrap();
+        for engine in [&blocker, &cached] {
+            let counts = engine.list_counts();
+            assert_eq!(counts.len(), 2);
+            assert_eq!(counts[1].network_filters, 3);
+            assert_eq!(counts[1].cosmetic_filters, 1);
+            assert!(
+                engine
+                    .page_resources("https://site.example/")
+                    .hide
+                    .contains(&".risk".to_owned())
+            );
+            for (url, expected) in [
+                ("https://bad.example/", true),
+                ("https://bad.example/safe", false),
+                ("https://shared.example/login", true),
+                ("https://shared.example/public", false),
+            ] {
+                for kind in ["document", "subdocument", "script"] {
+                    let hop = BayFilterRequest::new(url, url, kind, "GET");
+                    assert_eq!(engine.security_blocked(&hop), expected, "{url} {kind}");
+                    assert_eq!(
+                        engine.match_prepared(&hop).blocked,
+                        expected,
+                        "{url} {kind}"
+                    );
+                }
+            }
+            let ad = BayFilterRequest::new(
+                "https://ads.example/",
+                "https://site.example/",
+                "script",
+                "GET",
+            );
+            assert!(engine.match_prepared(&ad).blocked);
+            assert!(!engine.security_blocked(&ad));
+            assert!(engine.cname_prepared(&ad, "bad.example"));
+        }
+    }
+
+    #[test]
     fn webkit_chunks_keep_the_same_rules_in_order() {
         let expected: Vec<serde_json::Value> =
             serde_json::from_str(&content_blocking_rules(LIST)).unwrap();
         assert!(expected.len() > 2);
-        for size in [1, 2, 50_000] {
+        for size in [2, 3, 50_000] {
             let encoded = content_blocking_rule_chunks(LIST, size);
             let chunks: Vec<Vec<serde_json::Value>> = encoded
                 .lines()
                 .map(|line| serde_json::from_str(line).unwrap())
                 .collect();
-            assert_eq!(chunks.len(), expected.len().div_ceil(size));
-            assert_eq!(chunks.concat(), expected);
+            assert_eq!(chunks.len(), (expected.len() - 1).div_ceil(size - 1));
+            let mut all = Vec::new();
+            for mut chunk in chunks {
+                assert!(chunk.len() <= size);
+                assert_eq!(chunk.pop().as_ref(), expected.last());
+                all.extend(chunk);
+            }
+            assert_eq!(all, expected[..expected.len() - 1]);
         }
     }
 
@@ -759,7 +916,7 @@ mod tests {
     #[test]
     fn a_length_past_the_end_of_the_file_is_refused() {
         let bytes = Blocker::new(LIST).serialize();
-        for field in 0..3 {
+        for field in 0..5 {
             let mut damaged = bytes.clone();
             let at = SERIALIZED_TAG.len() + field * 8;
             damaged[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
@@ -795,6 +952,7 @@ mod tests {
         // f73182070: Peter Lowe's bare t.co matched inside avatar and account hosts.
         for entry in ["t.co", "*.t.co"] {
             let blocker = Blocker::from_lists(&[FilterList {
+                security: false,
                 text: &format!("[Adblock]\n{entry}\n"),
                 hosts: false,
                 permissions: 0,
@@ -839,11 +997,13 @@ mod tests {
     fn counts_rules_per_list_and_reads_hosts_files() {
         let blocker = Blocker::from_lists(&[
             FilterList {
+                security: false,
                 text: LIST,
                 hosts: false,
                 permissions: 0,
             },
             FilterList {
+                security: false,
                 text: "# hosts\n127.0.0.1 localhost\n0.0.0.0 tracker.example\n",
                 hosts: true,
                 permissions: 0,
@@ -873,6 +1033,7 @@ mod tests {
     #[test]
     fn survives_serialization() {
         let blocker = Blocker::from_lists(&[FilterList {
+            security: false,
             text: LIST,
             hosts: false,
             permissions: 0,
@@ -895,6 +1056,7 @@ mod tests {
     #[test]
     fn injects_scriptlets_from_resources() {
         let blocker = Blocker::from_lists(&[FilterList {
+            security: false,
             text: "example.com##+js(bay-test)\n",
             hosts: false,
             permissions: 0,
@@ -957,6 +1119,7 @@ mod tests {
     #[test]
     fn removeparam_exceptions_survive_serialization() {
         let blocker = Blocker::from_lists(&[FilterList {
+            security: false,
             text: "$removeparam=fbclid\n@@||web.archive.org/*/http$removeparam\n",
             hosts: false,
             permissions: 0,
@@ -987,12 +1150,14 @@ mod tests {
     fn visits_are_blocked_by_hostname_doc_and_all_rules_and_not_others() {
         let blocker = Blocker::from_lists(&[
             FilterList {
+                security: false,
                 text: "||host.example^\n||doc.example/page$doc\n||all.example^$all\n||path.example/ad^\n\
                        ||script.example^$script\n||off.example^\n@@||off.example^$document\n",
                 hosts: false,
                 permissions: 0,
             },
             FilterList {
+                security: false,
                 text: "0.0.0.0 hosts.example\n",
                 hosts: true,
                 permissions: 0,
@@ -1020,6 +1185,7 @@ mod tests {
     #[test]
     fn popups_follow_popup_rules_and_their_exceptions() {
         let blocker = Blocker::from_lists(&[FilterList {
+            security: false,
             text: "||pop.example^$popup\n||both.example^$all\n||doc.example^$doc\n||pop.example/ok/$popup,~third-party\n\
                    @@||pop.example/allowed^$popup\n||script.example^$script\n",
             hosts: false,
@@ -1125,6 +1291,7 @@ mod tests {
         let resource = r#"[{"name":"trusted-probe.js","kind":{"mime":"application/javascript"},"content":"Y29uc29sZS5sb2coMSk=","permission":1}]"#;
         for permissions in [0, 1] {
             let blocker = Blocker::from_lists(&[FilterList {
+                security: false,
                 text: "example.com##+js(trusted-probe)",
                 hosts: false,
                 permissions,
@@ -1453,8 +1620,9 @@ mod tests {
     }
 
     #[test]
-    fn old_bay7_tag_is_rejected_and_round_trip_omits_dead_exceptions() {
+    fn old_bay8_tag_is_rejected_and_round_trip_omits_dead_exceptions() {
         let blocker = Blocker::from_lists(&[FilterList {
+            security: false,
             text: concat!(
                 "||ads.example^\n",
                 "@@||cdn.example/ok.js^$script\n",
@@ -1466,11 +1634,11 @@ mod tests {
             permissions: 1,
         }]);
         let bytes = blocker.serialize();
-        assert!(bytes.starts_with(b"BAY8"));
+        assert!(bytes.starts_with(b"BAY9"));
 
-        // Old BAY7 tag must be rejected so stale caches rebuild automatically.
+        // Old BAY8 tag must be rejected so stale caches rebuild automatically.
         let mut old_tag = bytes.clone();
-        old_tag[..4].copy_from_slice(b"BAY7");
+        old_tag[..4].copy_from_slice(b"BAY8");
         assert!(Blocker::deserialize(Arc::new(old_tag)).is_none());
 
         // Serialized spec JSON must omit dead `exceptions` strings while preserving plain
@@ -1479,7 +1647,7 @@ mod tests {
         let spec_value: serde_json::Value = serde_json::from_slice(&spec_json).unwrap();
         assert!(spec_value.get("exceptions").is_none());
 
-        let restored = Blocker::deserialize(Arc::new(bytes.clone())).expect("deserializes BAY8");
+        let restored = Blocker::deserialize(Arc::new(bytes.clone())).expect("deserializes BAY9");
         assert_eq!(restored.serialize(), bytes, "round-trip serialize parity");
 
         let headers = [("Server".to_owned(), "nginx".to_owned())];
@@ -1534,6 +1702,7 @@ mod tests {
             "#@#.keep-me\n",
         );
         let fresh = Blocker::from_lists(&[FilterList {
+            security: false,
             text: rules,
             hosts: false,
             permissions: 1,

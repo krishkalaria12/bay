@@ -12,6 +12,8 @@ struct NNFilterHooks {
   const BayFilterRequest* (*prepare)(const char* url, const char* source, const char* type,
                                      const char* method, int64_t navigation_id);
   void (*release)(const BayFilterRequest*);
+  // A null top requests security lists only (a temporary tab pause).
+  // An unknown top in ordinary filtering is the empty string.
   bool (*match)(const BayFilterRequest*, const char* url, const char* top, const char* type,
                 char** redirect, bool* any_origin);
   char* (*names)(const BayFilterRequest*, const char* top);

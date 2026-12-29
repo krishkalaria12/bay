@@ -155,12 +155,14 @@ inline bool PausedOn(const Live& live, std::string_view host) {
 
 inline const char* Or(const char* text, const char* fallback) { return text ? text : fallback; }
 
-// The live engine to ask for a page at `top` (or else `fallback`), or null where blocking is off or paused.
+inline bool OrdinaryFiltering(const Live& live, const char* top, const char* fallback) {
+  return live.enabled && (live.allowed.empty() || !PausedOn(live, HostViewOf(top && *top ? top : fallback)));
+}
+
+// Modifiers, cosmetic rules and scriptlets follow ordinary blocking.
 inline std::shared_ptr<const Live> Filtering(const char* top, const char* fallback) {
-  std::shared_ptr<const Live> live = Current();
-  if (!live->enabled || !live->engine) return nullptr;
-  if (!live->allowed.empty() && PausedOn(*live, HostViewOf(top && *top ? top : fallback))) return nullptr;
-  return live;
+  auto live = Current();
+  return live->engine && OrdinaryFiltering(*live, top, fallback) ? live : nullptr;
 }
 
 // A library string as the engine's to free.
@@ -176,12 +178,22 @@ inline bool Match(const BayFilterRequest* hop, const char* url, const char* sour
                   const char* method, char** redirect, bool* any_origin) {
   if (redirect) *redirect = nullptr;
   if (any_origin) *any_origin = false;
-  std::shared_ptr<const Live> live = Filtering(top, source);
-  if (!live) return false;
+  auto live = Current();
+  if (!live->engine) return false;
   const auto start = std::chrono::steady_clock::now();
-  BayBlockerMatch match =
-      hop ? bay_filter_match(live->engine->blocker(), hop)
-          : bay_blocker_match(live->engine->blocker(), url, Or(source, ""), Or(type, "other"), Or(method, "GET"));
+  BayBlocker* blocker = live->engine->blocker();
+  BayBlockerMatch match{};
+  // A prepared hop with a null top is a temporary tab pause. The standalone
+  // hook can also have a missing top, in which case its source still applies.
+  if ((hop && !top) || !OrdinaryFiltering(*live, top, source)) {
+    if (type && !strcmp(type, "popup")) return false;  // The document check shows the warning.
+    const auto* temporary = hop ? nullptr : bay_filter_new(url, Or(source, ""), Or(type, "other"), Or(method, "GET"), 0);
+    match.blocked = bay_filter_security_blocked(blocker, hop ? hop : temporary);
+    if (temporary) bay_filter_free(temporary);
+  } else {
+    match = hop ? bay_filter_match(blocker, hop)
+                : bay_blocker_match(blocker, url, Or(source, ""), Or(type, "other"), Or(method, "GET"));
+  }
   const char* answer = match.blocked ? match.redirect : match.rewrite;
   if (redirect && answer) *redirect = strdup(answer);
   if (any_origin && !match.blocked && match.rewrite_any_origin) *any_origin = true;
