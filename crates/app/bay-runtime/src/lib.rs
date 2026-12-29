@@ -121,6 +121,7 @@ pub mod tour;
 pub mod translate;
 pub use bay_core::unread;
 pub mod updates;
+pub mod watchdog;
 pub mod windows;
 
 pub use pages::{Change, PageEvent, PageFacts, PageOp, PageSpec, Pages};

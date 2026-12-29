@@ -4,24 +4,8 @@ use super::*;
 #[cfg(not(target_os = "macos"))]
 use std::sync::Condvar;
 
-struct Busy {
-    since: Instant,
-    activity: &'static str,
-    epoch: Option<u64>,
-    frames: Option<Vec<Value>>,
-}
-struct Stall {
-    duration: u64,
-    activity: &'static str,
-    epoch: Option<u64>,
-    frames: Vec<Value>,
-}
-#[derive(Default)]
-struct Watch {
-    epoch: Option<u64>,
-    busy: Option<Busy>,
-    completed: VecDeque<Stall>,
-}
+use bay_runtime::watchdog::Watch;
+
 static WATCH: LazyLock<Mutex<Watch>> = LazyLock::new(|| Mutex::new(Watch::default()));
 #[cfg(not(target_os = "macos"))]
 static WAKE: Condvar = Condvar::new();
@@ -50,13 +34,8 @@ pub fn activity(busy: bool) {
         return;
     };
     if busy {
-        if watch.busy.is_none() {
-            watch.busy = Some(Busy {
-                since: Instant::now(),
-                activity: "main",
-                epoch: watch.epoch,
-                frames: None,
-            });
+        if watch.since().is_none() {
+            watch.start(Instant::now(), "main");
             native::watchdog_arm(perf::FREEZE_MS);
         }
     } else {
@@ -64,47 +43,41 @@ pub fn activity(busy: bool) {
     }
 }
 fn finish(watch: &mut Watch) {
-    let Some(busy) = watch.busy.take() else {
+    if watch.since().is_none() {
         return;
-    };
+    }
     #[cfg(target_os = "macos")]
     native::watchdog_disarm();
-    let duration = busy.since.elapsed().as_millis() as u64;
-    if duration < 250 {
-        return;
-    }
-    if watch.completed.len() >= 128 {
-        watch.completed.pop_front();
-    }
-    watch.completed.push_back(Stall {
-        duration,
-        activity: busy.activity,
-        epoch: busy.epoch,
-        frames: busy.frames.unwrap_or_default(),
-    });
+    watch.finish(Instant::now());
 }
+
+fn capture(since: Instant) {
+    let resolve = native::main_stack();
+    // The walk must belong to this turn. Only resolving image IDs and
+    // offsets is allowed to outlive it, always outside the watch lock.
+    let sample = WATCH.lock().ok().and_then(|mut watch| watch.capture(since));
+    if let Some(sample) = sample {
+        let _ = sample.set(resolve());
+    }
+}
+
 #[cfg(target_os = "macos")]
 extern "C" fn on_freeze_timer(_: *mut std::ffi::c_void) {
     let since = {
         let Ok(watch) = WATCH.lock() else {
             return;
         };
-        let Some(busy) = watch.busy.as_ref().filter(|b| b.frames.is_none()) else {
+        let Some(since) = watch.unsampled() else {
             return;
         };
-        let remaining = Duration::from_millis(perf::FREEZE_MS).saturating_sub(busy.since.elapsed());
+        let remaining = Duration::from_millis(perf::FREEZE_MS).saturating_sub(since.elapsed());
         if !remaining.is_zero() {
             native::watchdog_arm(remaining.as_millis().max(1) as u64);
             return;
         }
-        busy.since
+        since
     };
-    let frames = native::main_stack();
-    if let Ok(mut watch) = WATCH.lock()
-        && let Some(busy) = watch.busy.as_mut().filter(|b| b.since == since)
-    {
-        busy.frames = Some(frames);
-    }
+    capture(since);
 }
 #[cfg(not(target_os = "macos"))]
 fn sample() {
@@ -112,25 +85,21 @@ fn sample() {
         return;
     };
     loop {
-        let Some(busy) = watch.busy.as_ref().filter(|b| b.frames.is_none()) else {
+        let Some(since) = watch.unsampled() else {
             let Ok(next) = WAKE.wait(watch) else {
                 return;
             };
             watch = next;
             continue;
         };
-        let remaining = Duration::from_millis(perf::FREEZE_MS).saturating_sub(busy.since.elapsed());
+        let remaining = Duration::from_millis(perf::FREEZE_MS).saturating_sub(since.elapsed());
         if remaining.is_zero() {
-            let since = busy.since;
             drop(watch);
-            let frames = native::main_stack();
+            capture(since);
             let Ok(next) = WATCH.lock() else {
                 return;
             };
             watch = next;
-            if let Some(busy) = watch.busy.as_mut().filter(|b| b.since == since) {
-                busy.frames = Some(frames);
-            }
         } else {
             let Ok((next, _)) = WAKE.wait_timeout(watch, remaining) else {
                 return;
@@ -147,18 +116,9 @@ pub fn span(name: &'static str) -> Span {
     let start = Instant::now();
     let mut previous = None;
     if let Ok(mut watch) = WATCH.lock() {
-        if let Some(busy) = watch.busy.as_mut() {
-            previous = Some(busy.activity);
-            if busy.frames.is_none() {
-                busy.activity = name;
-            }
-        } else {
-            watch.busy = Some(Busy {
-                since: start,
-                activity: name,
-                epoch: watch.epoch,
-                frames: None,
-            });
+        previous = watch.replace_activity(name);
+        if previous.is_none() {
+            watch.start(start, name);
             #[cfg(target_os = "macos")]
             native::watchdog_arm(perf::FREEZE_MS);
             #[cfg(not(target_os = "macos"))]
@@ -169,14 +129,10 @@ pub fn span(name: &'static str) -> Span {
 }
 impl Drop for Span {
     fn drop(&mut self) {
-        if let Ok(mut watch) = WATCH.lock()
-            && let Some(busy) = watch.busy.as_mut()
-        {
+        if let Ok(mut watch) = WATCH.lock() {
             if let Some(previous) = self.previous {
-                if busy.frames.is_none() {
-                    busy.activity = previous;
-                }
-            } else if busy.since == self.start {
+                watch.replace_activity(previous);
+            } else if watch.since() == Some(self.start) {
                 finish(&mut watch);
             }
         }
@@ -186,7 +142,7 @@ pub(super) fn drain() {
     let Ok(mut watch) = WATCH.lock() else {
         return;
     };
-    let stalls = std::mem::take(&mut watch.completed);
+    let stalls = watch.take_ready();
     drop(watch);
     for stall in stalls {
         let Some(bucket) = perf::stall_bucket(stall.duration) else {
@@ -204,9 +160,10 @@ pub(super) fn drain() {
                 "freeze_duration": bucket,
                 "freeze_ms": stall.duration,
                 "freeze_ongoing": false,
+                "stack_capture": if cfg!(target_os = "macos") { stall.capture_status() } else { "unsupported" },
                 "activity": stall.activity,
-                "signature": crash::signature(stall.activity, &stall.frames),
-                "frames": json!(stall.frames).to_string(),
+                "signature": crash::signature(stall.activity, stall.frames()),
+                "frames": json!(stall.frames()).to_string(),
                 "uptime": elapsed() / 1000,
                 "memory_pressure": pressure(s.system),
                 "on_battery": s.system.on_battery,

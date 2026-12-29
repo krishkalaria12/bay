@@ -52,7 +52,8 @@ pub fn watchdog_arm(delay_ms: u64) {
     if let Some(timer) = WATCHDOG_TIMER.get() {
         unsafe {
             let start = dispatch_time(DISPATCH_TIME_NOW, (delay_ms as i64) * 1_000_000);
-            dispatch_source_set_timer(timer.0, start, DISPATCH_TIME_FOREVER, 50_000_000);
+            // A 50 ms coalescing window used to miss short freezes entirely.
+            dispatch_source_set_timer(timer.0, start, DISPATCH_TIME_FOREVER, 1_000_000);
         }
     }
 }
@@ -200,7 +201,14 @@ pub fn current_stack() -> Vec<Value> {
     relative_frames(&addresses)
 }
 
-pub fn main_stack() -> Vec<Value> {
+/// Capture now. Let the watchdog verify the turn before slower image lookups.
+/// Only bounded, module-relative frames are available to the caller.
+pub fn main_stack() -> impl FnOnce() -> Vec<Value> {
+    let addresses = main_addresses();
+    move || relative_frames(&addresses)
+}
+
+fn main_addresses() -> Vec<u64> {
     #[cfg(target_arch = "aarch64")]
     use mach2::{
         structs::arm_thread_state64_t as Registers, thread_status::ARM_THREAD_STATE64 as FLAVOR,
@@ -237,5 +245,5 @@ pub fn main_stack() -> Vec<Value> {
         }
         fp = next;
     }
-    relative_frames(&addresses)
+    addresses
 }

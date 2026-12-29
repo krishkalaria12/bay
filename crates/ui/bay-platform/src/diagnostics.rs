@@ -8,8 +8,8 @@ mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::{current_stack, main_stack, observe, watchdog_arm, watchdog_disarm, watchdog_init};
 #[cfg(not(target_os = "macos"))]
-pub fn main_stack() -> Vec<Value> {
-    Vec::new()
+pub fn main_stack() -> impl FnOnce() -> Vec<Value> {
+    Vec::new
 }
 #[cfg(not(target_os = "macos"))]
 pub fn current_stack() -> Vec<Value> {
