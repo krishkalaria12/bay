@@ -25,6 +25,8 @@ use bay_sync_engine::{
 };
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
+use futures::channel::oneshot;
+use futures::future::{Either, select};
 use gpui::{App, Entity};
 use serde_json::{Value, json};
 
@@ -224,29 +226,44 @@ impl HttpClient for EngineHttp {
         let offline = |reason: &str| HttpError::Offline {
             reason: reason.into(),
         };
-        if DISPATCH.going() {
-            return Err(offline("Bay is quitting"));
-        }
+        let ticket = DISPATCH
+            .ticket()
+            .ok_or_else(|| offline("Bay is quitting"))?;
         let mut spec = json!({
             "url": request.url,
             "method": request.method,
             "headers": request.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
             "binary": true,
         });
+        let upload = (request.method == "PUT").then(|| request.body.as_ref().map_or(0, Vec::len));
         if let Some(body) = &request.body {
-            spec["bodyBase64"] = json!(base64::engine::general_purpose::STANDARD.encode(body));
+            spec["bodyBase64"] =
+                Value::String(base64::engine::general_purpose::STANDARD.encode(body));
         }
-        let (answer, answered) = channel();
+        // A blocking recv here serialized all the uploads polled by buffer_unordered.
+        let spec = spec.to_string();
+        let quitting = DISPATCH
+            .cancelled(ticket)
+            .ok_or_else(|| offline("Bay is quitting"))?;
+        let (answer, answered) = oneshot::channel();
         if !on_main(&self.main, move |_, _| {
-            crate::platform::net::request(&spec.to_string(), move |reply| {
-                let _ = answer.send(reply);
-            });
+            if DISPATCH.accepts(ticket) && !answer.is_canceled() {
+                if let Some(bytes) = upload {
+                    crate::diagnostics::hit("sync_relay_puts");
+                    crate::diagnostics::add("sync_relay_put_bytes", bytes as u64);
+                }
+                crate::platform::net::request(&spec, move |reply| {
+                    let _ = answer.send(reply);
+                });
+            }
         }) {
             return Err(offline("Bay is quitting"));
         }
-        let reply = wait_for(&answered)
-            .flatten()
-            .ok_or_else(|| offline("no answer"))?;
+        let reply = match select(answered, std::pin::pin!(quitting)).await {
+            Either::Left((Ok(Some(reply)), _)) => reply,
+            Either::Left(_) => return Err(offline("no answer")),
+            Either::Right(_) => return Err(offline("Bay is quitting")),
+        };
         let reply: Value = serde_json::from_str(&reply).map_err(|_| offline("no answer"))?;
         if reply.get("error").is_some() {
             return Err(offline("no answer"));
@@ -490,7 +507,9 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 /// last look, and a difference schedules a cycle. With sync off nothing is looked at (a cycle carries everything once
 /// it's on), and an idle store wakes nothing.
 fn watch(shell: &Entity<Shell>, handle: SyncHandle, cx: &mut App) {
-    let (kick, mut kicked) = unbounded::<()>();
+    // The single sender has one reserved slot. During the debounce interval
+    // the latest store snapshot covers every additional revision.
+    let (mut kick, mut kicked) = futures::channel::mpsc::channel::<()>(0);
     let mut seen = shell.read(cx).revision();
     let observe_handle = handle.clone();
     cx.observe(shell, move |shell, cx| {
@@ -499,7 +518,7 @@ fn watch(shell: &Entity<Shell>, handle: SyncHandle, cx: &mut App) {
             seen = revision;
             // With sync off, avoid waking the async task and arming a 1s timer on every store edit.
             if observe_handle.is_enabled() {
-                let _ = kick.unbounded_send(());
+                let _ = kick.try_send(());
             }
         }
     })
@@ -509,7 +528,7 @@ fn watch(shell: &Entity<Shell>, handle: SyncHandle, cx: &mut App) {
         let mut last: Option<Watched> = None;
         while kicked.next().await.is_some() {
             cx.background_executor().timer(WATCH_EVERY).await;
-            while kicked.try_recv().is_ok() {}
+            let _ = kicked.try_recv();
             let now = cx.update(|cx| handle.is_enabled().then(|| watched(&shell.read(cx).store)));
             // The first look once sync is on can't tell what changed: a cycle soon is the safe answer.
             if let Some(now) = &now

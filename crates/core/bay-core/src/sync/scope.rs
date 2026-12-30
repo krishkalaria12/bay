@@ -833,6 +833,12 @@ pub fn written_seq(state: &ScopeState) -> i64 {
             .map_or(0, |journal| journal.len() as i64)
 }
 
+struct Pulled {
+    changed: IndexSet<String>,
+    mutated: bool,
+    verified_snapshot: Option<String>,
+}
+
 async fn pull_inner(
     state: &mut ScopeState,
     transport: &dyn Transport,
@@ -840,9 +846,16 @@ async fn pull_inner(
     clock: &mut Clock,
     now: i64,
     options: &ScopeOptions,
-) -> Result<(IndexSet<String>, bool), ScopeError> {
-    let known: Vec<String> = state.files.keys().cloned().collect();
+    verify: Option<&str>,
+) -> Result<Pulled, ScopeError> {
+    let known: Vec<String> = state
+        .files
+        .keys()
+        .filter(|id| Some(id.as_str()) != verify)
+        .cloned()
+        .collect();
     let listing = transport.read(scope, &known).await?;
+    let mut verified_snapshot = None;
     let mut changed = IndexSet::new();
     let mut parsed: Vec<(String, SyncFile)> = Vec::new();
     let mut mutated = false;
@@ -872,6 +885,21 @@ async fn pull_inner(
         let file = serde_json::from_str::<SyncFile>(payload)
             .or_else(|_| serde_json::from_str(&without_lone_surrogates(payload)));
         match file {
+            Ok(SyncFile::Snapshot(snapshot))
+                if Some(id.as_str()) == verify
+                    && snapshot.v == 1
+                    && state.files.get(id).is_some_and(|meta| {
+                        meta.d == snapshot.device
+                            && meta.at == snapshot.at
+                            && meta.vv.as_ref() == Some(&snapshot.vv)
+                    }) =>
+            {
+                // Already merged. Reopening it proves the snapshot is still available to a new peer.
+                if !listing.pending.contains(id) {
+                    verified_snapshot = Some(id.clone());
+                }
+                mutated |= state.damaged.shift_remove(id).is_some();
+            }
             Ok(file)
                 if matches!(&file, SyncFile::Log(log) if log.v == 1)
                     || matches!(&file, SyncFile::Snapshot(snapshot) if snapshot.v == 1) =>
@@ -938,7 +966,11 @@ async fn pull_inner(
         state.pending = next_pending;
         mutated = true;
     }
-    Ok((changed, mutated))
+    Ok(Pulled {
+        changed,
+        mutated,
+        verified_snapshot,
+    })
 }
 
 pub async fn pull(
@@ -949,9 +981,9 @@ pub async fn pull(
     now: i64,
     options: &ScopeOptions,
 ) -> Result<IndexSet<String>, ScopeError> {
-    pull_inner(state, transport, scope, clock, now, options)
+    pull_inner(state, transport, scope, clock, now, options, None)
         .await
-        .map(|(changed, _)| changed)
+        .map(|pull| pull.changed)
 }
 
 pub fn apply_adapter(
@@ -1009,6 +1041,80 @@ pub fn apply_adapter(
     true
 }
 
+/// Count only batches that a new snapshot could cover for the first time. Files kept for
+/// the grace period, duplicate retries and batches beyond a gap do not advance a snapshot.
+fn needs_snapshot(state: &ScopeState, now: i64, options: &ScopeOptions) -> bool {
+    if state.files.len() <= options.compact_after_files {
+        return false;
+    }
+    let mut newest = state.snapshot_at;
+    let mut saved = HashMap::<&str, i64>::new();
+    for (id, file) in &state.files {
+        if file.k == FileKind::Snapshot && !state.damaged.contains_key(id) {
+            newest = newest.max(file.at);
+            for (device, seq) in file.vv.iter().flatten() {
+                let top = saved.entry(device).or_default();
+                *top = (*top).max(*seq);
+            }
+        }
+    }
+    if now.saturating_sub(newest) < options.compact_interval {
+        return false;
+    }
+    let mut batches = HashSet::new();
+    for file in state.files.values() {
+        if file.k == FileKind::Log
+            && let Some(seq) = file.s
+            && seq > saved.get(file.d.as_str()).copied().unwrap_or_default()
+            && covered(&state.vv, (&file.d, seq))
+            && batches.insert((file.d.as_str(), seq))
+            && batches.len() > options.compact_after_files
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn covered_log(file: &FileMeta, vv: &IndexMap<String, i64>, now: i64, grace: i64) -> bool {
+    file.k == FileKind::Log
+        && now.saturating_sub(file.at) >= grace
+        && file.s.is_some_and(|seq| covered(vv, (&file.d, seq)))
+}
+
+/// Once this device's latest snapshot has aged through the grace period, finish pruning
+/// its logs in one batch. Recheck the snapshot in the regular listing, without another poll.
+fn snapshot_to_verify(state: &ScopeState, device: &str, now: i64, grace: i64) -> Option<String> {
+    let (id, snapshot) = state
+        .files
+        .iter()
+        .filter(|(_, file)| file.k == FileKind::Snapshot)
+        .max_by_key(|(_, file)| file.at)?;
+    if snapshot.d != device || now.saturating_sub(snapshot.at) < grace {
+        return None;
+    }
+    let vv = snapshot.vv.as_ref()?;
+    state
+        .files
+        .values()
+        .any(|file| covered_log(file, vv, now, grace))
+        .then(|| id.clone())
+}
+
+async fn prune_files(
+    state: &mut ScopeState,
+    transport: &dyn Transport,
+    scope: &str,
+    prune: Vec<String>,
+) -> Result<(), ScopeError> {
+    if !prune.is_empty() {
+        transport.remove(scope, &prune).await?;
+        let prune_set: HashSet<String> = prune.into_iter().collect();
+        state.files.retain(|id, _| !prune_set.contains(id));
+    }
+    Ok(())
+}
+
 pub async fn compact(
     state: &mut ScopeState,
     transport: &dyn Transport,
@@ -1018,17 +1124,7 @@ pub async fn compact(
     options: &ScopeOptions,
     force: bool,
 ) -> Result<bool, ScopeError> {
-    let count = state.files.len();
-    let newest_snapshot = state
-        .files
-        .values()
-        .filter(|file| file.k == FileKind::Snapshot)
-        .map(|file| file.at)
-        .fold(state.snapshot_at, i64::max);
-    if !force
-        && (count <= options.compact_after_files
-            || now - newest_snapshot < options.compact_interval)
-    {
+    if !force && !needs_snapshot(state, now, options) {
         return Ok(false);
     }
     flush(state, transport, scope, device, now, options).await?;
@@ -1082,7 +1178,7 @@ pub async fn compact(
         .files
         .iter()
         .filter(|(file_id, file)| {
-            if **file_id == id || now - file.at < options.prune_grace {
+            if **file_id == id || now.saturating_sub(file.at) < options.prune_grace {
                 return false;
             }
             match file.k {
@@ -1093,11 +1189,7 @@ pub async fn compact(
         })
         .map(|(file_id, _)| file_id.clone())
         .collect();
-    if !prune.is_empty() {
-        transport.remove(scope, &prune).await?;
-        let prune_set: std::collections::HashSet<&str> = prune.iter().map(String::as_str).collect();
-        state.files.retain(|id, _| !prune_set.contains(id.as_str()));
-    }
+    prune_files(state, transport, scope, prune).await?;
     Ok(true)
 }
 
@@ -1124,9 +1216,20 @@ pub async fn sync_scope(
     let mut published = publish(state, adapters, clock, device).len();
     let mut mutated = published > 0;
     mutated |= flush_inner(state, transport, scope, device, clock.now(), options).await?;
-    let (changed, pull_mutated) =
-        pull_inner(state, transport, scope, clock, clock.now(), options).await?;
-    mutated |= pull_mutated;
+    let now = clock.now();
+    let verify = snapshot_to_verify(state, device, now, options.prune_grace);
+    let pulled = pull_inner(
+        state,
+        transport,
+        scope,
+        clock,
+        now,
+        options,
+        verify.as_deref(),
+    )
+    .await?;
+    mutated |= pulled.mutated;
+    let changed = pulled.changed;
     let changed_count = changed.len();
     if !changed.is_empty() || !state.unapplied.is_empty() {
         let mut keys: IndexSet<String> = state.unapplied.iter().cloned().chain(changed).collect();
@@ -1172,6 +1275,24 @@ pub async fn sync_scope(
     mutated |= flush_inner(state, transport, scope, device, clock.now(), options).await?;
     let compacted = compact(state, transport, scope, device, clock.now(), options, false).await?;
     mutated |= compacted;
+    if !compacted
+        && let Some(snapshot) = pulled
+            .verified_snapshot
+            .as_ref()
+            .and_then(|id| state.files.get(id))
+        && let Some(vv) = &snapshot.vv
+    {
+        // Only the verified vector authorizes deletes here. The local vector may have
+        // advanced since the snapshot, and concurrent snapshots may contain other changes.
+        let prune: Vec<_> = state
+            .files
+            .iter()
+            .filter(|(_, file)| covered_log(file, vv, now, options.prune_grace))
+            .map(|(id, _)| id.clone())
+            .collect();
+        mutated |= !prune.is_empty();
+        prune_files(state, transport, scope, prune).await?;
+    }
     Ok(CycleResult {
         published,
         changed: changed_count,

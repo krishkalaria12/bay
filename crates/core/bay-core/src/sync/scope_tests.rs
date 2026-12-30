@@ -2,7 +2,7 @@
 //! order they sync in, through deletes, clock skew, late and cut-short files, crashes and compaction.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
@@ -24,6 +24,10 @@ struct Folder {
     scopes: Mutex<IndexMap<String, IndexMap<String, Entry>>>,
     counter: AtomicI64,
     now: Arc<AtomicI64>,
+    fail_remove: AtomicBool,
+    listings: AtomicUsize,
+    listed_files: AtomicUsize,
+    peak_files: AtomicUsize,
 }
 
 impl Folder {
@@ -79,7 +83,14 @@ impl Transport for FolderTransport {
     }
 
     async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
+        self.folder.listings.fetch_add(1, Ordering::SeqCst);
         let listing = self.folder.with_scope(scope, |files| {
+            self.folder
+                .listed_files
+                .fetch_add(files.len(), Ordering::SeqCst);
+            self.folder
+                .peak_files
+                .fetch_max(files.len(), Ordering::SeqCst);
             let mut listing = Listing::default();
             for (id, entry) in files.iter() {
                 listing.present.push(id.clone());
@@ -103,6 +114,9 @@ impl Transport for FolderTransport {
     }
 
     async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
+        if self.folder.fail_remove.swap(false, Ordering::SeqCst) {
+            return Err(RelayError::Offline.into());
+        }
         self.folder.with_scope(scope, |files| {
             for id in ids {
                 files.shift_remove(id);
@@ -787,4 +801,126 @@ fn settings_are_adopted_on_join_not_published() {
         Some(&json!("dark")),
         "joining adopts the chain's"
     );
+}
+
+#[test]
+fn sustained_edits_compact_new_batches_without_extra_listings() {
+    let folder = Arc::new(Folder::default());
+    let mut writer = Device::new("writer", &folder, ScopeOptions::default());
+    writer.options.prune_grace = ScopeOptions::default().prune_grace;
+    let mut snapshots = 0;
+    for poll in 0..1920 {
+        folder.advance(15_000);
+        if poll % 4 == 0 {
+            writer.set("x:title", json!(poll));
+        }
+        let result = writer.sync().unwrap();
+        snapshots += usize::from(result.compacted);
+        if poll % 47 == 0 {
+            writer.relaunch();
+        }
+    }
+    // 480 edits over eight hours, one regular listing per poll. Raw file counts trigger
+    // every ten minutes after the first snapshot while grace keeps the folder full.
+    assert_eq!(snapshots, 480 / 41);
+    assert_eq!(folder.listings.load(Ordering::SeqCst), 1920);
+    assert_eq!(folder.peak_files.load(Ordering::SeqCst), 103);
+    assert_eq!(folder.listed_files.load(Ordering::SeqCst), 144_049);
+    folder.advance(writer.options.prune_grace);
+    let cleanup = writer.sync().unwrap();
+    assert!(cleanup.mutated && !cleanup.compacted);
+    assert!(!writer.sync().unwrap().mutated);
+    let mut fresh = Device::new("fresh", &folder, ScopeOptions::default());
+    fresh.sync().unwrap();
+    assert_eq!(fresh.snapshot(), writer.snapshot());
+}
+
+#[test]
+fn delayed_pruning_rechecks_recovery_and_keeps_uncovered_edits() {
+    let folder = Arc::new(Folder::default());
+    let mut a = Device::new("devA", &folder, ScopeOptions::default());
+    let mut b = Device::new("devB", &folder, ScopeOptions::default());
+    a.options.compact_after_files = 2;
+    a.options.compact_interval = 0;
+    a.options.prune_grace = 100;
+    a.set("x:deleted", json!("old"));
+    a.sync().unwrap();
+    b.sync().unwrap();
+    folder.advance(1);
+    a.set("x:retained", json!(1));
+    a.sync().unwrap();
+    a.delete("x:deleted");
+    assert!(a.sync().unwrap().compacted);
+    let snapshot = a
+        .state
+        .files
+        .iter()
+        .find(|(_, file)| file.k == FileKind::Snapshot)
+        .unwrap()
+        .0
+        .clone();
+    assert_eq!(a.state.files.len(), 4);
+    a.set("x:after", json!(2));
+    assert!(!a.sync().unwrap().compacted);
+    folder.advance(100);
+    // A listed snapshot that can't be read must never authorize pruning the original logs.
+    folder.with_scope("s", |files| {
+        files[&snapshot].hidden_from.insert(a.id.clone());
+    });
+    a.relaunch();
+    assert_eq!(a.sync().unwrap().pending, 1);
+    assert_eq!(a.state.files.len(), 5);
+    folder.with_scope("s", |files| {
+        files[&snapshot].hidden_from.clear();
+    });
+    folder.fail_remove.store(true, Ordering::SeqCst);
+    assert!(a.sync().is_err());
+    a.relaunch();
+    let result = a.sync().unwrap();
+    assert!(result.mutated && !result.compacted);
+    assert_eq!(a.state.files.len(), 2);
+    assert!(a.state.files.contains_key(&snapshot));
+    assert_eq!(folder.counter.load(Ordering::SeqCst), 5);
+    // A stale device writes a concurrent change before learning about the delete and compaction.
+    b.set("x:concurrent", json!(3));
+    let mut c = Device::new("new", &folder, ScopeOptions::default());
+    sync_all(&mut [&mut b, &mut c, &mut a], 2);
+    assert_eq!(
+        a.snapshot(),
+        vec![
+            ("x:after".into(), json!(2)),
+            ("x:concurrent".into(), json!(3)),
+            ("x:retained".into(), json!(1))
+        ]
+    );
+    assert_eq!(a.snapshot(), b.snapshot());
+    assert_eq!(a.snapshot(), c.snapshot());
+}
+
+#[test]
+fn duplicate_files_and_logs_beyond_a_gap_do_not_repeat_compaction() {
+    let folder = Arc::new(Folder::default());
+    let mut a = Device::new("writer", &folder, ScopeOptions::default());
+    let mut b = Device::new("reader", &folder, ScopeOptions::default());
+    b.options.compact_after_files = 1;
+    b.options.compact_interval = 0;
+    for i in 0..3 {
+        a.set(&format!("x:{i}"), json!(i));
+        a.sync().unwrap();
+    }
+    let duplicate = folder.with_scope("s", |files| {
+        files["f2"].hidden_from.insert(b.id.clone());
+        files["f1"].payload.clone()
+    });
+    pollster::block_on(a.transport().write("s", &duplicate)).unwrap();
+    for _ in 0..3 {
+        assert!(!b.sync().unwrap().compacted);
+        b.relaunch();
+    }
+    folder.with_scope("s", |files| {
+        files["f2"].hidden_from.clear();
+    });
+    assert!(b.sync().unwrap().compacted);
+    assert_eq!(b.snapshot(), a.snapshot());
+    assert_eq!(b.state.files.len(), 1);
 }
