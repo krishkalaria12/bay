@@ -95,6 +95,8 @@ BayListsBuilt *bay_lists_build(const char *directory, const char *lists, const c
 // `lists` for the first time. Null when the cache answers for them anyway, or the stand-in doesn't fit them. Blocks on
 // the disk, for a few hundredths of a second.
 BayListsBuilt *bay_lists_stand_in(const char *directory, const char *bundled, const char *lists, const char *resources);
+// After applying a stand-in: does it already cover all the selected files on disk? Still download missing lists.
+bool bay_lists_stand_in_matches(const char *directory, const char *bundled, const char *lists);
 // {"lists": n, "ms": n, "source": "cache" | "standIn" | "lists", "resources": bool}.
 char *bay_lists_built_report(const BayListsBuilt *built);
 // Takes the build as the current engine (its counts and timing go into the stats) and gives the engine to the

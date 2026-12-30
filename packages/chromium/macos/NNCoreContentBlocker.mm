@@ -12,7 +12,7 @@
 // The filter lists are uBO's default catalogue (filter_lists.json): each one on or off, downloaded into
 // <app support>/Content Blocker/lists and updated when its `! Expires:` says so. The default lists are bundled
 // (Resources/FilterLists, packages/chromium/scripts/filter-lists.sh) with a stand-in engine of them already compiled
-// (scripts/gpui/build-app.sh), so a new install blocks from its first page while its own lists compile. The
+// (scripts/gpui/build-app.sh), so a new install blocks from its first page. When its lists differ, the
 // compiled engine is cached (engine.dat), loads in milliseconds at launch and reads its rules from the mapped file, so
 // they aren't dirty memory; it's rebuilt when a list or the selection changes. Settings (on/off, the lists, the hosts
 // it's paused on) live in settings.json and apply to every profile, private ones included. All of that is bay-lists'
@@ -250,8 +250,8 @@ void Apply(BayListsBuilt *_Nullable built, NSUInteger generation, void (^_Nullab
 // Builds from the available files first, then rebuilds once missing lists have downloaded. Bundled rules must
 // already block while an optional regional list is downloading. completion(missing) runs on the main thread.
 //
-// Nothing is blocked until the first engine is live, so that one is hurried: the cached engine, else the app's stand-in
-// while the lists compile, else the lists. Later ones replace a live engine in the background.
+// Nothing is blocked until the first engine is live, so that one is hurried: the cached engine, else the app's stand-in,
+// else the lists. Check for an exact match only once the stand-in is serving requests.
 void Rebuild(BOOL useCache, void (^_Nullable completion)(NSArray<NSString *> *missing)) {
   completion = [completion copy];
   const NSUInteger generation = ++gGeneration;
@@ -274,8 +274,11 @@ void Rebuild(BOOL useCache, void (^_Nullable completion)(NSArray<NSString *> *mi
   };
   WorkAt(first ? QOS_CLASS_USER_INITIATED : QOS_CLASS_BACKGROUND, ^{
     NSArray<NSString *> *absent = JSONFrom(bay_lists_seed(Directory().fileSystemRepresentation, bundled.fileSystemRepresentation, ids.UTF8String)) ?: @[];
-    dispatch_block_t build = ^{
-      buildAndPublish(absent.count == 0, @[]);
+    void (^build)(BOOL) = ^(BOOL appliedStandIn) {
+      const BOOL covered = appliedStandIn && generation == gGeneration.load() &&
+          bay_lists_stand_in_matches(Directory().fileSystemRepresentation, bundled.fileSystemRepresentation, lists.UTF8String);
+      if (!covered) buildAndPublish(absent.count == 0, @[]);
+      else if (!absent.count && completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(@[]); });
       if (!absent.count) return;
       dispatch_group_t group = dispatch_group_create();
       for (NSString *listId in absent) {
@@ -283,16 +286,21 @@ void Rebuild(BOOL useCache, void (^_Nullable completion)(NSArray<NSString *> *mi
         Download(listId, URLs(listId), 0, ^(BOOL) { dispatch_group_leave(group); });
       }
       dispatch_group_notify(group, Work(), ^{
-        buildAndPublish(YES, JSONFrom(bay_lists_absent(Directory().fileSystemRepresentation, ids.UTF8String)) ?: @[]);
+        NSArray *missing = JSONFrom(bay_lists_absent(Directory().fileSystemRepresentation, ids.UTF8String)) ?: @[];
+        if (covered && [missing isEqual:absent]) {
+          if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(missing); });
+        } else {
+          buildAndPublish(YES, missing);
+        }
       });
     };
     BayListsBuilt *standIn = first && useCache
         ? bay_lists_stand_in(Directory().fileSystemRepresentation, bundled.fileSystemRepresentation, lists.UTF8String, resources.fileSystemRepresentation)
         : nullptr;
-    if (!standIn) return build();
-    Apply(standIn, generation, nil);
-    // Out of the first pages' way, but not in the background: the stand-in lacks some of the lists.
-    WorkAt(QOS_CLASS_UTILITY, build);
+    if (!standIn) return build(NO);
+    Apply(standIn, generation, ^(BOOL current) {
+      WorkAt(QOS_CLASS_UTILITY, ^{ build(current); });
+    });
   });
 }
 

@@ -149,6 +149,39 @@ static void Setup() {
   Require(bay_lists_set_list(Lists(), "FRA-0", true) >= 0 && bay_lists_set_list(Lists(), "DEU-0", false) >= 0,
           "the fixture catalogue loads");
 }
+
+// Relaunch from a bundle containing the same lists the fixture just compiled.
+static void CheckExactBundle() {
+  NSString *bundle = [testBundle.resourcePath stringByAppendingPathComponent:@"FilterLists"];
+  NSFileManager *files = NSFileManager.defaultManager;
+  NSString *cache = [Directory() stringByAppendingPathComponent:@"engine.dat"];
+  NSString *key = [Directory() stringByAppendingPathComponent:@"engine.key"];
+  NSString *format = [[NSString stringWithContentsOfFile:key encoding:NSUTF8StringEncoding error:nil]
+      componentsSeparatedByString:@"\n"].firstObject;
+  NSArray *selected = JSONFrom(bay_lists_selected(Lists()));
+  NSDictionary *manifest = @{@"format": format, @"lists": [selected valueForKey:@"id"], @"hosts": [selected valueForKey:@"hosts"]};
+  Require([JSONText(manifest) writeToFile:[bundle stringByAppendingPathComponent:@"engine.json"]
+                                atomically:YES encoding:NSUTF8StringEncoding error:nil], "bundle manifest staged");
+  Require([files copyItemAtPath:[Directory() stringByAppendingPathComponent:@"lists/FRA-0.txt"]
+                         toPath:[bundle stringByAppendingPathComponent:@"FRA-0.txt"] error:nil], "regional input staged");
+  NSString *engine = [bundle stringByAppendingPathComponent:@"engine.dat"];
+  Require([files removeItemAtPath:engine error:nil] && [files moveItemAtPath:cache toPath:engine error:nil] &&
+          [files removeItemAtPath:key error:nil], "bundle engine staged without a profile cache");
+  gEngine.reset();
+  __block BOOL done = NO;
+  __block NSUInteger publications = 0;
+  id watch = [NSNotificationCenter.defaultCenter addObserverForName:NNCoreContentBlockerChangedNotification
+      object:nil queue:nil usingBlock:^(NSNotification *) { ++publications; }];
+  Rebuild(YES, ^(NSArray *missing) { Require(!missing.count, "all bundled"); done = YES; });
+  Until(^BOOL { return done; }, "exact bundle completes");
+  [NSNotificationCenter.defaultCenter removeObserver:watch];
+  Require(publications == 1 && ![files fileExistsAtPath:cache], "an identical bundle needs no second build or engine write");
+  Require(Blocks("https://ads.example/pixel"), "the default list stays active");
+  Require(Blocks("https://regional.example/pixel"), "the downloaded regional list stays active");
+  Require(!Blocks("https://stand-in.example/pixel"), "the old stand-in rule is absent");
+  puts("PASS: exact bundled rules stay live without a second engine");
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     Require(argc == 2, "temporary test directory required");
@@ -171,6 +204,7 @@ int main(int argc, char **argv) {
     Until(^BOOL { return initialDone && Blocks("https://regional.example/pixel"); }, "downloaded regional rules apply");
     puts("PASS: the app's stand-in engine blocks until the lists have compiled");
     puts("PASS: bundled rules load before missing regional lists; downloaded rules are added");
+    CheckExactBundle();
 
     [NNCoreContentBlocker setAllowed:YES onHost:@"site.example" completion:^(NSString *error) { Require(!error, "pause succeeds"); }];
     Require(!Blocks("https://ads.example/pixel", "https://child.site.example/"), "pause covers subdomains");
