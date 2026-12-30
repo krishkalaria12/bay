@@ -1,4 +1,4 @@
-//! Aggregate desktop response work. No request data leaves the blocker.
+//! Aggregate desktop filtering work. No request data leaves the blocker.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -7,6 +7,8 @@ static COUNTS: Mutex<ResponseCounts> = Mutex::new(ResponseCounts {
     checked: 0,
     headers: 0,
     scripts_rewritten: 0,
+    cosmetic_frames: 0,
+    shared_sheets: 0,
 });
 
 #[derive(Default)]
@@ -14,6 +16,8 @@ pub struct ResponseCounts {
     pub checked: u64,
     pub headers: u64,
     pub scripts_rewritten: u64,
+    pub cosmetic_frames: u64,
+    pub shared_sheets: u64,
 }
 
 /// Clear counts on every consent change. Zero means collection is off.
@@ -49,4 +53,11 @@ pub(crate) fn response(ticket: u64, headers: bool) {
 
 pub(crate) fn script_rewritten(ticket: u64) {
     record(ticket, |counts| counts.scripts_rewritten += 1);
+}
+
+pub(crate) fn frame(ticket: u64, shared: bool) {
+    record(ticket, |counts| {
+        counts.cosmetic_frames += 1;
+        counts.shared_sheets += u64::from(shared);
+    });
 }
