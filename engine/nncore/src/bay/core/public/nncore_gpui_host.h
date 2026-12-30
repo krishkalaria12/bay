@@ -609,6 +609,13 @@ typedef struct nncore_gpui_host_api {
   void (*window_set_cursor)(void* host,
                             nncore_gpui_window* window,
                             uint32_t cursor);
+  // Optional. Set with lease zero and a borrowed style. Returns a nonzero
+  // lease, or zero to draw in GPUI. Clear with that lease and a null style.
+  uint64_t (*page_loading_pill)(void* host,
+                                nncore_gpui_window* window,
+                                uint64_t view_id,
+                                uint64_t lease,
+                                const nncore_gpui_loading_pill* style);
 } nncore_gpui_host_api;
 
 // ---------------------------------------------------------------------------
