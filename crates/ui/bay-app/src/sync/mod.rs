@@ -206,6 +206,10 @@ impl Host for AppHost {
             .clone()
     }
 
+    fn state_written(&self, bytes: u64) {
+        self.on_main(move |_, _| crate::diagnostics::add("sync_state_bytes", bytes));
+    }
+
     fn changed(&self) {
         self.on_main(|_, cx| {
             REVISION.set(REVISION.get().wrapping_add(1));
