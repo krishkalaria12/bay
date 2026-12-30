@@ -711,3 +711,99 @@ fn device_activity_uses_the_latest_scope() {
         Some(300)
     );
 }
+
+#[test]
+fn a_phone_joins_sixty_thousand_records_and_keeps_syncing_the_next_space() {
+    use crate::sync::hlc::format_hlc;
+    use crate::sync::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
+    use crate::sync::scope::{LogFile, LogKind, Op};
+    use crate::sync::stand_in::StandInRelay;
+    use crate::sync::transport::RelayTransport;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    #[derive(Default)]
+    struct Counting {
+        inner: StandInRelay,
+        reads: AtomicUsize,
+        puts: AtomicUsize,
+        downloaded: AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl HttpClient for Counting {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            if request.method == "PUT" {
+                assert!(request.body.as_ref().unwrap().len() <= bay_sync_protocol::MAX_FILE);
+                self.puts.fetch_add(1, Relaxed);
+            }
+            let read = request.url.ends_with("/read");
+            let answer = self.inner.send(request).await?;
+            if read {
+                self.reads.fetch_add(1, Relaxed);
+                self.downloaded.fetch_add(answer.body.len(), Relaxed);
+            }
+            Ok(answer)
+        }
+    }
+    pollster::block_on(async {
+        let (_, mac, _, mut deps, mut doc) = synced_pair();
+        let net = Arc::new(Counting::default());
+        let relay = Arc::new(RelayTransport::new(
+            Arc::new(bay_sync::SyncKeys::new([37; 32])),
+            crate::sync::http::Relay::new("https://relay.test", net.clone()),
+        ));
+        deps.transport = relay.clone();
+        // Keep the two established space links, but join both data scopes from scratch.
+        doc.scopes.shift_remove("p:personal");
+        doc.scopes.shift_remove("p:work");
+        let batch = |seq: i64, count: i64| {
+            serde_json::to_string(&LogFile {
+                v: 1,
+                kind: LogKind::Log,
+                device: "writer".into(),
+                seq,
+                at: mac.now,
+                ops: (0..count)
+                    .map(|i| Op {
+                        k: format!("other:{seq:03}:{i:03}"),
+                        h: format_hlc(mac.now, i as u64, "writer"),
+                        v: Some(json!("v".repeat(128))),
+                    })
+                    .collect(),
+            })
+            .unwrap()
+        };
+        for seq in 1..=600 {
+            relay.write("p:personal", &batch(seq, 100)).await.unwrap();
+        }
+        relay.write("p:work", &batch(1, 1)).await.unwrap();
+        let size = relay.state().await.unwrap().unwrap().size;
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        let personal = &doc.scopes["p:personal"];
+        assert_eq!(personal.vv["writer"], 600);
+        assert_eq!(
+            personal
+                .records
+                .keys()
+                .filter(|key| key.starts_with("other:"))
+                .count(),
+            60_000
+        );
+        assert_eq!(personal.snapshot_deferred_at, Some(mac.now));
+        assert_eq!(personal.snapshot_at, 0);
+        assert_eq!(doc.scopes["p:work"].vv["writer"], 1);
+        assert_eq!(net.reads.load(Relaxed), 4);
+        eprintln!(
+            "first join: {size} sealed bytes, {} response bytes",
+            net.downloaded.load(Relaxed)
+        );
+
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        let puts = net.puts.load(Relaxed);
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        assert_eq!(net.puts.load(Relaxed), puts);
+        relay.write("p:work", &batch(2, 1)).await.unwrap();
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        assert_eq!(doc.scopes["p:work"].vv["writer"], 2);
+        assert_eq!(doc.scopes["p:personal"].vv["writer"], 600);
+    });
+}
