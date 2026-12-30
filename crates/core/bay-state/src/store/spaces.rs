@@ -456,8 +456,8 @@ impl Browser {
         }
         self.spaces.shift_remove(id);
         self.space_order = space_order;
-        if !shared {
-            self.history.remove(&engine);
+        if !shared && self.history.remove(&engine).is_some() {
+            self.bump_history_rev();
         }
         self.groups.retain(|_, g| g.space_id != id);
         self.closed_tabs.retain(|c| c.tab.space_id != id);

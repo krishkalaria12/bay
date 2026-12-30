@@ -206,6 +206,13 @@ impl CommandBarHost for ShellHost {
     fn tabs_searched_web(&self) {
         crate::diagnostics::hit("command_bar_tabs_searched_web");
     }
+    fn source_reused(&self, reused: bool) {
+        crate::diagnostics::hit(if reused {
+            "command_bar_source_reused"
+        } else {
+            "command_bar_source_rebuilt"
+        });
+    }
     fn history_search_opened(&self) {
         crate::diagnostics::hit("command_bar_history_searches_opened");
     }

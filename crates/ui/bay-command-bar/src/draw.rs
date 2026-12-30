@@ -91,7 +91,7 @@ fn symbol(name: &str, r: &Roles) -> AnyElement {
 
 impl CommandBar {
     fn visit(&self, url: &str, cx: &App) -> Option<f64> {
-        if let Some((_, source)) = self.source.as_ref() {
+        if let Some(source) = self.source.as_ref() {
             return source.last_visit(url);
         }
         let b = self.host.store(cx);

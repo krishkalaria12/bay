@@ -430,6 +430,8 @@ pub struct Browser {
     pub cleaned_tabs: Vec<ClosedTab>,
     /// The engine's history, as the app shows it, by engine profile. Never saved.
     history: HashMap<String, history::ProfileHistory>,
+    /// Monotonic counter bumped whenever any profile's history view changes. Never saved.
+    history_rev: u64,
     pub bookmarks: Bookmarks,
     pub bookmarks_ready: HashSet<String>,
     /// Recent bookmark removals Undo can put back, newest last. Not saved.
@@ -510,6 +512,7 @@ impl Browser {
             deleted_groups: Vec::new(),
             cleaned_tabs: Vec::new(),
             history: HashMap::new(),
+            history_rev: 0,
             bookmarks: Bookmarks::default(),
             bookmarks_ready: HashSet::new(),
             bookmark_undo: Vec::new(),

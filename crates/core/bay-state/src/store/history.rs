@@ -92,6 +92,15 @@ impl Browser {
         Some(self.history.entry(profile).or_default())
     }
 
+    /// Monotonic counter bumped whenever any profile's history view changes.
+    pub fn history_rev(&self) -> u64 {
+        self.history_rev
+    }
+
+    pub(super) fn bump_history_rev(&mut self) {
+        self.history_rev = self.history_rev.wrapping_add(1);
+    }
+
     /// The space's history, newest first. A private space has none.
     pub fn history_of(&self, space_id: &str) -> &[HistoryEntry] {
         self.profile_history(space_id)
@@ -120,6 +129,7 @@ impl Browser {
     pub fn edit_history_view(&mut self, space_id: &str, edit: impl FnOnce(&mut Vec<HistoryEntry>)) {
         if let Some(history) = self.profile_history_mut(space_id) {
             edit(&mut history.entries);
+            self.bump_history_rev();
         }
     }
 
@@ -136,6 +146,7 @@ impl Browser {
                 (profile, history)
             })
             .collect();
+        self.bump_history_rev();
     }
 
     fn forget_archived(&mut self, space: &str, remove: impl Fn(&crate::model::ClosedTab) -> bool) {
@@ -183,6 +194,7 @@ impl Browser {
             return;
         };
         history.entries.retain(|h| !urls.contains(&h.url));
+        self.bump_history_rev();
         self.effects.push(Effect::DeleteHistoryUrls {
             profile: self.engine_profile(space_id),
             urls: urls.to_vec(),
@@ -200,6 +212,7 @@ impl Browser {
         let list = &mut history.entries;
         let Some(since) = since else {
             list.clear();
+            self.bump_history_rev();
             return;
         };
         let mut kept: Vec<HistoryEntry> = list
@@ -208,6 +221,7 @@ impl Browser {
             .collect();
         by_last_visit(&mut kept);
         *list = kept;
+        self.bump_history_rev();
     }
 
     /// Adds the addresses the view doesn't have (web and file pages only); how many it added.
@@ -243,6 +257,9 @@ impl Browser {
         }
         by_last_visit(list);
         list.truncate(MAX_HISTORY);
+        if added > 0 {
+            self.bump_history_rev();
+        }
         self.effects.push(Effect::ImportHistory {
             profile: self.engine_profile(space_id),
             rows,
@@ -313,6 +330,7 @@ impl Browser {
             floor,
         };
         self.history.insert(engine.to_owned(), history);
+        self.bump_history_rev();
     }
 
     /// Applies Chrome's change to the profile's view. False when the view must be read again (a range was deleted).
@@ -328,6 +346,7 @@ impl Browser {
         if let Some(floor) = floor_of(&history.entries) {
             history.floor = Some(history.floor.map_or(floor, |was| was.max(floor)));
         }
+        self.bump_history_rev();
         true
     }
 }
