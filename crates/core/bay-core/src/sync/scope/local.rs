@@ -43,6 +43,9 @@ impl Keys {
         self.touched.shift_remove(key);
         self.removed.insert(key.to_owned());
     }
+    fn is_empty(&self) -> bool {
+        self.touched.is_empty() && self.removed.is_empty()
+    }
     fn values<V: Clone>(&self, map: &IndexMap<String, V>) -> IndexMap<String, V> {
         self.touched
             .iter()
@@ -51,8 +54,9 @@ impl Keys {
     }
 }
 
+/// What changed in a scope since its changes were last reset, enough to bring an older copy up to date.
 #[derive(Serialize, Deserialize)]
-struct Delta {
+pub(crate) struct Delta {
     state: ScopeState,
     removed_records: IndexSet<String>,
     removed_base: IndexSet<String>,
@@ -60,20 +64,27 @@ struct Delta {
 }
 
 impl Delta {
+    /// None while the scope's changes aren't tracked.
     fn capture(s: &ScopeState) -> Option<Self> {
-        let c = s.changes.as_ref()?;
+        let mut state = Self::metadata(s);
+        state.journal.clone_from(&s.journal);
+        Self::capture_changes(s, state)
+    }
+
+    /// The phone stores new batches separately, and compares metadata even on offline retries.
+    pub(crate) fn metadata(s: &ScopeState) -> ScopeState {
         // List every field so adding a persisted field also requires deciding how to save it.
-        let state = ScopeState {
-            records: c.records.values(&s.records),
-            base: c.base.values(&s.base),
-            files: c.files.values(&s.files),
+        ScopeState {
+            records: IndexMap::new(),
+            base: IndexMap::new(),
+            files: IndexMap::new(),
             unapplied: s.unapplied.clone(),
             vv: s.vv.clone(),
             extra: s.extra.clone(),
             damaged: s.damaged.clone(),
             seq: s.seq,
             outbox: s.outbox.clone(),
-            journal: s.journal.clone(),
+            journal: None,
             seen: s.seen.clone(),
             joined: s.joined,
             await_remote: s.await_remote,
@@ -81,7 +92,14 @@ impl Delta {
             pending: s.pending,
             base_cache: Default::default(),
             changes: None,
-        };
+        }
+    }
+
+    pub(crate) fn capture_changes(s: &ScopeState, mut state: ScopeState) -> Option<Self> {
+        let c = s.changes.as_ref()?;
+        state.records = c.records.values(&s.records);
+        state.base = c.base.values(&s.base);
+        state.files = c.files.values(&s.files);
         Some(Self {
             state,
             removed_records: c.records.removed.clone(),
@@ -90,7 +108,7 @@ impl Delta {
         })
     }
 
-    fn apply(mut self, previous: Option<ScopeState>) -> io::Result<ScopeState> {
+    pub(crate) fn apply(mut self, previous: Option<ScopeState>) -> io::Result<ScopeState> {
         fn overlay<V>(
             mut old: IndexMap<String, V>,
             changes: &mut IndexMap<String, V>,
@@ -138,8 +156,20 @@ fn append_frame(mut writer: impl Write, size: &[u8; 4], frame: &[u8]) -> io::Res
 }
 
 fn track(scopes: &mut Scopes) {
-    for s in scopes.values_mut() {
-        s.changes = Some(Box::default());
+    scopes.values_mut().for_each(ScopeState::track);
+}
+
+impl ScopeState {
+    /// Starts collecting changes afresh: what the scope holds now is saved.
+    pub(crate) fn track(&mut self) {
+        self.changes = Some(Box::default());
+    }
+
+    /// Whether a record, base value or file changed since `track`. True while nothing is tracked.
+    pub(crate) fn touched(&self) -> bool {
+        self.changes
+            .as_ref()
+            .is_none_or(|c| !(c.records.is_empty() && c.base.is_empty() && c.files.is_empty()))
     }
 }
 
