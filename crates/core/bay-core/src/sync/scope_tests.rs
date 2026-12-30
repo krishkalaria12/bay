@@ -981,3 +981,185 @@ fn recovering_a_partial_folder_preserves_the_v1_merge_for_random_log_subsets() {
         assert_eq!(reader.records, expected.records, "case {case}");
     }
 }
+
+#[test]
+fn a_large_snapshot_waits_for_its_weight_in_new_batches_or_the_file_cap() {
+    let folder = Arc::new(Folder::default());
+    folder.advance(86_400_000);
+    let mut writer = Device::new("writer", &folder, ScopeOptions::default());
+    writer.options.prune_grace = 3_600_000;
+    writer.set("x:large", json!("v".repeat(128_000)));
+    writer.sync().unwrap();
+    let transport = writer.transport();
+    assert!(
+        pollster::block_on(compact(
+            &mut writer.state,
+            &transport,
+            "s",
+            &writer.id,
+            folder.now(),
+            &writer.options,
+            true,
+        ))
+        .unwrap()
+    );
+    let mut reader = Device::new("reader", &folder, ScopeOptions::default());
+    reader.sync().unwrap();
+    reader.relaunch();
+    assert_eq!(reader.state.files, writer.state.files);
+    // The large original log is still in the grace period but is already covered.
+    for batch in 1..=500 {
+        folder.advance(15_000);
+        writer.set("x:small", json!(batch));
+        let saved = writer.sync().unwrap().compacted;
+        assert_eq!(saved, batch == 500, "batch {batch}");
+        if batch == 120 {
+            writer.relaunch();
+        }
+    }
+    // One snapshot and the last hour of logs survive compaction.
+    assert_eq!(writer.state.files.len(), 241);
+    // Larger batches reach the byte budget well before 500.
+    let size = writer
+        .state
+        .files
+        .values()
+        .filter(|f| f.k == FileKind::Snapshot)
+        .map(|f| f.bytes)
+        .max()
+        .unwrap();
+    let mut bytes = 0;
+    for batch in 1..=100 {
+        folder.advance(15_000);
+        writer.set("x:note", json!(format!("{batch}{}", "w".repeat(2400))));
+        let saved = writer.sync().unwrap().compacted;
+        bytes += writer
+            .state
+            .files
+            .values()
+            .find(|f| f.s == Some(writer.state.seq))
+            .unwrap()
+            .bytes;
+        assert_eq!(saved, bytes >= size);
+        if saved {
+            assert!(batch > 41 && batch < 100);
+            return;
+        }
+    }
+    panic!("new batches did not trigger a snapshot");
+}
+
+#[test]
+fn a_day_old_batch_compacts_once_even_after_an_interrupted_upload() {
+    for failure in ["before", "after"] {
+        let folder = Arc::new(Folder::default());
+        let mut writer = Device::new("writer", &folder, ScopeOptions::default());
+        writer.options.prune_grace = 3_600_000;
+        writer.set("x:note", json!("survives"));
+        writer.sync().unwrap();
+        folder.advance(86_400_000 - 1);
+        assert!(!writer.sync().unwrap().compacted);
+        folder.advance(1);
+        *writer.fail_write.lock().unwrap() = Some(failure);
+        assert!(writer.sync().is_err());
+        assert_eq!(writer.state.snapshot_at, 0);
+        assert_eq!(writer.state.files.len(), 1);
+        writer.relaunch();
+        assert_eq!(writer.sync().unwrap().compacted, failure == "before");
+        folder.advance(86_400_000);
+        assert!(!writer.sync().unwrap().compacted);
+        let mut fresh = Device::new("fresh", &folder, ScopeOptions::default());
+        fresh.sync().unwrap();
+        assert_eq!(fresh.snapshot(), writer.snapshot());
+    }
+}
+
+#[test]
+fn five_browsers_and_a_month_offline_converge_with_either_schedule() {
+    fn browse(old_peers: usize) -> Vec<(String, Value)> {
+        let folder = Arc::new(Folder::default());
+        let mut away = Device::new("away", &folder, ScopeOptions::default());
+        away.set("x:old", json!("old"));
+        away.sync().unwrap();
+        let mut peers: Vec<_> = (0..5)
+            .map(|i| {
+                let mut peer = Device::new(&format!("peer{i}"), &folder, ScopeOptions::default());
+                peer.options.prune_grace = 3_600_000;
+                if i < old_peers {
+                    peer.options.compact_after_files = 40;
+                }
+                peer.sync().unwrap();
+                peer
+            })
+            .collect();
+        let mut seed = 1729u64;
+        for step in 0..100 {
+            folder.advance(15_000);
+            for peer in &peers {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let key = format!("x:page-{}-{}", peer.id, seed % 8);
+                if seed.is_multiple_of(5) {
+                    peer.delete(&key);
+                } else {
+                    peer.set(&key, json!(step));
+                }
+            }
+            if step == 20 {
+                peers[0].delete("x:old");
+            }
+            peers.rotate_left((seed % 5) as usize);
+            for peer in &mut peers {
+                peer.sync().unwrap();
+            }
+        }
+        folder.advance(30 * 86_400_000);
+        for peer in &mut peers {
+            peer.sync().unwrap();
+        }
+        away.set("x:away", json!("back"));
+        away.relaunch();
+        away.sync().unwrap();
+        for peer in &mut peers {
+            peer.sync().unwrap();
+            assert_eq!(peer.snapshot(), away.snapshot());
+        }
+        assert_eq!(away.get("x:old"), None);
+        assert_eq!(away.get("x:away"), Some(json!("back")));
+        away.snapshot()
+    }
+    let expected = browse(5);
+    assert_eq!(browse(0), expected);
+    assert_eq!(browse(2), expected);
+}
+
+#[test]
+fn a_saved_index_without_sizes_keeps_its_snapshot_coverage() {
+    let folder = Arc::new(Folder::default());
+    folder.advance(86_400_000);
+    let mut writer = Device::new("writer", &folder, ScopeOptions::default());
+    writer.options.prune_grace = 3_600_000;
+    for batch in 1..=41 {
+        writer.set("x:title", json!(batch));
+        assert_eq!(writer.sync().unwrap().compacted, batch == 41);
+    }
+    let mut saved = serde_json::to_value(&writer.state).unwrap();
+    for file in saved["files"].as_object_mut().unwrap().values_mut() {
+        file.as_object_mut().unwrap().remove("bytes");
+    }
+    writer.state = serde_json::from_value(saved).unwrap();
+    folder.advance(600_000);
+    assert!(!writer.sync().unwrap().compacted);
+    for batch in 1..=41 {
+        writer.set("x:title", json!(batch + 41));
+        assert_eq!(writer.sync().unwrap().compacted, batch == 41);
+    }
+    assert!(
+        writer
+            .state
+            .files
+            .values()
+            .any(|f| f.k == FileKind::Snapshot && f.bytes > 0)
+    );
+}
