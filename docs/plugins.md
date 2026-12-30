@@ -131,7 +131,8 @@ See the [SDK](../packages/plugin-sdk/README.md) for the schema, generated types 
 ## Desktop v2 runtime
 
 [Build a plugin](plugins/build.md) from TypeScript or TSX, or supply a self-contained JavaScript module.
-Each enabled plugin gets a child process with a cleared environment and no native module loader. QuickJS
+Each enabled plugin gets a child process with no native module loader. Bay clears the environment
+except for `LOCALAPPDATA`, which Windows requires to locate the AppContainer profile. QuickJS
 exposes the documented bridge and console. Plugin hosts and workers require OS isolation before running
 plugin code. If setup fails, the plugin stops. Approved operations go through the parent over pipes and
 remain subject to grant checks. Install only code you trust.

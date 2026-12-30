@@ -343,6 +343,15 @@ fn launch(exe: &Path, args: &str) -> io::Result<(Child, ChildStdin, ChildStdout)
     ))
 }
 
+// CreateProcessW needs LOCALAPPDATA to resolve the AppContainer profile.
+// Pass only that entry. A null block would inherit the entire parent environment.
+fn environment(local_app_data: &Path) -> io::Result<Vec<u16>> {
+    let mut block: Vec<u16> = "LOCALAPPDATA=".encode_utf16().collect();
+    block.extend(wide(local_app_data)?);
+    block.push(0); // End of the block after the entry's own terminator.
+    Ok(block)
+}
+
 fn create_process(
     exe: &Path,
     dir: &Path,
@@ -351,11 +360,14 @@ fn create_process(
 ) -> io::Result<(OwnedHandle, u32)> {
     let exe = wide(exe)?;
     let dir = wide(dir)?;
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| io::Error::other("plugin sandbox requires LOCALAPPDATA"))?;
+    let environment = environment(Path::new(&local_app_data))?;
     // Pass an absolute application path, a fixed argv[0], and internal switches only.
     let mut command: Vec<u16> = format!("bay.exe {args}\0").encode_utf16().collect();
     let mut info = PROCESS_INFORMATION::default();
     // SAFETY: strings are terminated, the command line is writable, the
-    // environment is empty, and STARTUPINFOEXW and all pointers outlive the call.
+    // environment is double-NUL terminated, and all pointers outlive the call.
     let process = unsafe {
         check(CreateProcessW(
             exe.as_ptr(),
@@ -364,7 +376,7 @@ fn create_process(
             null(),
             1,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
-            [0u16; 2].as_ptr().cast(),
+            environment.as_ptr().cast(),
             dir.as_ptr(),
             std::ptr::from_ref(startup).cast(),
             &mut info,
@@ -383,6 +395,17 @@ mod tests {
     use std::process::Command;
     use std::time::Duration;
     use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE};
+
+    #[test]
+    fn launch_environment_only_supplies_local_app_data() {
+        let path = Path::new(r"C:\Users\Zoë Doe\AppData\Local");
+        assert_eq!(
+            String::from_utf16(&environment(path).unwrap()).unwrap(),
+            "LOCALAPPDATA=C:\\Users\\Zoë Doe\\AppData\\Local\0\0"
+        );
+        assert!(environment(Path::new("relative")).is_err());
+        assert!(environment(Path::new("C:\\Local\0EXTRA=1")).is_err());
+    }
 
     #[test]
     fn refuses_an_ordinary_process() {
