@@ -77,7 +77,8 @@ fn ordinary_saves_skip_the_archive_even_before_first_use() {
     let mut b = restart(&dir);
     let mut saver = Saver::new(dir.clone());
     for i in 0..10 {
-        b.tabs.values_mut().next().unwrap().title = format!("page {i}");
+        // A title alone may wait for a later save.
+        b.tabs.values_mut().next().unwrap().url = format!("https://example.test/{i}");
         saver.changed(&b);
         b.advance(SAVE_DELAY_MS);
         assert!(saver.tick(&b).unwrap());
