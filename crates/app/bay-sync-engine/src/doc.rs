@@ -99,6 +99,9 @@ pub struct SyncDoc {
     pub relay: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<MirrorState>,
+    /// Immutable folder files refused by the relay. Never infer deletion from their absence.
+    #[serde(default, skip_serializing_if = "MirrorState::is_empty")]
+    pub mirror_deferred: MirrorState,
     /// The last batch of each scope known to be in the folder, kept beside the sealed state so a crash can't reuse one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seqs: Option<IndexMap<String, i64>>,
@@ -121,6 +124,7 @@ impl Default for SyncDoc {
             joining: false,
             relay: None,
             mirror: None,
+            mirror_deferred: MirrorState::new(),
             seqs: None,
             extra: Map::new(),
         }

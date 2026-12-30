@@ -21,6 +21,9 @@ pub const SECRET_LEN: usize = 43;
 /// At most this many names in one read or removal.
 pub const MAX_IDS: usize = 500;
 
+/// Largest sealed file accepted by a v1 relay, including padding and authentication.
+pub const MAX_FILE: usize = 8 * 1024 * 1024;
+
 /// A waiting device's public key, at most.
 pub const MAX_PUB: usize = 200;
 

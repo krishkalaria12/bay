@@ -33,6 +33,7 @@ pub trait Host: Send + Sync {
     }
     /// What sync shows of itself changed (`SyncHandle::ui`).
     fn changed(&self);
+    fn snapshot_deferred(&self) {}
     /// Now, in milliseconds.
     fn now(&self) -> i64 {
         now_ms()
