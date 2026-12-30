@@ -135,6 +135,22 @@ class ParsingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "optimized ThinLTO"):
                     engine.check_optimizations(output)
 
+    def test_build_fetches_the_pgo_profiles_a_restored_tree_lacks(self):
+        steps = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory, mock.patch.multiple(
+                engine, require_linux_host=mock.DEFAULT, verify_base=mock.DEFAULT, apply_download_patch=mock.DEFAULT,
+                apply_overlay=mock.DEFAULT, build_adblock=mock.DEFAULT, generate=steps.generate, run=steps.run):
+            root = Path(directory)
+            self.assertTrue(engine.build(root, None, None))
+        self.assertEqual([call[0] for call in steps.mock_calls], ["run", "run", "generate", "run"])
+        arm32, v8 = (call.args[0] for call in steps.run.call_args_list[:2])
+        self.assertIn("--target=android-arm32", arm32)
+        self.assertEqual(v8[1:3], ["v8/tools/builtins-pgo/download_profiles.py", "download"])
+        # A profile of another V8 revision fails here, not hours into the compile.
+        self.assertIn("--check-v8-revision", v8)
+        for call in steps.run.call_args_list[:2]:
+            self.assertEqual(call.kwargs["cwd"], engine.source_dir(root))
+
     def test_gn_args_are_written_as_gn_literals(self):
         text = engine.gn_args_text({"gnArgs": {"target_os": "android", "is_debug": False, "symbol_level": 0}})
         self.assertEqual(text, 'target_os = "android"\nis_debug = false\nsymbol_level = 0\n')

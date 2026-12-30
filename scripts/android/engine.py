@@ -297,12 +297,20 @@ def download(root: pathlib.Path):
     fetch_source(root, env)
     run(["gclient", "sync", "--nohooks", "--no-history", "--jobs", "4"], cwd=root / "chromium", env=env)
     run(["gclient", "runhooks"], cwd=root / "chromium", env=env)
+    verify_checkout(root)
+    (root / BASE_STAMP).write_text(json.dumps({"baseId": base_id(), "lock": LOCK}, indent=2) + "\n")
+
+
+def fetch_profiles(src: pathlib.Path, env):
+    """The PGO profiles this build reads. DEPS fetches them only with checkout_pgo_profiles, along with others it
+    doesn't. Fetched before each build, so a restored tree gets one it lacks; a current profile is kept."""
     # DEPS installs the ARM64 profile with its matching orderfile. GN also
     # evaluates the secondary ARM32 toolchain when generating Android targets.
     run([sys.executable, "tools/update_pgo_profiles.py", "--target=android-arm32", "update",
-         "--gs-url-base=chromium-optimization-profiles/pgo_profiles"], cwd=source_dir(root), env=env)
-    verify_checkout(root)
-    (root / BASE_STAMP).write_text(json.dumps({"baseId": base_id(), "lock": LOCK}, indent=2) + "\n")
+         "--gs-url-base=chromium-optimization-profiles/pgo_profiles"], cwd=src, env=env)
+    # V8 builds its builtins with these for both ABIs (its x64 profile serves ARM64, x86 serves ARM32).
+    run([sys.executable, "v8/tools/builtins-pgo/download_profiles.py", "download",
+         "--depot-tools", "third_party/depot_tools", "--check-v8-revision", "--quiet"], cwd=src, env=env)
 
 
 def generate(root: pathlib.Path, env):
@@ -381,6 +389,7 @@ def build(root: pathlib.Path, jobs: int | None, ci_minutes: int | None) -> bool:
     apply_download_patch(source_dir(root))
     apply_overlay(root)
     build_adblock(source_dir(root), env)
+    fetch_profiles(source_dir(root), env)
     generate(root, env)
     # -k 0 keeps compiling past a failure, so one run reports every broken file.
     command = ["autoninja", "-C", LOCK["outputDirectory"], "-k", "0"]
