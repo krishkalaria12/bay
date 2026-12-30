@@ -765,14 +765,16 @@ impl Browser {
         };
         let entries = self.closed_entries(&ids, &batch);
         let private = self.windows.get(window_id).is_some_and(|w| w.incognito);
-        let archive = if private {
-            self.private_cleaned_tabs
+        let add = |archive: &mut Vec<ClosedTab>| retain_batches(archive, entries);
+        let committed = if private {
+            add(self
+                .private_cleaned_tabs
                 .entry(window_id.to_owned())
-                .or_default()
+                .or_default())
         } else {
-            &mut self.cleaned_tabs
+            self.cleaned_tabs.update(add)
         };
-        if !retain_batches(archive, entries) {
+        if !committed {
             return None;
         }
         self.close_quietly(&ids);

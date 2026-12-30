@@ -3056,6 +3056,9 @@ impl Shell {
                 cx.refresh_windows();
             }
             let report = saver.take_report();
+            if report.archive_writes > 0 {
+                crate::diagnostics::add("archive_writes", report.archive_writes);
+            }
             if report.failed > 0 {
                 crate::diagnostics::add("session_saves_failed", report.failed);
                 crate::telemetry::emit(

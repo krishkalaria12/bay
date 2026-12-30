@@ -637,10 +637,10 @@ fn complete_batches_survive_restart_restore_in_order_and_leave_other_spaces_alon
         assert_eq!(b.clean_up_inactive_tabs(), count);
         let batch = b.cleaned_tabs.last().unwrap().batch.clone().unwrap();
         let mut restarted = browser();
-        restarted.hydrate(
-            serde_json::from_str(&b.to_session_json().unwrap()).unwrap(),
-            true,
-        );
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = bay_state::DataDir::new(tmp.path());
+        b.save_tabs(&dir).unwrap();
+        restarted.launch(&dir, false).unwrap();
         let active = restarted.active_tab_id(&w, None);
         assert_eq!(restarted.restore_batch(&w, &personal, &batch.id), 0);
         assert_eq!(restarted.restore_batch(&w, &work, &batch.id), count);
