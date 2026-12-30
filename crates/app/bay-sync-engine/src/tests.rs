@@ -351,6 +351,59 @@ fn the_wrong_phrase_or_an_empty_folder_is_refused() {
 }
 
 #[test]
+fn an_uncommitted_append_keeps_its_batch_and_never_reuses_its_sequence() {
+    for metadata_saved in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut a, _, _) = pair(root.path());
+        let old_doc = a.file(SYNC_DOC);
+        let old_head = a.file(STATE_FILE);
+        let head = a.data.join(STATE_FILE);
+        // The batch and metadata succeed, the atomic state replacement fails.
+        std::fs::remove_file(&head).unwrap();
+        std::fs::create_dir(&head).unwrap();
+        a.host
+            .with(|b| b.update_settings([("searchEngine".into(), json!("duckduckgo"))]));
+        a.cycle();
+        let journal = a.file(JOURNAL_FILE);
+        assert!(!journal.is_empty());
+        let seq = SyncDoc::parse(Some(&a.file(SYNC_DOC)))
+            .unwrap()
+            .seqs
+            .unwrap()["app"];
+        assert!(seq > SyncDoc::parse(Some(&old_doc)).unwrap().seqs.unwrap()["app"]);
+        std::fs::remove_dir(&head).unwrap();
+        std::fs::write(&head, old_head).unwrap();
+        if !metadata_saved {
+            std::fs::write(a.data.join(SYNC_DOC), old_doc).unwrap();
+        }
+        assert!(a.restart(root.path()));
+        a.host
+            .with(|b| b.update_settings([("searchEngine".into(), json!("bing"))]));
+        a.cycle();
+        assert_eq!(
+            SyncDoc::parse(Some(&a.file(SYNC_DOC)))
+                .unwrap()
+                .seqs
+                .unwrap()["app"],
+            seq + 1
+        );
+        assert!(a.file(JOURNAL_FILE).is_empty());
+        // A crash after committing state but before pruning leaves a covered batch.
+        std::fs::write(a.data.join(JOURNAL_FILE), journal).unwrap();
+        assert!(a.restart(root.path()));
+        a.cycle();
+        assert!(a.file(JOURNAL_FILE).is_empty());
+        assert_eq!(
+            SyncDoc::parse(Some(&a.file(SYNC_DOC)))
+                .unwrap()
+                .seqs
+                .unwrap()["app"],
+            seq + 1
+        );
+    }
+}
+
+#[test]
 fn the_state_survives_a_restart_and_the_journal_is_emptied_once_saved() {
     let root = tempfile::tempdir().unwrap();
     let (mut a, _, _) = pair(root.path());
@@ -415,6 +468,10 @@ fn leaving_and_deleting_the_data_resets_the_other_device() {
     assert_eq!(a.ui().status, SyncStatus::Reset);
     assert_eq!(a.ui().error.as_deref(), Some(RESET));
     assert!(!a.ui().enabled);
+    for device in [a, b] {
+        assert!(!device.data.join("sync-state.delta").exists());
+        assert!(!device.data.join("sync-state.base").exists());
+    }
 }
 
 #[cfg(unix)]

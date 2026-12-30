@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub const SYNC_DOC: &str = "sync.json";
-pub const STATE_FILE: &str = "sync-state.nns";
+#[cfg(test)]
+pub use bay_core::sync::scope::local::STATE_FILE;
 pub const JOURNAL_FILE: &str = "sync-journal.nns";
 pub const APP_SCOPE: &str = "app";
 
