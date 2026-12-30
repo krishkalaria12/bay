@@ -3,13 +3,14 @@
 //! multiple windows can list the same tab, but only one owns its page.
 
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bay_plugins::protocol::web_address;
-use bay_state::Browser;
 use bay_state::model::Tab;
 use bay_state::store::{MAX_SPLIT_PANES, NewTab, SpacePatch, is_incognito_space, profile_id_of};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use bay_state::{Browser, JsNumber};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 const STALE: &str = "Browser target is unavailable or outside the current window and profile";
 const INVALID: &str = "Invalid browser action";
@@ -69,13 +70,89 @@ pub fn tab_in_scope(b: &Browser, id: &str) -> bool {
     scope(b).is_ok_and(|(window, profile)| scoped_tab(b, &window, &profile, id).is_some())
 }
 
-pub fn snapshot(b: &Browser) -> Result<Value, String> {
+// Snapshot replies and change detection must expose exactly the same fields,
+// order and scope. Borrow the strings so notifications need no JSON payload.
+#[derive(Serialize, Hash)]
+struct Snapshot<'a> {
+    window: WindowInfo<'a>,
+    profile: ProfileInfo,
+    spaces: Vec<SpaceInfo<'a>>,
+    tabs: Vec<TabInfo<'a>>,
+    groups: Vec<GroupInfo<'a>>,
+    splits: Vec<SplitInfo<'a>>,
+}
+
+#[derive(Serialize, Hash)]
+#[serde(rename_all = "camelCase")]
+struct WindowInfo<'a> {
+    id: String,
+    space_id: &'a str,
+    active_tab_id: Option<&'a str>,
+}
+
+#[derive(Serialize, Hash)]
+struct ProfileInfo {
+    id: String,
+}
+
+#[derive(Serialize, Hash)]
+struct SpaceInfo<'a> {
+    id: &'a str,
+    name: &'a str,
+}
+
+#[derive(Serialize, Hash)]
+#[serde(rename_all = "camelCase")]
+struct TabInfo<'a> {
+    id: &'a str,
+    space_id: &'a str,
+    url: &'a str,
+    title: &'a str,
+    pinned: bool,
+}
+
+#[derive(Serialize, Hash)]
+#[serde(rename_all = "camelCase")]
+struct GroupInfo<'a> {
+    id: &'a str,
+    space_id: &'a str,
+    name: &'a str,
+    tab_ids: &'a [String],
+    pinned: bool,
+}
+
+#[derive(Serialize, Hash)]
+#[serde(rename_all = "camelCase")]
+struct SplitInfo<'a> {
+    id: &'a str,
+    tab_ids: &'a [String],
+    orientation: &'a str,
+    sizes: Sizes<'a>,
+}
+
+#[derive(Serialize)]
+struct Sizes<'a>(&'a [JsNumber]);
+
+impl Hash for Sizes<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.len().hash(state);
+        for size in self.0 {
+            // Like JsNumber on the wire, merge signed zeros and treat non-finite values as null.
+            serde_json::Number::from_f64(size.0).hash(state);
+        }
+    }
+}
+
+fn view(b: &Browser) -> Result<Snapshot<'_>, String> {
     let (window, profile) = scope(b)?;
     let mut spaces = Vec::new();
     let mut tabs = Vec::new();
     let mut ids = HashSet::new();
     for space in b.space_order.iter().filter(|s| in_profile(b, &profile, s)) {
-        spaces.push(json!({"id":space, "name":b.spaces[space].name}));
+        spaces.push(SpaceInfo {
+            id: space,
+            name: &b.spaces[space].name,
+        });
         for id in b.list_ids(space) {
             let Some(t) = b
                 .tabs
@@ -90,31 +167,67 @@ pub fn snapshot(b: &Browser) -> Result<Value, String> {
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&t.title);
-            tabs.push(json!({
-                "id":id, "spaceId":space, "url":t.url, "title":title, "pinned":t.pinned
-            }));
+            tabs.push(TabInfo {
+                id,
+                space_id: space,
+                url: &t.url,
+                title,
+                pinned: t.pinned,
+            });
         }
     }
     let complete = |members: &[String]| {
         !members.is_empty() && members.iter().all(|id| ids.contains(id.as_str()))
     };
-    let groups: Vec<_> = b.groups.values()
-        .filter(|g| in_profile(b,&profile,&g.space_id) && complete(&g.tab_ids))
-        .map(|g| json!({"id":g.id,"spaceId":g.space_id,"name":g.name,"tabIds":g.tab_ids,"pinned":g.pinned}))
+    let groups = b
+        .groups
+        .values()
+        .filter(|g| in_profile(b, &profile, &g.space_id) && complete(&g.tab_ids))
+        .map(|g| GroupInfo {
+            id: &g.id,
+            space_id: &g.space_id,
+            name: &g.name,
+            tab_ids: &g.tab_ids,
+            pinned: g.pinned,
+        })
         .collect();
-    let splits: Vec<_> = b
+    let splits = b
         .splits
         .values()
         .filter(|s| complete(&s.tab_ids))
-        .map(|s| json!({"id":s.id,"tabIds":s.tab_ids,"orientation":s.orientation,"sizes":s.sizes}))
+        .map(|s| SplitInfo {
+            id: &s.id,
+            tab_ids: &s.tab_ids,
+            orientation: &s.orientation,
+            sizes: Sizes(&s.sizes),
+        })
         .collect();
     let active = b
         .active_tab_id_ref(&window, None)
         .filter(|id| ids.contains(id));
-    let result = json!({
-        "window":{"id":window,"spaceId":b.windows[&window].space_id,"activeTabId":active},
-        "profile":{"id":profile}, "spaces":spaces, "tabs":tabs, "groups":groups, "splits":splits
-    });
+    Ok(Snapshot {
+        window: WindowInfo {
+            space_id: &b.windows[&window].space_id,
+            id: window,
+            active_tab_id: active,
+        },
+        profile: ProfileInfo { id: profile },
+        spaces,
+        tabs,
+        groups,
+        splits,
+    })
+}
+
+/// A local invalidation key, including when a snapshot would exceed the wire limit.
+pub fn change_fingerprint(b: &Browser) -> Result<u64, String> {
+    let mut hasher = DefaultHasher::new();
+    view(b)?.hash(&mut hasher);
+    Ok(hasher.finish())
+}
+
+pub fn snapshot(b: &Browser) -> Result<Value, String> {
+    let result = serde_json::to_value(view(b)?).map_err(|e| e.to_string())?;
     if serde_json::to_vec(&result)
         .map_err(|e| e.to_string())?
         .len()
@@ -397,6 +510,7 @@ pub fn mutate(b: &mut Browser, mut args: Value) -> Result<Mutation, String> {
 pub(crate) mod tests {
     use super::*;
     use bay_state::store::{CreateWindow, resolve_typed};
+    use serde_json::json;
 
     pub(crate) fn setup() -> (Browser, String, String) {
         let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
@@ -435,6 +549,7 @@ pub(crate) mod tests {
             });
             assert!(scope(&b).is_err());
             assert!(snapshot(&b).is_err());
+            assert!(change_fingerprint(&b).is_err());
             assert!(mutate(&mut b, args.clone()).is_err());
             assert!(!tab_in_scope(&b, &tab));
             b.set_focused_window(&window);
@@ -460,6 +575,10 @@ pub(crate) mod tests {
         assert_eq!(view["tabs"].as_array().unwrap().len(), 1);
         assert_eq!(view["groups"], json!([]));
         assert!(!view.to_string().contains("secret.example"));
+        let before = change_fingerprint(&b).unwrap();
+        b.tabs[&hidden].title = "Updated elsewhere".into();
+        b.groups[&group].name = "Still incomplete".into();
+        assert_eq!(change_fingerprint(&b).unwrap(), before);
         for args in [
             json!({"action":"activate","tabId":hidden}),
             json!({"action":"ungroup","groupId":group}),
@@ -628,16 +747,93 @@ pub(crate) mod tests {
     #[test]
     fn oversized_snapshots_fail_explicitly() {
         let (mut b, _, tab) = setup();
-        b.tabs.get_mut(&tab).unwrap().title = "x".repeat(MAX_SNAPSHOT);
+        b.tabs[&tab].title.clear();
+        let overhead = serde_json::to_vec(&snapshot(&b).unwrap()).unwrap().len();
+        b.tabs[&tab].title = "x".repeat(MAX_SNAPSHOT - overhead);
+        let at_limit = change_fingerprint(&b).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&snapshot(&b).unwrap()).unwrap().len(),
+            MAX_SNAPSHOT
+        );
+        b.tabs[&tab].title.push('x');
         assert!(snapshot(&b).unwrap_err().contains("message limit"));
+        let over = change_fingerprint(&b).unwrap();
+        assert_ne!(over, at_limit);
+        b.tabs[&tab].title.push('x');
+        assert_ne!(change_fingerprint(&b).unwrap(), over);
+        b.tabs[&tab].title.pop();
+        assert_eq!(change_fingerprint(&b).unwrap(), over);
+    }
+
+    #[test]
+    fn change_detection_tracks_the_ordered_public_snapshot_and_only_its_fields() {
+        let (mut b, window, first) = setup();
+        let second = apply(
+            &mut b,
+            json!({"action":"open","url":"https://example.org","background":true}),
+        );
+        let space = b.windows[&window].space_id.clone();
+        let tabs = [first.clone(), second.clone()];
+        let group = apply(
+            &mut b,
+            json!({"action":"group","tabIds":tabs,"name":"Compare"}),
+        );
+        let split = apply(
+            &mut b,
+            json!({"action":"split","tabIds":tabs,"orientation":"vertical","sizes":[0.4,0.6]}),
+        );
+        let mut last = (snapshot(&b).unwrap(), change_fingerprint(&b).unwrap());
+        let mut check = |b: &Browser, changed: bool| {
+            let now = (snapshot(b).unwrap(), change_fingerprint(b).unwrap());
+            assert_eq!(now.0 != last.0, changed);
+            assert_eq!(now.1 != last.1, changed);
+            last = now;
+        };
+        b.tabs[&first].custom_title = Some("Custom".into());
+        check(&b, true);
+        b.tabs[&first].title = "Hidden behind custom title".into();
+        b.groups[&group].collapsed = !b.groups[&group].collapsed;
+        check(&b, false);
+        b.tabs[&first].custom_title = Some(String::new());
+        check(&b, true);
+        b.tab_lists[&space].reverse();
+        check(&b, true);
+        b.spaces[&space].name.push('!');
+        check(&b, true);
+        b.groups[&group].tab_ids.reverse();
+        check(&b, true);
+        b.splits[&split].sizes.reverse();
+        check(&b, true);
+        b.splits[&split].sizes[0] = JsNumber(-0.0);
+        check(&b, true);
+        b.splits[&split].sizes[0] = JsNumber(0.0);
+        check(&b, false);
+        b.tabs[&second].url = "bay://settings".into();
+        check(&b, true);
+        b.tabs[&second].title = "Internal".into();
+        b.splits[&split].orientation = "horizontal".into();
+        b.groups[&group].name = "Incomplete".into();
+        check(&b, false);
+        b.tabs[&second].url = "https://example.org/".into();
+        b.tabs[&second].peek_of = Some(first);
+        check(&b, false);
+        b.tabs[&second].peek_of = None;
+        b.tabs[&second].live_item = Some(bay_state::model::LiveItem {
+            folder_id: "folder".into(),
+            item_id: "item".into(),
+            extra: Default::default(),
+        });
+        check(&b, false);
     }
 
     #[test]
     fn creating_a_profile_never_extends_the_callers_scope() {
         let (mut b, _, _) = setup();
         let before = scope(&b).unwrap();
+        let hash = change_fingerprint(&b).unwrap();
         let id = apply(&mut b, json!({"action":"createProfile","name":"Separate"}));
         assert_eq!(scope(&b).unwrap(), before);
+        assert_eq!(change_fingerprint(&b).unwrap(), hash);
         assert_eq!(profile_id_of(&b.spaces[&id]), id);
         assert!(!snapshot(&b).unwrap().to_string().contains("Separate"));
         let switch = request(&b, json!({"action":"switchSpace","spaceId":id}));

@@ -150,7 +150,11 @@ impl SnapshotOptions {
 /// Isolated-world DOM probe returning page metadata, visible interactive elements with
 /// disambiguators (`near`, `testid`, `icon`, `href`, `rect`, `value`, `disabled`, `checked`),
 /// and top modal dialog detection while piercing open shadow roots.
-const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode, roles, nextId) => {
+const DOM_PROBE_SCRIPT: &str = concat!(
+    r#"((scopeSel, allMode, roles, nextId) => {
+"#,
+    include_str!("labels.js"),
+    r#"
   const root = scopeSel ? document.querySelector(scopeSel) : document.body;
   const base = {
     url: location.href,
@@ -160,17 +164,17 @@ const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode, roles, nextId) => {
   };
   if (!root) return base;
 
-  const isVisible = (el) => {
+  const visibleRect = (el) => {
     const st = getComputedStyle(el);
-    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return null;
     const r = el.getBoundingClientRect();
-    return r.width > 0.5 && r.height > 0.5;
+    return r.width > 0.5 && r.height > 0.5 ? r : null;
   };
 
   let activeRoot = root;
   if (!allMode && !scopeSel) {
     const dialogs = [...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]')]
-      .filter(isVisible);
+      .filter(visibleRect);
     if (dialogs.length > 0) {
       activeRoot = dialogs[dialogs.length - 1];
       base.modalDetected = true;
@@ -184,87 +188,92 @@ const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode, roles, nextId) => {
   nextId = Math.max(nextId, globalThis.__bayNextRefId ?? 1);
   const refs = new Map();
   const out = [];
+  const inspect = (el, depth) => {
+    const tag = el.tagName.toLowerCase();
+    const role = (el.getAttribute('role') || (
+      tag === 'a' && el.hasAttribute('href') ? 'link' :
+      tag === 'button' ? 'button' :
+      tag === 'textarea' ? 'textbox' :
+      tag === 'select' ? 'combobox' :
+      tag === 'input' ? (
+        el.type === 'checkbox' ? 'checkbox' :
+        el.type === 'radio' ? 'radio' :
+        el.type === 'submit' || el.type === 'button' || el.type === 'reset' ? 'button' :
+        el.type === 'search' ? 'searchbox' :
+        el.type === 'range' ? 'slider' : 'textbox'
+      ) :
+      /^h[1-6]$/.test(tag) ? 'heading' :
+      tag === 'nav' ? 'navigation' :
+      tag === 'main' ? 'main' :
+      tag === 'form' ? 'form' :
+      tag === 'dialog' ? 'dialog' : ''
+    )).toLowerCase();
+    const isInteractive = roles.includes(role) || el.tabIndex >= 0 || el.isContentEditable;
+    if (!role && !isInteractive) return;
+    const r = visibleRect(el);
+    if (!r) return;
+    const ariaLabel = el.getAttribute('aria-label') || '';
+    const labelledBy = el.getAttribute('aria-labelledby');
+    let labelText = ariaLabel;
+    if (!labelText && labelledBy) {
+      labelText = labelledBy.split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
+    }
+    if (!labelText && el.id) {
+      const lab = _labelFor(el.id);
+      if (lab) labelText = (lab.textContent || '').trim();
+    }
+    if (!labelText) {
+      labelText = (el.closest('label')?.textContent || '').trim();
+    }
+    const text = (labelText || el.getAttribute('placeholder') || el.getAttribute('title') || el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    const testid = el.getAttribute('data-testid') || el.getAttribute('data-test') || '';
+    const icon = el.querySelector('svg[aria-label]')?.getAttribute('aria-label') || el.getAttribute('data-icon') || '';
+    const nearHeading = el.closest('section,article,form,dialog,li,tr')?.querySelector('h1,h2,h3,h4,legend,th')?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 48) || '';
+    const isSecret = tag === 'input' && el.type === 'password';
+    const val = ('value' in el && el.value != null && String(el.value).length > 0) ? (isSecret ? '***' : String(el.value).slice(0, 80)) : null;
+    let refId;
+    if (isInteractive) {
+      refId = ids.get(el);
+      if (refId === undefined) {
+        refId = nextId++;
+        globalThis.__bayNextRefId = nextId;
+        ids.set(el, refId);
+      }
+      refs.set('@e' + refId, new WeakRef(el));
+    }
+    out.push({
+      refId,
+      role: role || (isInteractive ? 'button' : tag),
+      tag,
+      name: text,
+      depth,
+      interactive: isInteractive,
+      disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
+      checked: el.type === 'checkbox' || el.type === 'radio' ? Boolean(el.checked) : (el.getAttribute('aria-checked') === 'true' ? true : null),
+      value: val,
+      href: tag === 'a' ? (el.getAttribute('href') || '') : '',
+      testid,
+      icon,
+      near: nearHeading,
+      rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]
+    });
+  };
+
+  // An invisible or non-interactive parent can still have visible controls.
   const seen = new Set();
-  const walk = (node, depth) => {
-    if (!node || out.length >= 600) return;
-    if (node.nodeType === 1) {
-      const el = node;
-      if (seen.has(el)) return;
-      seen.add(el);
-      if (isVisible(el)) {
-        const tag = el.tagName.toLowerCase();
-        const role = (el.getAttribute('role') || (
-          tag === 'a' && el.hasAttribute('href') ? 'link' :
-          tag === 'button' ? 'button' :
-          tag === 'textarea' ? 'textbox' :
-          tag === 'select' ? 'combobox' :
-          tag === 'input' ? (
-            el.type === 'checkbox' ? 'checkbox' :
-            el.type === 'radio' ? 'radio' :
-            el.type === 'submit' || el.type === 'button' || el.type === 'reset' ? 'button' :
-            el.type === 'search' ? 'searchbox' :
-            el.type === 'range' ? 'slider' : 'textbox'
-          ) :
-          /^h[1-6]$/.test(tag) ? 'heading' :
-          tag === 'nav' ? 'navigation' :
-          tag === 'main' ? 'main' :
-          tag === 'form' ? 'form' :
-          tag === 'dialog' ? 'dialog' : ''
-        )).toLowerCase();
-        const isInteractive = roles.includes(role) || el.tabIndex >= 0 || el.isContentEditable;
-        if (role || isInteractive) {
-          const r = el.getBoundingClientRect();
-          const ariaLabel = el.getAttribute('aria-label') || '';
-          const labelledBy = el.getAttribute('aria-labelledby');
-          let labelText = ariaLabel;
-          if (!labelText && labelledBy) {
-            labelText = labelledBy.split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
-          }
-          if (!labelText && el.id) {
-            const lab = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-            if (lab) labelText = (lab.textContent || '').trim();
-          }
-          if (!labelText && el.closest('label')) {
-            labelText = (el.closest('label').textContent || '').trim();
-          }
-          const text = (labelText || el.getAttribute('placeholder') || el.getAttribute('title') || el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140);
-          const testid = el.getAttribute('data-testid') || el.getAttribute('data-test') || '';
-          const icon = el.querySelector('svg[aria-label]')?.getAttribute('aria-label') || el.getAttribute('data-icon') || '';
-          const nearHeading = el.closest('section,article,form,dialog,li,tr')?.querySelector('h1,h2,h3,h4,legend,th')?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 48) || '';
-          const isSecret = tag === 'input' && el.type === 'password';
-          const val = ('value' in el && el.value != null && String(el.value).length > 0) ? (isSecret ? '***' : String(el.value).slice(0, 80)) : null;
-          let refId;
-          if (isInteractive) {
-            refId = ids.get(el);
-            if (refId === undefined) {
-              refId = nextId++;
-              globalThis.__bayNextRefId = nextId;
-              ids.set(el, refId);
-            }
-            refs.set('@e' + refId, new WeakRef(el));
-          }
-          out.push({
-            refId,
-            role: role || (isInteractive ? 'button' : tag),
-            tag,
-            name: text,
-            depth,
-            interactive: isInteractive,
-            disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
-            checked: el.type === 'checkbox' || el.type === 'radio' ? Boolean(el.checked) : (el.getAttribute('aria-checked') === 'true' ? true : null),
-            value: val,
-            href: tag === 'a' ? (el.getAttribute('href') || '') : '',
-            testid,
-            icon,
-            near: nearHeading,
-            rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]
-          });
-        }
+  const walk = (el, depth) => {
+    if (el.nodeType !== 1 || seen.has(el)) return;
+    seen.add(el);
+    inspect(el, depth);
+    if (el.shadowRoot) {
+      for (const ch of el.shadowRoot.children) {
+        if (out.length >= 600) return;
+        walk(ch, depth + 1);
       }
-      if (el.shadowRoot) {
-        for (const ch of el.shadowRoot.children) walk(ch, depth + 1);
-      }
-      for (const ch of el.children) walk(ch, depth + 1);
+    }
+    for (const ch of el.children) {
+      if (out.length >= 600) return;
+      walk(ch, depth + 1);
     }
   };
   walk(activeRoot, 0);
@@ -272,7 +281,8 @@ const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode, roles, nextId) => {
   base.nextId = nextId;
   base.elements = out;
   return base;
-})"#;
+})"#
+);
 
 /// Captures a compact accessibility snapshot for `target_id`, populates `@eN` refs in
 /// `SessionState`, optionally performs automatic incremental diffing, and optionally captures an
@@ -676,6 +686,118 @@ pub fn build_snapshot_lines(
 mod tests {
     use super::*;
     use crate::browse::locators::{JS_RESOLVE_LOCATOR_HELPER, parse_locator, steps_to_json};
+
+    fn run_probe(fixture: &str) -> Value {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let dom = r#"
+                const location = {href: 'https://example.org/'};
+                const work = {styles: 0, rects: 0, labels: 0};
+                const getComputedStyle = el => (work.styles++, el.style || {});
+                const node = (tagName, attrs = {}, children = []) => ({
+                    nodeType: 1, tagName, children, id: attrs.id, tabIndex: -1, isContentEditable: false,
+                    getAttribute: key => attrs[key] ?? null, hasAttribute: key => key in attrs,
+                    closest: () => null, querySelector: () => null,
+                    getBoundingClientRect() {
+                        work.rects++;
+                        return {x:1.2, y:2.6, width:12, height:this.height ?? 16};
+                    }
+                });
+                const document = {title: 'Test', querySelectorAll: () => []};
+            "#;
+            let script = format!(
+                "{dom}\nconst probe = {DOM_PROBE_SCRIPT}; const roles = {};\n{fixture}",
+                json!(INTERACTIVE_ROLES),
+            );
+            let raw = ctx.eval::<String, _>(script).unwrap();
+            serde_json::from_str(&raw).unwrap()
+        })
+    }
+
+    #[test]
+    fn probe_skips_layout_for_plain_cells_but_keeps_visible_descendants_and_exact_fields() {
+        let result = run_probe(
+            r#"
+            const labels = [' First \n Label ', 'Other'].map(textContent =>
+                ({...node('LABEL', {for:'duplicate'}), textContent, style:{display:'none'}}));
+            document.querySelectorAll = selector => {
+                if (selector !== 'label[for]') throw Error(selector);
+                work.labels++;
+                return labels;
+            };
+            document.getElementById = id => ({textContent: id.toUpperCase()});
+            const parent = node('DIV', {role:'region'}, [
+                {...node('BUTTON'), style:{display:'none'}},
+                {...node('BUTTON'), style:{opacity:'0'}},
+                {...node('BUTTON'), height:0.5},
+                {...node('INPUT', {id:'duplicate', 'aria-labelledby':'a b'}), type:'password', value:'secret'},
+                {...node('SPAN', {id:'duplicate'}), tabIndex:0},
+                {...node('DIV', {'aria-label':'Edit'}), isContentEditable:true},
+            ]);
+            parent.style = {visibility:'hidden'};
+            parent.shadowRoot = {children: [node('BUTTON', {id:'duplicate', 'data-test':'shadow'})]};
+            document.body = node('BODY', {}, [...Array.from({length:10000}, () => node('TD')), parent]);
+            JSON.stringify([probe(null, true, roles, 7), work])
+        "#,
+        );
+        let common = json!({
+            "depth":2, "interactive":true, "disabled":false, "checked":null, "value":null,
+            "href":"", "testid":"", "icon":"", "near":"", "rect":[1,3,12,16]
+        });
+        let mut elements = vec![common; 4];
+        for (i, (tag, role, name)) in [
+            ("button", "button", "First Label"),
+            ("input", "textbox", "A B"),
+            ("span", "button", "First Label"),
+            ("div", "button", "Edit"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            elements[i]["refId"] = (i + 7).into();
+            elements[i]["tag"] = tag.into();
+            elements[i]["role"] = role.into();
+            elements[i]["name"] = name.into();
+        }
+        elements[0]["testid"] = "shadow".into();
+        elements[1]["value"] = "***".into();
+        assert_eq!(
+            result,
+            json!([{
+            "url":"https://example.org/", "title":"Test", "modalDetected":false,
+            "nextId":11, "elements":elements
+        }, {"styles":8, "rects":5, "labels":1}])
+        );
+    }
+
+    #[test]
+    fn probe_uses_last_visible_modal_and_stops_at_the_same_600_controls() {
+        let result = run_probe(
+            r#"
+            const controls = Array.from({length: 800}, (_, i) => node('BUTTON', {title: String(i)}));
+            const modal = node('DIV', {}, controls);
+            const earlier = node('BUTTON', {title:'earlier'});
+            const hidden = {...node('BUTTON'), style:{visibility:'hidden'}};
+            document.body = node('BODY', {}, [earlier, modal, hidden]);
+            document.querySelectorAll = () => [earlier, modal, hidden];
+            document.querySelector = s => s === '#earlier' ? earlier : null;
+            const initial = probe(null, false, roles, 1);
+            const matches = initial.elements.every((e, i) =>
+                e.name === String(i) && e.depth === 1 && e.refId === i + 1 &&
+                __bayRefs.get('@e' + e.refId).deref() === controls[i]);
+            const reads = work.rects;
+            const scoped = probe('#earlier', false, roles, initial.nextId);
+            const missing = probe('#gone', false, roles, scoped.nextId);
+            JSON.stringify([initial.modalDetected, initial.elements.length, initial.nextId, matches, reads,
+                scoped.modalDetected, scoped.elements[0].name, missing.elements])
+        "#,
+        );
+        assert_eq!(
+            result,
+            json!([true, 600, 601, true, 602, false, "earlier", []])
+        );
+    }
 
     #[test]
     fn refs_follow_the_exact_button_across_reordering_and_expire_on_removal() {
