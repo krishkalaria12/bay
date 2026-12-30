@@ -48,6 +48,7 @@ pub use panel_scroll::{PanelPositions, PanelScroll};
 pub use tooltip::{Tooltip, theme_tooltips, tooltip};
 pub use virtual_list::{
     VirtualList, virtual_list, virtual_list_laid_out, virtual_list_shared, visible_range,
+    visible_rows,
 };
 
 /// Attribution for the bundled desktop icons, including Lucide's ISC and inherited Feather MIT notices.
