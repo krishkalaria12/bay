@@ -460,11 +460,11 @@ fn pane(
                 });
             #[cfg(not(target_os = "macos"))]
             if !cx.reduce_motion() && !bay_state::store::is_incognito_space(&tab.space_id) {
-                crate::diagnostics::hit(if composited {
-                    "hosted_pill_renders"
+                if composited {
+                    crate::diagnostics::hit("hosted_pill_renders");
                 } else {
-                    "hosted_pill_fallback_renders"
-                });
+                    crate::diagnostics::hit("hosted_pill_fallback_renders");
+                }
             }
             if !composited {
                 body = body.child(bay_widgets::loading_pill::drawn(color));
