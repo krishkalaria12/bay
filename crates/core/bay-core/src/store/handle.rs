@@ -153,6 +153,7 @@ impl State {
 
 #[derive(uniffi::Object)]
 pub struct BrowserStore {
+    pub(crate) icon_checks: crate::browser::IconChecks,
     pub(super) feeds: super::feeds::Feeds,
     pub(crate) sites: crate::input::discovery::SiteShortcuts,
     pub(crate) search_cache: Mutex<crate::input::search_field::SearchCache>,
@@ -377,6 +378,36 @@ impl BrowserStore {
         Some(result)
     }
 
+    /// Recheck under the store lock. A page may have claimed the last slot during HTTP.
+    pub(crate) fn install_icon(
+        &self,
+        host: &str,
+        uri: String,
+        background: Option<u64>,
+        publish: impl FnOnce() -> bool,
+    ) -> bool {
+        let mut installed = false;
+        self.edit(|data| {
+            if let Some(generation) = background
+                && (generation != self.icon_checks.generation()
+                    || (data.favicons.len() >= super::model::FAVICON_LIMIT
+                        && !data.favicons.contains_key(host)))
+            {
+                return false;
+            }
+            installed = publish();
+            installed
+                && apply_in_place(
+                    data,
+                    &Action::Favicon {
+                        host: host.into(),
+                        uri: Some(uri),
+                    },
+                )
+        });
+        installed
+    }
+
     /// Whether a site has a saved icon, without cloning the full favicons table.
     pub(crate) fn has_favicon(&self, host: &str) -> bool {
         lock(&self.state).data.favicons.contains_key(host)
@@ -569,6 +600,7 @@ impl BrowserStore {
             })
             .expect("the save thread starts");
         Arc::new(Self {
+            icon_checks: crate::browser::IconChecks::new(Path::new(&documents_dir), now),
             feeds: super::feeds::Feeds::new(&file),
             sites: crate::input::discovery::SiteShortcuts::open(file.parent()),
             search_cache: Mutex::new(Default::default()),
@@ -586,10 +618,19 @@ impl BrowserStore {
         self.outcome.clone()
     }
 
+    /// Site data is cleared by the phone's engine, outside the store.
+    pub fn clear_icon_checks(&self) {
+        self.icon_checks.clear();
+    }
+
     /// Applies an action. Returns whether it changed anything; observers hear of each change.
     pub fn dispatch(&self, action: Action) -> bool {
         let revision = {
             let mut state = lock(&self.state);
+            if matches!(action, Action::ClearHistory { .. }) {
+                // A site may have only a cached miss, even when the history is empty.
+                self.clear_icon_checks();
+            }
             if !state.apply(&action) {
                 return false;
             }
@@ -598,6 +639,9 @@ impl BrowserStore {
                 state.pending_history.clear();
             }
             if let Action::SyncHistory { entries, removed } = &action {
+                if !removed.is_empty() {
+                    self.clear_icon_checks();
+                }
                 state.pending_history.retain(|pending| {
                     let Some(removal) = pending.upgrade() else {
                         return false;
@@ -607,6 +651,7 @@ impl BrowserStore {
                 });
             }
             if let Action::DeleteSpace { id, .. } = &action {
+                self.clear_icon_checks();
                 self.sites.clear(Some(id));
                 self.feeds.clear(id);
             }

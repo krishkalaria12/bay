@@ -22,6 +22,13 @@
         "session_load": ["ok", "damaged", "other_version", "unreadable"]
       }
     },
+    "mobile_icon_fill": {
+      "group": "Speed",
+      "line": "How many requests your phone made to fill missing or small site icons at launch.",
+      "fields": {
+        "requests": "number"
+      }
+    },
     "blocker_ready": {
       "group": "Speed",
       "line": "How long after launch filtering was ready, and whether it used saved rules, the rules that come with Bay or rules it had to prepare. Whether the content blocker was on and whether the phishing and malware lists were enabled and loaded at the startup check.",

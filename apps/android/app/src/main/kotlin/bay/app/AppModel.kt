@@ -216,7 +216,7 @@ class AppModel(context: Context, barTitle: String) {
         })
         refresh()
         // The icons of sites Bay shows without one, once a launch.
-        scope.launch { iconFetcher.fillKnown() }
+        scope.launch { telemetry.iconFill(iconFetcher.fillKnown(), now()) }
     }
 
     /**
