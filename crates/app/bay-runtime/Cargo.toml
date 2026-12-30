@@ -29,6 +29,7 @@ semver = "1"
 bay-plugins.workspace = true
 indexmap = { version = "2", features = ["serde"] }
 regex.workspace = true
+iana-time-zone = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
 serde.workspace = true
 serde_json.workspace = true

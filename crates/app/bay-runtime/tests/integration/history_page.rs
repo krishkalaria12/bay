@@ -1,8 +1,8 @@
 //! components/pages/HistoryPage.tsx's list and PageLayout.tsx's labels.
 
 use bay_runtime::history_page::{
-    DateStyle, HistoryItem, day_start, edited_label, host_label, list_items, matches_query,
-    moment_label, site_beside, time_label,
+    DateStyle, HistoryItem, ListKey, day_start, edited_label, host_label, list_items,
+    matches_query, moment_label, site_beside, time_label,
 };
 use bay_state::number::JsNumber;
 use bay_state::store::HistoryEntry;
@@ -41,7 +41,9 @@ fn pages_group_under_their_day_newest_first() {
         .iter()
         .map(|i| match i {
             HistoryItem::Day { label, .. } => label.clone(),
-            HistoryItem::Page { url, first, last } => format!("{url} {first} {last}"),
+            HistoryItem::Page {
+                url, first, last, ..
+            } => format!("{url} {first} {last}"),
         })
         .collect();
     assert_eq!(
@@ -63,6 +65,90 @@ fn pages_group_under_their_day_newest_first() {
         2,
         "a day and its one match"
     );
+}
+
+#[test]
+fn a_rows_place_leads_to_its_entry_whatever_is_searched() {
+    let now = at(2026, 11, 29, 21, 0);
+    let mut seed = 42_u32;
+    let history: Vec<_> = (0..5_000)
+        .map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            entry(
+                &format!("https://site{}.com/{i}", seed % 37),
+                &format!("Page {i}"),
+                now - f64::from(i) * 1_700_000.,
+            )
+        })
+        .collect();
+    let mut browser =
+        bay_state::Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
+    let profile = browser.engine_profiles()[0].clone();
+    let space = browser.settings.default_space_id().to_owned();
+    browser.set_history_view(&profile, history);
+    let style = DateStyle::default();
+    let mut previous = ListKey::new(browser.history_revision(&space), "", now, style);
+    for (frame, query) in [
+        "",
+        "",
+        "s",
+        "si",
+        "site",
+        "site3",
+        "site3 page 29",
+        "4999",
+        "nothing",
+        "",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        browser.apply_history_change(
+            &profile,
+            &bay_state::store::HistoryChange::Visit {
+                url: format!("https://new.example/{frame}"),
+                title: "New".into(),
+                visits: 1.,
+                at: now + frame as f64,
+            },
+        );
+        let key = ListKey::new(browser.history_revision(&space), query, now, style);
+        assert_ne!(key, previous);
+        previous = key;
+        let history = browser.history_of(&space);
+        assert_eq!(history.len(), 5_000);
+        let items = list_items(history, query, now, style);
+        let listed = items.iter().filter_map(|item| match item {
+            HistoryItem::Page { url, entry, .. } => {
+                assert_eq!(history[*entry].url, *url);
+                Some(&history[*entry])
+            }
+            HistoryItem::Day { .. } => None,
+        });
+        let matches = history
+            .iter()
+            .filter(|h| matches_query(query, &[&h.title, &h.url]));
+        assert!(listed.eq(matches), "{query}");
+    }
+}
+
+#[test]
+fn a_list_is_made_again_only_when_it_would_differ() {
+    let evening = at(2026, 11, 29, 21, 0);
+    let key = |query: &str, now| ListKey::new(7, query, now, DateStyle::default());
+    let kept = key("", evening);
+    let mut made = 0;
+    for frame in 0..600 {
+        made += usize::from(key("", evening + f64::from(frame) * 16.) != kept);
+    }
+    assert_eq!(made, 0, "ten seconds of frames");
+    assert_eq!(key("", at(2026, 11, 29, 0, 0)), kept);
+    assert_eq!(key("", at(2026, 11, 29, 23, 59)), kept);
+
+    assert_ne!(key("", at(2026, 11, 30, 0, 0)), kept, "today is yesterday");
+    assert_ne!(key("c", evening), kept);
+    assert_ne!(ListKey::new(8, "", evening, DateStyle::default()), kept);
+    assert_ne!(ListKey::new(7, "", evening, DAY_FIRST), kept);
 }
 
 const DAY_FIRST: DateStyle = DateStyle {
