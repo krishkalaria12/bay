@@ -185,6 +185,18 @@ mod tests {
     }
 
     #[test]
+    fn freeze_capture_only_accepts_registered_outcomes() {
+        use serde_json::json;
+
+        for status in ["captured", "empty", "missed", "unsupported"] {
+            let fields = json!({"stack_capture":status});
+            assert_eq!(clean_properties("app_freeze", &fields), Some(fields));
+        }
+        let invalid = json!({"stack_capture":"unregistered", "address":"private"});
+        assert_eq!(clean_properties("app_freeze", &invalid), None);
+    }
+
+    #[test]
     fn shared_property_contract() {
         let cases: Vec<Value> =
             serde_json::from_str(include_str!("../tests/hostile.json")).unwrap();

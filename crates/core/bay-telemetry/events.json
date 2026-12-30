@@ -640,13 +640,14 @@
     },
     "app_freeze": {
       "group": "Crashes and errors",
-      "line": "Freeze length, activity, uptime, battery, memory pressure, window and tab counts, stack addresses and signature.",
+      "line": "Freeze length, activity, uptime, battery, memory pressure, window and tab counts, stack capture outcome, stack addresses and signature.",
       "fields": {
         "freeze_ms": "number",
         "tabs_floor": "number",
         "windows": "number",
         "uptime": "number",
         "freeze_ongoing": "boolean",
+        "stack_capture": ["missed", "empty", "captured", "unsupported"],
         "on_battery": "boolean",
         "signature": "string",
         "samples": "string",
