@@ -223,7 +223,6 @@ impl Favicons {
             })
             .into_iter()
             .filter(|host| upgrades.contains(host) || !saved.fresh(host, false))
-            .take(KNOWN_LIMIT)
             .collect()
         })
     }
@@ -313,12 +312,18 @@ impl Favicons {
         let checks = &self.store.icon_checks;
         let generation = checks.generation();
         let mut saved = checks.load();
-        let hosts = self.candidates(&saved);
+        // Resume past an outage before applying the launch budget. Wrapping keeps
+        // the failed sites eligible as soon as the connection comes back.
+        let mut hosts = self.candidates(&saved);
+        let count = hosts.len();
+        let start = saved.start(count);
+        hosts.rotate_left(start);
+        let mut next = 0;
         let mut requests = 0;
         let mut failures = 0;
         let client = self.user_agent();
-        for host in hosts {
-            if checks.generation() != generation || failures >= FAILURE_LIMIT {
+        for (index, host) in hosts.into_iter().take(KNOWN_LIMIT).enumerate() {
+            if checks.generation() != generation {
                 break;
             }
             if (self.full() && !self.store.has_favicon(&host))
@@ -352,8 +357,13 @@ impl Favicons {
                 }
             } else {
                 failures += 1;
+                if failures == FAILURE_LIMIT {
+                    next = (start + index + 1) % count;
+                    break;
+                }
             }
         }
+        saved.resume_at(next);
         checks.save(generation, saved);
         requests
     }
@@ -831,5 +841,79 @@ mod tests {
         let next = launch(dir.path(), 2, |_| panic!("settled site was fetched again"));
         assert_eq!(pollster::block_on(next.fill_known()), 0);
         assert_eq!(next.store.revision(), 0);
+    }
+
+    /// Site numbers follow visit order, so the largest number is checked first.
+    struct Unreachable(&'static [usize]);
+
+    #[async_trait::async_trait]
+    impl HttpClient for Unreachable {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            let site: usize = request
+                .url
+                .strip_prefix("https://site")
+                .unwrap()
+                .split('.')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            if self.0.contains(&site) {
+                return Ok(HttpResponse::new(503, vec![]));
+            }
+            Ok(HttpResponse::new(200, png(180)))
+        }
+    }
+
+    fn fill_with_outages(dir: &Path, now: i64, dead: &'static [usize]) -> (u32, usize) {
+        let docs = dir.to_string_lossy().into_owned();
+        let store = BrowserStore::open(docs.clone(), "first".into(), now);
+        let icons = Favicons::new(store.clone(), Arc::new(Unreachable(dead)), docs);
+        let requests = pollster::block_on(icons.fill_known());
+        store.flush().unwrap();
+        (requests, store.favicons().len())
+    }
+
+    #[test]
+    fn dead_sites_at_the_head_do_not_starve_later_sites() {
+        let dir = tempfile::tempdir().unwrap();
+        visit(&launch(dir.path(), 0, missing).store, 53);
+        let launches =
+            [1, 2, 3, 4].map(|day| fill_with_outages(dir.path(), day * 86_400_000, &[52, 51, 50]));
+        assert_eq!(launches, [(6, 0), (56, 50), (6, 50), (6, 50)]);
+    }
+
+    #[test]
+    fn scattered_failures_only_retry_the_unreachable_sites() {
+        let dir = tempfile::tempdir().unwrap();
+        visit(&launch(dir.path(), 0, missing).store, 53);
+        let launches = [1, 2, 3].map(|now| fill_with_outages(dir.path(), now, &[52, 26, 0]));
+        assert_eq!(launches, [(56, 50), (6, 50), (6, 50)]);
+    }
+
+    #[test]
+    fn a_good_launch_immediately_retries_every_site_after_an_outage() {
+        let dir = tempfile::tempdir().unwrap();
+        let offline = launch(dir.path(), 0, |_| {
+            Err(HttpError::Offline {
+                reason: "offline".into(),
+            })
+        });
+        visit(&offline.store, 53);
+        assert_eq!(pollster::block_on(offline.fill_known()), 6);
+        assert_eq!(fill_with_outages(dir.path(), 1, &[]), (53, 53));
+        assert_eq!(fill_with_outages(dir.path(), 2, &[]), (0, 53));
+    }
+
+    #[test]
+    fn rotation_reaches_beyond_the_first_launch_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        visit(&launch(dir.path(), 0, missing).store, KNOWN_LIMIT + 3);
+        assert_eq!(fill_with_outages(dir.path(), 1, &[202, 201, 200]), (6, 0));
+        assert_eq!(
+            fill_with_outages(dir.path(), 2, &[202, 201, 200]),
+            (200, 200)
+        );
+        assert_eq!(fill_with_outages(dir.path(), 3, &[202, 201, 200]), (6, 200));
     }
 }

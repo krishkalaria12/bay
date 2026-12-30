@@ -20,13 +20,25 @@ pub(super) struct Answers {
     version: u8,
     // Whether the answer included a small icon. A lost file needs another fetch.
     answers: IndexMap<String, (i64, bool)>,
+    // Position in the pending list, never a negative answer for a failed request.
+    #[serde(default)]
+    resume: usize,
     #[serde(skip)]
     dirty: bool,
 }
 
 impl Answers {
     pub(super) fn scan_limit(&self, budget: usize) -> usize {
-        (budget + self.answers.len()).min(LIMIT)
+        (budget + self.answers.len() + self.resume).min(LIMIT)
+    }
+
+    pub(super) fn start(&self, count: usize) -> usize {
+        if self.resume < count { self.resume } else { 0 }
+    }
+
+    pub(super) fn resume_at(&mut self, next: usize) {
+        self.dirty |= self.resume != next;
+        self.resume = next;
     }
 
     pub(super) fn remember(&mut self, host: String, now: i64, small: bool) {
@@ -79,6 +91,7 @@ impl IconChecks {
         let mut saved = self.read().unwrap_or_else(|| Answers {
             version: 1,
             answers: IndexMap::new(),
+            resume: 0,
             dirty: false,
         });
         let before = saved.answers.len();
@@ -94,7 +107,8 @@ impl IconChecks {
             return None;
         }
         let saved: Answers = serde_json::from_slice(&fs::read(&self.file).ok()?).ok()?;
-        (saved.version == 1 && saved.answers.len() <= LIMIT).then_some(saved)
+        (saved.version == 1 && saved.answers.len() <= LIMIT && saved.resume < LIMIT)
+            .then_some(saved)
     }
 
     pub(super) fn save(&self, generation: u64, mut saved: Answers) {
