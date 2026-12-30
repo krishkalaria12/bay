@@ -83,6 +83,9 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   int Submit(uint64_t token, const nncore_gpui_frame& frame);
   bool Cancel(uint64_t token);
   bool AttachPage(uint64_t view, uint64_t lease);
+  uint64_t SetLoadingPill(uint64_t view,
+                          uint64_t lease,
+                          const nncore_gpui_loading_pill* style);
   bool DetachPage(uint64_t view);
   void DetachTransfer(const std::string& key);
   void ReplacePageContents(content::WebContents* old_contents,
