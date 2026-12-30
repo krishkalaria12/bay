@@ -155,14 +155,6 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(self.run_check("--gate", "--platform", "linux"), 2)
             self.assertEqual(self.run_check("--gate", "--platform", "windows"), 1)
 
-    def test_linux_gate_uses_platform_pin_independently_of_windows(self):
-        lock = json.loads(self.lock.read_text())
-        lock["platforms"] = {"linux": {"chromium": FIX, "ungoogledVersion": FIX + "-1"}}
-        self.lock.write_text(json.dumps(lock))
-        self.sources[check.SECURITY] = feed(entry(f"{FIX} for Linux, Windows and Mac. High CVE-2026-10001"))
-        self.assertEqual(self.run_check("--gate", "--platform", "linux"), 0)
-        self.assertEqual(self.run_check("--gate", "--platform", "windows"), 1)
-
     def test_prebuilt_must_match_committed_engine_tree_and_revision(self):
         commit, tree = "1" * 40, "2" * 40
         self.candidate.write_text(json.dumps({"chromium": FIX, "ungoogledVersion": NEW_PATCH,

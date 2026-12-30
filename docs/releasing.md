@@ -173,8 +173,7 @@ and the [latest ungoogled release](https://github.com/ungoogled-software/ungoogl
 The checker switches to `engine/patches/build/mac-engine-lock.json` when the committed engine tree
 has a unique row in `packages/chromium/prebuilt-engines.tsv` with the same Chromium commit.
 Until then it reports the macOS build as a candidate. Release planning uses `--gate --prebuilt` and
-requires this match before allowing the macOS release. The Linux release gate reads the Chromium and
-ungoogled versions under `platforms.linux` in `engine-lock.json`. Windows uses the top-level versions.
+requires this match before allowing the macOS release.
 
 The workflow maintains one GitHub issue, updates its severity and reopens it for later updates. A new Critical
 fix or reported exploitation in the wild triggers an urgent comment mentioning the repository owner. Set the

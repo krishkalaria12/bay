@@ -1,10 +1,9 @@
 {
-  "chromium": "158.0.8127.108",
-  "cefBranch": "8127",
-  "cefCommit": "89004482e7003e635a6178275ac8c294c1512103",
-  "depotToolsCommit": "132599ebbd8d22d1b1bd5ea703a6d3bc493edd71",
-  "ungoogledCommit": "643d2e496b5d3ba60edac287e2fd9a04c8d08dbf",
-  "ungoogledVersion": "158.0.8127.107-1",
+  "chromium": "159.0.8154.113",
+  "chromiumCommit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
+  "depotToolsCommit": "c4cdaeebba9b9ed92d041997317ffdbd042158ac",
+  "ungoogledCommit": "f14b2da7fafc8546ae2b303fcbb5df360ecb04a3",
+  "ungoogledVersion": "159.0.8154.112-1",
   "platforms": {
     "win": {
       "platform": "windows",
@@ -29,12 +28,7 @@
         "tarball": "debian_bullseye_amd64_sysroot.tar.xz",
         "url": "https://commondatastorage.googleapis.com/chrome-linux-sysroot"
       },
-      "minimumGlibc": null,
-      "chromium": "159.0.8154.113",
-      "chromiumCommit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
-      "depotToolsCommit": "c4cdaeebba9b9ed92d041997317ffdbd042158ac",
-      "ungoogledCommit": "f14b2da7fafc8546ae2b303fcbb5df360ecb04a3",
-      "ungoogledVersion": "159.0.8154.112-1"
+      "minimumGlibc": null
     }
   }
 }

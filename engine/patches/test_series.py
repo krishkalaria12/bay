@@ -16,38 +16,25 @@ SPEC.loader.exec_module(series)
 
 
 class PlatformRoutingTests(unittest.TestCase):
-    def test_mac_build_uses_only_direct_hooks(self):
-        mac = series.read_series("mac")
-        self.assertEqual({s.kind for s in mac}, {"chromium", "layer"})
-        for step in mac:
-            if step.kind == "chromium":
-                with self.subTest(patch=step.name):
-                    self.assertNotRegex(Path(step.patch).read_text(), r'cef/|cef::|ENABLE_CEF|cef_delegate')
-        overrides = set((HERE / "direct").glob("*.patch"))
-        self.assertTrue(overrides)
-        self.assertLessEqual(overrides, {Path(s.patch) for s in mac})
-        for platform in ("win", "android"):
-            self.assertFalse(overrides.intersection(Path(s.patch) for s in series.read_series(platform)))
+    def test_every_build_uses_upstream_chromium_without_cef(self):
+        for platform in ("mac", "win", "linux"):
+            for step in series.read_series(platform):
+                if step.kind == "chromium":
+                    with self.subTest(platform=platform, patch=step.name):
+                        self.assertNotRegex(Path(step.patch).read_text(encoding="utf-8"),
+                                            r'cef/|cef::|ENABLE_CEF|cef_delegate')
 
-    def test_linux_uses_direct_chromium_hooks(self):
-        linux = series.read_series("linux")
-        patches = {Path(s.patch) for s in linux if s.kind == "chromium"}
-        self.assertLessEqual(set((HERE / "linux-direct").glob("*.patch")), patches)
-        self.assertTrue(patches.intersection((HERE / "direct").glob("*.patch")))
-        self.assertFalse(any("cef-off" in path.name for path in patches))
-        self.assertNotIn("chromium-crashpad-handler-linux.patch", {s.name for s in linux})
-        self.assertIn("chromium-safe-browsing-proto.patch", {s.name for s in linux})
-
-    def test_linux_supplies_the_resource_delegates_and_permission_factory(self):
-        name = "chromium-bay-direct-hooks-linux.patch"
-        step = next(s for s in series.read_series("linux") if s.name == name)
-        self.assertEqual(set(step.paths()), {
-            ("chrome/app/chrome_main_delegate.cc", False),
-            ("chrome/browser/chrome_resource_bundle_helper.cc", False),
-            ("chrome/browser/ui/views/permissions/permission_prompt_factory.cc", False),
-        })
-        # macOS installs these through NNCore, Windows through its CEF checkout.
-        for platform in ("mac", "win", "android"):
+    def test_windows_and_linux_supply_the_resource_delegates_and_permission_factory(self):
+        name = "chromium-bay-direct-hooks.patch"
+        for platform in ("win", "linux"):
+            step = next(s for s in series.read_series(platform) if s.name == name)
+            self.assertEqual(set(step.paths()), {
+                ("chrome/app/chrome_main_delegate.cc", False),
+                ("chrome/browser/chrome_resource_bundle_helper.cc", False),
+                ("chrome/browser/ui/views/permissions/permission_prompt_factory.cc", False),
+            })
+        # macOS installs these through NNCore.
+        for platform in ("mac", "android"):
             self.assertNotIn(name, {s.name for s in series.read_series(platform)})
 
     def test_linux_selects_shared_host_without_cef_or_windows_patches(self):

@@ -33,10 +33,6 @@ class NNMainDelegate : public ChromeMainDelegate {
 #endif
   content::ContentBrowserClient* CreateContentBrowserClient() override;
   content::ContentRendererClient* CreateContentRendererClient() override;
-#if BUILDFLAG(IS_WIN)
-  // Only the Windows CEF patches supply this virtual.
-  ui::ResourceBundle::Delegate* GetResourceBundleDelegate() override;
-#endif
 };
 
 // The browser process's lifetime, for the ObjC API.

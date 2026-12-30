@@ -233,7 +233,6 @@ jobs:
             engine/patches/test_direct_privacy.py \
             scripts/test_mac_engine.py \
             engine/patches/test_series.py \
-            engine/patches/test_ungoogled.py \
             engine/patches/test_linux_sysroot.py \
             scripts/test_prebuilt_engine.py \
             scripts/test_filter_lists.py \

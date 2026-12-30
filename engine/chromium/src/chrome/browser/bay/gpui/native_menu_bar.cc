@@ -17,7 +17,6 @@
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/events/event.h"
-#include "ui/gfx/canvas.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/menu_button.h"
 #include "ui/views/controls/label.h"
@@ -48,13 +47,8 @@ class BarButton final : public views::MenuButton {
   }
 
   void SetMnemonicUnderlined(bool underlined) {
-#if BUILDFLAG(IS_WIN)
-    label()->SetDrawStringsFlags(underlined ? gfx::Canvas::SHOW_PREFIX
-                                            : gfx::Canvas::HIDE_PREFIX);
-#else
     using Mode = views::Label::MnemonicMode;
     label()->SetMnemonicMode(underlined ? Mode::kUnderline : Mode::kHide);
-#endif
   }
 
  private:
@@ -94,7 +88,7 @@ class NativeMenuBar::Adapter final : public views::MenuModelAdapter {
     return bar_->Sibling(point, button);
   }
 #if BUILDFLAG(IS_WIN)
-  // The Windows bar switches between sibling menus using CEF's callbacks.
+  // The Windows bar switches between sibling menus with Bay's menu patch.
   // Linux opens a single popup whose submenus are handled by MenuRunner.
   void OnUnhandledOpenSubmenu(views::MenuItemView*, bool rtl) override {
     bar_->Switch(!rtl);

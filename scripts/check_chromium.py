@@ -55,10 +55,8 @@ class Pin:
     ungoogled: str
 
     @classmethod
-    def read(cls, path, platform=None):
+    def read(cls, path):
         data = json.loads(path.read_text())
-        if platform == "linux":
-            data = {**data, **data.get("platforms", {}).get("linux", {})}
         version(data["chromium"])
         patch_version(data["ungoogledVersion"])
         return cls(data["chromium"], data["ungoogledVersion"])
@@ -245,7 +243,7 @@ def check(gate, require_prebuilt=False, platform="mac"):
     registered = platform == "mac" and registered_mac_engine()
     if require_prebuilt and not registered:
         raise ValueError("No matching macOS prebuilt and Chromium revision for the committed engine tree")
-    pin = Pin.read(CANDIDATE if registered else LOCK, platform)
+    pin = Pin.read(CANDIDATE if registered else LOCK)
     errors = []
 
     def fetch(name, url, parse):

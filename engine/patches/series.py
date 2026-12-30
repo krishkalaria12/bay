@@ -49,11 +49,6 @@ class Step:
 
     @property
     def patch(self):
-        if self.kind == "chromium" and self.target in ("mac", "linux"):
-            for folder in (("linux-direct", "direct") if self.target == "linux" else ("direct",)):
-                override = os.path.join(HERE, folder, self.name)
-                if os.path.isfile(override):
-                    return override
         return os.path.join(HERE, self.name)
 
     def created(self):
@@ -172,7 +167,7 @@ def run(cmd, cwd, env=None, check=False):
 
 
 def normalize_windows_patch_files(step, tree):
-    # CEF's Windows patcher can leave CRLF in a file even with autocrlf off.
+    # Python's text writes can leave CRLF in a file even with autocrlf off.
     # Use the patches' LF bytes in both the live tree and scratch replay, so
     # strict validation sees the same input as application. Never touch layers
     # or binary files, or alter the recorded pre-patch baseline.
@@ -260,7 +255,7 @@ def copy_path(src_root, dst_root, path, missing_ok=True):
 
 def base_from_git(path, out):
     """A touched file the base doesn't have (a hook added after the base was captured): the checkout's own
-    git HEAD, right when nothing upstream (CEF's patches, ungoogled, domain substitution) changes it."""
+    git HEAD, right when nothing upstream (ungoogled, domain substitution) changes it."""
     p = subprocess.run(["git", "show", f"HEAD:{path}"], cwd=SRC, capture_output=True)
     if p.returncode:
         return False
@@ -286,7 +281,7 @@ def cmd_apply(args):
         if step.kind != "layer" and is_applied(step, SRC, steps[index + 1:]):
             print(f"already applied {step.name}")
             continue
-        error = apply_step(step, SRC, strict=step.target in ("mac", "linux"))
+        error = apply_step(step, SRC)
         if error:
             sys.exit(f"error: {step} does not apply:\n{error}")
         print(f"applied {step}")

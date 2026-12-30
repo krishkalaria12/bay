@@ -40,7 +40,7 @@ STOPPED_EXIT_CODE = 124
 BASE_STAMP = "bay-android-base.json"
 BUILD_STAMP = "bay-android-build.json"
 OVERLAY = REPO / "engine/android/src"
-DOWNLOAD_PATCH = REPO / "engine/patches/direct/chromium-download-request.patch"
+DOWNLOAD_PATCH = REPO / "engine/patches/chromium-download-request.patch"
 # Directories the overlay owns in chromium/src: replaced whole on every build.
 OVERLAY_DIRECTORIES = ("bay/mobile",)
 # The code every Bay engine shares (engine/shared, which desktop copies in with engine/shared/apply.sh): the content

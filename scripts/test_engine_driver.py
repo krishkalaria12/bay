@@ -154,7 +154,8 @@ class PlatformTests(unittest.TestCase):
                      'thin_lto_enable_optimizations=true'):
             self.assertIn(text, env["GN_DEFINES"])
         self.assertNotIn("enable_iterator_debugging", env["GN_DEFINES"])
-        self.assertNotIn("enable_cef", env["GN_DEFINES"])
+        for platform in ("win", "linux"):
+            self.assertNotIn("enable_cef", engine.gn_args(platform))
         self.assertNotIn("use_sysroot", engine.GN_ARGS)
         self.assertNotIn("target_sysroot", engine.gn_args("win"))
         self.assertFalse(engine.gn_args("win")["use_thin_lto"])
@@ -367,28 +368,29 @@ class LinuxPreflightTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
-    def test_linux_download_resumes_direct_checkout_with_pgo_hooks(self):
-        for resumed in (False, True):
-            with self.subTest(resumed=resumed), tempfile.TemporaryDirectory() as directory, \
+    def test_download_resumes_direct_checkout(self):
+        for platform, resumed in (("linux", False), ("linux", True), ("win", False), ("win", True)):
+            with self.subTest(platform=platform, resumed=resumed), tempfile.TemporaryDirectory() as directory, \
                  mock.patch.object(engine, "clone_pin"), mock.patch.object(engine, "require_tools"), \
                  mock.patch.object(engine, "verify_checkout") as verify, mock.patch.object(engine, "run") as run:
                 root = Path(directory)
                 chromium = root / "chromium_git/chromium"
                 if resumed:
                     (chromium / "src/.git").mkdir(parents=True)
-                engine.download(root, engine.environment(root, "linux"), "linux")
+                engine.download(root, engine.environment(root, platform), platform)
                 commands = [call.args[0] for call in run.call_args_list]
-                self.assertEqual(commands[0], [root / "depot_tools/ensure_bootstrap"])
+                # DEPOT_TOOLS_UPDATE=0 skips depot_tools' own bootstrap, so gclient needs this first.
+                bootstrap = (["ensure_bootstrap"] if platform == "linux" else
+                             ["cipd_bin_setup.bat", "bootstrap/win_tools.bat"])
+                self.assertEqual(commands[:len(bootstrap)], [[root / "depot_tools" / name] for name in bootstrap])
                 self.assertEqual(commands[-1], ["gclient", "sync", "--no-history", "--jobs=1"])
-                self.assertIn("'checkout_pgo_profiles': True", (chromium / ".gclient").read_text())
-                lock = engine.platform_lock("linux")
-                self.assertNotIn("cefCommit", lock)
-                self.assertIn("cefCommit", engine.platform_lock("win"))
+                self.assertIn(f"'checkout_pgo_profiles': {platform == 'linux'}", (chromium / ".gclient").read_text())
+                lock = engine.platform_lock(platform)
                 self.assertEqual([cmd[-1] for cmd in commands if cmd[:2] == ["git", "fetch"]],
                                  [] if resumed else ["refs/tags/" + lock["chromium"]])
-                self.assertEqual(verify.call_args_list, [mock.call(root, "linux")] * 2)
+                self.assertEqual(verify.call_args_list, [mock.call(root, platform)] * 2)
 
-    def test_linux_checks_revision_even_for_matching_version(self):
+    def test_checks_revision_even_for_matching_version(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             version = root / "chromium_git/chromium/src/chrome/VERSION"
@@ -519,23 +521,11 @@ class BuildTests(unittest.TestCase):
                 chromium_tools = install(chromium)
                 self.assertEqual(found(engine.llvm_tools(src, {})), chromium_tools)
 
-    def test_windows_download_bootstraps_depot_tools_before_automate(self):
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "clone_pin"), \
-             mock.patch.object(engine, "verify_checkout"), mock.patch.object(engine, "run") as run, \
-             mock.patch.object(engine.urllib.request, "urlopen") as urlopen:
-            root = Path(directory)
-            urlopen.return_value.__enter__.return_value.read.return_value = b"script\n"
-            engine.download(root, engine.environment(root, "win"), "win")
-            commands = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(commands[:2], [[root / "depot_tools/cipd_bin_setup.bat"],
-                                            [root / "depot_tools/bootstrap/win_tools.bat"]])
-            self.assertEqual(commands[2][1], root / "automate/automate-git.py")
-
     def test_download_refuses_prepared_tree_before_sync_or_cloning(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "run") as run, \
              mock.patch.object(engine, "clone_pin") as clone, mock.patch.object(engine, "require_tools"):
             root = Path(directory)
-            (root / "bay-prepare-state-linux.json").write_text('["chromium-compat"]')
+            (root / "bay-prepare-state-linux.json").write_text('["ungoogled"]')
             with self.assertRaisesRegex(RuntimeError, "prepared tree"):
                 engine.download(root, engine.environment(root, "linux"), "linux")
             run.assert_not_called()
@@ -756,7 +746,13 @@ class BuildTests(unittest.TestCase):
                 engine.build(root, engine.environment(root), [], 4, ci_minutes=5)
             self.assertFalse((root / "bay-engine-build.json").exists())
 
-    def test_linux_prepare_preserves_patch_order_and_records_separate_state(self):
+    def test_prepare_preserves_patch_order_and_records_separate_state(self):
+        for platform, state, other in (("linux", "bay-prepare-state-linux.json", "bay-prepare-state.json"),
+                                       ("win", "bay-prepare-state.json", "bay-prepare-state-linux.json")):
+            with self.subTest(platform=platform):
+                self.check_prepare(platform, state, other)
+
+    def check_prepare(self, platform, state, other):
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch.object(engine, "require_linux_integration"), \
              mock.patch.object(engine, "require_tools"), mock.patch.object(engine, "verify_checkout"), \
@@ -766,23 +762,22 @@ class BuildTests(unittest.TestCase):
             with mock.patch.object(engine, "run", events.run), \
                  mock.patch.object(engine, "series", events.series), \
                  mock.patch.object(engine, "generate_gn", events.gn):
-                env = engine.environment(root, "linux")
-                engine.prepare(root, env, "linux")
+                env = engine.environment(root, platform)
+                engine.prepare(root, env, platform)
             calls = events.mock_calls
             for call, phase in zip(calls[:2], ("patches", "domains")):
-                self.assertEqual(call.args[0][1], engine.REPO / "engine/patches/build/linux/privacy.py")
-                self.assertEqual(call.args[0][2:4], ["--src", Path(env["CHROMIUM_SRC"])])
+                self.assertEqual(call.args[0][1], engine.REPO / "engine/patches/build/desktop-privacy.py")
+                self.assertEqual(call.args[0][2:6], ["--platform", platform, "--src", Path(env["CHROMIUM_SRC"])])
                 self.assertEqual(call.args[0][-2:], ["--phase", phase])
             self.assertEqual(calls[2], mock.call.series(root, env, "capture-base", "--phase", "chromium"))
             self.assertEqual(calls[3], mock.call.series(root, env, "apply", "--phase", "chromium"))
             self.assertEqual(calls[4], mock.call.series(root, env, "check"))
-            self.assertEqual(calls[5], mock.call.gn(root, env, "linux"))
-            self.assertFalse((root / "bay-prepare-state.json").exists())
-            self.assertEqual(json.loads((root / "bay-prepare-state-linux.json").read_text()),
-                             ["ungoogled", "domains"])
+            self.assertEqual(calls[5], mock.call.gn(root, env, platform))
+            self.assertFalse((root / other).exists())
+            self.assertEqual(json.loads((root / state).read_text()), ["ungoogled", "domains"])
             with mock.patch.object(engine, "run") as run, mock.patch.object(engine, "series"), \
                  mock.patch.object(engine, "generate_gn"):
-                engine.prepare(root, env, "linux")
+                engine.prepare(root, env, platform)
                 run.assert_not_called()
 
     def test_prepare_rejects_invalid_series_before_gn_and_source_stamp(self):
@@ -791,7 +786,7 @@ class BuildTests(unittest.TestCase):
              mock.patch.object(engine, "generate_gn") as gn:
             root = Path(directory)
             (root / "bay-prepare-state.json").write_text(json.dumps(
-                ["chromium-compat", "ungoogled", "domains"]))
+                ["ungoogled", "domains"]))
 
             def invalid_series(_root, _env, command, *options):
                 if command == "check":

@@ -1,28 +1,3 @@
-diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu_test_util.cc b/chrome/browser/renderer_context_menu/render_view_context_menu_test_util.cc
---- a/chrome/browser/renderer_context_menu/render_view_context_menu_test_util.cc
-+++ b/chrome/browser/renderer_context_menu/render_view_context_menu_test_util.cc
-@@ -114,6 +114,10 @@
- void TestRenderViewContextMenu::Show() {
- }
- 
-+bool TestRenderViewContextMenu::IsRunning() {
-+  return false;
-+}
-+
- #if BUILDFLAG(IS_CHROMEOS)
- const policy::DlpRulesManager* TestRenderViewContextMenu::GetDlpRulesManager()
-     const {
-diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu_test_util.h b/chrome/browser/renderer_context_menu/render_view_context_menu_test_util.h
---- a/chrome/browser/renderer_context_menu/render_view_context_menu_test_util.h
-+++ b/chrome/browser/renderer_context_menu/render_view_context_menu_test_util.h
-@@ -120,6 +120,7 @@
- 
-   // RenderViewContextMenu:
-   void Show() override;
-+  bool IsRunning() override;
-   std::optional<IndigoReplacementInfo> GetIndigoReplacementInfo()
-       const override;
- #if BUILDFLAG(IS_CHROMEOS)
 diff --git a/chrome/test/base/testing_browser_process.h b/chrome/test/base/testing_browser_process.h
 --- a/chrome/test/base/testing_browser_process.h
 +++ b/chrome/test/base/testing_browser_process.h
@@ -35,29 +10,3 @@ diff --git a/chrome/test/base/testing_browser_process.h b/chrome/test/base/testi
  #endif
    os_crypt_async::OSCryptAsync* os_crypt_async() override;
    void set_additional_os_crypt_async_provider_for_test(
-diff --git a/content/public/test/mock_navigation_throttle_registry.cc b/content/public/test/mock_navigation_throttle_registry.cc
---- a/content/public/test/mock_navigation_throttle_registry.cc
-+++ b/content/public/test/mock_navigation_throttle_registry.cc
-@@ -25,7 +25,8 @@
- }
- 
- void MockNavigationThrottleRegistry::AddThrottle(
--    std::unique_ptr<NavigationThrottle> throttle) {
-+    std::unique_ptr<NavigationThrottle> throttle,
-+    bool first) {
-   CHECK(throttle);
-   switch (registration_mode_) {
-     case RegistrationMode::kAutoRegistrationForTesting:
-diff --git a/content/public/test/mock_navigation_throttle_registry.h b/content/public/test/mock_navigation_throttle_registry.h
---- a/content/public/test/mock_navigation_throttle_registry.h
-+++ b/content/public/test/mock_navigation_throttle_registry.h
-@@ -49,7 +49,8 @@
- 
-   // Implements NavigationThrottleRegistry:
-   NavigationHandle& GetNavigationHandle() override;
--  void AddThrottle(std::unique_ptr<NavigationThrottle> throttle) override;
-+  void AddThrottle(std::unique_ptr<NavigationThrottle> throttle,
-+                   bool first = false) override;
- 
-   // Following methods are not supported in this mock, and returns false always.
-   bool HasThrottle(const std::string& name) override;

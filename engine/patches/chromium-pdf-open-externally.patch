@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn b/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
-index 8d0475c1f..babdb665f 100644
+index 2a36346..23bdcc5 100644
 --- a/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
 +++ b/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
 @@ -18,6 +18,7 @@ source_set("pdf_viewer_private") {
- 
+
    deps = [
      "//base",
 +    "//base:i18n",
@@ -18,16 +18,16 @@ index 8d0475c1f..babdb665f 100644
 +    deps += [ "//ui/base" ]
 +  }
  }
- 
+
  source_set("browser_tests") {
 diff --git a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
-index e8db1bc26..68f867dfb 100644
+index 4bcd161..e343e61 100644
 --- a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
 +++ b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
-@@ -7,15 +7,23 @@
+@@ -7,16 +7,24 @@
  #include <cmath>
  #include <memory>
- 
+
 +#include "base/files/file_path.h"
 +#include "base/files/file_util.h"
 +#include "base/i18n/file_util_icu.h"
@@ -43,34 +43,35 @@ index e8db1bc26..68f867dfb 100644
  #include "chrome/browser/glic/public/glic_enabling.h"
  #include "chrome/browser/glic/public/glic_keyed_service.h"
  #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+ #include "chrome/browser/glic/public/glic_provider_spec.h"
  #include "chrome/browser/pdf/pdf_pref_names.h"
 +#include "chrome/browser/platform_util.h"  // nogncheck
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
- #include "chrome/common/chrome_features.h"
-@@ -50,6 +58,10 @@
+ #include "chrome/common/extensions/api/pdf_viewer_private.h"
+@@ -51,6 +59,10 @@
  #include "extensions/common/error_utils.h"
  #endif  // BUILDFLAG(ENABLE_PDF_SAVE_TO_DRIVE)
- 
+
 +#if BUILDFLAG(IS_WIN)
 +#include "ui/base/win/shell.h"
 +#endif
 +
  namespace extensions {
- 
+
  namespace {
 @@ -64,6 +76,7 @@ namespace SetPdfPluginAttributes =
      api::pdf_viewer_private::SetPdfPluginAttributes;
- 
+
  namespace SetPdfDocumentTitle = api::pdf_viewer_private::SetPdfDocumentTitle;
 +namespace OpenExternally = api::pdf_viewer_private::OpenExternally;
- 
+
  // Check if the current URL is allowed based on a list of allowlisted domains.
  bool IsUrlAllowedToEmbedLocalFiles(const GURL& current_url,
-@@ -389,4 +402,129 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
+@@ -390,4 +403,129 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
    return RespondNow(NoArguments());
  }
- 
+
 +namespace {
 +
 +// Bay: a document handed to the system's PDF app. The file sits in its own
@@ -198,13 +199,13 @@ index e8db1bc26..68f867dfb 100644
 +
  }  // namespace extensions
 diff --git a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
-index d7783ba7f..aadd770cf 100644
+index d7783ba..aadd770 100644
 --- a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
 +++ b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
 @@ -129,6 +129,28 @@ class PdfViewerPrivateGlicSummarizeFunction : public ExtensionFunction {
    ResponseAction Run() override;
  };
- 
+
 +// Bay: opens the viewer's document in the system's PDF app.
 +class PdfViewerPrivateOpenExternallyFunction : public ExtensionFunction {
 + public:
@@ -228,10 +229,10 @@ index d7783ba7f..aadd770cf 100644
 +};
 +
  }  // namespace extensions
- 
+
  #endif  // CHROME_BROWSER_EXTENSIONS_API_PDF_VIEWER_PRIVATE_PDF_VIEWER_PRIVATE_API_H_
 diff --git a/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts b/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
-index d4348155e..1250af5cc 100644
+index d434815..1250af5 100644
 --- a/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
 +++ b/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
 @@ -29,6 +29,7 @@ export interface PdfViewerPrivateProxy {
@@ -241,11 +242,11 @@ index d4348155e..1250af5cc 100644
 +  openExternally(fileName: string, data: ArrayBuffer): Promise<void>;
    setPdfDocumentTitle(title: string): void;
  }
- 
+
 @@ -54,6 +55,10 @@ export class PdfViewerPrivateProxyImpl implements PdfViewerPrivateProxy {
      chrome.pdfViewerPrivate.glicSummarize();
    }
- 
+
 +  openExternally(fileName: string, data: ArrayBuffer): Promise<void> {
 +    return chrome.pdfViewerPrivate.openExternally(fileName, data);
 +  }
@@ -254,11 +255,11 @@ index d4348155e..1250af5cc 100644
      chrome.pdfViewerPrivate.setPdfDocumentTitle(title);
    }
 diff --git a/chrome/common/extensions/api/pdf_viewer_private.idl b/chrome/common/extensions/api/pdf_viewer_private.idl
-index 863815ce0..f105dea0f 100644
+index 863815c..f105dea 100644
 --- a/chrome/common/extensions/api/pdf_viewer_private.idl
 +++ b/chrome/common/extensions/api/pdf_viewer_private.idl
 @@ -185,6 +185,14 @@ namespace pdfViewerPrivate {
- 
+
      // Notifies the browser to summarize the PDF via Glic.
      static void glicSummarize();
 +
@@ -270,25 +271,25 @@ index 863815ce0..f105dea0f 100644
 +        ArrayBuffer data,
 +        optional VoidCallback callback);
    };
- 
+
    interface Events {
 diff --git a/extensions/browser/extension_function_histogram_value.h b/extensions/browser/extension_function_histogram_value.h
-index f90a2d435..d24ce9c39 100644
+index 147494c..e3b33b8 100644
 --- a/extensions/browser/extension_function_histogram_value.h
 +++ b/extensions/browser/extension_function_histogram_value.h
-@@ -2056,6 +2056,7 @@ enum HistogramValue {
-   AUTOFILLPRIVATE_PRELOADDETAILSFORUPSERTPASS = 1991,
+@@ -2057,6 +2057,7 @@ enum HistogramValue {
    EXPERIMENTALAIDATA_GETAPCSNAPSHOT = 1992,
    EXPERIMENTALAIDATA_GETTEXTSURROUNDINGSELECTION = 1993,
-+  PDFVIEWERPRIVATE_OPENEXTERNALLY = 1994,
+   CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO = 1994,
++  PDFVIEWERPRIVATE_OPENEXTERNALLY = 1995,
    // Last entry: Add new entries above, then run:
    // tools/metrics/histograms/update_extension_histograms.py
    ENUM_BOUNDARY
 diff --git a/tools/typescript/definitions/pdf_viewer_private.d.ts b/tools/typescript/definitions/pdf_viewer_private.d.ts
-index eaf839518..65ad94a6b 100644
+index c8dc307..10c3ef2 100644
 --- a/tools/typescript/definitions/pdf_viewer_private.d.ts
 +++ b/tools/typescript/definitions/pdf_viewer_private.d.ts
-@@ -113,6 +113,8 @@ declare global {
+@@ -114,6 +114,8 @@ declare global {
        export function setPdfPluginAttributes(attributes: PdfPluginAttributes):
            void;
        export function glicSummarize(): void;

@@ -11,7 +11,6 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/task/sequenced_task_runner.h"
-#include "build/build_config.h"
 #include "chrome/browser/bay/gpui/composition_mask.h"
 #include "chrome/browser/bay/gpui/composition_resource.h"
 #include "components/viz/common/gpu/raster_context_provider.h"
@@ -385,7 +384,6 @@ SubmitResult CompositionHost::SubmitWithLease(
   for (const auto& plan : planned) {
     visible.insert(plan.id);
   }
-  bool stacking_dirty = false;
   for (auto it = pages_.begin(); it != pages_.end();) {
     if (!visible.contains(it->first)) {
       auto& page = it->second;
@@ -394,7 +392,6 @@ SubmitResult CompositionHost::SubmitWithLease(
       auto removed = parent_->RemoveChildViewT(page->view.get());
       page->view = nullptr;
       it = pages_.erase(it);
-      stacking_dirty = true;
     } else {
       ++it;
     }
@@ -415,7 +412,6 @@ SubmitResult CompositionHost::SubmitWithLease(
     auto& page = pages_[plan.id];
     const bool is_new = !page;
     if (is_new) {
-      stacking_dirty = true;
       page = std::make_unique<Page>();
       auto test = base::BindRepeating(
           [](base::WeakPtr<CompositionHost> host, uint64_t id,
@@ -427,10 +423,6 @@ SubmitResult CompositionHost::SubmitWithLease(
       view->SetEventTargeter(std::make_unique<views::ViewTargeter>(
           std::make_unique<PageViewTargeterDelegate>(std::move(test))));
       view->SetVisible(false);
-#if BUILDFLAG(IS_WIN)
-      // The Windows 158 host uses a separate Aura clip window.
-      view->holder()->SetLayerManagedByViews(false);
-#endif
       page->view = parent_->AddChildView(std::move(view));
       page->focused =
           page->view->AddWebContentsFocusedCallback(base::BindRepeating(
@@ -452,7 +444,6 @@ SubmitResult CompositionHost::SubmitWithLease(
       // SetWebContents observes destruction and never takes ownership.
       page->view->SetWebContents(plan.contents);
       layout_dirty = true;
-      stacking_dirty = true;
     }
     const auto& geometry = plan.geometry;
     const gfx::Rect target_bounds =
@@ -495,29 +486,18 @@ SubmitResult CompositionHost::SubmitWithLease(
     }
     if (parent_->GetIndexOf(page->view) != index) {
       parent_->ReorderChildView(page->view, index);
-      stacking_dirty = true;
     }
     index++;
     if (container && container->parent()) {
-#if BUILDFLAG(IS_WIN)
-      auto* display_layer = container->layer();
-#else
       // Chromium 159 scales the native window inside the holder's layer.
       // Keep the mask in display coordinates so its corners stay circular.
       auto* display_layer = page->view->holder()->layer();
-#endif
       page->mask.Update(
           display_layer, geometry,
           gfx::Vector2dF(parent_origin.x() - container->bounds().x(),
                          parent_origin.y() - container->bounds().y()));
       if (display_layer->opacity() != geometry.opacity) {
         display_layer->SetOpacity(geometry.opacity);
-      }
-      // ReorderChildView already reorders Views-managed native windows.
-      // The Windows clip window needs its own Aura stacking update.
-      if (BUILDFLAG(IS_WIN) &&
-          (stacking_dirty || container->parent()->children().back() != container)) {
-        container->parent()->StackChildAtTop(container);
       }
     }
   }

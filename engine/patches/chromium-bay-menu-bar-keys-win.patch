@@ -1,0 +1,39 @@
+diff --color -ru a/ui/views/controls/menu/menu_controller.cc b/ui/views/controls/menu/menu_controller.cc
+--- a/ui/views/controls/menu/menu_controller.cc
++++ b/ui/views/controls/menu/menu_controller.cc
+@@ -3897,7 +3897,11 @@
+       item = button_submenu;
+     }
+   }
+-  if (!item->HasSubmenu() || !item->GetEnabled()) {
++  if (!item->HasSubmenu() || !item->GetEnabled() ||
++      !item->GetParentMenuItem()) {
++    MenuItemView* menu =
++        item->GetParentMenuItem() ? item->GetParentMenuItem() : item;
++    menu->GetDelegate()->OnUnhandledOpenSubmenu(menu, base::i18n::IsRTL());
+     return;
+   }
+ 
+@@ -3929,6 +3933,7 @@
+   MenuItemView* item = state_.item;
+   CHECK(item, base::NotFatalUntil::M163);
+   if (!item->GetParentMenuItem()) {
++    item->GetDelegate()->OnUnhandledCloseSubmenu(item, base::i18n::IsRTL());
+     return;
+   }
+   MenuItemView* item_to_select = nullptr;
+diff --color -ru a/ui/views/controls/menu/menu_delegate.h b/ui/views/controls/menu/menu_delegate.h
+--- a/ui/views/controls/menu/menu_delegate.h
++++ b/ui/views/controls/menu/menu_delegate.h
+@@ -206,6 +206,11 @@
+                                        bool* has_mnemonics,
+                                        MenuButton** button);
+ 
++  // Bay: Left or Right was pressed where `menu` has no submenu to close or
++  // open, so a menu bar can show the menu beside it.
++  virtual void OnUnhandledOpenSubmenu(MenuItemView* menu, bool is_rtl) {}
++  virtual void OnUnhandledCloseSubmenu(MenuItemView* menu, bool is_rtl) {}
++
+   // Returns the max width menus can grow to be.
+   virtual int GetMaxWidthForMenu(MenuItemView* menu);
+ 

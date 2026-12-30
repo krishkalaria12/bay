@@ -190,9 +190,10 @@ void NNMainDelegate::PreSandboxStartup() {
     // command line (...\Bay\User Data or ...\Bay\Store User Data), not the
     // switch above: the log goes in it.
     wchar_t data[MAX_PATH], invalid[MAX_PATH];
+    bool by_policy = false;
     if (!command->HasSwitch(switches::kEnableLogging) &&
         GetUserDataDirectoryThunk(data, std::size(data), invalid,
-                                  std::size(invalid))) {
+                                  std::size(invalid), &by_policy)) {
       const base::FilePath directory(data);
       const auto log = directory.AppendASCII("Bay.log");
       // A running Bay holds its log open, so this fails for a launch that only
@@ -240,9 +241,4 @@ content::ContentRendererClient* NNMainDelegate::CreateContentRendererClient() {
   static base::NoDestructor<NNContentRendererClient> client;
   return client.get();
 }
-#if BUILDFLAG(IS_WIN)
-ui::ResourceBundle::Delegate* NNMainDelegate::GetResourceBundleDelegate() {
-  return ProductStrings();
-}
-#endif
 }  // namespace nncore

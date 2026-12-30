@@ -2,13 +2,12 @@
 
 Windows 10 and Windows 11, x64, are the targets. Mica requires Windows 11 22H2;
 earlier systems use a solid backdrop. Bay compiles Chrome with
-the GPUI app linked into the browser process. No CEF DLL or bootstrap launcher
-ships. The macOS build remains separate.
+the GPUI app linked into the browser process. The macOS build remains separate.
 
 ## Engine
 
 The pin is `engine/patches/build/engine-lock.json`, with shared source pins and
-settings under `platforms.win`. It matches macOS's existing Chromium revision.
+settings under `platforms.win`. Linux and macOS build the same Chromium revision.
 The pinned tree's `docs/windows_build_instructions.md`
 requires Visual Studio 2026 with Desktop C++, ATL/MFC, Windows SDK
 10.0.28000.2270, and SDK debugging tools 26100.3323+. Use Python 3.12, Git for
@@ -26,12 +25,9 @@ entry point above remains compatible. `download`, `prepare`, `build`, and
 `archive` run individually too. Preparation records completed phases.
 A failed phase stops immediately; investigate a partly
 applied ungoogled/domain phase before retrying, or use a new root. Existing source
-checkouts are never reset. Bay's CEF patches and the patches that host Chrome's
-views inside the macOS app are macOS-only in the series; the former CEF host for
-Windows has been removed. CEF's checkout and upstream Chromium patch baseline
-remain only so both platforms patch the same tree. GN sets `enable_cef=false` and
-builds `chrome` using ordinary GN arguments. Do not run macOS shell scripts on
-Windows.
+checkouts are never reset, so a new Chromium version needs a new root. The source
+comes straight from Chromium's release tag, without CEF. GN builds `chrome` using
+ordinary arguments. Do not run macOS shell scripts on Windows.
 
 The artifact contains `runtime/` and `manifest.json`;
 matching PDBs are in a separate symbols ZIP. Its identity includes the engine

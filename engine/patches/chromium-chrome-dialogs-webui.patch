@@ -1,10 +1,50 @@
+diff --git a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
+index cab0888..11a80ef 100644
+--- a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
++++ b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
+@@ -39,6 +39,11 @@
+ #include "bay/core/bay_engine_hooks.h"  // nogncheck
+ #endif
+
++// Bay's web desktop host shows the Cast dialog in its own UI.
++bool (*g_bay_wants_cast_dialog)(content::WebContents* initiator) = nullptr;
++bool (*g_bay_cast_dialog)(content::WebContents* initiator,
++                          media_router::MediaRouterUI* ui) = nullptr;
++
+ using content::WebContents;
+
+ namespace media_router {
+@@ -79,6 +84,11 @@ bool MediaRouterDialogControllerViews::ShowMediaRouterDialogForPresentation(
+     return MediaRouterDialogController::ShowMediaRouterDialogForPresentation(
+         std::move(context));
+   }
++#else
++  if (g_bay_wants_cast_dialog && g_bay_wants_cast_dialog(initiator())) {
++    return MediaRouterDialogController::ShowMediaRouterDialogForPresentation(
++        std::move(context));
++  }
+ #endif
+ #if BUILDFLAG(IS_CHROMEOS)
+   // On ChromeOS, presentation UI is delegated to Ash's shelf/system tray
+@@ -110,6 +120,10 @@ void MediaRouterDialogControllerViews::CreateMediaRouterDialog(
+   if (bay_engine::HandleCastDialog(initiator(), ui_.get())) {
+     return;
+   }
++#else
++  if (g_bay_cast_dialog && g_bay_cast_dialog(initiator(), ui_.get())) {
++    return;
++  }
+ #endif
+   BrowserWindowInterface* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(initiator());
 diff --git a/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc b/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc
+index c2006a6..5f67775 100644
 --- a/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc
 +++ b/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc
 @@ -54,6 +54,13 @@
- 
+
  using bubble_anchor_util::AnchorConfiguration;
- 
+
 +// Bay's web desktop host shows a page's chooser in its own UI: true when it took
 +// `controller` and gave `close_closure`.
 +bool (*g_bay_device_chooser)(
@@ -13,11 +53,11 @@ diff --git a/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc b/chrome/b
 +    base::OnceClosure* close_closure) = nullptr;
 +
  namespace {
- 
+
  AnchorConfiguration GetChooserAnchorConfiguration(
-@@ -366,6 +373,12 @@
-   if (cef::HandleDeviceChooser(owner, &controller, &cef_close_closure)) {
-     return cef_close_closure;
+@@ -366,6 +373,12 @@ base::OnceClosure ShowDeviceChooserDialog(
+   if (bay_engine::HandleDeviceChooser(owner, &controller, &bay_close_closure)) {
+     return bay_close_closure;
    }
 +#else
 +  base::OnceClosure bay_close_closure;
@@ -28,42 +68,3 @@ diff --git a/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc b/chrome/b
  #endif
    content::WeakDocumentPtr weak_document = owner->GetWeakDocumentPtr();
    auto* contents = content::WebContents::FromRenderFrameHost(owner);
-diff --git a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
---- a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
-+++ b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
-@@ -35,6 +35,12 @@
- #include "cef/libcef/browser/chrome/chrome_ui_hooks.h"
- #endif
- 
-+// Bay's web desktop host shows the Cast dialog in its own UI, driven by the
-+// MediaRouterUI, for the tabs it wants it for.
-+bool (*g_bay_wants_cast_dialog)(content::WebContents* initiator) = nullptr;
-+bool (*g_bay_cast_dialog)(content::WebContents* initiator,
-+                          media_router::MediaRouterUI* ui) = nullptr;
-+
- using content::WebContents;
- 
- namespace media_router {
-@@ -72,6 +78,11 @@
-   // The CEF client's own Cast dialog takes Presentation API requests too
-   // (CreateMediaRouterDialog with the start presentation context).
-   if (cef::WantsCastDialog(initiator())) {
-+    return MediaRouterDialogController::ShowMediaRouterDialogForPresentation(
-+        std::move(context));
-+  }
-+#else
-+  if (g_bay_wants_cast_dialog && g_bay_wants_cast_dialog(initiator())) {
-     return MediaRouterDialogController::ShowMediaRouterDialogForPresentation(
-         std::move(context));
-   }
-@@ -104,6 +115,10 @@
- #if BUILDFLAG(ENABLE_CEF)
-   // The CEF client may show its own Cast dialog, driven by |ui_|.
-   if (cef::HandleCastDialog(initiator(), ui_.get())) {
-+    return;
-+  }
-+#else
-+  if (g_bay_cast_dialog && g_bay_cast_dialog(initiator(), ui_.get())) {
-     return;
-   }
- #endif
