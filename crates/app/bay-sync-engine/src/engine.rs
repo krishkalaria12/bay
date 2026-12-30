@@ -31,7 +31,7 @@ use crate::adapters::{
     LocalFilesSyncState, PasswordsAdapter, PasswordsState, PinnedAdapter, PinnedSyncState,
     ProfileRecord, SettingsAdapter, SpacesAdapter, history_expired, resolve_link_rule_spaces,
 };
-use crate::doc::{APP_SCOPE, DataTypes, JOURNAL_FILE, MirrorState, ProfileLink, SYNC_DOC, SyncDoc};
+use crate::doc::{APP_SCOPE, DataTypes, JOURNAL_FILE, ProfileLink, SYNC_DOC, SyncDoc};
 use crate::folder::{Folders, has_sync_data};
 use crate::host::{Host, on_store};
 use crate::mirror::{MirrorIndex, MirrorTransport};
