@@ -12,14 +12,24 @@ public final class BayScripting: NSObject {
 func registerIntegrationServices() {
   MacServices.on("integration.start") { _, reply in
     ShellScripting.send = { MacServices.emit("integration.command", $0) }
+    ShellScripting.requestState = { MacServices.emit("integration.readScripts") }
     reply(["dockRepaired": !TestInstance.isOne && DockTile.update(add: false)])
   }
+  MacServices.on("integration.scripts") { args, reply in
+    ShellScripting.setState(args)
+    if TestInstance.isOne { IntegrationStandIn.state["scripts"] = args }
+    reply(true)
+  }
+  MacServices.on("integration.invalidateScripts") { _, reply in
+    ShellScripting.invalidateState()
+    if TestInstance.isOne { IntegrationStandIn.state["scripts"] = nil }
+    reply(true)
+  }
   MacServices.on("integration.publish") { args, reply in
-    let scripts = args["scripts"] as? [String: Any] ?? [:]
-    ShellScripting.setState(scripts)
     BayDockMenu.shared.update(args)
-    IntegrationStandIn.state = args
-    if !TestInstance.isOne {
+    if TestInstance.isOne {
+      IntegrationStandIn.state = args
+    } else {
       for activity in args["activities"] as? [[String: Any]] ?? [] {
         guard let id = activity["windowId"] as? String, let window = WindowManager.shared.windows[id] else { continue }
         WindowActivity.set(window, url: activity["url"] as? String, title: activity["title"] as? String)

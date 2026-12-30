@@ -24,15 +24,32 @@ public enum ShellScripting {
     let name: String
   }
 
-  static var windowInfos: [WindowInfo] = []
-  static var profileInfos: [ProfileInfo] = []
+  private struct Snapshot {
+    let windows: [WindowInfo]
+    let profiles: [ProfileInfo]
+  }
+
+  static var requestState: (() -> Void)?
+  private static var cached: Snapshot?
+
+  // Cocoa can resolve many object specifiers (and their properties) in one event.
+  // Fetch once, including for a previously returned ScriptTab or ScriptProfile.
+  private static var state: Snapshot {
+    if cached == nil { requestState?() }
+    return cached ?? Snapshot(windows: [], profiles: [])
+  }
+
+  private static var windowInfos: [WindowInfo] { state.windows }
+  static var profileInfos: [ProfileInfo] { state.profiles }
 
   static var send: (([String: Any]) -> Void)?
   private static var pending: [String: (Any?, String?) -> Void] = [:]
   private static var seq = 0
 
+  static func invalidateState() { cached = nil }
+
   static func setState(_ d: [String: Any]) {
-    windowInfos = (d["windows"] as? [[String: Any]] ?? []).map { w in
+    let windows = (d["windows"] as? [[String: Any]] ?? []).map { w in
       let id = w["id"] as? String ?? ""
       return WindowInfo(
         id: id,
@@ -46,9 +63,10 @@ public enum ShellScripting {
             loading: t["loading"] as? Bool ?? false, pinned: t["pinned"] as? Bool ?? false)
         })
     }
-    profileInfos = (d["profiles"] as? [[String: Any]] ?? []).map {
+    let profiles = (d["profiles"] as? [[String: Any]] ?? []).map {
       ProfileInfo(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "")
     }
+    cached = Snapshot(windows: windows, profiles: profiles)
   }
 
   // MARK: Lookups
@@ -274,7 +292,7 @@ final class ScriptCreateCommand: NSCreateCommand {
       }
       return ShellScripting.perform(body) { ($0["tabId"] as? String).flatMap { ScriptTab(id: $0).objectSpecifier } }
     default:
-      setError("Bay can't make a new \(createClassDescription.className).")
+      setError("Bay can't make a new \(createClassDescription.className ?? "item").")
       return nil
     }
   }

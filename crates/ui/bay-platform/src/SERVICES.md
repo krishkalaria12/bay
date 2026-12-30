@@ -270,12 +270,16 @@ Paths below are relative to `bay-app/src` unless they name another crate under `
 | `import.settings` | `bay-import-ui/src/window.rs:1513` | unsupported; Safari/Dia privacy controls are capability-disabled |
 | `import.unlock` | `bay-import-ui/src/flow.rs:232`, `bay-import-ui/src/flow/run.rs:57`, `bay-import-ui/src/flow/run.rs:309` | in process (bay-import-ui/src/native.rs) |
 | `import.write` | `bay-import-ui/src/flow/run.rs:80`, `bay-import-ui/src/flow/run.rs:408` | in process (bay-import-ui/src/native.rs) |
-| `integration.command` | `mac/integration.rs:24` | unsupported; see capability/UI policy above |
+| `integration.command` | `mac/integration.rs:35` | unsupported (`mac_integration`) |
+| `integration.dock` | `mac/integration.rs:35` | unsupported (`mac_integration`) |
 | `integration.iconChanged` | `bay-settings/src/panes/app_icon.rs:129` | unsupported; see capability/UI policy above |
-| `integration.inspect` | `mac/integration.rs:161` | unsupported; see capability/UI policy above |
-| `integration.publish` | `mac/integration.rs:57` | unsupported; see capability/UI policy above |
-| `integration.reply` | `mac/integration.rs:82` | unsupported; see capability/UI policy above |
-| `integration.start` | `mac/integration.rs:20` | unsupported; see capability/UI policy above |
+| `integration.inspect` | `mac/integration.rs:206` | unsupported (`mac_integration`) |
+| `integration.invalidateScripts` | `mac/integration.rs:101` | unsupported (`mac_integration`) |
+| `integration.publish` | `mac/integration.rs:83` | unsupported (`mac_integration`) |
+| `integration.readScripts` | `mac/integration.rs:31` | unsupported (`mac_integration`) |
+| `integration.reply` | `mac/integration.rs:122` | unsupported (`mac_integration`) |
+| `integration.scripts` | `mac/integration.rs:89` | unsupported (`mac_integration`) |
+| `integration.start` | `mac/integration.rs:21` | unsupported (`mac_integration`) |
 | `localFiles.devDrop` | `desktop/files.rs:640` | BayLocalFiles.devDrop, unsupported native hook |
 | `localFiles.drag` | `desktop/files.rs:422` | BayLocalFiles.startDrag, unsupported native document adapter |
 | `localFiles.grant` | `desktop/files.rs:388`, `desktop/files.rs:658` | unsupported; see capability/UI policy above |
