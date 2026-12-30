@@ -159,7 +159,7 @@ impl Browser {
                 true
             }
         };
-        self.cleaned_tabs.retain(&mut keep);
+        self.cleaned_tabs.forget(&mut keep);
         self.closed_tabs.retain(keep);
         if !forgotten.is_empty() {
             for stack in self.sidebar_undo.values_mut() {

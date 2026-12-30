@@ -41,6 +41,7 @@ pub struct SaveReport {
     pub failed: u64,
     /// Failures a later try made good.
     pub recovered: u64,
+    pub archive_writes: u64,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -274,7 +275,13 @@ impl Document {
 
     fn tick(&mut self, b: &Browser) -> Result<bool, DocumentError> {
         match self.due_at() {
-            Some(due) if b.now() >= due => self.save(b, false),
+            Some(due) if b.now() >= due => {
+                if self.name == SESSION && b.cleaned_tabs.pending() {
+                    self.flush(b)
+                } else {
+                    self.save(b, false)
+                }
+            }
             _ => Ok(false),
         }
     }
@@ -327,10 +334,21 @@ impl Document {
     }
 
     fn write(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
-        let json = (self.render)(b)?;
+        let archive = self.name == SESSION && b.cleaned_tabs.pending();
+        let json = if archive {
+            crate::recovery::forget(&self.dir, &b.cleaned_tabs.forgotten())?;
+            b.save_tabs(&self.dir)?
+        } else {
+            (self.render)(b)?
+        };
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         hasher.write(json.as_bytes());
         let hash = hasher.finish();
+        if archive {
+            self.report.archive_writes += 1;
+            self.last = Some(hash);
+            return Ok(true);
+        }
         if self.last == Some(hash) && self.failures == 0 {
             return Ok(false);
         }
@@ -475,6 +493,9 @@ impl Drop for Writer {
         self.shared.1.notify_all();
     }
 }
+
+#[cfg(test)]
+mod archive_tests;
 
 #[cfg(test)]
 mod tests {
