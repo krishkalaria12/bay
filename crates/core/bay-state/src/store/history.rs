@@ -178,11 +178,20 @@ impl Browser {
         if urls.is_empty() {
             return;
         }
-        self.forget_archived(space_id, |entry| urls.contains(&entry.tab.url));
-        let Some(history) = self.profile_history_mut(space_id) else {
-            return;
-        };
-        history.entries.retain(|h| !urls.contains(&h.url));
+        if urls.len() > 8 {
+            let set: HashSet<&str> = urls.iter().map(String::as_str).collect();
+            self.forget_archived(space_id, |entry| set.contains(entry.tab.url.as_str()));
+            let Some(history) = self.profile_history_mut(space_id) else {
+                return;
+            };
+            history.entries.retain(|h| !set.contains(h.url.as_str()));
+        } else {
+            self.forget_archived(space_id, |entry| urls.contains(&entry.tab.url));
+            let Some(history) = self.profile_history_mut(space_id) else {
+                return;
+            };
+            history.entries.retain(|h| !urls.contains(&h.url));
+        }
         self.effects.push(Effect::DeleteHistoryUrls {
             profile: self.engine_profile(space_id),
             urls: urls.to_vec(),

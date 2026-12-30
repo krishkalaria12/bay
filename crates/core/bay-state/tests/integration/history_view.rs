@@ -245,3 +245,109 @@ fn a_full_views_floor_is_shared_and_only_rises_between_reads() {
     b.set_history_view("", vec![entry("https://a.com/", 1.)]);
     assert_eq!(b.history_floor_of(&spaces[4]), None);
 }
+
+#[test]
+fn bulk_remove_history_drops_entries_archived_tabs_and_undo_for_many_urls() {
+    let mut b = browser();
+    let default_space = b.settings.default_space_id().to_owned();
+    let shared_space = b.create_space("Shared", None, None, None, Some(&default_space));
+    let other_space = b.create_space("Other", None, None, None, None);
+    let w = b.create_window(CreateWindow {
+        space_id: Some(default_space.clone()),
+        url: Some("https://keep.example/".into()),
+        ..Default::default()
+    });
+
+    // Populate 5,000 history entries in default profile + 1 entry in separate profile.
+    let full: Vec<HistoryEntry> = (0..MAX_HISTORY)
+        .map(|i| entry(&format!("https://bulk-{i}.example/p/{i}"), 1000. + i as f64))
+        .collect();
+    b.set_history_view("", full);
+    let other_profile = b.engine_profile(&other_space);
+    b.set_history_view(
+        &other_profile,
+        vec![entry("https://bulk-0.example/p/0", 5000.)],
+    );
+
+    // Create and close tabs in default_space, shared_space, and other_space so closed_tabs
+    // and sidebar_undo hold entries matching both removed and kept URLs.
+    let mut closed_urls = Vec::new();
+    for i in [0usize, 15, 2999, 3000, 4999] {
+        let url = format!("https://bulk-{i}.example/p/{i}");
+        let tab = b
+            .new_tab(
+                &w,
+                bay_state::store::NewTab {
+                    url: Some(url.clone()),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        b.close_tab(&tab);
+        closed_urls.push(url);
+    }
+    let w_other = b.create_window(CreateWindow {
+        space_id: Some(other_space.clone()),
+        url: Some("https://other-keep.example/".into()),
+        ..Default::default()
+    });
+    let other_tab = b
+        .new_tab(
+            &w_other,
+            bay_state::store::NewTab {
+                url: Some("https://bulk-0.example/p/0".into()),
+                background: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.close_tab(&other_tab);
+
+    b.take_effects();
+
+    // Remove 3,000 URLs (> 8 HashSet threshold) from the shared space.
+    let to_remove: Vec<String> = (0..3_000)
+        .map(|i| format!("https://bulk-{i}.example/p/{i}"))
+        .collect();
+    b.remove_history(&shared_space, &to_remove);
+
+    // Remaining 2,000 history entries are newest-first (4999 down to 3000).
+    let remaining = urls(&b, &default_space);
+    assert_eq!(remaining.len(), 2_000);
+    assert_eq!(remaining[0], "https://bulk-4999.example/p/4999");
+    assert_eq!(remaining[1_999], "https://bulk-3000.example/p/3000");
+
+    // Closed tabs for removed URLs in default profile are gone; kept URLs and other profile remain.
+    let default_closed: Vec<&str> = b
+        .closed_tabs
+        .iter()
+        .filter(|c| c.tab.space_id == default_space)
+        .map(|c| c.tab.url.as_str())
+        .collect();
+    assert_eq!(
+        default_closed,
+        vec![
+            "https://bulk-3000.example/p/3000",
+            "https://bulk-4999.example/p/4999",
+        ]
+    );
+    assert!(
+        b.closed_tabs
+            .iter()
+            .any(|c| c.tab.space_id == other_space && c.tab.url == "https://bulk-0.example/p/0"),
+        "other profile's archived tabs must not be affected"
+    );
+    assert_eq!(
+        urls(&b, &other_space),
+        ["https://bulk-0.example/p/0"],
+        "other profile's history must not be affected"
+    );
+    assert_eq!(
+        b.take_effects(),
+        [Effect::DeleteHistoryUrls {
+            profile: String::new(),
+            urls: to_remove,
+        }]
+    );
+}

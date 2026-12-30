@@ -1,10 +1,11 @@
 //! The Bookmarks page's logic (components/pages/BookmarksPage.tsx, bookmarks/FolderTree.tsx, bookmarks/actions.ts).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use bay_runtime::bookmarks_page::{
-    Drop, DropOver, FolderStep, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for,
-    folder_rows, folder_step, list_ids, path_label, select,
+    BookmarksPageCache, Drop, DropOver, FolderStep, apply_drop, bookmark_space_id, dragged,
+    drop_for, expanded_for, folder_rows, folder_step, list_ids, path_label, select,
 };
 use bay_runtime::open::{FolderMode, open_folder};
 use bay_state::Browser;
@@ -373,4 +374,176 @@ fn apply_drop_large_selection_preserves_relative_order() {
     expected.extend(moving);
     expected.extend((25..30).map(|i| list[i].clone()));
     assert_eq!(after, expected);
+}
+
+#[test]
+fn apply_drop_backward_across_folders_and_cycle_rejection() {
+    let (mut b, _, space) = browser();
+    let list: Vec<String> = (0..20)
+        .map(|i| {
+            b.add_bookmark(
+                &space,
+                &format!("https://n{i}.example/"),
+                &format!("N{i}"),
+                None,
+                None,
+                None,
+            )
+        })
+        .collect();
+    let parent_f = b.add_bookmark_folder(&space, "Parent", None, None);
+    let child_f = b.add_bookmark_folder(&space, "Child", Some(&parent_f), None);
+    let roots = b.bookmarks.roots[&space].clone();
+
+    // Drag 10 items from the bottom backward to index 2.
+    let all_bar = b.bookmarks.nodes[&roots.bar].children().to_vec();
+    let moving: Vec<String> = list[10..20].to_vec();
+    apply_drop(
+        &mut b,
+        &Drop::At {
+            parent: roots.bar.clone(),
+            index: 2,
+        },
+        &moving,
+        &all_bar,
+    );
+    let after = b.bookmarks.nodes[&roots.bar].children();
+    assert_eq!(&after[0..2], &list[0..2]);
+    assert_eq!(&after[2..12], &list[10..20]);
+    assert_eq!(&after[12..20], &list[2..10]);
+    assert_eq!(after[20], parent_f);
+
+    // Drag `parent_f` + 2 links into `child_f`: `parent_f` must be rejected (cycle), links move.
+    apply_drop(
+        &mut b,
+        &Drop::Into(child_f.clone()),
+        &[parent_f.clone(), list[0].clone(), list[1].clone()],
+        &all_bar,
+    );
+    assert_eq!(
+        b.bookmarks.nodes[&child_f].children(),
+        &[list[0].clone(), list[1].clone()]
+    );
+    assert_eq!(
+        b.bookmarks.nodes[&parent_f].parent_id(),
+        Some(roots.bar.as_str()),
+        "folder must never move into its own descendant"
+    );
+
+    // Drag 10 items across into Other Bookmarks.
+    apply_drop(&mut b, &Drop::Into(roots.other.clone()), &moving, &all_bar);
+    assert_eq!(
+        b.bookmarks.nodes[&roots.other].children(),
+        moving.as_slice()
+    );
+}
+
+#[test]
+fn bookmarks_page_cache_hits_on_unchanged_rev_and_invalidates_precisely() {
+    let (mut b, w, space) = browser();
+    let work = b.add_bookmark_folder(&space, "Work", None, None);
+    let sub = b.add_bookmark_folder(&space, "Sub", Some(&work), None);
+    let a = b.add_bookmark(&space, "https://a.example/", "Alpha", None, None, None);
+    let c = b.add_bookmark(
+        &space,
+        "https://c.example/",
+        "Charlie",
+        None,
+        Some(&work),
+        None,
+    );
+    let roots = b.bookmarks.roots[&space].clone();
+    let mut expanded = expanded_for(&b.bookmarks, &roots, Some(&roots.bar));
+    let mut expanded_rev = 1u64;
+    let mut cache = BookmarksPageCache::default();
+
+    // First call populates both caches.
+    let (ids1, list_changed1) = cache.list_ids(&b.bookmarks, &roots, Some(&roots.bar), "");
+    let (tree1, tree_ids1, tree_changed1) =
+        cache.folder_rows(&b.bookmarks, &roots, &expanded, expanded_rev);
+    assert!(list_changed1);
+    assert!(tree_changed1);
+    assert_eq!(*ids1, vec![work.clone(), a.clone()]);
+    assert_eq!(
+        tree1
+            .iter()
+            .map(|r| (r.title.as_str(), r.depth, r.has_children))
+            .collect::<Vec<_>>(),
+        vec![
+            ("Bookmarks Bar", 0, true),
+            ("Work", 1, true),
+            ("Other Bookmarks", 0, false),
+        ]
+    );
+    assert_eq!(
+        *tree_ids1,
+        vec![roots.bar.clone(), work.clone(), roots.other.clone()]
+    );
+
+    // Unrelated browser mutation (new tab) does NOT bump bookmarks.rev(): O(1) cache hit!
+    b.new_tab(
+        &w,
+        bay_state::store::NewTab {
+            url: Some("https://unrelated.example/".into()),
+            background: true,
+            ..Default::default()
+        },
+    );
+    let (ids2, list_changed2) = cache.list_ids(&b.bookmarks, &roots, Some(&roots.bar), "");
+    let (tree2, tree_ids2, tree_changed2) =
+        cache.folder_rows(&b.bookmarks, &roots, &expanded, expanded_rev);
+    assert!(!list_changed2);
+    assert!(!tree_changed2);
+    assert!(Rc::ptr_eq(&ids1, &ids2));
+    assert!(Rc::ptr_eq(&tree1, &tree2));
+    assert!(Rc::ptr_eq(&tree_ids1, &tree_ids2));
+
+    // Toggling expanded folder invalidates tree cache ONLY; list_ids stays cached.
+    expanded.insert(work.clone());
+    expanded_rev += 1;
+    let (ids3, list_changed3) = cache.list_ids(&b.bookmarks, &roots, Some(&roots.bar), "");
+    let (tree3, _, tree_changed3) =
+        cache.folder_rows(&b.bookmarks, &roots, &expanded, expanded_rev);
+    assert!(!list_changed3);
+    assert!(Rc::ptr_eq(&ids1, &ids3));
+    assert!(tree_changed3);
+    assert_eq!(
+        tree3.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec![
+            roots.bar.as_str(),
+            work.as_str(),
+            sub.as_str(),
+            roots.other.as_str()
+        ]
+    );
+
+    // Changing folder or query invalidates list_ids ONLY; tree stays cached.
+    let (ids4, list_changed4) = cache.list_ids(&b.bookmarks, &roots, Some(&work), "");
+    let (tree4, _, tree_changed4) =
+        cache.folder_rows(&b.bookmarks, &roots, &expanded, expanded_rev);
+    assert!(list_changed4);
+    assert_eq!(*ids4, vec![sub.clone(), c.clone()]);
+    assert!(!tree_changed4);
+    assert!(Rc::ptr_eq(&tree3, &tree4));
+
+    let (ids5, list_changed5) = cache.list_ids(&b.bookmarks, &roots, Some(&work), "charlie");
+    assert!(list_changed5);
+    assert_eq!(*ids5, vec![c.clone()]);
+
+    // Bookmark mutation bumps bookmarks.rev() -> invalidates BOTH list and tree caches.
+    let d = b.add_bookmark(
+        &space,
+        "https://d.example/",
+        "Delta",
+        None,
+        Some(&work),
+        None,
+    );
+    let (ids6, list_changed6) = cache.list_ids(&b.bookmarks, &roots, Some(&work), "");
+    let (tree6, _, tree_changed6) =
+        cache.folder_rows(&b.bookmarks, &roots, &expanded, expanded_rev);
+    assert!(list_changed6);
+    assert!(tree_changed6);
+    assert_eq!(*ids6, vec![sub, c, d]);
+    assert_eq!(tree6.len(), 4);
 }

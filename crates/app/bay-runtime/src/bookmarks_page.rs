@@ -2,6 +2,7 @@
 //! open folder's rows (or every match for a search), picking rows as Finder does, and where a dragged row lands.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use bay_state::Browser;
 use bay_state::store::{BookmarkNode, Bookmarks, Roots};
@@ -79,27 +80,142 @@ pub fn folder_rows(b: &Bookmarks, roots: &Roots, expanded: &HashSet<String>) -> 
         else {
             return;
         };
-        let has_children = children
-            .iter()
-            .any(|c| b.nodes.get(c).is_some_and(BookmarkNode::is_folder));
-        out.push(FolderRow {
-            id: id.to_owned(),
-            title: title.clone(),
-            depth,
-            has_children,
-        });
-        if has_children && expanded.contains(id) {
+        if expanded.contains(id) {
+            let row_index = out.len();
+            out.push(FolderRow {
+                id: id.to_owned(),
+                title: title.clone(),
+                depth,
+                has_children: false,
+            });
+            let mut has_children = false;
             for c in children {
                 if b.nodes.get(c).is_some_and(BookmarkNode::is_folder) {
+                    has_children = true;
                     walk(b, c, depth + 1, expanded, out);
                 }
             }
+            out[row_index].has_children = has_children;
+        } else {
+            let has_children = children
+                .iter()
+                .any(|c| b.nodes.get(c).is_some_and(BookmarkNode::is_folder));
+            out.push(FolderRow {
+                id: id.to_owned(),
+                title: title.clone(),
+                depth,
+                has_children,
+            });
         }
     }
     let mut out = Vec::new();
     walk(b, &roots.bar, 0, expanded, &mut out);
     walk(b, &roots.other, 0, expanded, &mut out);
     out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ListKey {
+    rev: u64,
+    roots: Roots,
+    folder: Option<String>,
+    query: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TreeKey {
+    rev: u64,
+    roots: Roots,
+    expanded_rev: u64,
+}
+
+/// Memoizes `bay://bookmarks` list ids (pruned to existing nodes) and folder tree rows across
+/// frames using `Bookmarks::rev()` so hover, selection, keyboard navigation, drag-move, and
+/// unrelated store updates stay O(1).
+#[derive(Default)]
+pub struct BookmarksPageCache {
+    list_key: Option<ListKey>,
+    list_ids: Rc<Vec<String>>,
+    list_gen: u64,
+    tree_key: Option<TreeKey>,
+    tree_rows: Rc<Vec<FolderRow>>,
+    tree_ids: Rc<Vec<String>>,
+    tree_gen: u64,
+}
+
+impl BookmarksPageCache {
+    /// Cached visible row ids for `(roots, folder, query)` at `b.rev()`, along with whether the
+    /// list was recomputed on this call.
+    pub fn list_ids(
+        &mut self,
+        b: &Bookmarks,
+        roots: &Roots,
+        folder: Option<&str>,
+        query: &str,
+    ) -> (Rc<Vec<String>>, bool) {
+        let rev = b.rev();
+        if let Some(key) = &self.list_key
+            && key.rev == rev
+            && key.roots == *roots
+            && key.folder.as_deref() == folder
+            && key.query == query
+        {
+            return (Rc::clone(&self.list_ids), false);
+        }
+        let mut ids = list_ids(b, roots, folder, query);
+        if query.trim().is_empty() {
+            ids.retain(|id| b.nodes.contains_key(id));
+        }
+        self.list_key = Some(ListKey {
+            rev,
+            roots: roots.clone(),
+            folder: folder.map(str::to_owned),
+            query: query.to_owned(),
+        });
+        self.list_ids = Rc::new(ids);
+        self.list_gen = self.list_gen.wrapping_add(1);
+        (Rc::clone(&self.list_ids), true)
+    }
+
+    /// Monotonic generation bumped whenever `list_ids` recomputes.
+    pub fn list_gen(&self) -> u64 {
+        self.list_gen
+    }
+
+    /// Cached folder tree rows and their ids for `(roots, expanded_rev)` at `b.rev()`, along with
+    /// whether the tree was recomputed on this call.
+    pub fn folder_rows(
+        &mut self,
+        b: &Bookmarks,
+        roots: &Roots,
+        expanded: &HashSet<String>,
+        expanded_rev: u64,
+    ) -> (Rc<Vec<FolderRow>>, Rc<Vec<String>>, bool) {
+        let rev = b.rev();
+        if let Some(key) = &self.tree_key
+            && key.rev == rev
+            && key.roots == *roots
+            && key.expanded_rev == expanded_rev
+        {
+            return (Rc::clone(&self.tree_rows), Rc::clone(&self.tree_ids), false);
+        }
+        let rows = folder_rows(b, roots, expanded);
+        let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+        self.tree_key = Some(TreeKey {
+            rev,
+            roots: roots.clone(),
+            expanded_rev,
+        });
+        self.tree_rows = Rc::new(rows);
+        self.tree_ids = Rc::new(ids);
+        self.tree_gen = self.tree_gen.wrapping_add(1);
+        (Rc::clone(&self.tree_rows), Rc::clone(&self.tree_ids), true)
+    }
+
+    /// Monotonic generation bumped whenever `folder_rows` recomputes.
+    pub fn tree_gen(&self) -> u64 {
+        self.tree_gen
+    }
 }
 
 /// The folders the tree opens with: the roots, and those above the folder shown.
@@ -274,9 +390,7 @@ pub fn drop_for(
 pub fn apply_drop(b: &mut Browser, drop: &Drop, moving: &[String], ids: &[String]) {
     match drop {
         Drop::Into(folder) => {
-            for id in moving {
-                b.move_bookmark(id, folder, None);
-            }
+            b.move_bookmarks_before(moving, folder, None);
         }
         Drop::At { parent, index } => {
             let before = if moving.len() > 8 {
@@ -291,17 +405,7 @@ pub fn apply_drop(b: &mut Browser, drop: &Drop, moving: &[String], ids: &[String
                     .find(|id| !moving.contains(id))
                     .cloned()
             };
-            for id in moving {
-                let at = before.as_ref().and_then(|anchor| {
-                    b.bookmarks.nodes.get(parent).and_then(|p| {
-                        p.children()
-                            .iter()
-                            .filter(|c| *c != id)
-                            .position(|c| c == anchor)
-                    })
-                });
-                b.move_bookmark(id, parent, at);
-            }
+            b.move_bookmarks_before(moving, parent, before.as_deref());
         }
     }
 }
