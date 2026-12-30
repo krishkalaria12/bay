@@ -174,9 +174,12 @@ pub async fn run(
     #[cfg(windows)]
     let (child, mut input, output) = {
         use bay_script_engine::host::windows::{Mode, spawn};
+        use std::os::windows::io::OwnedHandle;
         let (child, input, output) = spawn(&exe, Mode::Scratch).map_err(|e| e.to_string())?;
-        let input = tokio::process::ChildStdin::from_std(input).map_err(|e| e.to_string())?;
-        let output = tokio::process::ChildStdout::from_std(output).map_err(|e| e.to_string())?;
+        let input = tokio::process::ChildStdin::from_std(OwnedHandle::from(input).into())
+            .map_err(|e| e.to_string())?;
+        let output = tokio::process::ChildStdout::from_std(OwnedHandle::from(output).into())
+            .map_err(|e| e.to_string())?;
         (child, input, output)
     };
     #[cfg(not(windows))]
