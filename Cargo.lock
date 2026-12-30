@@ -1344,6 +1344,7 @@ dependencies = [
  "errno",
  "getrandom 0.4.3",
  "hex",
+ "iana-time-zone",
  "indexmap 2.14.2",
  "libc",
  "percent-encoding",

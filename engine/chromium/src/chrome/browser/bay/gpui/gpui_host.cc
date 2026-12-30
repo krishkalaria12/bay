@@ -400,6 +400,11 @@ Host::Host() {
     if (w)
       W(w)->SetA11yTree(Text(tree_json));
   };
+  api_.page_loading_pill = [](void*, nncore_gpui_window* w, uint64_t view,
+                              uint64_t lease,
+                              const nncore_gpui_loading_pill* style) -> uint64_t {
+    return w ? W(w)->SetLoadingPill(view, lease, style) : 0;
+  };
   api_.window_set_cursor = [](void*, nncore_gpui_window* w, uint32_t cursor) {
     if (w)
       W(w)->SetCursor(cursor);

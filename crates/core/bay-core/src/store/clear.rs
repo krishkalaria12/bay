@@ -267,6 +267,7 @@ impl BrowserStore {
         let everything = choice.range == ClearRange::All;
         let history = choice.has(ClearKind::History);
         self.edit_for_good(|data| {
+            self.clear_icon_checks();
             let before = data.clone();
             clear(data, &choice, &new_tab_id, now);
             *data != before

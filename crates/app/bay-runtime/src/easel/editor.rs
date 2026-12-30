@@ -945,6 +945,17 @@ impl EaselEditor {
         }
     }
 
+    /// Closing can happen before mouse-up or blur. Preserve a gesture in progress and
+    /// merge edits from other windows before committing a focused text field.
+    pub fn finish_edit(&mut self, latest: &Easel) {
+        if self.dragging() {
+            self.pointer_up();
+        } else if latest != &self.document {
+            self.load(latest.clone());
+        }
+        self.commit_text();
+    }
+
     /// Whether a gesture is under way.
     pub fn dragging(&self) -> bool {
         self.mode != Mode::None

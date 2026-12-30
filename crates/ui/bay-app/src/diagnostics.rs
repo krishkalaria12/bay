@@ -389,6 +389,10 @@ pub fn performance() -> Value {
         if s.epoch.is_some() && responses.scripts_rewritten > 0 {
             out["blocker_scripts_rewritten"] = json!(responses.scripts_rewritten);
         }
+        if s.epoch.is_some() && responses.cosmetic_frames > 0 {
+            out["blocker_cosmetic_frames"] = json!(responses.cosmetic_frames);
+            out["blocker_shared_sheets"] = json!(responses.shared_sheets);
+        }
         let cookies = bay_adblock::cookie_metrics::take();
         if s.epoch.is_some() && cookies.checks > 0 {
             out["blocker_cookie_checks"] = json!(cookies.checks);

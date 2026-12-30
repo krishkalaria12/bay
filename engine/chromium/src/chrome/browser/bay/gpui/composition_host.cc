@@ -1,6 +1,8 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/gpui/composition_host.h"
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <set>
 #include <utility>
@@ -20,7 +22,12 @@
 #include "ui/aura/window_targeter.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_animation_element.h"
+#include "ui/compositor/layer_animation_sequence.h"
+#include "ui/compositor/layer_animator.h"
 #include "ui/compositor/layer_delegate.h"
+#include "ui/compositor/layer_not_drawn.h"
+#include "ui/compositor/layer_solid_color.h"
 #include "ui/compositor/layer_with_external_texture.h"
 #include "ui/compositor/paint_recorder.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -142,6 +149,66 @@ class CompositionHost::SoftwareFrame final : public ui::LayerDelegate {
   gfx::ImageSkia image_;
 };
 
+// Only the solid layer changes bounds. Its parent supplies the page-relative
+// origin and sub-DIP units so the end caps stay circular at fractional scales.
+class CompositionHost::LoadingPill {
+ public:
+  LoadingPill(uint64_t lease, const nncore_gpui_loading_pill& style)
+      : lease_(lease) {
+    anchor_.Add(&bar_);
+    bar_.SetColor({style.rgba[0], style.rgba[1], style.rgba[2], style.rgba[3]});
+    const int height = std::lround(style.height * kUnits);
+    bar_.SetRoundedCornerRadius(gfx::RoundedCornersF(height / 2.f));
+    auto bounds = [height](double width) {
+      const int half = std::lround(width * kUnits / 2);
+      return gfx::Rect(-half, height, half * 2, height);
+    };
+    bar_.SetBounds(bounds(style.widths[0]));
+    auto pulse = std::make_unique<ui::LayerAnimationSequence>();
+    const auto turn = base::Milliseconds(style.duration_ms);
+    constexpr size_t steps = std::size(style.widths) - 1;
+    for (size_t i = 1; i <= steps; ++i) {
+      auto step = ui::LayerAnimationElement::CreateBoundsElement(
+          bounds(style.widths[i]), turn * i / steps - turn * (i - 1) / steps);
+      // Chromium can disable animations independently of GPUI.
+      if (step->duration().is_zero())
+        return;
+      pulse->AddElement(std::move(step));
+    }
+    pulse->set_is_repeating(true);
+    bar_.GetAnimator()->StartAnimation(pulse.release());
+  }
+
+  uint64_t lease() const { return lease_; }
+
+  void Raise() {
+    if (auto* container = anchor_.parent())
+      container->StackAtTop(&anchor_);
+  }
+
+  void Place(ui::Layer* container,
+             const PageGeometry& geometry,
+             gfx::Vector2dF offset) {
+    if (anchor_.parent() != container)
+      container->Add(&anchor_);
+    Raise();
+    const auto& page = geometry.display_dip;
+    gfx::Transform transform;
+    transform.Translate(page.x + offset.x() + page.width / 2,
+                        page.y + offset.y());
+    transform.Scale(page.width / geometry.layout_width_dip / kUnits,
+                    page.height / geometry.layout_height_dip / kUnits);
+    if (anchor_.transform() != transform)
+      anchor_.SetTransform(transform);
+  }
+
+ private:
+  static constexpr int kUnits = 64;
+  const uint64_t lease_;
+  ui::LayerNotDrawn anchor_;
+  ui::LayerSolidColor bar_;
+};
+
 struct CompositionHost::Page {
   raw_ptr<views::WebView> view = nullptr;
   // Only compared for identity, never dereferenced. The native container may
@@ -192,6 +259,7 @@ CompositionHost::~CompositionHost() {
 
 void CompositionHost::Detach() {
   weak_factory_.InvalidateWeakPtrs();
+  pills_.clear();
   frame_ready_.Reset();
   reservations_.CancelAll();
   reserved_provider_.reset();
@@ -501,10 +569,12 @@ SubmitResult CompositionHost::SubmitWithLease(
     // Aura dispatches children in stacking order, independent of Views' layer
     // order. Keep both in scene order without replacing the compositor root.
     if (container && container->parent()) {
-      page->mask.Update(
-          container->layer(), geometry,
-          gfx::Vector2dF(parent_origin.x() - container->bounds().x(),
-                         parent_origin.y() - container->bounds().y()));
+      const gfx::Vector2dF offset(parent_origin.x() - container->bounds().x(),
+                                  parent_origin.y() - container->bounds().y());
+      page->mask.Update(container->layer(), geometry, offset);
+      // Inside the masked page, above WebContents and below both GPUI layers.
+      if (auto it = pills_.find(plan.id); it != pills_.end())
+        it->second->Place(container->layer(), geometry, offset);
       if (page->last_opacity != geometry.opacity) {
         container->layer()->SetOpacity(geometry.opacity);
         page->last_opacity = geometry.opacity;
@@ -577,8 +647,34 @@ bool CompositionHost::TargetPage(uint64_t id,
   return ShouldTargetPage(id, point);
 }
 
+uint64_t CompositionHost::SetLoadingPill(
+    uint64_t view,
+    uint64_t lease,
+    const nncore_gpui_loading_pill* style) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!style) {
+    auto it = pills_.find(view);
+    if (it != pills_.end() && it->second->lease() == lease)
+      pills_.erase(it);
+    return 0;
+  }
+  if (!parent_ || lease || !style->duration_ms ||
+      !(style->height >= 1 && style->height <= 64) ||
+      !std::ranges::all_of(style->widths, [style](double width) {
+        return width >= style->height && width <= 1024;
+      }) ||
+      !std::ranges::all_of(style->rgba,
+                           [](float c) { return c >= 0 && c <= 1; })) {
+    return 0;
+  }
+  // The page may first appear in the frame currently being laid out.
+  pills_[view] = std::make_unique<LoadingPill>(++next_pill_, *style);
+  return next_pill_;
+}
+
 bool CompositionHost::DetachPage(uint64_t id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  pills_.erase(id);
   auto it = pages_.find(id);
   if (it == pages_.end())
     return false;
@@ -617,6 +713,9 @@ bool CompositionHost::ReplacePage(content::WebContents* old_contents,
     }
     page->view->SetWebContents(new_contents);
     page->view->DeprecatedLayoutImmediately();
+    // A new native child can cover the pill without a GPUI repaint.
+    if (auto it = pills_.find(id); it != pills_.end())
+      it->second->Raise();
     replaced = true;
   }
   return replaced;

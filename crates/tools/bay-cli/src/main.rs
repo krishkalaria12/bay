@@ -438,6 +438,10 @@ fn seconds(text: &str) -> Result<f64, String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == [telemetry::SEND_USAGE] {
+        telemetry::send_usage();
+        return;
+    }
     if args == ["--internal-plugin-network"] {
         std::process::exit(i32::from(bay_plugin_network::serve().is_err()));
     }

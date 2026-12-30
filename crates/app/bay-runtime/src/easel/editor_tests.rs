@@ -159,6 +159,44 @@ fn a_marquee_selects_what_it_touches_and_shift_adds_to_the_selection() {
 }
 
 #[test]
+fn quitting_mid_stroke_persists_the_pen_and_the_other_windows_title() {
+    use crate::library::doc::LibraryData;
+    use crate::library::kept::{DRAWN_WAIT, Kept};
+    use std::time::Instant;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = bay_state::DataDir::new(scratch.path());
+    let mut canvas = editor(vec![]);
+    let mut data = LibraryData::default();
+    data.easels
+        .insert("easel".into(), canvas.document.clone().into());
+    let mut kept = Kept::new(data);
+    let now = Instant::now();
+    canvas.set_tool(Tool::Pen);
+    canvas.pointer_down(p(5., 5.), Press::default());
+    canvas.pointer_move(p(20., 25.), false);
+    assert!(canvas.dragging());
+    kept.keep(now, DRAWN_WAIT, |d| d.title_easel("easel", "Plans", 2.));
+    canvas.finish_edit(&kept.easels["easel"]);
+    assert!(!canvas.dragging());
+    assert!(kept.keep(now, DRAWN_WAIT, |d| d.apply_easel_document(
+        "easel",
+        &canvas.emitted,
+        3.,
+        || unreachable!()
+    )));
+    kept.write(Some(&dir), now).unwrap();
+    let saved = LibraryData::load(&dir).unwrap();
+    assert_eq!(saved.easels["easel"].title, "Plans");
+    assert_eq!(saved.easels["easel"].items.len(), 1);
+    assert_eq!(saved.easels["easel"].items[0].kind, "pen");
+    canvas.load(Easel::clone(&saved.easels["easel"]));
+    canvas.undo();
+    assert!(canvas.items().is_empty());
+    assert_eq!(canvas.document.title, "Plans");
+}
+
+#[test]
 fn the_pen_keeps_its_points_and_stays_ready_for_the_next_mark() {
     let mut easel = editor(vec![]);
     easel.set_tool(Tool::Pen);
@@ -318,10 +356,11 @@ fn an_open_canvas_accepts_a_dropped_link_after_a_local_edit() {
     let mut easel = editor(vec![]);
     easel.add_text("Keep me", Some(p(0., 0.)));
     let mut data = crate::library::doc::LibraryData::default();
-    data.easels.insert("easel".into(), easel.emitted.clone());
+    data.easels
+        .insert("easel".into(), easel.emitted.clone().into());
     let url = "https://example.org/research";
     assert!(data.add_link_to_easel("easel", url, "Notes", "drop".into(), 1100.));
-    easel.load(data.easels["easel"].clone());
+    easel.load(Easel::clone(&data.easels["easel"]));
     assert_eq!(easel.items().len(), 2);
     let link = &easel.items()[1];
     easel.pointer_down(

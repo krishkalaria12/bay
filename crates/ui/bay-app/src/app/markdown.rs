@@ -134,7 +134,7 @@ impl Shell {
                 let now = self.store.now();
                 if crate::library::change(cx, |data| {
                     data.create_easel(id.clone(), &space, title, now);
-                    data.easels.get_mut(&id).unwrap().items = notes;
+                    std::sync::Arc::make_mut(data.easels.get_mut(&id).unwrap()).items = notes;
                     true
                 }) {
                     bay_runtime::library::actions::open_easel_tab(

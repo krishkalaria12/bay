@@ -950,6 +950,11 @@ mod tests {
                 .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
                 .is_pending()
         );
+        // A second request must leave the suspended cycle in charge, and a save must not hold up the sync view.
+        pollster::block_on(sync.sync_now());
+        let saving = lock(&sync.saved);
+        assert_eq!(sync.view().status, SyncStatus::Syncing);
+        drop(saving);
         let mut leave = Box::pin(sync.leave());
         if leave
             .as_mut()

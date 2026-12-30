@@ -33,6 +33,7 @@ pub trait Host: Send + Sync {
     }
     /// What sync shows of itself changed (`SyncHandle::ui`).
     fn changed(&self);
+    fn snapshot_deferred(&self) {}
     /// Bytes committed to the local encrypted state, including checkpoints.
     fn state_written(&self, _bytes: u64) {}
     /// Now, in milliseconds.

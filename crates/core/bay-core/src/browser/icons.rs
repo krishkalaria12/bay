@@ -57,6 +57,16 @@ pub fn icon_width(head: &[u8]) -> Option<u32> {
 /// The sites Bay already shows, without an icon yet: tabs and pins first, then bookmarks, then history by last visit.
 /// Private tabs never ask: a site's icon would say what was opened privately.
 pub fn known_sites_without_icons(data: &BrowserData, limit: usize) -> Vec<String> {
+    known_sites(data, limit, |host| {
+        data.favicons.get(host).is_none_or(String::is_empty)
+    })
+}
+
+pub(super) fn known_sites(
+    data: &BrowserData,
+    limit: usize,
+    include: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let mut history: Vec<_> = data.history.iter().collect();
     history.sort_by_key(|entry| std::cmp::Reverse(entry.last_visit));
 
@@ -80,7 +90,12 @@ pub fn known_sites_without_icons(data: &BrowserData, limit: usize) -> Vec<String
         .filter(|tab| !tab.private)
         .map(|tab| tab.url.clone())
         .chain(data.pinned_sites.iter().map(|pin| pin.url.clone()))
-        .chain(data.archive.iter().map(|item| item.tab.url.clone()))
+        .chain(
+            data.archive
+                .iter()
+                .filter(|item| !item.tab.private)
+                .map(|item| item.tab.url.clone()),
+        )
         .chain(trees.into_iter().flat_map(|id| {
             bookmark_links(&data.bookmarks[id], BOOKMARKS_ROOT)
                 .into_iter()
@@ -97,7 +112,7 @@ pub fn known_sites_without_icons(data: &BrowserData, limit: usize) -> Vec<String
                 .get(..6)
                 .is_some_and(|start| start.eq_ignore_ascii_case("https:"));
         let host = if web { site_host(&url) } else { String::new() };
-        if !host.is_empty() && data.favicons.get(&host).is_none_or(String::is_empty) {
+        if !host.is_empty() && include(&host) {
             hosts.insert(host);
         }
         if hosts.len() >= limit {

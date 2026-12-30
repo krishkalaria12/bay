@@ -2,6 +2,8 @@
 //! does (what isn't valid is left out; a document this build can't read is an error, never overwritten) and written
 //! back whole after a change.
 
+use std::sync::Arc;
+
 use crate::easel::editor::{link_item, new_item};
 use crate::easel::geometry::Point;
 use bay_state::{DataDir, JsNumber};
@@ -85,7 +87,8 @@ pub struct Easel {
 /// The Library's document (LibraryData).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LibraryData {
-    pub easels: IndexMap<String, Easel>,
+    /// Pending saves share untouched canvases with the editor.
+    pub easels: IndexMap<String, Arc<Easel>>,
     pub media: IndexMap<String, LibraryMedia>,
     pub removed_media_paths: Vec<String>,
 }
@@ -165,7 +168,7 @@ fn hex_colour(text: &str) -> bool {
 
 /// The Easel, if it's one this app wrote (parseEasel).
 pub fn parse_easel(value: &Value) -> Option<Easel> {
-    let doc: Easel = serde_json::from_value(value.clone()).ok()?;
+    let doc = Easel::deserialize(value).ok()?;
     let mut ids = std::collections::HashSet::new();
     let ok = !doc.id.is_empty()
         && hex_colour(&doc.background)
@@ -217,7 +220,7 @@ impl LibraryData {
         };
         for (id, easel) in easels {
             if let Some(easel) = parse_easel(easel).filter(|e| e.id == *id) {
-                data.easels.insert(id.clone(), easel);
+                data.easels.insert(id.clone(), easel.into());
             }
         }
         for (id, m) in media {
@@ -236,13 +239,21 @@ impl LibraryData {
 
     /// The document as the app writes it.
     pub fn to_json(&self) -> String {
-        serde_json::json!({
-            "version": 1,
-            "easels": self.easels,
-            "media": self.media,
-            "removedMediaPaths": self.removed_media_paths,
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct File<'a> {
+            version: u8,
+            easels: &'a IndexMap<String, Arc<Easel>>,
+            media: &'a IndexMap<String, LibraryMedia>,
+            removed_media_paths: &'a [String],
+        }
+        serde_json::to_string(&File {
+            version: 1,
+            easels: &self.easels,
+            media: &self.media,
+            removed_media_paths: &self.removed_media_paths,
         })
-        .to_string()
+        .expect("a document of strings and numbers")
     }
 
     pub fn save(&self, dir: &DataDir) -> Result<(), String> {
@@ -263,7 +274,8 @@ impl LibraryData {
                 updated_at: now.into(),
                 space_id: space_id.to_owned(),
                 native_edit_id: None,
-            },
+            }
+            .into(),
         );
         id
     }
@@ -276,14 +288,14 @@ impl LibraryData {
         mut item_id: impl FnMut() -> String,
         now: f64,
     ) -> Option<String> {
-        let source = self.easels.get(id)?.clone();
+        let source = Easel::clone(self.easels.get(id)?);
         let copy = self.create_easel(
             copy_id,
             &source.space_id,
             &format!("{} Copy", source.title),
             now,
         );
-        let doc = self.easels.get_mut(&copy)?;
+        let doc = Arc::make_mut(self.easels.get_mut(&copy)?);
         doc.background = source.background;
         doc.items = source
             .items
@@ -301,6 +313,7 @@ impl LibraryData {
         let title = title.trim();
         match self.easels.get_mut(id) {
             Some(doc) if !title.is_empty() && doc.title != title => {
+                let doc = Arc::make_mut(doc);
                 doc.title = title.to_owned();
                 doc.updated_at = now.into();
                 true
@@ -344,7 +357,8 @@ impl LibraryData {
         let Some(doc) = self.easels.get_mut(easel_id) else {
             return false;
         };
-        doc.append(media_item(media, &doc.items, item_id), now)
+        let item = media_item(media, &doc.items, item_id);
+        Arc::make_mut(doc).append(item, now)
     }
 
     pub fn add_link_to_easel(
@@ -361,7 +375,7 @@ impl LibraryData {
         let Some(item) = link_item(item_id, next_position(&doc.items), url, title) else {
             return false;
         };
-        doc.append(item, now)
+        Arc::make_mut(doc).append(item, now)
     }
 }
 
@@ -543,7 +557,7 @@ mod tests {
     fn background_drops_round_trip_beside_existing_content() {
         let mut data = LibraryData::parse(Some(&doc())).unwrap();
         let original = data.easels["e1"].items[0].clone();
-        data.easels["e1"].native_edit_id = Some("last-edit".into());
+        Arc::make_mut(&mut data.easels["e1"]).native_edit_id = Some("last-edit".into());
         assert!(data.add_media_to_easel("e1", "m1", "photo".into(), 11.));
         assert_eq!(data.easels["e1"].native_edit_id, None);
         let url = "https://example.org/notes?q=1#top";

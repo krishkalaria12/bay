@@ -6,6 +6,7 @@
 //! order, so every "the first group holding this tab" finds the same group.
 
 pub mod adaptive_dark;
+mod archive;
 mod bookmarks;
 mod downloads;
 mod engines;
@@ -51,6 +52,7 @@ use crate::model::{
 };
 use crate::session::Session;
 
+pub use archive::{Archive, ArchiveSlot};
 pub use bay_core::portable_space::MAX_SPLIT_PANES;
 pub use bookmarks::{
     BookmarkDraft, BookmarkNode, BookmarkUndo, Bookmarks, RemovedBookmarks, Roots,
@@ -66,7 +68,7 @@ pub use history::{
     HistoryChange, HistoryEntry, HistoryRow, MAX_HISTORY, MAX_VISIT_TIMES, shown_in_history,
     without_visits_since,
 };
-pub use hydrate::{HydrateData, default_space};
+pub use hydrate::{HydrateData, PageLabels, default_space};
 pub use link_rules::{
     ExternalLinkRule, LinkDestination, LinkMatchType, matching_link_rule,
     normalize_external_link_rules, normalize_link_destination, validate_link_pattern,
@@ -427,7 +429,7 @@ pub struct Browser {
     pub closed_windows: Vec<ClosedWindow>,
     pub closed_groups: Vec<ClosedGroup>,
     pub deleted_groups: Vec<ClosedGroup>,
-    pub cleaned_tabs: Vec<ClosedTab>,
+    pub cleaned_tabs: Archive,
     /// The engine's history, as the app shows it, by engine profile. Never saved.
     history: HashMap<String, history::ProfileHistory>,
     pub bookmarks: Bookmarks,
@@ -508,7 +510,7 @@ impl Browser {
             closed_windows: Vec::new(),
             closed_groups: Vec::new(),
             deleted_groups: Vec::new(),
-            cleaned_tabs: Vec::new(),
+            cleaned_tabs: Archive::default(),
             history: HashMap::new(),
             bookmarks: Bookmarks::default(),
             bookmarks_ready: HashSet::new(),

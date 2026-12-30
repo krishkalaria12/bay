@@ -78,6 +78,9 @@ impl BrowserStore {
             let Some(taken) = Taken::take(data, kind, &space_id, &ids) else {
                 return false;
             };
+            if kind != ListedKind::Downloads {
+                self.clear_icon_checks();
+            }
             let handle = Arc::new(ListedRemoval {
                 count: taken.count() as u32,
                 era,
