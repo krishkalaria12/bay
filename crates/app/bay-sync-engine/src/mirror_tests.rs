@@ -26,11 +26,16 @@ fn bulk_exclusions_keep_known_order_and_duplicates() {
 struct CountingRelay {
     inner: StandInRelay,
     removes: AtomicUsize,
+    puts: AtomicUsize,
 }
 
 #[async_trait::async_trait]
 impl HttpClient for CountingRelay {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        if request.method == "PUT" {
+            assert!(request.body.as_ref().unwrap().len() <= 8 * 1024 * 1024);
+            self.puts.fetch_add(1, Ordering::Relaxed);
+        }
         if request.url.ends_with("/remove") {
             self.removes.fetch_add(1, Ordering::Relaxed);
         }
@@ -46,7 +51,7 @@ fn mirror(
     MirrorTransport {
         folder: FolderTransport(Vault::new(folder, keys.clone())),
         relay: RelayTransport::new(keys, Relay::new("https://relay.test", relay)),
-        state: Arc::new(Mutex::new(MirrorState::default())),
+        state: Arc::new(Mutex::new(MirrorIndex::default())),
     }
 }
 
@@ -97,7 +102,7 @@ fn a_pending_file_is_not_marked_as_mirrored_or_deleted_on_the_next_read() {
             let listing = transport.read("app", &[]).await.unwrap();
             assert_eq!(listing.pending, vec![id.clone()]);
             assert!(placeholder.exists());
-            assert!(transport.state.lock().unwrap()["app"].is_empty());
+            assert!(transport.state.lock().unwrap().both["app"].is_empty());
         }
         assert_eq!(relay.removes.load(Ordering::Relaxed), 0);
     });
@@ -123,7 +128,7 @@ fn a_damaged_file_stays_on_its_original_side_until_it_can_be_copied() {
             let listing = transport.read("app", &[]).await.unwrap();
             assert_eq!(listing.damaged.len(), 1);
             assert!(file.exists());
-            assert!(transport.state.lock().unwrap()["app"].is_empty());
+            assert!(transport.state.lock().unwrap().both["app"].is_empty());
         }
         assert_eq!(relay.removes.load(Ordering::Relaxed), 0);
     });
@@ -177,7 +182,10 @@ fn a_failed_folder_removal_keeps_mirror_state_until_it_can_be_retried() {
         std::fs::set_permissions(&scope, std::fs::Permissions::from_mode(0o700)).unwrap();
 
         assert!(matches!(result, Err(TransportError::Folder(_))));
-        assert_eq!(transport.state.lock().unwrap()["app"], vec![id.clone()]);
+        assert_eq!(
+            transport.state.lock().unwrap().both["app"],
+            vec![id.clone()]
+        );
         assert!(scope.join(format!("{id}.nns")).exists());
         assert!(
             transport
@@ -446,7 +454,7 @@ fn slow_network_100_file_mirror_catchup_pipelines_uploads() {
         let on_relay = transport.relay.read("app", &[]).await.unwrap();
         let actual: HashMap<String, String> = on_relay.files.into_iter().collect();
         assert_eq!(actual, expected);
-        assert_eq!(transport.state.lock().unwrap()["app"].len(), 100);
+        assert_eq!(transport.state.lock().unwrap().both["app"].len(), 100);
     });
 }
 
@@ -475,7 +483,7 @@ fn dropped_connection_mid_batch_preserves_progress_and_converges() {
                 transport.read("app", &[]).await,
                 Err(TransportError::Relay(_))
             ));
-            assert_eq!(transport.state.lock().unwrap()["app"].len(), 49);
+            assert_eq!(transport.state.lock().unwrap().both["app"].len(), 49);
 
             if removed != 0 {
                 let on_relay_before_retry = transport.relay.read("app", &[]).await.unwrap().present;
@@ -518,7 +526,7 @@ fn dropped_connection_mid_batch_preserves_progress_and_converges() {
                     .len(),
                 expected
             );
-            assert_eq!(transport.state.lock().unwrap()["app"].len(), expected);
+            assert_eq!(transport.state.lock().unwrap().both["app"].len(), expected);
         }
     });
 }
@@ -552,6 +560,7 @@ fn huge_uncompacted_scope_2000_files_reads_and_mirrors_cleanly() {
             .state
             .lock()
             .unwrap()
+            .both
             .entry("app".into())
             .or_default() = ids[..1_900].to_vec();
 
@@ -572,6 +581,279 @@ fn huge_uncompacted_scope_2000_files_reads_and_mirrors_cleanly() {
                 .len(),
             2_000
         );
-        assert_eq!(transport.state.lock().unwrap()["app"].len(), 2_000);
+        assert_eq!(transport.state.lock().unwrap().both["app"].len(), 2_000);
+    });
+}
+
+#[test]
+fn an_old_folder_snapshot_with_unique_records_survives_upgrade_and_reaches_a_new_peer() {
+    use bay_core::sync::hlc::Clock;
+    use bay_core::sync::scope::{ScopeOptions, ScopeState, SyncRecord, compact, pull, sync_scope};
+
+    block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let relay = Arc::new(CountingRelay::default());
+        let transport = mirror(
+            root.path(),
+            Arc::new(SyncKeys::new([41; 32])),
+            relay.clone(),
+        );
+        let options = ScopeOptions::default();
+        let mut writer = ScopeState::default();
+        writer.vv.insert("old".into(), 1);
+        for i in 0..2 {
+            writer.records.insert(
+                format!("k:{i}"),
+                SyncRecord {
+                    h: format!("000000001.000{i}.old"),
+                    v: Some(serde_json::json!("x".repeat(4 * 1024 * 1024))),
+                    o: ("old".into(), 1),
+                },
+            );
+        }
+        // Folder-only compaction has no limit. Its old logs may already be gone.
+        assert!(
+            compact(
+                &mut writer,
+                &transport.folder,
+                "s",
+                "old",
+                1,
+                &options,
+                true
+            )
+            .await
+            .unwrap()
+        );
+        let original = writer.files.keys().next().unwrap().clone();
+        let mut clock = Clock::new("old", None, Box::new(|| 10_000_000));
+        for _ in 0..3 {
+            sync_scope(
+                "s",
+                &mut writer,
+                &transport,
+                &mut [],
+                &mut clock,
+                "old",
+                &options,
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(relay.puts.load(Ordering::Relaxed), 2);
+        assert!(
+            transport
+                .folder
+                .read("s", &[])
+                .await
+                .unwrap()
+                .present
+                .contains(&original)
+        );
+        assert!(!transport.can_verify("s", &original));
+        let mut fresh = ScopeState::default();
+        pull(
+            &mut fresh,
+            &transport.relay,
+            "s",
+            &mut clock,
+            10_000_000,
+            &options,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fresh.records, writer.records);
+        assert!(fresh.vv.is_empty(), "neither part alone covers the batch");
+    });
+}
+
+#[test]
+fn a_redundant_oversized_snapshot_is_removed_only_after_its_log_is_mirrored() {
+    block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let net = Arc::new(CountingRelay::default());
+        let transport = mirror(root.path(), Arc::new(SyncKeys::new([43; 32])), net.clone());
+        let log =
+            r#"{"v":1,"kind":"log","device":"a","seq":1,"at":1,"ops":[{"k":"x","h":"1","v":42}]}"#;
+        let snapshot = r#"{"v":1,"kind":"snapshot","device":"a","at":2,"vv":{"a":1},"seen":{},"records":{"x":{"h":"1","v":42,"o":["a",1]}}}"#.to_owned() + &" ".repeat(8 * 1024 * 1024);
+        let id = transport.folder.write("s", log).await.unwrap();
+        let old = transport.folder.write("s", &snapshot).await.unwrap();
+        *net.inner.offline.lock().unwrap() = true;
+        assert!(transport.read("s", &[]).await.is_err());
+        assert_eq!(
+            transport.folder.read("s", &[]).await.unwrap().present.len(),
+            2
+        );
+        *net.inner.offline.lock().unwrap() = false;
+        let listing = transport.read("s", &[old]).await.unwrap();
+        assert_eq!(listing.present, std::slice::from_ref(&id));
+        assert_eq!(
+            transport.folder.read("s", &[]).await.unwrap().present,
+            std::slice::from_ref(&id)
+        );
+        assert_eq!(transport.relay.read("s", &[]).await.unwrap().present, [id]);
+        assert_eq!(net.puts.load(Ordering::Relaxed), 1);
+    });
+}
+
+#[test]
+fn file_refusals_do_not_hide_pulls_or_authorize_pruning_but_transient_errors_retry() {
+    use bay_core::sync::hlc::Clock;
+    use bay_core::sync::http::RelayError;
+    use bay_core::sync::scope::{LogFile, LogKind, ScopeOptions, ScopeState, compact, sync_scope};
+
+    struct Refusing {
+        inner: StandInRelay,
+        status: AtomicUsize,
+        puts: AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl HttpClient for Refusing {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            if request.method == "PUT" {
+                self.puts.fetch_add(1, Ordering::Relaxed);
+                match self.status.load(Ordering::Relaxed) {
+                    0 => {
+                        return Err(HttpError::Offline {
+                            reason: "timeout".into(),
+                        });
+                    }
+                    413 => return Ok(HttpResponse::new(413, br#"{"error":"too-big"}"#.to_vec())),
+                    507 => return Ok(HttpResponse::new(413, br#"{"error":"full"}"#.to_vec())),
+                    500 => return Ok(HttpResponse::new(500, vec![])),
+                    _ => {}
+                }
+            }
+            self.inner.send(request).await
+        }
+    }
+    block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let net = Arc::new(Refusing {
+            inner: StandInRelay::default(),
+            status: 200.into(),
+            puts: 0.into(),
+        });
+        let transport = mirror(root.path(), Arc::new(SyncKeys::new([42; 32])), net.clone());
+        let log = |seq| {
+            serde_json::to_string(&LogFile {
+                v: 1,
+                kind: LogKind::Log,
+                device: "old".into(),
+                seq,
+                at: 1,
+                ops: vec![],
+            })
+            .unwrap()
+        };
+        let id = transport.write("s", &log(1)).await.unwrap();
+        let mut state = ScopeState::default();
+        let mut clock = Clock::new("old", None, Box::new(|| 10_000_000));
+        let options = ScopeOptions {
+            prune_grace: 0,
+            compact_after_files: 0,
+            ..Default::default()
+        };
+        // An earlier client wrote a valid snapshot in the folder before the relay refused it.
+        bay_core::sync::scope::pull(&mut state, &transport, "s", &mut clock, 1, &options)
+            .await
+            .unwrap();
+        let mut old_options = options.clone();
+        old_options.prune_grace = 86_400_000;
+        compact(
+            &mut state,
+            &transport.folder,
+            "s",
+            "old",
+            2,
+            &old_options,
+            true,
+        )
+        .await
+        .unwrap();
+        transport.relay.write("s", &log(2)).await.unwrap();
+        net.status.store(413, Ordering::Relaxed);
+        let before = net.puts.load(Ordering::Relaxed);
+        for _ in 0..3 {
+            sync_scope(
+                "s",
+                &mut state,
+                &transport,
+                &mut [],
+                &mut clock,
+                "old",
+                &options,
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(state.vv["old"], 2);
+        assert!(state.files.contains_key(&id));
+        assert_eq!(
+            net.puts.load(Ordering::Relaxed) - before,
+            2,
+            "one old and one new snapshot"
+        );
+        assert_eq!(state.snapshot_deferred_at, Some(10_000_000));
+        assert_eq!(state.snapshot_at, 2);
+        assert_eq!(
+            transport.folder.read("s", &[]).await.unwrap().present.len(),
+            3
+        );
+        transport.folder.write("s", &log(3)).await.unwrap();
+        for (status, expected) in [(500, 500), (0, 0), (507, 413)] {
+            net.status.store(status, Ordering::Relaxed);
+            let Err(TransportError::Relay(error)) = transport.read("s", &[]).await else {
+                panic!("expected {status}")
+            };
+            assert_eq!(error.status(), expected);
+            if expected == 0 {
+                assert_eq!(error, RelayError::Offline);
+            }
+        }
+        net.status.store(200, Ordering::Relaxed);
+        transport.read("s", &[]).await.unwrap();
+        assert!(
+            transport
+                .relay
+                .read("s", &[])
+                .await
+                .unwrap()
+                .files
+                .iter()
+                .any(|(_, payload)| *payload == log(3))
+        );
+        // Restart, then retry once the cooldown has elapsed. Until then even
+        // a healthy relay must not cause repeated snapshot writes.
+        let mut restored = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        let retry = 10_000_000 + 86_400_000;
+        assert!(
+            !compact(
+                &mut restored,
+                &transport,
+                "s",
+                "old",
+                retry - 1,
+                &options,
+                false
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            compact(
+                &mut restored,
+                &transport,
+                "s",
+                "old",
+                retry,
+                &options,
+                false
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(restored.snapshot_at, retry);
+        assert_eq!(restored.snapshot_deferred_at, None);
     });
 }

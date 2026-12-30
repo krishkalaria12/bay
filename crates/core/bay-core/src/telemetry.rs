@@ -395,6 +395,20 @@ impl PhoneTelemetry {
         }
     }
 
+    /// Include zero so settled launches are counted too.
+    pub fn icon_fill(&self, requests: u32, now_ms: i64) {
+        let mut state = self.lock();
+        if state.client.saved.sharing {
+            let now = now_ms as f64;
+            state.client.record(
+                "mobile_icon_fill",
+                json!({"requests": requests}),
+                random_id(now),
+                now,
+            );
+        }
+    }
+
     /// Counts successful subscriptions without the feed or Space identity.
     pub fn feed_subscribed(&self, now_ms: i64) {
         let mut state = self.lock();
@@ -658,6 +672,18 @@ mod tests {
             let name = serde_json::to_value(action).unwrap();
             assert!(registered.contains(&name), "{name}");
         }
+    }
+
+    #[test]
+    fn icon_request_counts_include_zero_only_with_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = open(dir.path(), SettingsPlatform::Ios, true);
+        phone.icon_fill(100, START + 1);
+        assert_eq!(phone.lock().client.queued(), 0);
+        assert!(phone.set_sharing(true, START + 2));
+        let before = phone.lock().client.queued();
+        phone.icon_fill(0, START + 3);
+        assert_eq!(phone.lock().client.queued(), before + 1);
     }
 
     #[test]

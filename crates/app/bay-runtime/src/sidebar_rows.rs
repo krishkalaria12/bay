@@ -1,6 +1,7 @@
 //! Sidebar folds and rows entering and leaving (Fold.tsx and RowMotion.tsx).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use bay_state::{Browser, model::Tab};
 
@@ -68,6 +69,47 @@ pub struct Frame {
 }
 
 impl Frame {
+    fn contains_key(&self, key: &str) -> bool {
+        self.key == key || self.children.iter().any(|child| child.contains_key(key))
+    }
+
+    /// Visit children in the visible band, keeping an in-place editor mounted as it scrolls away.
+    /// Each band starts from its own frame's top. The spacer preserves the position of the next
+    /// drawn child. The body already reserves the trailing space. Returns the number skipped.
+    pub fn for_each_visible_child<'a>(
+        &'a self,
+        band: Range<f64>,
+        editing: Option<&str>,
+        mut draw: impl FnMut(&'a Frame, f64, Range<f64>),
+    ) -> usize {
+        let mut skipped = self.children.len();
+        if self.body <= 0. || self.children.is_empty() {
+            return skipped;
+        }
+        let mut y = self.lead + self.header + self.pad;
+        let bottom = self.lead + self.height;
+        let end = band.end.min(bottom);
+        let mut space = 0.;
+        for child in &self.children {
+            if y >= bottom || (y >= end && editing.is_none()) {
+                break;
+            }
+            let top = y + child.lead;
+            let height = child.lead + child.height + child.gap;
+            let visible = top < end && top + child.height > band.start;
+            if child.height > 0. && (visible || editing.is_some_and(|key| child.contains_key(key)))
+            {
+                draw(child, space, band.start - y..end - y);
+                skipped -= 1;
+                space = 0.;
+            } else {
+                space += height;
+            }
+            y += height;
+        }
+        skipped
+    }
+
     fn scale(&mut self, p: f64) {
         self.height *= p;
         self.gap *= p;

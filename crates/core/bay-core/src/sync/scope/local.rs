@@ -78,6 +78,7 @@ impl Delta {
             joined: s.joined,
             await_remote: s.await_remote,
             snapshot_at: s.snapshot_at,
+            snapshot_deferred_at: s.snapshot_deferred_at,
             pending: s.pending,
             base_cache: Default::default(),
             changes: None,

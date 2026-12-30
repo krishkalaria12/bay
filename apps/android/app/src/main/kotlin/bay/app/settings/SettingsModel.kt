@@ -305,7 +305,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
                 browser.reviewHandoff(action.spaceId, action.deviceId, action.url)
             }
             SettingsAction.SyncNow -> app.syncNow()
-            is SettingsAction.SetSyncType -> app.sync.setType(action.kind, action.on)
+            is SettingsAction.SetSyncType -> app.setSyncType(action.kind, action.on)
             SettingsAction.LeaveSync -> app.leave()
         }
     }

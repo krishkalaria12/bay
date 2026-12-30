@@ -176,6 +176,10 @@ struct InvalidatingTransport {
 
 #[async_trait::async_trait]
 impl Transport for InvalidatingTransport {
+    fn uses_relay(&self) -> bool {
+        self.inner.uses_relay()
+    }
+
     async fn write(
         &self,
         scope: &str,

@@ -59,8 +59,18 @@ static void KeepImageVisible(NSMenuItem *item) {
     [item setValue:@1 forKey:@"preferredImageVisibility"];
 }
 
-static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
-  NSMenu *menu = [[NSMenu alloc] init];
+// A folder owns its snapshot even if the bar changes while AppKit is tracking it.
+// NSMenu's delegate is weak. The menu itself supplies its children on demand.
+@interface BayBookmarkMenu : NSMenu <NSMenuDelegate>
+@property(nonatomic, copy) NSString *json;
+@property(nonatomic, strong) NSArray *children;
+@property(nonatomic, weak) BayMenuChoice *indexOwner;
+- (void)fill;
+@end
+
+static NSMenu *Build(NSArray *items, BayMenuChoice *target);
+
+static void Populate(NSMenu *menu, NSArray *items, BayMenuChoice *target, BOOL inFolder) {
   menu.autoenablesItems = NO;
   NSDictionary *mods = @{
     @"command" : @(NSEventModifierFlagCommand),
@@ -83,7 +93,13 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
       for (NSString *name in item[@"modifiers"]) flags |= [mods[name] unsignedIntegerValue];
       entry.keyEquivalentModifierMask = flags;
     }
-    if ([item[@"children"] isKindOfClass:NSArray.class]) {
+    if ([item[@"deferred"] isKindOfClass:NSString.class] || (inFolder && [item[@"children"] isKindOfClass:NSArray.class])) {
+      BayBookmarkMenu *folder = [[BayBookmarkMenu alloc] initWithTitle:title];
+      folder.json = item[@"deferred"];
+      folder.children = item[@"children"];
+      folder.delegate = folder;
+      entry.submenu = folder;
+    } else if ([item[@"children"] isKindOfClass:NSArray.class]) {
       entry.submenu = Build(item[@"children"], target);
       entry.submenu.title = title;
     } else if ([item[@"selector"] isKindOfClass:NSString.class]) {
@@ -126,6 +142,11 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
     if ([item[@"alternate"] isEqual:@YES]) entry.alternate = YES;
     [menu addItem:entry];
   }
+}
+
+static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
+  NSMenu *menu = [[NSMenu alloc] init];
+  Populate(menu, items, target, NO);
   return menu;
 }
 
@@ -306,23 +327,69 @@ static NSMutableSet<NSString *> *gDisabled;
 static BayMenuChoice *gBarTarget;
 static void (*gBarHandler)(const char *id);
 
-@interface BayMenuBarTarget : BayMenuChoice
+static void Collect(NSMenu *menu);
+
+@implementation BayBookmarkMenu
+- (void)fill {
+  if (!_json && !_children) return;
+  NSArray *items = _children ?: Parse(_json.UTF8String);
+  _json = nil;
+  _children = nil;
+  Populate(self, items, gBarTarget, YES);
+  if (_indexOwner == gBarTarget) Collect(self);
+}
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+  [self fill];
+}
+// Rust only defers branches without key equivalents.
+- (BOOL)menuHasKeyEquivalent:(NSMenu *)menu forEvent:(NSEvent *)event target:(id *)target action:(SEL *)action {
+  return NO;
+}
+@end
+
+// Help can scan item arrays without opening the folders. Give it the same
+// complete tree as the menu inspector, including folders never visited.
+static void FillFolders(NSMenu *menu) {
+  if ([menu isKindOfClass:BayBookmarkMenu.class]) [(BayBookmarkMenu *)menu fill];
+  for (NSMenuItem *item in menu.itemArray)
+    if (item.submenu) FillFolders(item.submenu);
+}
+
+@interface BayMenuBarTarget : BayMenuChoice <NSMenuDelegate>
+@property(nonatomic) NSUInteger tracking;
+@property(nonatomic, strong) NSMapTable<NSMenuItem *, NSMenu *> *pending;
 @end
 
 @implementation BayMenuBarTarget
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+  if (menu.propertiesToUpdate & NSMenuPropertyItemTitle) FillFolders(NSApp.mainMenu);
+}
+- (void)beginTracking:(NSNotification *)note {
+  _tracking++;
+}
+- (void)endTracking:(NSNotification *)note {
+  if (!_tracking) return;
+  _tracking--;
+  if (_tracking) return;
+  for (NSMenuItem *item in _pending) item.submenu = [_pending objectForKey:item];
+  _pending = nil;
+}
 - (void)choose:(NSMenuItem *)sender {
   NSString *chosen = sender.representedObject;
   if (gBarHandler && chosen) gBarHandler(chosen.UTF8String);
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
   NSString *id = item.representedObject;
-  return ![id isKindOfClass:NSString.class] || ![gDisabled containsObject:id];
+  if (![id isKindOfClass:NSString.class]) return YES;
+  if ([id hasPrefix:@"openBookmark|"] && [gDisabled containsObject:@"openBookmark"]) return NO;
+  return ![gDisabled containsObject:id];
 }
 @end
 
 static void Collect(NSMenu *menu) {
   // AppKit enables its own actions by the responder chain, and the bar's commands by their state (validateMenuItem:).
   menu.autoenablesItems = YES;
+  if ([menu isKindOfClass:BayBookmarkMenu.class]) ((BayBookmarkMenu *)menu).indexOwner = gBarTarget;
   for (NSMenuItem *item in menu.itemArray) {
     if (item.submenu) Collect(item.submenu);
     NSString *id = item.representedObject;
@@ -339,7 +406,11 @@ void bay_menu_bar_set(const char *json, void (*handler)(const char *id)) {
   @autoreleasepool {
     [NSApplication sharedApplication];
     gBarHandler = handler;
-    gBarTarget = [[BayMenuBarTarget alloc] init];
+    BayMenuBarTarget *target = [[BayMenuBarTarget alloc] init];
+    gBarTarget = target;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:target selector:@selector(beginTracking:) name:NSMenuDidBeginTrackingNotification object:nil];
+    [center addObserver:target selector:@selector(endTracking:) name:NSMenuDidEndTrackingNotification object:nil];
     NSArray *items = Parse(json);
     NSMenu *bar = Build(items, gBarTarget);
     for (NSUInteger i = 0; i < bar.itemArray.count && i < items.count; i++) {
@@ -347,7 +418,10 @@ void bay_menu_bar_set(const char *json, void (*handler)(const char *id)) {
       NSMenu *submenu = bar.itemArray[i].submenu;
       NSString *role = [item isKindOfClass:NSDictionary.class] ? item[@"role"] : nil;
       if ([role isEqual:@"windows"]) NSApp.windowsMenu = submenu;
-      else if ([role isEqual:@"help"]) NSApp.helpMenu = submenu;
+      else if ([role isEqual:@"help"]) {
+        NSApp.helpMenu = submenu;
+        submenu.delegate = target;
+      }
       for (NSMenuItem *child in submenu.itemArray)
         if ([child.submenu.title isEqual:@"Services"]) NSApp.servicesMenu = child.submenu;
     }
@@ -359,6 +433,7 @@ void bay_menu_bar_set(const char *json, void (*handler)(const char *id)) {
 }
 
 static void ForgetCommands(NSMenu *menu) {
+  if ([menu isKindOfClass:BayBookmarkMenu.class]) ((BayBookmarkMenu *)menu).indexOwner = nil;
   for (NSMenuItem *item in menu.itemArray) {
     if (item.submenu) ForgetCommands(item.submenu);
     NSString *id = item.representedObject;
@@ -374,17 +449,35 @@ static void ForgetCommands(NSMenu *menu) {
 
 // Keep the application, Services and Window menus installed when only an ordinary
 // submenu changes. Reindex the commands so no old submenu items stay retained.
+static bool Replace(NSMenuItem *item, const char *json) {
+  if (!gBarTarget || !item.submenu || item.submenu == NSApp.windowsMenu ||
+      item.submenu == NSApp.helpMenu || item.submenu == NSApp.servicesMenu) return false;
+  BayMenuBarTarget *target = (BayMenuBarTarget *)gBarTarget;
+  NSMenu *replacement = Build(Parse(json), target);
+  replacement.title = item.title;
+  ForgetCommands([target.pending objectForKey:item] ?: item.submenu);
+  Collect(replacement);
+  // Update the index immediately so state changes reach the latest snapshot.
+  // Leave the displayed tree alone until the user finishes navigating it.
+  if (target.tracking) {
+    if (!target.pending) target.pending = [NSMapTable strongToStrongObjectsMapTable];
+    [target.pending setObject:replacement forKey:item];
+  } else {
+    item.submenu = replacement;
+  }
+  return true;
+}
+
 bool bay_menu_bar_replace(const char *title, const char *json) {
   @autoreleasepool {
-    NSMenu *bar = NSApp.mainMenu;
-    NSMenuItem *item = [bar itemWithTitle:[NSString stringWithUTF8String:title]];
-    if (!gBarTarget || !item.submenu || item.submenu == NSApp.windowsMenu || item.submenu == NSApp.helpMenu) return false;
-    NSMenu *replacement = Build(Parse(json), gBarTarget);
-    replacement.title = item.title;
-    ForgetCommands(item.submenu);
-    item.submenu = replacement;
-    Collect(replacement);
-    return true;
+    return Replace([NSApp.mainMenu itemWithTitle:[NSString stringWithUTF8String:title]], json);
+  }
+}
+
+bool bay_menu_bar_replace_child(const char *parent, const char *title, const char *json) {
+  @autoreleasepool {
+    NSMenu *menu = [NSApp.mainMenu itemWithTitle:[NSString stringWithUTF8String:parent]].submenu;
+    return Replace([menu itemWithTitle:[NSString stringWithUTF8String:title]], json);
   }
 }
 
@@ -419,7 +512,10 @@ static void Validate(NSMenu *menu) {
 
 char *bay_menu_bar_describe(void) {
   @autoreleasepool {
-    if (NSApp.mainMenu) Validate(NSApp.mainMenu);
+    if (NSApp.mainMenu) {
+      FillFolders(NSApp.mainMenu);
+      Validate(NSApp.mainMenu);
+    }
     NSData *data = [NSJSONSerialization dataWithJSONObject:Describe(NSApp.mainMenu ?: [[NSMenu alloc] init]) options:0 error:nil];
     return Copy(data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"[]");
   }

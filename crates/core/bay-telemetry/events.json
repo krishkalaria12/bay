@@ -1,6 +1,6 @@
 {
   "disclosures": {
-    "Usage": "Total sync relay upload attempts and their combined encrypted size in bytes, including retries. No file names or contents.",
+    "Usage": "Total sync relay upload attempts and their combined encrypted size in bytes, including retries, and how often a sync snapshot was too large to upload. No file names or contents.",
     "With everything": "Shared diagnostics include random install, session and event IDs, time, app and engine versions, build, channel, operating system, architecture, environment and any active report reference. Raw events expire after 14 days on the free plan, crashes, freezes and logs after 90 days. Daily totals are kept indefinitely.",
     "The local copy": "Bay keeps up to seven days of diagnostic events on this computer, limited to 8 MB. Reports you submit are kept separately. Report attachments expire after 180 days.",
     "Never": "Automatic diagnostics exclude page addresses, page contents, search terms, passwords and the text you type."
@@ -20,6 +20,13 @@
         "profile_cleanup_pending": "boolean",
         "previous_session": ["none", "clean", "unclean"],
         "session_load": ["ok", "damaged", "other_version", "unreadable"]
+      }
+    },
+    "mobile_icon_fill": {
+      "group": "Speed",
+      "line": "How many requests your phone made to fill missing or small site icons at launch.",
+      "fields": {
+        "requests": "number"
       }
     },
     "blocker_ready": {
@@ -239,9 +246,10 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often tab search expands, shows more results or encounters a stale target, and how often keyboard focus moves between regions. Counts of confirmed and unconfirmed default browser changes, previous work opened, check-in help, and accepted or dismissed grouping previews. Counts of tabs archived, skipped or restored by cleanup and failed archive saves. Counts of automatic batches requested and fully restored. Counts of first-use Peek actions, split keyboard moves and interface scale changes. How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Open Search activations on Linux’s New Tab page, Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, pending changes of site where the previous address is still shown, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, times the hidden window buttons were shown, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs left to load later when one action opens many, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library (including how many took less than half the sidebar width), interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of file pickers and prompts requested without a window. Counts of session saves that failed and that later succeeded. How many downloads you had removed from the list the browser engine still reported. Counts of Bay’s own files that couldn’t be read, and of changes Bay didn’t save so as not to write over one, never which file. Counts of Library and Boosts saves that failed and that later succeeded, of passwords in an imported file that couldn't be saved, and of password edits and deletions that failed, never which sites or names. Counts of fullscreen returns after Picture in Picture, whether the video window closed before the player regained focus, and whether a frame or the live video was available during the switch. How often you press the skip buttons in Picture in Picture. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out. How many mod previews you open, apply and cancel, how often two mods set the same style, how often you turn all mods off, and how often Bay went back to its own styling because the saved list of mods couldn’t be read or a mod’s files had changed. Never which mods. How often a plugin process fails to start or stops unexpectedly, without plugin names or error text. How many browser change notifications are sent to plugins or combined before sending. No plugin names or page details. How many bytes Bay writes to save encrypted sync state on this device.",
+      "line": "How often tab search expands, shows more results or encounters a stale target, and how often keyboard focus moves between regions. Counts of confirmed and unconfirmed default browser changes, previous work opened, check-in help, and accepted or dismissed grouping previews. Counts of tabs archived, skipped or restored by cleanup and failed archive saves. How often Bay writes the archive to disk. Counts of automatic batches requested and fully restored. Counts of page loading indicator renders on Windows and Linux with and without compositor animation. Counts of first-use Peek actions, split keyboard moves and interface scale changes. How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Open Search activations on Linux’s New Tab page, Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, pending changes of site where the previous address is still shown, bookmark cache saves queued behind an earlier save, Bookmarks menu updates made without rebuilding the Mac menu bar, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, times the hidden window buttons were shown, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs left to load later when one action opens many, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library (including how many took less than half the sidebar width), interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. How many rows Bay skips when drawing closed or offscreen parts of the sidebar, never their names. Counts of file pickers and prompts requested without a window. How often Bay delayed a save because only page titles or icons changed, without their contents. Counts of session saves that failed and that later succeeded. How many downloads you had removed from the list the browser engine still reported. Counts of Bay’s own files that couldn’t be read, and of changes Bay didn’t save so as not to write over one, never which file. Counts of Library and Boosts saves that failed and that later succeeded, of passwords in an imported file that couldn't be saved, and of password edits and deletions that failed, never which sites or names. Counts of fullscreen returns after Picture in Picture, whether the video window closed before the player regained focus, and whether a frame or the live video was available during the switch. How often you press the skip buttons in Picture in Picture. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out. How many mod previews you open, apply and cancel, how often two mods set the same style, how often you turn all mods off, and how often Bay went back to its own styling because the saved list of mods couldn’t be read or a mod’s files had changed. Never which mods. How often a plugin process fails to start or stops unexpectedly, without plugin names or error text. How many browser change notifications are sent to plugins or combined before sending. No plugin names or page details. How many bytes Bay writes to save encrypted sync state on this device.",
       "fields": {
         "period_minutes": "number",
+        "page_saves_deferred": "number",
         "session_saves_failed": "number",
         "session_saves_recovered": "number",
         "removed_downloads_reported": "number",
@@ -275,6 +283,7 @@
         "split_divider_evened": "number",
         "split_divider_keys": "number",
         "sidebar_rows_focus": "number",
+        "sidebar_fold_rows_skipped": "number",
         "tab_strip_focus": "number",
         "strip_keyboard_actions": "number",
         "tab_search_expanded": "number",
@@ -323,6 +332,7 @@
         "cleanup_archived": "number",
         "cleanup_skipped": "number",
         "cleanup_save_failed": "number",
+        "archive_writes": "number",
         "cleanup_batches_attempted": "number",
         "cleanup_batches_complete": "number",
         "cleanup_restored": "number",
@@ -331,6 +341,7 @@
         "media_toggled": "number",
         "bookmarks_added": "number",
         "bookmark_cache_saves_queued": "number",
+        "bookmark_menu_refreshes": "number",
         "bookmarks_bar_toggled": "number",
         "bookmarks_bar_opened": "number",
         "groups_created": "number",
@@ -344,6 +355,8 @@
         "fullscreen_restore_failed": "number",
         "peek_action_labels_used": "number",
         "interface_scale_changes": "number",
+        "hosted_pill_renders": "number",
+        "hosted_pill_fallback_renders": "number",
         "split_pane_keys": "number",
         "peeks_opened": "number",
         "split_links_opened": "number",
@@ -383,6 +396,7 @@
         "sync_disabled": "number",
         "sync_relay_puts": "number",
         "sync_relay_put_bytes": "number",
+        "sync_snapshots_deferred": "number",
         "sync_state_bytes": "number",
         "sidebar_drops": "number",
         "space_swipe_previews": "number",
@@ -478,7 +492,7 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab selection feedback, renderer paint confirmation, superseded switches, new tab input readiness, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, how many internal errors the content blocker and plugins recovered from, CPU and memory use, how often Bay wakes to check for work, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab selection feedback, renderer paint confirmation, superseded switches, new tab input readiness, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of frames checked for hidden elements and how often they used a shared stylesheet, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, how many internal errors the content blocker and plugins recovered from, CPU and memory use, how often Bay wakes to check for work, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
       "fields": {
         "wakeups": "number",
         "stall_250_500": "number",
@@ -613,6 +627,8 @@
         "blocker_responses": "number",
         "blocker_header_reads": "number",
         "blocker_scripts_rewritten": "number",
+        "blocker_cosmetic_frames": "number",
+        "blocker_shared_sheets": "number",
         "blocker_cookie_checks": "number",
         "blocker_cookie_matches": "number",
         "blocker_max_prune_candidates": "number",
@@ -773,8 +789,9 @@
     },
     "cli_command": {
       "group": "Usage",
-      "line": "Command category, duration and success, without arguments.",
+      "line": "Command category, duration and success, plus the number of commands in each batch, without arguments.",
       "fields": {
+        "batch_size": "number",
         "duration_ms": "number",
         "success": "boolean",
         "command": [

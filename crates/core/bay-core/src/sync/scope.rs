@@ -17,7 +17,7 @@ pub mod local;
 use super::canon::{canonical, without_lone_surrogates};
 use super::hlc::{Clock, Hlc, hlc_wall};
 use super::http::RelayError;
-use super::transport::{Transport, TransportError};
+use super::transport::{Listing, Transport, TransportError};
 
 /// The device and batch a record was written in.
 pub type Origin = (String, i64);
@@ -88,6 +88,9 @@ pub enum FileKind {
 pub struct FileMeta {
     pub d: String,
     pub k: FileKind,
+    /// Plain JSON bytes, known without opening a file again. Older local indexes omit this.
+    #[serde(default)]
+    pub bytes: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub s: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +179,9 @@ pub struct ScopeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub await_remote: Option<bool>,
     pub snapshot_at: i64,
+    /// A refused snapshot covers nothing. Keep its retry time separate from successful writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_deferred_at: Option<i64>,
     pub pending: i64,
     #[serde(skip)]
     base_cache: BaseCache,
@@ -199,6 +205,7 @@ impl PartialEq for ScopeState {
             && self.joined == other.joined
             && self.await_remote == other.await_remote
             && self.snapshot_at == other.snapshot_at
+            && self.snapshot_deferred_at == other.snapshot_deferred_at
             && self.pending == other.pending
     }
 }
@@ -387,7 +394,9 @@ impl Default for ScopeOptions {
         Self {
             expired: None,
             tombstone_ttl: 45 * 86_400_000,
-            compact_after_files: 40,
+            // Allow up to one relay removal batch when small logs would
+            // otherwise keep forcing a much larger snapshot.
+            compact_after_files: bay_sync_protocol::MAX_IDS - 1,
             compact_interval: 10 * 60_000,
             prune_grace: 60 * 60_000,
             damaged_give_up: 86_400_000,
@@ -783,6 +792,7 @@ async fn flush_inner(
             FileMeta {
                 d: file.device.clone(),
                 k: FileKind::Log,
+                bytes: payload.len(),
                 s: Some(file.seq),
                 vv: None,
                 at: file.at,
@@ -895,9 +905,21 @@ async fn pull_inner(
         .cloned()
         .collect();
     let listing = transport.read(scope, &known).await?;
+    let verify = verify.filter(|id| transport.can_verify(scope, id));
+    Ok(merge_listing(state, clock, now, options, verify, listing))
+}
+
+fn merge_listing(
+    state: &mut ScopeState,
+    clock: &mut Clock,
+    now: i64,
+    options: &ScopeOptions,
+    verify: Option<&str>,
+    listing: Listing,
+) -> Pulled {
     let mut verified_snapshot = None;
     let mut changed = IndexSet::new();
-    let mut parsed: Vec<(String, SyncFile)> = Vec::new();
+    let mut parsed: Vec<(String, SyncFile, usize)> = Vec::new();
     let mut mutated = false;
 
     let bad = |state: &mut ScopeState, id: &str, mutated: &mut bool| {
@@ -911,6 +933,7 @@ async fn pull_inner(
                 FileMeta {
                     d: String::new(),
                     k: FileKind::Bad,
+                    bytes: 0,
                     s: None,
                     vv: None,
                     at: now,
@@ -944,7 +967,7 @@ async fn pull_inner(
                 if matches!(&file, SyncFile::Log(log) if log.v == 1)
                     || matches!(&file, SyncFile::Snapshot(snapshot) if snapshot.v == 1) =>
             {
-                parsed.push((id.clone(), file));
+                parsed.push((id.clone(), file, payload.len()));
             }
             _ => bad(state, id, &mut mutated),
         }
@@ -953,12 +976,12 @@ async fn pull_inner(
         bad(state, id, &mut mutated);
     }
     // Snapshots first: a stable sort, as JavaScript's.
-    parsed.sort_by_key(|(_, file)| !matches!(file, SyncFile::Snapshot(_)));
+    parsed.sort_by_key(|(_, file, _)| !matches!(file, SyncFile::Snapshot(_)));
 
     if !parsed.is_empty() {
         mutated = true;
     }
-    for (id, file) in &parsed {
+    for (id, file, bytes) in &parsed {
         match file {
             SyncFile::Snapshot(snapshot) => {
                 ingest_snapshot(state, snapshot, clock, &mut changed);
@@ -967,6 +990,7 @@ async fn pull_inner(
                     FileMeta {
                         d: snapshot.device.clone(),
                         k: FileKind::Snapshot,
+                        bytes: *bytes,
                         s: None,
                         vv: Some(snapshot.vv.clone()),
                         at: snapshot.at,
@@ -980,6 +1004,7 @@ async fn pull_inner(
                     FileMeta {
                         d: log.device.clone(),
                         k: FileKind::Log,
+                        bytes: *bytes,
                         s: Some(log.seq),
                         vv: None,
                         at: log.at,
@@ -1006,11 +1031,46 @@ async fn pull_inner(
         state.pending = next_pending;
         mutated = true;
     }
-    Ok(Pulled {
+    Pulled {
         changed,
         mutated,
         verified_snapshot,
-    })
+    }
+}
+
+impl SnapshotFile {
+    /// Reconstruct a fresh peer from the other files on both sides of a mirror.
+    /// None means removing this old snapshot cannot lose records or coverage.
+    /// Otherwise keep the original and return only records the relay still needs.
+    pub fn missing_from(mut self, mirrored: Listing) -> Option<Self> {
+        let mut peer = ScopeState::default();
+        let at = self.at;
+        let mut clock = Clock::new(&self.device, None, Box::new(move || at));
+        merge_listing(
+            &mut peer,
+            &mut clock,
+            at,
+            &ScopeOptions::default(),
+            None,
+            mirrored,
+        );
+        let covered = self.vv.iter().all(|(d, s)| covered(&peer.vv, (d, *s)));
+        let represented = self.records.iter().all(|(key, record)| {
+            peer.records
+                .get(key)
+                .is_some_and(|other| other == record || other.h > record.h)
+        });
+        let mut changed = IndexSet::new();
+        ingest_snapshot(&mut peer, &self, &mut clock, &mut changed);
+        if covered && represented && changed.is_empty() {
+            return None;
+        }
+        self.records.retain(|key, _| changed.contains(key));
+        // A partial v1 snapshot must never claim a whole batch. Peers would
+        // treat omitted keys as deletions and could prune the original logs.
+        self.vv.clear();
+        Some(self)
+    }
 }
 
 pub async fn pull(
@@ -1087,14 +1147,20 @@ pub fn apply_adapter(
 /// Count only batches that a new snapshot could cover for the first time. Files kept for
 /// the grace period, duplicate retries and batches beyond a gap do not advance a snapshot.
 fn needs_snapshot(state: &ScopeState, now: i64, options: &ScopeOptions) -> bool {
-    if state.files.len() <= options.compact_after_files {
-        return false;
-    }
+    // Wait for enough batches however old they are, or a large space with a few edits a day
+    // would upload itself daily. Then amortize a full upload over roughly its own size in
+    // edits. The file cap and age bound catch-up work when every edit is tiny.
+    const MIN_BATCHES: usize = 41;
+    const MAX_AGE: i64 = 24 * 60 * 60_000;
     let mut newest = state.snapshot_at;
+    let mut snapshot_bytes = 0;
     let mut saved = HashMap::<&str, i64>::new();
     for (id, file) in &state.files {
         if file.k == FileKind::Snapshot && !state.damaged.contains_key(id) {
-            newest = newest.max(file.at);
+            if file.at >= newest {
+                newest = file.at;
+                snapshot_bytes = file.bytes;
+            }
             for (device, seq) in file.vv.iter().flatten() {
                 let top = saved.entry(device).or_default();
                 *top = (*top).max(*seq);
@@ -1105,18 +1171,22 @@ fn needs_snapshot(state: &ScopeState, now: i64, options: &ScopeOptions) -> bool 
         return false;
     }
     let mut batches = HashSet::new();
+    let mut bytes = 0usize;
+    let mut oldest = now;
     for file in state.files.values() {
         if file.k == FileKind::Log
             && let Some(seq) = file.s
             && seq > saved.get(file.d.as_str()).copied().unwrap_or_default()
             && covered(&state.vv, (&file.d, seq))
             && batches.insert((file.d.as_str(), seq))
-            && batches.len() > options.compact_after_files
         {
-            return true;
+            bytes = bytes.saturating_add(file.bytes);
+            oldest = oldest.min(file.at);
         }
     }
-    false
+    batches.len() > options.compact_after_files
+        || (batches.len() >= MIN_BATCHES
+            && (bytes >= snapshot_bytes || now.saturating_sub(oldest) >= MAX_AGE))
 }
 
 fn covered_log(file: &FileMeta, vv: &IndexMap<String, i64>, now: i64, grace: i64) -> bool {
@@ -1167,12 +1237,22 @@ pub async fn compact(
     options: &ScopeOptions,
     force: bool,
 ) -> Result<bool, ScopeError> {
+    // History expiry may bring the snapshot back under the cap. Try once a day,
+    // including after a restart, and don't let a backwards clock block the retry.
+    if !force
+        && transport.uses_relay()
+        && state
+            .snapshot_deferred_at
+            .is_some_and(|at| (0..86_400_000).contains(&now.saturating_sub(at)))
+    {
+        return Ok(false);
+    }
     if !force && !needs_snapshot(state, now, options) {
         return Ok(false);
     }
     flush(state, transport, scope, device, now, options).await?;
     let mut records = IndexMap::new();
-    state.records.retain(|key, record| {
+    for (key, record) in &state.records {
         let drop = match &record.v {
             None => now - hlc_wall(&record.h) > options.tombstone_ttl,
             Some(value) => options
@@ -1182,11 +1262,8 @@ pub async fn compact(
         };
         if !drop {
             records.insert(key.clone(), record.clone());
-        } else if let Some(changes) = &mut state.changes {
-            changes.records.remove(key);
         }
-        !drop
-    });
+    }
     let vv = state.vv.clone();
     let file = SnapshotFile {
         v: 1,
@@ -1197,17 +1274,34 @@ pub async fn compact(
         seen: state.seen.clone(),
         records,
     };
-    let id = transport
-        .write(
-            scope,
-            &serde_json::to_string(&file).expect("a snapshot serializes"),
-        )
-        .await?;
+    let payload = serde_json::to_string(&file).expect("a snapshot serializes");
+    if transport.uses_relay() && !bay_sync::SyncKeys::fits_relay(&payload) {
+        state.snapshot_deferred_at = Some(now);
+        return Ok(false);
+    }
+    let id = match transport.write_snapshot(scope, &payload).await {
+        Err(TransportError::Relay(error)) if error.file_too_big() => {
+            state.snapshot_deferred_at = Some(now);
+            return Ok(false);
+        }
+        result => result?,
+    };
+    // Commit expiry only once the replacement is available to every reader.
+    if let Some(changes) = &mut state.changes {
+        for key in state.records.keys() {
+            if !file.records.contains_key(key) {
+                changes.records.remove(key);
+            }
+        }
+    }
+    state.records = file.records;
+    state.snapshot_deferred_at = None;
     state.set_file(
         id.clone(),
         FileMeta {
             d: device.into(),
             k: FileKind::Snapshot,
+            bytes: payload.len(),
             s: None,
             vv: Some(vv.clone()),
             at: now,
@@ -1244,6 +1338,7 @@ pub struct CycleResult {
     pub changed: usize,
     pub pending: i64,
     pub compacted: bool,
+    pub snapshot_deferred: bool,
     /// Whether any persisted field of `ScopeState` was mutated during this cycle.
     pub mutated: bool,
 }
@@ -1262,7 +1357,8 @@ pub async fn sync_scope(
     let mut mutated = published > 0;
     mutated |= flush_inner(state, transport, scope, device, clock.now(), options).await?;
     let now = clock.now();
-    let verify = snapshot_to_verify(state, device, now, options.prune_grace);
+    let verify = snapshot_to_verify(state, device, now, options.prune_grace)
+        .filter(|id| transport.can_verify(scope, id));
     let pulled = pull_inner(
         state,
         transport,
@@ -1318,8 +1414,10 @@ pub async fn sync_scope(
         mutated = true;
     }
     mutated |= flush_inner(state, transport, scope, device, clock.now(), options).await?;
+    let deferred = state.snapshot_deferred_at;
     let compacted = compact(state, transport, scope, device, clock.now(), options, false).await?;
-    mutated |= compacted;
+    let snapshot_deferred = !compacted && deferred != state.snapshot_deferred_at;
+    mutated |= compacted || snapshot_deferred;
     if !compacted
         && let Some(snapshot) = pulled
             .verified_snapshot
@@ -1343,6 +1441,7 @@ pub async fn sync_scope(
         changed: changed_count,
         pending: state.pending,
         compacted,
+        snapshot_deferred,
         mutated,
     })
 }

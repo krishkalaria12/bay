@@ -461,7 +461,7 @@ impl Browser {
         }
         self.groups.retain(|_, g| g.space_id != id);
         self.closed_tabs.retain(|c| c.tab.space_id != id);
-        self.cleaned_tabs.retain(|c| c.tab.space_id != id);
+        self.cleaned_tabs.forget(|c| c.tab.space_id != id);
         self.closed_groups
             .retain(|c| c.tabs.iter().all(|t| t.space_id != id));
         self.deleted_groups

@@ -102,6 +102,7 @@ impl Browser {
         if !isolated.detached.is_empty() {
             isolate_legacy_files(dir, &isolated)?;
         }
+        let archive = super::Archive::take(&mut session, dir);
         let restores = session
             .settings
             .get("restoreSession")
@@ -116,6 +117,8 @@ impl Browser {
             .map(|(id, s)| (id.clone(), s.profile_id.clone()))
             .collect();
         self.hydrate(session, !reloaded);
+        self.cleaned_tabs = archive;
+        self.cleaned_tabs.discard_obsolete(dir);
         self.load_downloads(dir);
         // The session no longer matches the store (spaces split, or an older build's file): it's written again first.
         let changed = saved_profiles
@@ -123,7 +126,7 @@ impl Browser {
             .any(|(id, p)| self.spaces.get(id).map(|s| &s.profile_id) != Some(p));
         if migrated || changed {
             // The tabs are loaded: a full disk now is the saver's to retry, not a launch that failed.
-            let _ = self.to_session().save(dir);
+            let _ = self.save_tabs(dir);
         }
         Ok(true)
     }

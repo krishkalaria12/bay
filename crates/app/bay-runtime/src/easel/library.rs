@@ -1,9 +1,12 @@
 //! An Easel's edits saved back to library.json (components/library/state.ts updateEasel, applyEaselDocument): a patch
 //! that keeps the document one this app reads, and a canvas's images found in Media.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use serde_json::Value;
 
-use crate::library::doc::{EaselItem, LibraryData, LibraryMedia, file_name_of, parse_easel};
+use crate::library::doc::{Easel, EaselItem, LibraryData, LibraryMedia, file_name_of, parse_easel};
 
 /// What changes on an Easel; what's None stays.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -11,6 +14,11 @@ pub struct EaselPatch {
     pub title: Option<String>,
     pub background: Option<String>,
     pub items: Option<Vec<EaselItem>>,
+}
+
+/// The Easel as it would be read back, if what it holds is sound.
+fn sound(easel: &Easel) -> Option<Easel> {
+    parse_easel(&serde_json::to_value(easel).ok()?)
 }
 
 impl LibraryData {
@@ -23,39 +31,47 @@ impl LibraryData {
         native_edit_id: Option<String>,
         now: f64,
     ) -> bool {
-        let Some(before) = self.easels.get(id) else {
+        let Some(easel) = self.easels.get_mut(id) else {
             return false;
         };
-        if patch.items.as_ref() == Some(&before.items)
+        if patch.items.as_ref().is_none_or(|i| *i == easel.items)
             && patch
                 .background
                 .as_ref()
-                .is_none_or(|b| *b == before.background)
-            && patch.title.as_ref().is_none_or(|t| *t == before.title)
+                .is_none_or(|b| *b == easel.background)
+            && patch.title.as_ref().is_none_or(|t| *t == easel.title)
         {
             return true;
         }
-        let mut next = before.clone();
-        if let Some(title) = patch.title {
-            next.title = title;
-        }
-        if let Some(background) = patch.background {
-            next.background = background;
-        }
-        if let Some(items) = patch.items {
-            next.items = items;
-        }
-        next.updated_at = now.into();
-        next.native_edit_id = native_edit_id;
-        let Some(doc) = serde_json::to_value(&next)
-            .ok()
-            .as_ref()
-            .and_then(parse_easel)
-        else {
+        let next = Easel {
+            id: easel.id.clone(),
+            title: patch.title.unwrap_or_else(|| easel.title.clone()),
+            background: patch.background.unwrap_or_else(|| easel.background.clone()),
+            items: patch.items.unwrap_or_else(|| easel.items.clone()),
+            created_at: easel.created_at,
+            updated_at: now.into(),
+            space_id: easel.space_id.clone(),
+            native_edit_id,
+        };
+        let Some(next) = sound(&next) else {
             return false;
         };
-        self.easels.insert(id.to_owned(), doc);
+        *easel = next.into();
         true
+    }
+
+    /// A title as it's typed. Unlike a rename it's taken as it is, spaces and all.
+    pub fn title_easel(&mut self, id: &str, title: &str, now: f64) -> bool {
+        match self.easels.get_mut(id) {
+            Some(easel) if easel.title != title => {
+                let easel = Arc::make_mut(easel);
+                easel.title = title.to_owned();
+                easel.updated_at = now.into();
+                easel.native_edit_id = None;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The canvas's document saved (applyEaselDocument): its items and background. Images it holds that Media
@@ -63,37 +79,38 @@ impl LibraryData {
     pub fn apply_easel_document(
         &mut self,
         id: &str,
-        doc: &crate::library::doc::Easel,
+        doc: &Easel,
         now: f64,
         mut media_id: impl FnMut() -> String,
     ) -> bool {
-        let valid = serde_json::to_value(doc)
-            .ok()
-            .as_ref()
-            .and_then(parse_easel)
-            .filter(|d| d.id == id);
-        let Some(doc) = valid else {
+        let Some(doc) = sound(doc).filter(|d| d.id == id) else {
             return false;
         };
-        let patch = EaselPatch {
-            title: None,
-            background: Some(doc.background.clone()),
-            items: Some(doc.items.clone()),
-        };
-        if !self.update_easel(id, patch, doc.native_edit_id.clone(), now) {
+        let Some(easel) = self.easels.get_mut(id) else {
             return false;
+        };
+        if doc.items != easel.items || doc.background != easel.background {
+            *easel = Easel {
+                title: easel.title.clone(),
+                created_at: easel.created_at,
+                updated_at: now.into(),
+                space_id: easel.space_id.clone(),
+                ..doc
+            }
+            .into();
         }
-        let mut known: std::collections::HashSet<String> = self
+        let mut known: HashSet<&str> = self
             .media
             .values()
-            .map(|m| m.path.clone())
-            .chain(self.removed_media_paths.iter().cloned())
+            .map(|m| m.path.as_str())
+            .chain(self.removed_media_paths.iter().map(String::as_str))
             .collect();
-        for item in &doc.items {
+        let mut added = Vec::new();
+        for item in &easel.items {
             let Some(path) = item
                 .path
                 .as_ref()
-                .filter(|p| item.kind == "image" && !known.contains(*p))
+                .filter(|p| item.kind == "image" && !known.contains(p.as_str()))
             else {
                 continue;
             };
@@ -107,7 +124,7 @@ impl LibraryData {
                 .filter(|t| !t.is_empty())
                 .or_else(|| Some(file_name_of(path).to_owned()).filter(|n| !n.is_empty()))
                 .unwrap_or_else(|| "Image".into());
-            let media = LibraryMedia {
+            added.push(LibraryMedia {
                 id: media_id(),
                 name,
                 path: path.clone(),
@@ -115,8 +132,10 @@ impl LibraryData {
                 height: item.height,
                 created_at: now.into(),
                 source: item.source.clone(),
-            };
-            known.insert(path.clone());
+            });
+            known.insert(path);
+        }
+        for media in added {
             self.add_media(media);
         }
         true
@@ -192,7 +211,7 @@ mod tests {
     #[test]
     fn a_canvas_document_saves_and_its_new_images_join_media_once() {
         let mut data = library();
-        let mut doc = data.easels["e"].clone();
+        let mut doc = Easel::clone(&data.easels["e"]);
         let mut image = new_item("i".into(), "image", Point::default(), 64., 32.);
         image.path = Some("/m/photo.png".into());
         doc.items = vec![image.clone()];

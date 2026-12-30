@@ -174,8 +174,6 @@ source_set("impl") {
     sources += [
       "content_blocker.cc",
       "content_blocker.h",
-      "content_blocker_rules.cc",
-      "content_blocker_rules.h",
       "grants_file.h",
       "local_files.cc",
       "local_files.h",
@@ -839,10 +837,7 @@ if (is_win) {
 
 if (is_win || is_linux) {
   test("content_blocker_rules_unittests") {
-    sources = [
-      "content_blocker_rules.cc",
-      "content_blocker_rules_unittest.cc",
-    ]
+    sources = [ "content_blocker_rules_unittest.cc" ]
     deps = [
       "//base",
       "//base/test:run_all_unittests",
