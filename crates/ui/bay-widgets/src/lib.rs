@@ -19,6 +19,7 @@ mod icon;
 mod lifted;
 pub mod list_keys;
 mod list_layout;
+pub mod loading_pill;
 mod menu;
 pub mod palette;
 mod panel_scroll;
