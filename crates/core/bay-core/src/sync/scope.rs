@@ -86,6 +86,9 @@ pub enum FileKind {
 pub struct FileMeta {
     pub d: String,
     pub k: FileKind,
+    /// Plain JSON bytes, known without opening a file again. Older local indexes omit this.
+    #[serde(default)]
+    pub bytes: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub s: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -357,7 +360,9 @@ impl Default for ScopeOptions {
         Self {
             expired: None,
             tombstone_ttl: 45 * 86_400_000,
-            compact_after_files: 40,
+            // Allow up to one relay removal batch when small logs would
+            // otherwise keep forcing a much larger snapshot.
+            compact_after_files: bay_sync_protocol::MAX_IDS - 1,
             compact_interval: 10 * 60_000,
             prune_grace: 60 * 60_000,
             damaged_give_up: 86_400_000,
@@ -747,6 +752,7 @@ async fn flush_inner(
             FileMeta {
                 d: file.device.clone(),
                 k: FileKind::Log,
+                bytes: payload.len(),
                 s: Some(file.seq),
                 vv: None,
                 at: file.at,
@@ -873,7 +879,7 @@ fn merge_listing(
 ) -> Pulled {
     let mut verified_snapshot = None;
     let mut changed = IndexSet::new();
-    let mut parsed: Vec<(String, SyncFile)> = Vec::new();
+    let mut parsed: Vec<(String, SyncFile, usize)> = Vec::new();
     let mut mutated = false;
 
     let bad = |state: &mut ScopeState, id: &str, mutated: &mut bool| {
@@ -887,6 +893,7 @@ fn merge_listing(
                 FileMeta {
                     d: String::new(),
                     k: FileKind::Bad,
+                    bytes: 0,
                     s: None,
                     vv: None,
                     at: now,
@@ -920,7 +927,7 @@ fn merge_listing(
                 if matches!(&file, SyncFile::Log(log) if log.v == 1)
                     || matches!(&file, SyncFile::Snapshot(snapshot) if snapshot.v == 1) =>
             {
-                parsed.push((id.clone(), file));
+                parsed.push((id.clone(), file, payload.len()));
             }
             _ => bad(state, id, &mut mutated),
         }
@@ -929,12 +936,12 @@ fn merge_listing(
         bad(state, id, &mut mutated);
     }
     // Snapshots first: a stable sort, as JavaScript's.
-    parsed.sort_by_key(|(_, file)| !matches!(file, SyncFile::Snapshot(_)));
+    parsed.sort_by_key(|(_, file, _)| !matches!(file, SyncFile::Snapshot(_)));
 
     if !parsed.is_empty() {
         mutated = true;
     }
-    for (id, file) in &parsed {
+    for (id, file, bytes) in &parsed {
         match file {
             SyncFile::Snapshot(snapshot) => {
                 ingest_snapshot(state, snapshot, clock, &mut changed);
@@ -943,6 +950,7 @@ fn merge_listing(
                     FileMeta {
                         d: snapshot.device.clone(),
                         k: FileKind::Snapshot,
+                        bytes: *bytes,
                         s: None,
                         vv: Some(snapshot.vv.clone()),
                         at: snapshot.at,
@@ -956,6 +964,7 @@ fn merge_listing(
                     FileMeta {
                         d: log.device.clone(),
                         k: FileKind::Log,
+                        bytes: *bytes,
                         s: Some(log.seq),
                         vv: None,
                         at: log.at,
@@ -1095,14 +1104,20 @@ pub fn apply_adapter(
 /// Count only batches that a new snapshot could cover for the first time. Files kept for
 /// the grace period, duplicate retries and batches beyond a gap do not advance a snapshot.
 fn needs_snapshot(state: &ScopeState, now: i64, options: &ScopeOptions) -> bool {
-    if state.files.len() <= options.compact_after_files {
-        return false;
-    }
+    // Wait for enough batches however old they are, or a large space with a few edits a day
+    // would upload itself daily. Then amortize a full upload over roughly its own size in
+    // edits. The file cap and age bound catch-up work when every edit is tiny.
+    const MIN_BATCHES: usize = 41;
+    const MAX_AGE: i64 = 24 * 60 * 60_000;
     let mut newest = state.snapshot_at;
+    let mut snapshot_bytes = 0;
     let mut saved = HashMap::<&str, i64>::new();
     for (id, file) in &state.files {
         if file.k == FileKind::Snapshot && !state.damaged.contains_key(id) {
-            newest = newest.max(file.at);
+            if file.at >= newest {
+                newest = file.at;
+                snapshot_bytes = file.bytes;
+            }
             for (device, seq) in file.vv.iter().flatten() {
                 let top = saved.entry(device).or_default();
                 *top = (*top).max(*seq);
@@ -1113,18 +1128,22 @@ fn needs_snapshot(state: &ScopeState, now: i64, options: &ScopeOptions) -> bool 
         return false;
     }
     let mut batches = HashSet::new();
+    let mut bytes = 0usize;
+    let mut oldest = now;
     for file in state.files.values() {
         if file.k == FileKind::Log
             && let Some(seq) = file.s
             && seq > saved.get(file.d.as_str()).copied().unwrap_or_default()
             && covered(&state.vv, (&file.d, seq))
             && batches.insert((file.d.as_str(), seq))
-            && batches.len() > options.compact_after_files
         {
-            return true;
+            bytes = bytes.saturating_add(file.bytes);
+            oldest = oldest.min(file.at);
         }
     }
-    false
+    batches.len() > options.compact_after_files
+        || (batches.len() >= MIN_BATCHES
+            && (bytes >= snapshot_bytes || now.saturating_sub(oldest) >= MAX_AGE))
 }
 
 fn covered_log(file: &FileMeta, vv: &IndexMap<String, i64>, now: i64, grace: i64) -> bool {
@@ -1232,6 +1251,7 @@ pub async fn compact(
         FileMeta {
             d: device.into(),
             k: FileKind::Snapshot,
+            bytes: payload.len(),
             s: None,
             vv: Some(vv.clone()),
             at: now,
