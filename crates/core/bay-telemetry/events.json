@@ -774,8 +774,9 @@
     },
     "cli_command": {
       "group": "Usage",
-      "line": "Command category, duration and success, without arguments.",
+      "line": "Command category, duration and success, plus the number of commands in each batch, without arguments.",
       "fields": {
+        "batch_size": "number",
         "duration_ms": "number",
         "success": "boolean",
         "command": [
