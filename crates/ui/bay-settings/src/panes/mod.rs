@@ -28,7 +28,7 @@ use bay_runtime::settings_nav::Page;
 use bay_theme::design::{Roles, corner, space};
 use bay_widgets::ui::{Notice, RadioCard, letter_tile, picture_frame};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
+    AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
 
 use super::{Host, SettingsWindow};
@@ -127,12 +127,7 @@ pub(super) fn choice_cards(cards: Vec<AnyElement>) -> AnyElement {
 }
 
 /// A site's favicon, from the default profile's icons; its first letter or a globe until it's known.
-pub fn site_icon(
-    host: &Host,
-    url: &str,
-    roles: &Roles,
-    cx: &mut Context<SettingsWindow>,
-) -> AnyElement {
+pub fn site_icon(host: &Host, url: &str, roles: &Roles, cx: &mut App) -> AnyElement {
     let letter = bay_runtime::tab_icon::host_initial(url);
     icon_or_letter(host, url, letter, 16., roles, cx)
 }
@@ -162,7 +157,7 @@ fn icon_or_letter(
     letter: String,
     size: f32,
     roles: &Roles,
-    cx: &mut Context<SettingsWindow>,
+    cx: &mut App,
 ) -> AnyElement {
     match host.site_icon(url, roles.dark, cx) {
         Some(image) => gpui::img(image)
