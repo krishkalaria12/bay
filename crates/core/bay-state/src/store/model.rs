@@ -149,6 +149,31 @@ impl Browser {
         self.view_tabs(window_id, space_id).count()
     }
 
+    /// The tabs the window lists for a space (its shown one by default), as `(id, &Tab)` without cloning.
+    pub fn view_tab_records<'a>(
+        &'a self,
+        window_id: &str,
+        space_id: Option<&'a str>,
+    ) -> impl Iterator<Item = (&'a str, &'a Tab)> {
+        let w = self.windows.get(window_id);
+        let space = w.map_or("", |w| {
+            if w.is_small() {
+                w.space_id.as_str()
+            } else {
+                space_id.unwrap_or(&w.space_id)
+            }
+        });
+        let ids: &'a [String] = match w {
+            Some(w) if w.is_small() => self.list_ids(&w.id),
+            Some(_) => self.list_ids(space),
+            None => &[],
+        };
+        ids.iter().filter_map(move |id| {
+            let tab = self.tabs.get(id)?;
+            (tab.space_id == space).then_some((id.as_str(), tab))
+        })
+    }
+
     fn view_tabs<'a>(
         &'a self,
         window_id: &str,
