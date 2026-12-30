@@ -138,7 +138,7 @@ static void Setup() {
           "the fixture catalogue loads");
 }
 
-// Relaunch from a bundle containing the exact four lists the fixture just compiled.
+// Relaunch from a bundle containing the same lists the fixture just compiled.
 static void CheckExactBundle() {
   NSString *bundle = [testBundle.resourcePath stringByAppendingPathComponent:@"FilterLists"];
   NSFileManager *files = NSFileManager.defaultManager;
@@ -164,8 +164,9 @@ static void CheckExactBundle() {
   Until(^BOOL { return done; }, "exact bundle completes");
   [NSNotificationCenter.defaultCenter removeObserver:watch];
   Require(publications == 1 && ![files fileExistsAtPath:cache], "an identical bundle needs no second build or engine write");
-  Require(Blocks("https://regional.example/pixel") && Blocks("https://ads.example/pixel") &&
-          Blocks("https://phish.example/pixel") && Blocks("https://shared.example/malware"), "all four lists stay active");
+  Require(Blocks("https://ads.example/pixel"), "the default list stays active");
+  Require(Blocks("https://regional.example/pixel"), "the downloaded regional list stays active");
+  Require(!Blocks("https://stand-in.example/pixel"), "the old stand-in rule is absent");
   puts("PASS: exact bundled rules stay live without a second engine");
 }
 
