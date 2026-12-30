@@ -118,6 +118,23 @@ fn clean_up_tabs_from_the_menu_cleans_the_space_on_screen_only() {
 }
 
 #[test]
+fn cleanup_uses_the_first_position_in_a_list_with_missing_and_repeated_ids() {
+    let (mut b, space, _, w) = setup(0.);
+    let id = b.clean_up_candidates(&w, 0., b.now(), None).pop().unwrap();
+    let list = &mut b.tab_lists[&space];
+    list.insert(0, "missing".into());
+    list.push(id.clone());
+    let first = list.iter().position(|x| x == &id).unwrap();
+
+    assert_eq!(b.clean_up_tabs(&w, Some(0.), None), 2);
+    assert_eq!(b.cleaned_tabs.len(), 2);
+    for entry in &b.cleaned_tabs {
+        assert_eq!(entry.tab_id.as_ref(), Some(&id));
+        assert_eq!(entry.index.0, first as f64);
+    }
+}
+
+#[test]
 fn restoring_one_cleaned_up_tab_puts_it_back_in_its_space_and_returns_it() {
     let (mut b, _, work, w) = setup(13.0);
     b.clean_up_inactive_tabs();

@@ -44,7 +44,9 @@ pub unsafe fn install(
         return Err("incomplete GPUI startup parameters".into());
     }
     let mut host_copy: ffi::HostApi = unsafe { std::mem::zeroed() };
+    // Optional entries are function pointers. Never install half a callback from a short tail.
     let copy_len = advertised_size.min(size_of::<ffi::HostApi>());
+    let copy_len = copy_len - copy_len % size_of::<usize>();
     unsafe {
         std::ptr::copy_nonoverlapping(
             host.cast::<u8>(),

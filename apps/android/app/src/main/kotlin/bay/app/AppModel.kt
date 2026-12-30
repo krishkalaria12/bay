@@ -28,6 +28,7 @@ import bay.core.PhoneSync
 import bay.core.PinnedSite
 import bay.core.StoreObserver
 import bay.core.SyncObserver
+import bay.core.SyncType
 import bay.core.SyncView
 import bay.core.TabClose
 import bay.core.TabEdit
@@ -40,7 +41,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -216,7 +216,7 @@ class AppModel(context: Context, barTitle: String) {
         })
         refresh()
         // The icons of sites Bay shows without one, once a launch.
-        scope.launch { iconFetcher.fillKnown() }
+        scope.launch { telemetry.iconFill(iconFetcher.fillKnown(), now()) }
     }
 
     /**
@@ -336,28 +336,34 @@ class AppModel(context: Context, barTitle: String) {
     }
 
     /** One cycle. Once started it runs to its end: cancelling the job waiting on it would throw away what it read. */
-    private suspend fun cycle() = withContext(NonCancellable) { sync.syncNow() }
+    private suspend fun cycle() = finishSync { sync.syncNow() }
 
     /** Shows a code and asks every two seconds whether a computer has let this phone in. */
     fun pair() {
         pairing?.cancel()
-        pairing = scope.launch {
+        pairing = scope.launch(syncDispatcher) {
             var state: Pairing? = sync.startPairing()
             while (isActive && state is Pairing.Waiting) {
                 delay(PAIRING_POLL_MS)
                 // A poll that finds the phone let in goes on to join, even if the code's page closes meanwhile.
-                state = withContext(NonCancellable) { sync.pollPairing() }
+                state = finishSync { sync.pollPairing() }
             }
         }
     }
 
     fun cancelPairing() {
         pairing?.cancel()
-        sync.cancelPairing()
+        scope.launch(syncDispatcher) { sync.cancelPairing() }
     }
 
     /** Joins with the recovery phrase; the problem with it when it doesn't read. */
-    suspend fun join(phrase: String): String? = runCatching { sync.joinWithPhrase(phrase) }.exceptionOrNull()?.message
+    suspend fun join(phrase: String): String? = finishSync {
+        runCatching { sync.joinWithPhrase(phrase) }.exceptionOrNull()?.message
+    }
+
+    fun setSyncType(kind: SyncType, on: Boolean) {
+        scope.launch(syncDispatcher) { sync.setType(kind, on) }
+    }
 
     internal var leavingSync = false
         private set
@@ -368,7 +374,7 @@ class AppModel(context: Context, barTitle: String) {
         clearWidgetTabs(application)
         scope.launch {
             try {
-                sync.leave()
+                finishSync { sync.leave() }
             } finally {
                 leavingSync = false
             }

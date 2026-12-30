@@ -27,6 +27,10 @@ struct Cursor {
 impl Cursor {
     fn at(&self, ids: &[String]) -> Option<usize> {
         let last = ids.len().checked_sub(1)?;
+        // Asked on every frame, and it has rarely moved.
+        if self.current.is_some() && ids.get(self.at) == self.current.as_ref() {
+            return Some(self.at);
+        }
         let same = self
             .current
             .as_ref()

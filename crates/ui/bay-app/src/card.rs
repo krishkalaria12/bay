@@ -454,7 +454,18 @@ fn pane(
                     }
                 });
             #[cfg(not(target_os = "macos"))]
-            let composited = false;
+            let composited = !cx.reduce_motion()
+                && view.shell.read(cx).live(tab_id).is_some_and(|live| {
+                    bay_platform::animate_loading_pill(&live.native, color, window)
+                });
+            #[cfg(not(target_os = "macos"))]
+            if !cx.reduce_motion() && !bay_state::store::is_incognito_space(&tab.space_id) {
+                if composited {
+                    crate::diagnostics::hit("hosted_pill_renders");
+                } else {
+                    crate::diagnostics::hit("hosted_pill_fallback_renders");
+                }
+            }
             if !composited {
                 body = body.child(bay_widgets::loading_pill::drawn(color));
             }
