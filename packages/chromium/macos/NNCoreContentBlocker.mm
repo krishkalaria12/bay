@@ -43,9 +43,8 @@ using bay_blocker::CnameBlocked;
 using bay_blocker::ContentSecurityPolicy;
 using bay_blocker::Engine;
 using bay_blocker::Filter;
-using bay_blocker::HostOf;
+using bay_blocker::ForFrame;
 using bay_blocker::Live;
-using bay_blocker::PausedOn;
 using bay_blocker::Publish;
 using bay_blocker::RequestHeaderNames;
 using bay_blocker::RequestHeadersBlocked;
@@ -359,31 +358,6 @@ void Changed() {
   Emit();
 }
 
-// MARK: Cosmetic filters
-
-NSString *_Nullable StyleFor(NSArray *selectors) {
-  NSMutableString *css = [NSMutableString string];
-  // One rule per selector: one the engine can't parse drops only itself.
-  for (NSString *selector in selectors)
-    if ([selector isKindOfClass:NSString.class] && selector.length && ![selector containsString:@"{"] && ![selector containsString:@"}"])
-      [css appendFormat:@"%@{display:none!important}\n", selector];
-  return css.length ? css : nil;
-}
-
-BOOL IsWeb(NSString *url) { return [url hasPrefix:@"http://"] || [url hasPrefix:@"https://"]; }
-
-// The engine for a web frame's cosmetic filters, and its resources for the frame (bay_blocker_cosmetic); null when the
-// blocker is off or paused on the page.
-std::shared_ptr<Engine> CosmeticEngine(NSString *frameURL, NSString *pageURL, NSDictionary *_Nullable *resources) {
-  if (!IsWeb(frameURL)) return nullptr;
-  std::shared_ptr<const Live> live = bay_blocker::Current();
-  if (!live->enabled || !live->engine || PausedOn(*live, HostOf(pageURL.UTF8String))) return nullptr;
-  NSDictionary *found = JSONFrom(bay_blocker_cosmetic(live->engine->blocker(), frameURL.UTF8String));
-  if (![found isKindOfClass:NSDictionary.class]) return nullptr;
-  *resources = found;
-  return live->engine;
-}
-
 }  // namespace
 
 namespace nncore_host {
@@ -424,28 +398,29 @@ bool ContentBlockerBlocksPage(NSString *url) {
 }
 
 NSDictionary *ContentBlockerCosmetics(NSString *frameURL, NSString *pageURL) {
-  NSDictionary *resources;
-  if (!CosmeticEngine(frameURL, pageURL, &resources)) return nil;
+  auto live = ForFrame(frameURL.UTF8String, pageURL.UTF8String);
+  if (!live) return nil;
+  BayBlocker *blocker = live->engine->blocker();
+  BayFrameCosmetics frame = bay_blocker_frame_cosmetics(blocker, frameURL.UTF8String);
   NSMutableDictionary *answer = [NSMutableDictionary dictionary];
-  answer[@"css"] = StyleFor([resources[@"hide"] isKindOfClass:NSArray.class] ? resources[@"hide"] : @[]);
-  if (!gEngineRunsScriptlets && [resources[@"script"] isKindOfClass:NSString.class] && [resources[@"script"] length])
-    answer[@"script"] = resources[@"script"];
-  answer[@"generic"] = @(![resources[@"generichide"] boolValue]);
-  if ([resources[@"procedural"] isKindOfClass:NSArray.class]) answer[@"procedural"] = resources[@"procedural"];
+  NSString *css = StringFrom(frame.css);
+  if (frame.shared_css) {
+    NSString *shared = @(frame.shared_css);
+    css = css ? [shared stringByAppendingString:css] : shared;
+  }
+  answer[@"css"] = css;
+  if (!gEngineRunsScriptlets) answer[@"script"] = StringFrom(bay_blocker_scriptlets(blocker, frameURL.UTF8String));
+  answer[@"generic"] = @(frame.generic);
+  answer[@"procedural"] = JSONFrom(frame.procedural);
   return answer;
 }
 
 NSString *ContentBlockerGenericStyle(NSString *frameURL, NSString *pageURL, NSArray<NSString *> *classes,
                                      NSArray<NSString *> *ids) {
-  NSDictionary *resources;
-  std::shared_ptr<Engine> engine = CosmeticEngine(frameURL, pageURL, &resources);
-  if (!engine || [resources[@"generichide"] boolValue]) return nil;
-  NSDictionary *query = @{@"classes" : classes, @"ids" : ids, @"exceptions" : resources[@"exceptions"] ?: @[]};
-  NSData *json = [NSJSONSerialization dataWithJSONObject:query options:0 error:nil];
-  if (!json) return nil;
-  NSString *text = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-  NSArray *selectors = JSONFrom(bay_blocker_hidden_selectors(engine->blocker(), text.UTF8String));
-  return [selectors isKindOfClass:NSArray.class] ? StyleFor(selectors) : nil;
+  auto live = ForFrame(frameURL.UTF8String, pageURL.UTF8String);
+  if (!live) return nil;
+  NSString *query = JSONText(@{@"classes" : classes, @"ids" : ids});
+  return StringFrom(bay_blocker_generic_style(live->engine->blocker(), frameURL.UTF8String, query.UTF8String));
 }
 
 }  // namespace nncore_host

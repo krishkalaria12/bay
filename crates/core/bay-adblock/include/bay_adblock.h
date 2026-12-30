@@ -116,6 +116,17 @@ bool bay_blocker_cname_blocked(const BayBlocker *blocker, const char *url, const
                                const char *type, const char *method);
 // The page's scriptlet code for its main world, or NULL for none. Free with bay_string_free.
 char *bay_blocker_scriptlets(const BayBlocker *blocker, const char *url);
+// Desktop frames use shared_css followed by css. Only shared_css is borrowed: copy it while the blocker is live,
+// never free it. Free css and procedural (a JSON array) with bay_string_free. Any string may be NULL.
+typedef struct {
+  const char *shared_css;
+  char *css;
+  char *procedural;
+  bool generic;
+} BayFrameCosmetics;
+BayFrameCosmetics bay_blocker_frame_cosmetics(const BayBlocker *blocker, const char *url);
+// query {"classes": [name], "ids": [name]} → ready CSS or NULL. Uses this blocker's current exceptions.
+char *bay_blocker_generic_style(const BayBlocker *blocker, const char *url, const char *query);
 // {"hide": [selector], "exceptions": [selector], "generichide": bool, "script": scriptlet code,
 //  "procedural": [parsed adblock-rust procedural/action AST]}
 char *bay_blocker_cosmetic(const BayBlocker *blocker, const char *url);
