@@ -659,6 +659,77 @@ pub unsafe extern "C" fn bay_blocker_scriptlets(
     }
 }
 
+/// A desktop frame borrows the common stylesheet from the blocker. The other strings are owned.
+#[repr(C)]
+#[derive(Default)]
+pub struct BayFrameCosmetics {
+    pub shared_css: *const c_char,
+    pub css: *mut c_char,
+    pub procedural: *mut c_char,
+    pub generic: bool,
+}
+
+fn give_style(css: String) -> *mut c_char {
+    if css.is_empty() {
+        std::ptr::null_mut()
+    } else {
+        give(css)
+    }
+}
+
+/// Initial desktop styles and procedural rules. Ask separately for scriptlets when needed.
+///
+/// # Safety
+/// The URL must be null or NUL-terminated. Keep the blocker live until shared_css has been copied.
+/// Free css and procedural with bay_string_free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_blocker_frame_cosmetics(
+    blocker: *const Blocker,
+    url: *const c_char,
+) -> BayFrameCosmetics {
+    if url.is_null() {
+        return BayFrameCosmetics::default();
+    }
+    unsafe {
+        with_blocker(blocker, BayFrameCosmetics::default(), |blocker| {
+            let frame = blocker.frame_style(borrow(url));
+            BayFrameCosmetics {
+                shared_css: frame.shared.map_or(std::ptr::null(), CStr::as_ptr),
+                css: give_style(frame.css),
+                procedural: if frame.procedural.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    give_json(&frame.procedural)
+                },
+                generic: frame.generic,
+            }
+        })
+    }
+}
+
+/// CSS for classes and ids newly seen in a desktop frame. Resolve exceptions on the current blocker.
+///
+/// # Safety
+/// The blocker must be null or live, both strings null or NUL-terminated. Free with bay_string_free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_blocker_generic_style(
+    blocker: *const Blocker,
+    url: *const c_char,
+    query: *const c_char,
+) -> *mut c_char {
+    if url.is_null() || query.is_null() {
+        return std::ptr::null_mut();
+    }
+    unsafe {
+        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
+            let Ok(names) = serde_json::from_str::<SelectorQuery>(borrow(query)) else {
+                return std::ptr::null_mut();
+            };
+            give_style(blocker.generic_style(borrow(url), &names.classes, &names.ids))
+        })
+    }
+}
+
 /// A page's cosmetic resources as JSON: `{"hide": [selector], "exceptions": [selector], "generichide": bool,
 /// "script": scriptlet code, "procedural": [parsed procedural/action AST]}`.
 ///
@@ -1455,6 +1526,12 @@ mod tests {
         bytes.is_null()
     }
 
+    fn no_frame(frame: BayFrameCosmetics) -> bool {
+        no_text(frame.css) & no_text(frame.procedural)
+            && frame.shared_css.is_null()
+            && !frame.generic
+    }
+
     fn lets_through(answer: BayBlockerMatch) -> bool {
         !answer.blocked && no_text(answer.redirect) & no_text(answer.rewrite)
     }
@@ -1524,6 +1601,16 @@ mod tests {
             }),
             ("scriptlets", |b, _| {
                 no_text(bay_blocker_scriptlets(b, SITE))
+            }),
+            ("frame_cosmetics", |b, _| {
+                no_frame(bay_blocker_frame_cosmetics(b, SITE))
+            }),
+            ("generic_style", |b, _| {
+                no_text(bay_blocker_generic_style(
+                    b,
+                    SITE,
+                    c"{\"classes\":[\"ad-slot\"]}".as_ptr(),
+                ))
             }),
             ("cosmetic", |b, _| no_text(bay_blocker_cosmetic(b, SITE))),
             ("hidden_selectors", |b, _| {
@@ -1714,6 +1801,14 @@ mod tests {
                     no_text(bay_blocker_content_security_policy(b, NONE, NONE, NONE)),
                 ),
                 ("scriptlets", no_text(bay_blocker_scriptlets(b, NONE))),
+                (
+                    "frame_cosmetics",
+                    no_frame(bay_blocker_frame_cosmetics(b, NONE)),
+                ),
+                (
+                    "generic_style",
+                    no_text(bay_blocker_generic_style(b, SITE, NONE)),
+                ),
                 ("cosmetic", no_text(bay_blocker_cosmetic(b, NONE))),
                 (
                     "hidden_selectors",

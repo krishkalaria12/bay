@@ -1,5 +1,7 @@
 //! Read the desktop's consent but never write its state or queue. Capture
 //! categories from the parsed command, never from argv or command output.
+mod spool;
+
 use super::{Command, McpCommand, ScriptsCommand};
 use bay_cli::{
     browsing::documents_root,
@@ -35,6 +37,9 @@ pub fn read(dir: &Path) -> Option<Client> {
     }
     let mut client = Client::read(Some(&state), None);
     client.expire_watch(now(), 0.);
+    if !client.saved.sharing {
+        let _ = bay_telemetry::cli::clear(dir);
+    }
     Some(client)
 }
 
@@ -101,7 +106,7 @@ fn category(command: &Command) -> (&'static str, Option<&str>) {
 pub struct Measurement {
     command: &'static str,
     dir: PathBuf,
-    isolated: bool,
+    isolated_root: Option<PathBuf>,
     start: Instant,
     epoch: u64,
     install: Option<String>,
@@ -129,7 +134,7 @@ impl Measurement {
         Some(Self {
             command,
             dir,
-            isolated: explicit_data_root(root).is_some(),
+            isolated_root: explicit_data_root(root),
             start: Instant::now(),
             epoch: client.saved.epoch,
             install: client.saved.install_id,
@@ -168,18 +173,21 @@ impl Measurement {
             client.saved.session_id = Some(ids::uuid(ms, session));
         }
         let duration = self.start.elapsed().as_millis().min(u32::MAX as u128);
-        let (name, fields) = if let Some(tool) = tool {
-            (
+        let uuid = ids::uuid(ms, event);
+        if let Some(tool) = tool {
+            client.record(
                 "computer_action",
                 json!({"tool":tool,"computer_route":bay_cli::computer::platform::route(),"success":success,"duration_ms":duration}),
-            )
+                uuid, ms,
+            );
         } else {
-            (
+            client.record(
                 "cli_command",
                 json!({"command":self.command,"success":success,"duration_ms":duration}),
-            )
-        };
-        client.record(name, fields, ids::uuid(ms, event), ms);
+                uuid,
+                ms,
+            );
+        }
         let _ = local::append(
             &self.dir.join("Telemetry/local"),
             &ids::day(ms),
@@ -187,43 +195,89 @@ impl Measurement {
             &client.take_local(),
             4_000_000,
         );
-        if !client.saved.sharing {
-            return;
+        let isolated = self.isolated_root.is_some();
+        if client.saved.sharing
+            && endpoint(isolated).is_some()
+            && spool::append(&self.dir, isolated, &client).unwrap_or(false)
+        {
+            let _ = spawn_sender(self.isolated_root.as_deref());
         }
-        let Some(url) = endpoint(self.isolated) else {
-            return;
-        };
-        let resource = json!({"service.name":"bay-cli","$app_version":VERSION,"$os":std::env::consts::OS,
-            "arch":std::env::consts::ARCH,"$lib":"bay-telemetry","$environment":if self.isolated {"test"}else{"production"},
-            "$geoip_disable":true,"$process_person_profile":false});
-        client.flush(ms);
-        let Some(delivery) = client.prepare(ms, &resource) else {
-            return;
-        };
-        // Never change a command's output or exit status if telemetry is unavailable.
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            return;
-        };
-        runtime.block_on(async {
-            let mut builder = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_millis(500));
-            if self.isolated {
-                builder = builder.no_proxy();
-            }
-            if let Ok(http) = builder.build() {
-                let _ = http
-                    .post(url)
-                    .header("X-Bay-Key", keys::CLI)
-                    .json(&delivery.body)
-                    .send()
-                    .await;
-            }
-        });
     }
+}
+
+pub const SEND_USAGE: &str = "--internal-send-usage";
+
+fn spawn_sender(root: Option<&Path>) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.arg(SEND_USAGE)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(root) = root {
+        cmd.env("BAY_DATA_DIR", std::path::absolute(root)?);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(windows)]
+    let _handles = bay_cli::browse::client::win_spawn::UninheritedStdHandles::acquire();
+    cmd.spawn().map(drop)
+}
+
+pub fn send_usage() {
+    let isolated = explicit_data_root(None).is_some();
+    let dir = documents_root(&data_root(None));
+    let Some(url) = endpoint(isolated) else {
+        return;
+    };
+    let Ok(bytes) = spool::take(&dir, isolated) else {
+        return;
+    };
+    let Some(client) = read(&dir) else { return };
+    let resource = json!({"service.name":"bay-cli","$app_version":VERSION,"$os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,"$lib":"bay-telemetry","$environment":if isolated {"test"}else{"production"},
+        "$geoip_disable":true,"$process_person_profile":false});
+    let batches = bay_telemetry::cli::batches(&client, &bytes, now(), &resource);
+    if batches.is_empty() {
+        return;
+    }
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    runtime.block_on(async {
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .timeout(Duration::from_millis(500));
+        if isolated {
+            builder = builder.no_proxy();
+        }
+        let Ok(http) = builder.build() else { return };
+        for body in batches {
+            let request = http
+                .post(url.clone())
+                .header("X-Bay-Key", keys::CLI)
+                .json(&body);
+            // Building the HTTPS client can take longer than the command.
+            if !spool::current(&dir, &client) {
+                return;
+            }
+            let _ = request.send().await;
+        }
+    });
 }
 
 #[cfg(test)]

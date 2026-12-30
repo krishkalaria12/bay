@@ -4,11 +4,18 @@ use std::time::Duration;
 
 use gpui::{Animation, AnimationExt, AnyElement, Rgba, div, prelude::*, px};
 
-const HEIGHT: f32 = 3.;
-const TURN: Duration = Duration::from_millis(560);
+pub const HEIGHT: f32 = 3.;
+pub const TURN: Duration = Duration::from_millis(560);
 
 fn width(t: f32) -> f32 {
     30. + 34. * gpui::pulsating_between(0., 1.)(t)
+}
+
+// Linear interpolation stays within 0.05 pt of the GPUI curve even at 125% interface scale.
+const STEPS: usize = 72;
+
+pub fn widths(scale: f32) -> [f64; STEPS + 1] {
+    std::array::from_fn(|i| f64::from(width(i as f32 / STEPS as f32) * scale))
 }
 
 /// GPUI also handles Reduce Motion here, holding the first frame of a repeating animation.
@@ -41,7 +48,7 @@ mod macos {
 
     use gpui::{Rgba, Window};
 
-    use super::{HEIGHT, TURN, width};
+    use super::{HEIGHT, TURN, widths};
 
     unsafe extern "C" {
         fn bay_loading_pill_new(
@@ -66,13 +73,6 @@ mod macos {
             // SAFETY: The layer is retained by bay_loading_pill_new and only owned here on the UI thread.
             unsafe { bay_loading_pill_remove(self.layer.as_ptr()) };
         }
-    }
-
-    // Linear interpolation stays within 0.05 pt of the GPUI curve even at 125% interface scale.
-    const STEPS: usize = 72;
-
-    fn widths(scale: f32) -> [f64; STEPS + 1] {
-        std::array::from_fn(|i| f64::from(width(i as f32 / STEPS as f32) * scale))
     }
 
     /// Animate on the page's backing layer without requesting window redraws. Returns false if
@@ -118,6 +118,7 @@ mod macos {
 
     #[test]
     fn keyframes_follow_the_drawn_pulse() {
+        use super::{STEPS, width};
         let scaled = widths(1.25);
         let widths = widths(1.);
         assert_eq!(scaled[STEPS / 4], 80.);

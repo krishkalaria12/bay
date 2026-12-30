@@ -37,6 +37,8 @@ On WebKit, Bay may only see a redirect destination after the server has received
 ### Diagnostics and problem reports
 
 Sharing starts off. The choice applies to this device. Turning it off clears pending diagnostics.
+With sharing on, the bay command queues usage reports separately and sends them in batches in the background.
+It drops reports older than seven days and does not retry a failed batch.
 The daily count has its own switch next to sharing, on until you turn it off. Turning it off drops any count
 not sent yet, and later counts leave out the days it was off. With both switches off, Bay sends no usage data.
 Counts of tabs, pages and features leave out private windows. A few app-wide totals, such as window

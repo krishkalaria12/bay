@@ -200,6 +200,15 @@ impl Shell {
                 && self.store.clean_up_hours(&job.space).is_none()
             {
                 Some(0)
+            } else if !self.store.windows[&job.window].incognito
+                && self
+                    .saver
+                    .as_mut()
+                    .is_none_or(|saver| saver.flush_session(&self.store).is_err())
+            {
+                // Even a tab opened since the last timed save needs a durable
+                // home before cleanup can start replacing the two documents.
+                None
             } else {
                 let after = if job.inherited_threshold {
                     self.store
@@ -321,31 +330,33 @@ impl Shell {
             .spaces
             .get(&space)
             .map_or_else(|| "Private".into(), |s| s.name.clone());
-        let entries = if private {
-            let Some(own) = self.store.private_cleaned_tabs.get_mut(&w) else {
-                return;
-            };
-            own
-        } else {
-            &mut self.store.cleaned_tabs
-        };
         // Several sweeps may have run while this Space was hidden. Announce
         // them once and undo exactly those batches, newest removal first.
         let mut batches = Vec::new();
         let mut count = 0;
-        for entry in entries.iter_mut().rev() {
-            if entry.tab.space_id == space
-                && let Some(info) = &mut entry.batch
-                && info.version == 1
-                && info.source == CleanupSource::Automatic
-                && info.notify
-            {
-                info.notify = false;
-                count += 1;
-                if batches.last() != Some(&info.id) {
-                    batches.push(info.id.clone());
+        let mut announce = |entries: &mut Vec<bay_state::model::ClosedTab>| {
+            for entry in entries.iter_mut().rev() {
+                if entry.tab.space_id == space
+                    && let Some(info) = &mut entry.batch
+                    && info.version == 1
+                    && info.source == CleanupSource::Automatic
+                    && info.notify
+                {
+                    info.notify = false;
+                    count += 1;
+                    if batches.last() != Some(&info.id) {
+                        batches.push(info.id.clone());
+                    }
                 }
             }
+            count != 0
+        };
+        if private {
+            if let Some(entries) = self.store.private_cleaned_tabs.get_mut(&w) {
+                announce(entries);
+            }
+        } else {
+            self.store.cleaned_tabs.update(announce);
         }
         if count == 0 {
             return;

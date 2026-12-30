@@ -3,16 +3,19 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use bay_runtime::settings_nav::{Page, Setting};
 use bay_theme::Rgba;
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::MenuItem;
 use bay_widgets::text_input::TextInput;
-use bay_widgets::ui::{self, ButtonSize, IconButton, IconButtonSize, Row, Select, Switch, ink};
+use bay_widgets::ui::{
+    self, ButtonSize, IconButton, IconButtonSize, LongRows, Row, Select, Switch, ink,
+};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    Pixels, SharedString, Styled, div, prelude::FluentBuilder, px,
+    Pixels, SharedString, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::Value;
 
@@ -22,6 +25,8 @@ thread_local! {
     /// The setting a search led to, and where its row was last drawn.
     static MARK: Cell<Option<Mark>> = const { Cell::new(None) };
     static BOUNDS: RefCell<BTreeMap<String, Bounds<Pixels>>> = const { RefCell::new(BTreeMap::new()) };
+    /// The long group's top, its rows' height and the rows.
+    static LONG_ROWS: RefCell<Option<(Pixels, f32, Rc<LongRows>)>> = const { RefCell::new(None) };
     static FIELDS: RefCell<Vec<gpui::WeakEntity<TextInput>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -112,22 +117,40 @@ pub fn geometry() -> Value {
 }
 
 /// Translate the same probes used by search into the pane's unscrolled coordinates.
-pub fn row_tops(scroll: &gpui::ScrollHandle) -> Vec<(String, f32)> {
+pub fn row_tops(scroll: &gpui::ScrollHandle) -> Vec<(RowKey, f32)> {
     let origin = scroll.bounds().top() + scroll.offset().y;
     let mut rows = BOUNDS.with_borrow(|bounds| {
         bounds
             .iter()
             .filter(|(id, _)| id.starts_with("row-") || id.starts_with("section-"))
-            .map(|(id, bounds)| (id.clone(), f32::from(bounds.top() - origin)))
+            .map(|(id, bounds)| (RowKey::Named(id.clone()), f32::from(bounds.top() - origin)))
             .collect::<Vec<_>>()
+    });
+    // All of a long group's rows have a place, made or not: the scroll may be kept by one that isn't yet.
+    LONG_ROWS.with_borrow(|long| {
+        if let Some((top, height, listed)) = long {
+            // The original row probe measures inside the button's outer margin.
+            let top = f32::from(*top - origin) + space::TIGHT;
+            let place = |at| top + at as f32 * ui::stride(*height);
+            let listed = listed.keys().iter().enumerate();
+            rows.extend(listed.map(|(at, key)| (RowKey::Listed(*key), place(at))));
+        }
     });
     rows.sort_by(|a, b| a.1.total_cmp(&b.1));
     rows
 }
 
+/// What tells a row from the pane's others.
+#[derive(Hash)]
+pub enum RowKey {
+    Named(String),
+    Listed(u64),
+}
+
 /// A new frame measures its own rows.
 pub fn forget_geometry() {
     BOUNDS.with_borrow_mut(BTreeMap::clear);
+    LONG_ROWS.set(None);
 }
 
 pub fn probe(id: impl Into<String>) -> AnyElement {
@@ -230,6 +253,22 @@ const FIRST: f32 = space::PAGE;
 /// Rows in a rounded box, a hairline between each.
 pub fn group(roles: &Roles, rows: Vec<AnyElement>) -> AnyElement {
     ui::group(roles, rows).into_any_element()
+}
+
+/// A group of many rows of one height, of which only those in view are made. The page has at most one.
+pub fn long_group(
+    roles: &Roles,
+    rows: Rc<LongRows>,
+    height: f32,
+    row: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+) -> AnyElement {
+    let listed = rows.clone();
+    ui::long_group(roles, rows, height, row)
+        .relative()
+        .child(measured(move |bounds| {
+            LONG_ROWS.set(Some((bounds.top(), height, listed.clone())));
+        }))
+        .into_any_element()
 }
 
 /// A group that comes straight after another, or after cards, with no title between.

@@ -124,7 +124,10 @@ final class AppModel: ObservableObject {
       }
     }
     // The icons of sites Bay shows without one, once a launch.
-    Task { [iconFetcher] in await iconFetcher.fillKnown() }
+    Task { [iconFetcher, telemetry] in
+      let requests = await iconFetcher.fillKnown()
+      telemetry.iconFill(requests: requests, nowMs: Self.now())
+    }
   }
 
   /// Milliseconds since 1970, as the store's timestamps are.

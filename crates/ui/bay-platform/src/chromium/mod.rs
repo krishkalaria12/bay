@@ -4,6 +4,7 @@ mod host;
 
 pub use entry::{start, stop};
 
+pub use host::animate_loading_pill;
 pub use host::registered_window;
 pub use host::set_edit_handler;
 
