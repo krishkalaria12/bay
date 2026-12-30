@@ -86,7 +86,8 @@ def gn_args(platform="win"):
         # Chromium's virtual-call CFI requires a non-component release build with ThinLTO.
         # GPUI passes function pointers from a separately compiled Rust archive, outside
         # Clang's type graph. Keep Chromium's non-official default for indirect calls.
-        args.update(is_clang=True, use_lld=True, use_thin_lto=True, is_cfi=True, use_cfi_icall=False)
+        # Chromium 159 defaults to mold on Linux hosts. Its --ld-path takes precedence over use_lld.
+        args.update(is_clang=True, use_mold=False, use_lld=True, use_thin_lto=True, is_cfi=True, use_cfi_icall=False)
         # Chromium selects this pinned x64 sysroot itself. An explicit override
         # changes pkg-config arguments and bypasses its generated query cache.
         args["clang_use_chrome_plugins"] = False
@@ -492,8 +493,11 @@ def require_linux_cfi(directory):
             flags[key] = set(value.split())
     compile_flags = flags.get("cflags", set()) | flags.get("cflags_cc", set())
     link_flags = flags.get("ldflags", set())
+    linkers = sorted(flag for flag in link_flags if flag.startswith(("-fuse-ld=", "--ld-path=")))
+    if linkers != ["-fuse-ld=lld"]:
+        raise RuntimeError(f"Linux CFI requires LLD in {target}, got {linkers}")
     if (not {"-fsanitize=cfi-vcall", "-fvisibility=hidden", "-flto=thin"} <= compile_flags
-            or not {"-fsanitize=cfi-vcall", "-flto=thin", "-fuse-ld=lld"} <= link_flags
+            or not {"-fsanitize=cfi-vcall", "-flto=thin"} <= link_flags
             or "-fvisibility=default" in compile_flags
             or {"-fno-sanitize=cfi", "-fno-sanitize=cfi-vcall", "-fno-lto"} & (compile_flags | link_flags)):
         raise RuntimeError(f"Linux CFI requires virtual-call checks, hidden visibility and ThinLTO with LLD in {target}")

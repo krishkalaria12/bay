@@ -105,6 +105,8 @@ class IdentityTests(unittest.TestCase):
 class ParsingTests(unittest.TestCase):
     def test_android_uses_arm64_profile_and_optimized_link(self):
         self.assertEqual(engine.LOCK["gnArgs"]["chrome_pgo_phase"], 2)
+        self.assertIn("use_mold = false", engine.args_gn_text().splitlines())
+        self.assertIn("use_lld = true", engine.args_gn_text().splitlines())
         self.assertTrue(engine.LOCK["gnArgs"]["use_thin_lto"])
         self.assertTrue(engine.LOCK["gnArgs"]["thin_lto_enable_optimizations"])
         with tempfile.TemporaryDirectory() as directory:
@@ -112,9 +114,15 @@ class ParsingTests(unittest.TestCase):
             graph = output / "obj/bay/mobile/libbay_engine.ninja"
             graph.parent.mkdir(parents=True)
             flags = ("cflags = -flto=thin -fprofile-use=../../chrome/android/orderfiles/arm64/pgo_profile.arm64.profdata\n"
-                     "  ldflags = -flto=thin -Wl,--lto-O2\n")
+                     "  ldflags = -flto=thin -Wl,--lto-O2 -fuse-ld=lld\n")
             graph.write_text(flags)
             engine.check_optimizations(output)
+            for linker in ("--ld-path=../../buildtools/third_party/mold/cipd/mold",
+                           "-fuse-ld=lld --ld-path=/usr/bin/mold"):
+                with self.subTest(linker=linker):
+                    graph.write_text(flags.replace("-fuse-ld=lld", linker))
+                    with self.assertRaisesRegex(RuntimeError, "LLD.*mold"):
+                        engine.check_optimizations(output)
             for flag in ("-flto=thin", "-Wl,--lto-O2", "arm64"):
                 graph.write_text(flags.replace(flag, ""))
                 with self.assertRaisesRegex(RuntimeError, "optimized ThinLTO"):

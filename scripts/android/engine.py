@@ -326,9 +326,13 @@ def generate(root: pathlib.Path, env):
 def check_optimizations(directory: pathlib.Path):
     graph = (directory / "obj/bay/mobile/libbay_engine.ninja").read_text()
     flags = {name: value.split() for name, value in re.findall(r"^ *(cflags|ldflags) = (.*)$", graph, re.M)}
+    link_flags = flags.get("ldflags", [])
+    linkers = [flag for flag in link_flags if flag.startswith(("-fuse-ld=", "--ld-path="))]
+    if linkers != ["-fuse-ld=lld"]:
+        raise RuntimeError(f"Android ThinLTO requires LLD for libbay_engine, got {linkers}")
     profile = "-fprofile-use=../../chrome/android/orderfiles/arm64/pgo_profile.arm64.profdata"
     if (not {"-flto=thin", profile}.issubset(flags.get("cflags", []))
-            or not {"-flto=thin", "-Wl,--lto-O2"}.issubset(flags.get("ldflags", []))):
+            or not {"-flto=thin", "-Wl,--lto-O2"}.issubset(link_flags)):
         raise RuntimeError("Android engine requires the ARM64 PGO profile and optimized ThinLTO")
     print("Verified ARM64 PGO and optimized ThinLTO for libbay_engine", flush=True)
 

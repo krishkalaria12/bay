@@ -158,6 +158,7 @@ class PlatformTests(unittest.TestCase):
         self.assertNotIn("use_sysroot", engine.GN_ARGS)
         self.assertNotIn("target_sysroot", engine.gn_args("win"))
         self.assertFalse(engine.gn_args("win")["use_thin_lto"])
+        self.assertNotIn("use_mold", engine.gn_args("win"))
         self.assertNotIn("is_cfi", engine.gn_args("win"))
 
     def test_default_roots_and_explicit_environment_override(self):
@@ -835,7 +836,7 @@ class BuildTests(unittest.TestCase):
             engine.generate_gn(root, env, "linux")
             args = (src / engine.platform_lock("linux")["outputDirectory"] / "args.gn").read_text()
             for key, value in {"is_cfi": "true", "use_thin_lto": "true", "is_clang": "true",
-                               "use_lld": "true", "is_debug": "false", "is_component_build": "false",
+                               "use_lld": "true", "use_mold": "false", "is_debug": "false", "is_component_build": "false",
                                "use_cfi_icall": "false"}.items():
                 self.assertIn(f"{key} = {value}", args.splitlines())
                 self.assertIn(f"{key}={value}", env["GN_DEFINES"].split())
@@ -855,6 +856,12 @@ class BuildTests(unittest.TestCase):
                 engine.require_linux_cfi(output)
             target = make_linux_browser_target(output)
             original = target.read_text()
+            for linker in ("--ld-path=../../buildtools/third_party/mold/cipd/mold",
+                           "-fuse-ld=lld --ld-path=/usr/bin/mold"):
+                with self.subTest(linker=linker):
+                    target.write_text(original.replace("-fuse-ld=lld", linker))
+                    with self.assertRaisesRegex(RuntimeError, "Linux CFI requires.*mold"):
+                        engine.require_linux_cfi(output)
             for flag, replacement in (("-fsanitize=cfi-vcall", "-fsanitize=cfi-icall"),
                                       ("-fuse-ld=lld -fsanitize=cfi-vcall", "-fuse-ld=lld"),
                                       ("-fuse-ld=lld", "-fuse-ld=lld -fno-sanitize=cfi"),
