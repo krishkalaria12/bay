@@ -40,7 +40,7 @@ STOPPED_EXIT_CODE = 124
 BASE_STAMP = "bay-android-base.json"
 BUILD_STAMP = "bay-android-build.json"
 OVERLAY = REPO / "engine/android/src"
-DOWNLOAD_PATCH = REPO / "engine/patches/chromium-download-request.patch"
+DOWNLOAD_PATCH = REPO / "engine/patches/direct/chromium-download-request.patch"
 # Directories the overlay owns in chromium/src: replaced whole on every build.
 OVERLAY_DIRECTORIES = ("bay/mobile",)
 # The code every Bay engine shares (engine/shared, which desktop copies in with engine/shared/apply.sh): the content
@@ -297,6 +297,10 @@ def download(root: pathlib.Path):
     fetch_source(root, env)
     run(["gclient", "sync", "--nohooks", "--no-history", "--jobs", "4"], cwd=root / "chromium", env=env)
     run(["gclient", "runhooks"], cwd=root / "chromium", env=env)
+    # DEPS installs the ARM64 profile with its matching orderfile. GN also
+    # evaluates the secondary ARM32 toolchain when generating Android targets.
+    run([sys.executable, "tools/update_pgo_profiles.py", "--target=android-arm32", "update",
+         "--gs-url-base=chromium-optimization-profiles/pgo_profiles"], cwd=source_dir(root), env=env)
     verify_checkout(root)
     (root / BASE_STAMP).write_text(json.dumps({"baseId": base_id(), "lock": LOCK}, indent=2) + "\n")
 
@@ -316,6 +320,17 @@ def generate(root: pathlib.Path, env):
     unused = unused_gn_args(result.stdout)
     if unused:
         raise RuntimeError(f"the pinned tree doesn't declare these GN args: {', '.join(unused)}")
+    check_optimizations(directory)
+
+
+def check_optimizations(directory: pathlib.Path):
+    graph = (directory / "obj/bay/mobile/libbay_engine.ninja").read_text()
+    flags = {name: value.split() for name, value in re.findall(r"^ *(cflags|ldflags) = (.*)$", graph, re.M)}
+    profile = "-fprofile-use=../../chrome/android/orderfiles/arm64/pgo_profile.arm64.profdata"
+    if (not {"-flto=thin", profile}.issubset(flags.get("cflags", []))
+            or not {"-flto=thin", "-Wl,--lto-O2"}.issubset(flags.get("ldflags", []))):
+        raise RuntimeError("Android engine requires the ARM64 PGO profile and optimized ThinLTO")
+    print("Verified ARM64 PGO and optimized ThinLTO for libbay_engine", flush=True)
 
 
 def apply_download_patch(src: pathlib.Path):

@@ -125,19 +125,7 @@ jobs:
           echo "No recent run built $id; compiling it"
       - name: Make room for the engine
         if: env.DONE != 'true'
-        run: |
-          # Chromium budgets 30 GiB for a Linux ThinLTO link plus 10 GiB for
-          # other work. Ninja -j doesn't limit LLD's internal parallelism.
-          # Reserve swap on the runner disk before pooling free space for /engine.
-          deficit=$(awk '/^(MemTotal|SwapTotal):/ { kb += $2 } END { print 40*1024 - int(kb/1024) }' /proc/meminfo)
-          if (( deficit > 0 )); then
-            swap=$(sudo mktemp /mnt/bay-swap.XXXXXXXX)
-            sudo fallocate -l "${deficit}M" "$swap"
-            sudo mkswap "$swap"
-            sudo swapon "$swap"
-          fi
-          free -h
-          bash scripts/linux/ci-disk.sh /engine
+        run: bash scripts/linux/ci-disk.sh /engine
       - name: Install base tools
         if: env.DONE != 'true'
         run: |

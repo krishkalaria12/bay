@@ -23,7 +23,7 @@ class PlatformRoutingTests(unittest.TestCase):
             if step.kind == "chromium":
                 with self.subTest(patch=step.name):
                     self.assertNotRegex(Path(step.patch).read_text(), r'cef/|cef::|ENABLE_CEF|cef_delegate')
-        overrides = set((HERE / "mac-direct").glob("*.patch"))
+        overrides = set((HERE / "direct").glob("*.patch"))
         self.assertTrue(overrides)
         self.assertLessEqual(overrides, {Path(s.patch) for s in mac})
         for platform in ("win", "linux", "android"):

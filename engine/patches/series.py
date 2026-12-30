@@ -50,7 +50,7 @@ class Step:
     @property
     def patch(self):
         if self.target == "mac" and self.kind == "chromium":
-            override = os.path.join(HERE, "mac-direct", self.name)
+            override = os.path.join(HERE, "direct", self.name)
             if os.path.isfile(override):
                 return override
         return os.path.join(HERE, self.name)

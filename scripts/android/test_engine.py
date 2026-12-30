@@ -103,6 +103,23 @@ class IdentityTests(unittest.TestCase):
 
 
 class ParsingTests(unittest.TestCase):
+    def test_android_uses_arm64_profile_and_optimized_link(self):
+        self.assertEqual(engine.LOCK["gnArgs"]["chrome_pgo_phase"], 2)
+        self.assertTrue(engine.LOCK["gnArgs"]["use_thin_lto"])
+        self.assertTrue(engine.LOCK["gnArgs"]["thin_lto_enable_optimizations"])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            graph = output / "obj/bay/mobile/libbay_engine.ninja"
+            graph.parent.mkdir(parents=True)
+            flags = ("cflags = -flto=thin -fprofile-use=../../chrome/android/orderfiles/arm64/pgo_profile.arm64.profdata\n"
+                     "  ldflags = -flto=thin -Wl,--lto-O2\n")
+            graph.write_text(flags)
+            engine.check_optimizations(output)
+            for flag in ("-flto=thin", "-Wl,--lto-O2", "arm64"):
+                graph.write_text(flags.replace(flag, ""))
+                with self.assertRaisesRegex(RuntimeError, "optimized ThinLTO"):
+                    engine.check_optimizations(output)
+
     def test_gn_args_are_written_as_gn_literals(self):
         text = engine.gn_args_text({"gnArgs": {"target_os": "android", "is_debug": False, "symbol_level": 0}})
         self.assertEqual(text, 'target_os = "android"\nis_debug = false\nsymbol_level = 0\n')

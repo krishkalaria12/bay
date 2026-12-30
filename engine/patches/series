@@ -8,7 +8,7 @@
 #   layer <dir>       our own files, copied in by <dir>/apply.sh (engine/<layer>/src mirrors chromium/src)
 #
 # Lines run top to bottom; a patch is made against the tree as every line above it leaves it.
-# mac-direct/ overrides a shared 158 patch when building against the macOS Stable tag.
+# direct/ overrides a shared 158 patch when building against the macOS Stable tag.
 # One concern per patch, named for it; a new patch goes where it belongs, not where its name sorts.
 
 # ungoogled adds the old download proto path, then removes it only when disabling Safe Browsing.
