@@ -8,6 +8,7 @@ use bay_widgets::text_input::TextInput;
 use gpui::{AnyElement, Context, Entity, Image, Task};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A value read for one key (a profile, mostly): asked once per key, and an answer for a key since left dropped.
@@ -77,7 +78,7 @@ pub struct PaneData {
     pub apps: Slot<Vec<privacy::AppAllowance>>,
     pub zoom: Slot<Vec<(String, String)>>,
     /// A profile's logins and never-saved sites; None when the engine couldn't read them.
-    pub logins: Slot<Option<(Vec<passwords::Login>, Vec<String>)>>,
+    pub logins: Slot<Option<Rc<super::passwords::Saved>>>,
     pub password_autofill: Slot<Option<passwords::Manager>>,
     /// Until when each profile's passwords are unlocked.
     pub unlocked_until: HashMap<String, f64>,

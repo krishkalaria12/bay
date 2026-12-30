@@ -28,6 +28,7 @@ mod field;
 #[cfg(debug_assertions)]
 pub mod gallery;
 mod list;
+mod long_group;
 mod look;
 mod mark;
 mod page;
@@ -41,6 +42,7 @@ pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
 pub(crate) use field::selection;
 pub use field::{Field, labelled, style_field};
 pub use list::{ListRow, Progress, Tab, group_slice};
+pub use long_group::{LongRows, long_group, stride};
 pub use look::{ColorDot, PictureInks, color_dot, layout_picker, picture_frame};
 pub use mark::{Spinner, key_hint, letter_tile};
 pub use page::{
