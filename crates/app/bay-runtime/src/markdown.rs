@@ -206,7 +206,7 @@ mod tests {
             assert!(text == source);
             let mut data = crate::library::doc::LibraryData::default();
             data.create_easel("easel".into(), "space", "Markdown", 1.);
-            let easel = data.easels.get_mut("easel").unwrap();
+            let easel = std::sync::Arc::make_mut(data.easels.get_mut("easel").unwrap());
             easel.items = notes;
             let saved = serde_json::to_value(&*easel).unwrap();
             assert!(crate::library::doc::parse_easel(&saved).as_ref() == Some(&*easel));
