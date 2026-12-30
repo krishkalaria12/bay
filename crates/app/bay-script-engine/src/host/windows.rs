@@ -2,12 +2,12 @@
 //! this launcher, and both child entry points verify the policy before any JS.
 use std::ffi::OsString;
 use std::fs::File;
-use std::io;
+use std::io::{self, PipeReader, PipeWriter};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, ChildStdout, ExitStatus};
+use std::process::ExitStatus;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
@@ -24,7 +24,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess,
     GetProcessMitigationPolicy, INFINITE, InitializeProcThreadAttributeList, OpenProcessToken,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -236,7 +236,9 @@ impl Drop for Child {
     }
 }
 
-pub fn spawn(exe: &Path, mode: Mode) -> io::Result<(Child, ChildStdin, ChildStdout)> {
+/// The pipes keep their own types: `ChildStdin` waits for asynchronous writes, which
+/// never complete on these synchronous handles.
+pub fn spawn(exe: &Path, mode: Mode) -> io::Result<(Child, PipeWriter, PipeReader)> {
     let flag = match mode {
         Mode::Plugin => "--internal-plugin-host",
         Mode::Scratch => "--internal-plugin-test-host",
@@ -253,7 +255,7 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
     Ok(value)
 }
 
-fn launch(exe: &Path, args: &str) -> io::Result<(Child, ChildStdin, ChildStdout)> {
+fn launch(exe: &Path, args: &str) -> io::Result<(Child, PipeWriter, PipeReader)> {
     let (profile, sid) = Profile::create()?;
     let dir = sid.folder()?;
     let capabilities = SECURITY_CAPABILITIES {
@@ -336,11 +338,7 @@ fn launch(exe: &Path, args: &str) -> io::Result<(Child, ChildStdin, ChildStdout)
         pid,
         _profile: profile,
     };
-    Ok((
-        child,
-        OwnedHandle::from(writer).into(),
-        OwnedHandle::from(reader).into(),
-    ))
+    Ok((child, writer, reader))
 }
 
 // CreateProcessW needs LOCALAPPDATA to resolve the AppContainer profile.
@@ -366,6 +364,8 @@ fn create_process(
     // Pass an absolute application path, a fixed argv[0], and internal switches only.
     let mut command: Vec<u16> = format!("bay.exe {args}\0").encode_utf16().collect();
     let mut info = PROCESS_INFORMATION::default();
+    // A hidden console needs a helper process, which the child process restriction
+    // forbids: with CREATE_NO_WINDOW the host dies before main. Give it no console.
     // SAFETY: strings are terminated, the command line is writable, the
     // environment is double-NUL terminated, and all pointers outlive the call.
     let process = unsafe {
@@ -375,7 +375,7 @@ fn create_process(
             null(),
             null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
             environment.as_ptr().cast(),
             dir.as_ptr(),
             std::ptr::from_ref(startup).cast(),
@@ -394,7 +394,33 @@ mod tests {
     use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::process::Command;
     use std::time::Duration;
-    use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        CompareObjectHandles, DUPLICATE_SAME_ACCESS, DuplicateHandle,
+    };
+
+    /// Whether the child holds `file` under the same handle value. Ask from here: in an
+    /// app container, any call with an invalid handle ends the process.
+    fn inherited(child: &Child, file: &File) -> bool {
+        let handle = file.as_raw_handle();
+        let mut copy = null_mut();
+        // SAFETY: both processes and the file are live, and the copy is owned once made.
+        unsafe {
+            if DuplicateHandle(
+                child.process.as_raw_handle(),
+                handle,
+                GetCurrentProcess(),
+                &mut copy,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            ) == 0
+            {
+                return false;
+            }
+            let copy = OwnedHandle::from_raw_handle(copy);
+            CompareObjectHandles(copy.as_raw_handle(), handle) != 0
+        }
+    }
 
     #[test]
     fn launch_environment_only_supplies_local_app_data() {
@@ -421,14 +447,9 @@ mod tests {
         verify().unwrap();
         let mut line = String::new();
         io::stdin().read_line(&mut line).unwrap();
-        let (dir, address, handle, scratch): (PathBuf, SocketAddr, usize, bool) =
+        let (dir, address, scratch): (PathBuf, SocketAddr, bool) =
             serde_json::from_str(&line).unwrap();
 
-        let mut flags = 0;
-        // SAFETY: this only queries a handle value. Windows may have reused
-        // the slot for a non-inheritable handle during process startup.
-        let valid = unsafe { GetHandleInformation(handle as HANDLE, &mut flags) };
-        assert!(valid == 0 || flags & HANDLE_FLAG_INHERIT == 0);
         assert!(std::fs::read(dir.join("secret")).is_err());
         assert!(std::fs::write(dir.join("created"), "x").is_err());
         assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err());
@@ -457,10 +478,13 @@ mod tests {
             let dir = fixture.path();
             let secret = File::create(dir.join("secret")).unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let handle = secret.as_raw_handle();
             // SAFETY: secret owns the live handle until after process creation.
             check(unsafe {
-                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+                SetHandleInformation(
+                    secret.as_raw_handle(),
+                    HANDLE_FLAG_INHERIT,
+                    HANDLE_FLAG_INHERIT,
+                )
             })
             .unwrap();
             let (child, mut input, mut output) = launch(
@@ -468,16 +492,12 @@ mod tests {
                 "--exact host::windows::tests::isolated_host --nocapture",
             )
             .unwrap();
+            assert!(!inherited(&child, &secret));
             drop(secret);
             writeln!(
                 input,
                 "{}",
-                serde_json::json!([
-                    dir,
-                    listener.local_addr().unwrap(),
-                    handle as usize,
-                    scratch
-                ])
+                serde_json::json!([dir, listener.local_addr().unwrap(), scratch])
             )
             .unwrap();
             input
