@@ -131,6 +131,10 @@ fn wait_for<T>(answer: &std::sync::mpsc::Receiver<T>) -> Option<T> {
 }
 
 impl Host for AppHost {
+    fn snapshot_deferred(&self) {
+        self.on_main(|_, _| crate::diagnostics::hit("sync_snapshots_deferred"));
+    }
+
     fn reading_percent(&self, tab: &str, url: &str) -> i32 {
         self.reading.percent(tab, url, false, true)
     }

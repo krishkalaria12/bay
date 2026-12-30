@@ -924,3 +924,60 @@ fn duplicate_files_and_logs_beyond_a_gap_do_not_repeat_compaction() {
     assert_eq!(b.snapshot(), a.snapshot());
     assert_eq!(b.state.files.len(), 1);
 }
+
+#[test]
+fn recovering_a_partial_folder_preserves_the_v1_merge_for_random_log_subsets() {
+    let mut seed = 1729u64;
+    for case in 0..32 {
+        let mut clock = Clock::new("reader", None, Box::new(|| 123));
+        let mut writer = ScopeState::default();
+        let mut reader = ScopeState::default();
+        let mut mirrored = Listing::default();
+        let mut changed = IndexSet::new();
+        for seq in 1..=20 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let log = LogFile {
+                v: 1,
+                kind: LogKind::Log,
+                device: "old".into(),
+                seq,
+                at: seq,
+                ops: vec![Op {
+                    k: format!("key:{}", seed % 8),
+                    h: super::hlc::format_hlc(seq, 0, "old"),
+                    v: (seed & 8 != 0).then(|| json!(seed)),
+                }],
+            };
+            ingest_log(&mut writer, &log, &mut clock, &mut changed);
+            if case == 0 || seed & 16 != 0 {
+                ingest_log(&mut reader, &log, &mut clock, &mut changed);
+                mirrored.present.push(seq.to_string());
+                mirrored
+                    .files
+                    .push((seq.to_string(), serde_json::to_string(&log).unwrap()));
+            }
+        }
+        let snapshot = SnapshotFile {
+            v: 1,
+            kind: SnapshotKind::Snapshot,
+            device: "old".into(),
+            at: 100,
+            vv: writer.vv,
+            seen: writer.seen,
+            records: writer.records,
+        };
+        let mut expected = reader.clone();
+        ingest_snapshot(&mut expected, &snapshot, &mut clock, &mut changed);
+        let missing = snapshot.missing_from(mirrored);
+        if case == 0 {
+            assert!(missing.is_none());
+        }
+        if let Some(delta) = missing {
+            assert!(delta.vv.is_empty());
+            ingest_snapshot(&mut reader, &delta, &mut clock, &mut changed);
+        }
+        assert_eq!(reader.records, expected.records, "case {case}");
+    }
+}

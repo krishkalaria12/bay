@@ -30,12 +30,10 @@ use crate::adapters::{
     LocalFilesSyncState, PasswordsAdapter, PasswordsState, PinnedAdapter, PinnedSyncState,
     ProfileRecord, SettingsAdapter, SpacesAdapter, history_expired, resolve_link_rule_spaces,
 };
-use crate::doc::{
-    APP_SCOPE, DataTypes, JOURNAL_FILE, MirrorState, ProfileLink, STATE_FILE, SYNC_DOC, SyncDoc,
-};
+use crate::doc::{APP_SCOPE, DataTypes, JOURNAL_FILE, ProfileLink, STATE_FILE, SYNC_DOC, SyncDoc};
 use crate::folder::{Folders, has_sync_data};
 use crate::host::{Host, on_store};
-use crate::mirror::MirrorTransport;
+use crate::mirror::{MirrorIndex, MirrorTransport};
 use crate::vault::{FolderTransport, Vault};
 
 pub const LOCKED: &str = "Enter your recovery phrase to keep syncing on this device.";
@@ -166,7 +164,7 @@ struct JournalEntry {
 type JournalMap = IndexMap<String, Vec<JournalEntry>>;
 
 /// The mirror's files seen on both sides, as a cycle changes them.
-type Mirror = Arc<Mutex<MirrorState>>;
+type Mirror = Arc<Mutex<MirrorIndex>>;
 
 pub(crate) struct Journal {
     dir: DataDir,
@@ -474,6 +472,9 @@ impl Engine {
         existed: bool,
         result: &Result<CycleResult, String>,
     ) {
+        if result.as_ref().is_ok_and(|cycle| cycle.snapshot_deferred) {
+            self.host.snapshot_deferred();
+        }
         // A failed cycle can have made partial progress. Compare that scope alone with the
         // cached serialization before resealing every scope on each unchanged offline retry.
         if existed
@@ -1039,7 +1040,10 @@ impl Engine {
         let on_folder = FolderTransport(vault);
         match (&self.setup.relay, self.doc.relay == Some(true), &self.keys) {
             (Some(relay), true, Some(keys)) => {
-                let state = Arc::new(Mutex::new(self.doc.mirror.clone().unwrap_or_default()));
+                let state = Arc::new(Mutex::new(MirrorIndex {
+                    both: self.doc.mirror.clone().unwrap_or_default(),
+                    deferred: self.doc.mirror_deferred.clone(),
+                }));
                 Ok((
                     Box::new(MirrorTransport {
                         folder: on_folder,
@@ -1201,7 +1205,9 @@ impl Engine {
 
     fn keep_mirror(&mut self, mirror: &Option<Mirror>) {
         if let Some(state) = mirror {
-            self.doc.mirror = Some(state.lock().unwrap_or_else(PoisonError::into_inner).clone());
+            let state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            self.doc.mirror = Some(state.both.clone());
+            self.doc.mirror_deferred.clone_from(&state.deferred);
         }
     }
 
@@ -1513,6 +1519,7 @@ impl Engine {
         self.doc.relay = Some(on);
         if !on {
             self.doc.mirror = None;
+            self.doc.mirror_deferred.clear();
         }
         self.save();
         self.publish(None, None);

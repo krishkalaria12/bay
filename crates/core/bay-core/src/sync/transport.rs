@@ -120,8 +120,22 @@ pub enum TransportError {
 /// Where a scope's files live: the relay on the phone, a folder (and the relay too) on a computer.
 #[async_trait::async_trait]
 pub trait Transport: Send + Sync {
+    /// Folder-only chains have no size limit.
+    fn uses_relay(&self) -> bool {
+        false
+    }
+
+    /// A snapshot held on just one side of a mirror cannot authorize pruning.
+    fn can_verify(&self, _scope: &str, _id: &str) -> bool {
+        true
+    }
+
     /// Writes a file under a new name and returns the name.
     async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError>;
+    /// Snapshots have no journaled file name. A mirror can try the relay first.
+    async fn write_snapshot(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
+        self.write(scope, payload).await
+    }
     /// Reads the files not in `known`.
     async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError>;
     async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError>;
@@ -215,6 +229,10 @@ impl RelayTransport {
 
 #[async_trait::async_trait]
 impl Transport for RelayTransport {
+    fn uses_relay(&self) -> bool {
+        true
+    }
+
     async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
         let id = SyncKeys::new_file_id();
         self.write_as(scope, &id, payload).await?;
