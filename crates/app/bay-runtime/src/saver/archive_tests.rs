@@ -224,6 +224,10 @@ fn forgetting_before_first_use_scrubs_the_archive_and_recovery_copies() {
         assert!(saver.tick(&b).unwrap());
         assert_eq!(saver.take_report().archive_writes, 1);
         assert!(restart(&dir).cleaned_tabs.is_empty());
+        // Downloads are still saved in the background, through a temporary file in this folder.
+        while saver.writing_or_retrying() {
+            std::thread::yield_now();
+        }
         for file in std::fs::read_dir(tmp.path()).unwrap() {
             let path = file.unwrap().path();
             assert!(
