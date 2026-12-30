@@ -501,3 +501,161 @@ fn a_downloads_list_from_another_version_is_kept() {
         .any(|name| name.starts_with("downloads.unreadable-"));
     assert!(kept);
 }
+
+#[test]
+fn fifty_flashing_pages_share_one_bounded_save() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    let mut saver = Saver::new(dir.clone());
+    let mut b = browser();
+    let w = window(&mut b, "https://timer.example/");
+    for _ in 1..50 {
+        b.new_tab(
+            &w,
+            bay_state::store::NewTab {
+                url: Some("https://timer.example/".into()),
+                background: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let ids: Vec<_> = b.tabs.keys().cloned().collect();
+    assert_eq!(ids.len(), 50);
+    saver.flush(&b).unwrap();
+    let mut writes = 0;
+    for second in 1..=120 {
+        b.advance(200.);
+        writes += usize::from(saver.tick(&b).unwrap());
+        for id in &ids {
+            b.navigated(
+                id,
+                "https://timer.example/",
+                &second.to_string(),
+                Default::default(),
+            );
+            b.favicon_changed(id, &format!("https://timer.example/{second}.png"));
+            saver.changed(&b);
+        }
+        b.advance(800.);
+        writes += usize::from(saver.tick(&b).unwrap());
+    }
+    assert_eq!(writes, 3);
+    assert!(saver.take_report().page_saves_deferred > 0);
+    b.advance(saver.due_at().unwrap() - b.now());
+    assert!(saver.tick(&b).unwrap());
+    assert!(!saver.pending());
+    assert_eq!(
+        dir.read(bay_state::session::SESSION).unwrap().unwrap(),
+        b.to_session_json().unwrap()
+    );
+}
+
+#[test]
+fn a_real_edit_brings_a_waiting_title_with_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    let mut b = browser();
+    let w = window(&mut b, "https://first.example/");
+    let id = b.active_tab_id(&w, None).unwrap();
+    let other = b
+        .new_tab(
+            &w,
+            bay_state::store::NewTab {
+                url: Some("https://other.example/".into()),
+                background: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut saver = Saver::new(dir.clone());
+    for edit in 0..9 {
+        let mut b = b.clone();
+        saver.flush(&b).unwrap();
+        b.tabs[&id].title = "Latest".into();
+        saver.changed(&b);
+        b.advance(800.);
+        assert!(!saver.tick(&b).unwrap());
+        assert_eq!(saver.due_at(), Some(b.now() + 29_200.));
+        match edit {
+            0 => b.tabs[&id].custom_title = Some("My title".into()),
+            1 => b.tabs[&id].custom_icon = Some("star".into()),
+            2 => b.toggle_pin(&id),
+            3 => {
+                let before = b.to_session_json().unwrap();
+                b.move_tab(&id, 0);
+                assert_ne!(b.to_session_json().unwrap(), before);
+            }
+            4 => b.activate(&other, Some(&w)),
+            5 => b.set_selection(&w, std::slice::from_ref(&other)),
+            6 => b.navigate(&id, "https://next.example/", true),
+            7 => b.tabs[&id].url = "https://next.example/".into(),
+            _ => b.close_tab(&other),
+        }
+        saver.changed(&b);
+        assert_eq!(saver.due_at(), Some(b.now() + 800.));
+        b.advance(800.);
+        assert!(saver.tick(&b).unwrap(), "edit {edit}");
+        assert_eq!(
+            dir.read(bay_state::session::SESSION).unwrap().unwrap(),
+            b.to_session_json().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_pending_icon_survives_clock_jumps_and_flushes_on_quit() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    let mut b = browser();
+    let w = window(&mut b, "https://timer.example/");
+    let id = b.active_tab_id(&w, None).unwrap();
+    let mut saver = Saver::in_background(dir.clone());
+    saver.flush(&b).unwrap();
+    for jump in [-3_600_000., 3_600_000., 0.] {
+        let before = b.to_session_json().unwrap();
+        b.favicon_changed(&id, &format!("https://timer.example/{jump}.png"));
+        saver.changed(&b);
+        b.advance(800.);
+        assert!(!saver.tick(&b).unwrap());
+        assert_eq!(dir.read(bay_state::session::SESSION).unwrap(), Some(before));
+        if jump == 0. {
+            saver.prepare_quit(&b).unwrap();
+        } else {
+            b.advance(jump);
+            assert!(saver.tick(&b).unwrap());
+            assert!(!saver.flush(&b).unwrap());
+        }
+        assert!(!saver.pending());
+        assert_eq!(
+            dir.read(bay_state::session::SESSION).unwrap().unwrap(),
+            b.to_session_json().unwrap()
+        );
+    }
+}
+
+#[test]
+fn stopping_during_the_wait_keeps_the_edit_beside_the_previous_title() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    let mut b = browser();
+    let w = window(&mut b, "https://timer.example/");
+    let id = b.active_tab_id(&w, None).unwrap();
+    let mut saver = Saver::new(dir.clone());
+    saver.flush(&b).unwrap();
+    b.tabs[&id].title = "First".into();
+    saver.changed(&b);
+    b.advance(1.);
+    b.tabs[&id].custom_title = Some("Pinned name".into());
+    saver.changed(&b);
+    b.advance(800.);
+    assert!(saver.tick(&b).unwrap());
+    let saved = b.to_session_json().unwrap();
+
+    b.tabs[&id].title = "Second".into();
+    saver.changed(&b);
+    b.advance(800.);
+    assert!(!saver.tick(&b).unwrap());
+    drop(saver);
+    assert_eq!(dir.read(bay_state::session::SESSION).unwrap(), Some(saved));
+}

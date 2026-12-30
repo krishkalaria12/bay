@@ -68,7 +68,7 @@ pub use history::{
     HistoryChange, HistoryEntry, HistoryRow, MAX_HISTORY, MAX_VISIT_TIMES, shown_in_history,
     without_visits_since,
 };
-pub use hydrate::{HydrateData, default_space};
+pub use hydrate::{HydrateData, PageLabels, default_space};
 pub use link_rules::{
     ExternalLinkRule, LinkDestination, LinkMatchType, matching_link_rule,
     normalize_external_link_rules, normalize_link_destination, validate_link_pattern,
