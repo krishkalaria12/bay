@@ -3056,6 +3056,9 @@ impl Shell {
                 cx.refresh_windows();
             }
             let report = saver.take_report();
+            if report.archive_writes > 0 {
+                crate::diagnostics::add("archive_writes", report.archive_writes);
+            }
             if report.page_saves_deferred > 0 {
                 crate::diagnostics::hit("page_saves_deferred");
             }

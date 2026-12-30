@@ -64,14 +64,13 @@ impl ListLayout {
 
     /// The rows a viewport of `height` at `scroll_top` shows, with `overscan` points more above and below.
     pub fn visible(&self, scroll_top: f32, height: f32, overscan: f32) -> Range<usize> {
-        if self.is_empty() {
-            return 0..0;
-        }
-        let top = (scroll_top - overscan).max(0.0);
-        let bottom = scroll_top + height + overscan;
-        // The first row whose bottom is below `top`, and the first whose top is at or past `bottom`.
-        let start = self.bottoms.partition_point(|b| *b <= top);
-        let end = self.tops.partition_point(|t| *t < bottom);
+        self.in_band((scroll_top - overscan).max(0.0)..scroll_top + height + overscan)
+    }
+
+    pub(crate) fn in_band(&self, band: Range<f32>) -> Range<usize> {
+        // The first row reaching into the band, and the first starting past it.
+        let start = self.bottoms.partition_point(|b| *b <= band.start);
+        let end = self.tops.partition_point(|t| *t < band.end);
         start..end.max(start)
     }
 }

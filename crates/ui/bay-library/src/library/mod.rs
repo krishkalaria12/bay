@@ -33,7 +33,9 @@ use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 pub use button::library_button;
 pub use page::LibraryPage;
 pub use saving::{change, change_boosts, flush, sync_boosts, try_change_boosts};
-pub(crate) use saving::{flush_boosts, keep_boost_edit, keep_easel_edit};
+pub(crate) use saving::{
+    flush_boosts, flush_easels, keep_boost_edit, keep_easel_edit, keep_easel_title,
+};
 pub use sidebar::{
     LibrarySidebar, close as close_sidebar, preview as preview_sidebar, show as show_sidebar,
     shown as shown_sidebar, sidebar_section,
@@ -84,6 +86,7 @@ pub fn start(cx: &mut App) {
     state.boosts = Kept::new(boosts);
     state.boosts_error = boosts_error;
     bay_platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
+    cx.on_system_sleep(flush).detach();
 }
 
 pub fn state(cx: &App) -> Option<&LibraryState> {

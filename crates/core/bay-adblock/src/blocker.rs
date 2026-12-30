@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use adblock::Engine;
 use adblock::engine::{SERIALIZED_HEADER_LENGTH, SharedBytes};
@@ -10,11 +10,14 @@ use serde::Serialize;
 
 use crate::modifiers::{BayFilterRequest, Modifiers, ResponseMatch, Spec};
 
+mod cosmetics;
+
 /// A network and cosmetic filter engine built from filter list text. Safe to share between threads.
 pub struct Blocker {
     // RwLock allows concurrent read-only network/cosmetic lookups across all IO/network/renderer threads;
     // only `use_resources` takes a write lock on initialization/reload.
     engine: RwLock<Engine>,
+    generic_sheet: OnceLock<cosmetics::GenericSheet>,
     /// Selected security lists' network rules, isolated from ordinary exceptions and pauses.
     security: Option<Engine>,
     /// The lists' `$popup` rules as `$document` rules (crate::adapt), asked about pages a page opens.
@@ -171,6 +174,7 @@ impl Blocker {
     ) -> Self {
         Self {
             engine: RwLock::new(engine),
+            generic_sheet: OnceLock::new(),
             security,
             popups,
             modifiers,
@@ -328,18 +332,13 @@ impl Blocker {
         exceptions.extend(self.modifiers.cosmetic_exceptions().iter().cloned());
         exceptions.sort();
         exceptions.dedup();
-        let mut procedural: Vec<String> = resources.procedural_actions.into_iter().collect();
-        procedural.sort();
         let script = scriptlet_source(resources.injected_script);
         PageResources {
             hide,
             exceptions,
             generichide: resources.generichide,
             script,
-            procedural: procedural
-                .into_iter()
-                .filter_map(|rule| serde_json::from_str(&rule).ok())
-                .collect(),
+            procedural: cosmetics::procedural_rules(resources.procedural_actions),
         }
     }
 

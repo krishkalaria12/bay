@@ -39,7 +39,8 @@ struct SessionRef<'a> {
     closed_windows: Vec<&'a crate::model::ClosedWindow>,
     closed_groups: Vec<&'a crate::model::ClosedGroup>,
     deleted_groups: Vec<&'a crate::model::ClosedGroup>,
-    cleaned_tabs: Vec<&'a crate::model::ClosedTab>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archive_slot: Option<super::ArchiveSlot>,
     #[serde(flatten)]
     extra: &'a crate::model::Extra,
 }
@@ -171,6 +172,7 @@ fn empty_session() -> Session {
         closed_groups: Vec::new(),
         deleted_groups: Vec::new(),
         cleaned_tabs: Vec::new(),
+        archive_slot: None,
         extra: Default::default(),
     }
 }
@@ -450,12 +452,7 @@ impl Browser {
         self.closed_windows = data.closed_windows;
         self.closed_groups = data.closed_groups;
         self.deleted_groups = deleted_groups;
-        // Older builds saved private windows' cleaned tabs; drop them.
-        self.cleaned_tabs = data
-            .cleaned_tabs
-            .into_iter()
-            .filter(|c| !is_incognito_space(&c.tab.space_id))
-            .collect();
+        self.cleaned_tabs = super::Archive::inline(data.cleaned_tabs);
         self.selection.clear();
         self.window_ui.clear();
         self.ui = Ui {
@@ -608,11 +605,7 @@ impl Browser {
                 .iter()
                 .filter(|c| c.tabs.iter().all(|t| public(&t.space_id)))
                 .collect(),
-            cleaned_tabs: self
-                .cleaned_tabs
-                .iter()
-                .filter(|c| public(&c.tab.space_id))
-                .collect(),
+            archive_slot: self.cleaned_tabs.next_slot(),
             windows,
             tabs,
             extra: &self.extra,
@@ -665,7 +658,13 @@ impl Browser {
             closed_windows: cloned(session.closed_windows),
             closed_groups: cloned(session.closed_groups),
             deleted_groups: cloned(session.deleted_groups),
-            cleaned_tabs: cloned(session.cleaned_tabs),
+            cleaned_tabs: self
+                .cleaned_tabs
+                .iter()
+                .filter(|e| !is_incognito_space(&e.tab.space_id))
+                .cloned()
+                .collect(),
+            archive_slot: None,
             extra: session.extra.clone(),
         }
     }

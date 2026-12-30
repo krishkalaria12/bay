@@ -2,6 +2,7 @@
 //! the words around them. The passwords stay in the engine until a sheet reveals one, and only while they're unlocked.
 
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Deref;
 use std::time::Duration;
 
@@ -271,11 +272,18 @@ pub fn never_saved(answer: &Value) -> Vec<String> {
     texts(answer, "origins")
 }
 
-/// The logins a search finds, by site or username.
-pub fn matching<'a>(list: &'a [Login], query: &str) -> Vec<&'a Login> {
+/// The logins a search finds, by site or username: the place of each in `list`, and a number that tells it from the
+/// others wherever it is.
+pub fn matching(list: &[Login], query: &str) -> (Vec<usize>, Vec<u64>) {
     list.iter()
-        .filter(|l| matches_query(query, &[&l.origin, &l.username]))
-        .collect()
+        .enumerate()
+        .filter(|(_, l)| matches_query(query, &[&l.origin, &l.username]))
+        .map(|(at, login)| {
+            let mut key = DefaultHasher::new();
+            login.hash(&mut key);
+            (at, key.finish())
+        })
+        .unzip()
 }
 
 /// The list's header: how many, once known.
@@ -606,9 +614,12 @@ mod tests {
             {"origin": "https://example.com", "username": ""}
         ]}))
         .unwrap();
-        assert_eq!(matching(&list, "git").len(), 1);
-        assert_eq!(matching(&list, "").len(), 2);
-        assert_eq!(matching(&list, "octo hub").len(), 1);
+        let (all, keys) = matching(&list, "");
+        assert_eq!(all, [0, 1]);
+        assert_ne!(keys[0], keys[1]);
+        assert_eq!(matching(&list, "git"), (vec![0], vec![keys[0]]));
+        assert_eq!(matching(&list, "octo hub").0, [0]);
+        assert_eq!(matching(&list, "example"), (vec![1], vec![keys[1]]));
         assert!(logins(&json!({"error": "x"})).is_none());
         assert_eq!(username_label(""), "(no username)");
         assert_eq!(list_title(None), "Saved passwords");
@@ -618,6 +629,32 @@ mod tests {
             never_saved(&json!({"origins": ["https://a.test"]})),
             vec!["https://a.test"]
         );
+    }
+
+    #[test]
+    fn changing_the_query_or_reloading_preserves_login_order_and_identity() {
+        let mut seed = 11_u32;
+        let mut list: Vec<_> = (0..10_000)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                Login {
+                    origin: format!("https://site{}.example", seed % 43),
+                    username: format!("User {i}"),
+                }
+            })
+            .collect();
+        let (_, keys) = matching(&list, "");
+        for query in ["u", "us", "user", "user 9", "site4 user 99", "absent", ""] {
+            let (positions, found) = matching(&list, query);
+            let expected = list
+                .iter()
+                .filter(|l| matches_query(query, &[&l.origin, &l.username]));
+            assert!(positions.iter().map(|&i| &list[i]).eq(expected), "{query}");
+            assert!(positions.iter().map(|&i| keys[i]).eq(found), "{query}");
+        }
+        list.pop();
+        list.remove(0);
+        assert_eq!(matching(&list, "").1, keys[1..9_999]);
     }
 
     #[test]

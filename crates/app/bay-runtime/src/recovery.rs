@@ -9,6 +9,52 @@ use std::{
 const LIMIT: u64 = 16 * 1024 * 1024;
 const COPIES: [&str; 2] = ["session-recovery.json", "session-recovery-previous.json"];
 
+/// A recovery copy can still contain an address from before a tab was archived.
+pub(crate) fn forget(
+    dir: &DataDir,
+    urls: &HashSet<String>,
+) -> Result<(), bay_state::DocumentError> {
+    if urls.is_empty() {
+        return Ok(());
+    }
+    // An older Space migration could have copied the inline archive.
+    let backup = "session.before-space-isolation.json";
+    if let Some(text) = dir.read(backup)?
+        && let Ok(mut doc) = serde_json::from_str::<Value>(&text)
+        && let Some(list) = doc.get_mut("cleanedTabs").and_then(Value::as_array_mut)
+    {
+        let len = list.len();
+        list.retain(|entry| {
+            entry["tab"]["url"]
+                .as_str()
+                .is_none_or(|url| !urls.contains(url))
+        });
+        if len != list.len() {
+            dir.write(backup, &doc.to_string())?;
+        }
+    }
+    for name in COPIES {
+        if let Some(mut copy) = Preview::snapshot(dir, name) {
+            let mut removed = false;
+            copy.0.retain(|_, list| {
+                let len = list.len();
+                list.retain(|url| !urls.contains(url));
+                removed |= list.len() != len;
+                !list.is_empty()
+            });
+            if removed {
+                Preview::write_private(&dir.root().join(name), &copy.export(), true).map_err(
+                    |source| bay_state::DocumentError::Io {
+                        name: name.into(),
+                        source,
+                    },
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub struct Preview(pub BTreeMap<String, Vec<String>>);
 

@@ -45,6 +45,7 @@ pub struct SaveReport {
     pub failed: u64,
     /// Failures a later try made good.
     pub recovered: u64,
+    pub archive_writes: u64,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -304,12 +305,13 @@ impl Document {
         if rolled_back {
             // A failed attempt must start its backoff on the new clock.
             self.changed = None;
-            return self.save(b, false);
+            return self.save_due(b);
         }
         if now < due {
             return Ok(false);
         }
-        if let Some((first, _)) = self.changed
+        if !self.archive_pending(b)
+            && let Some((first, _)) = self.changed
             && let Some(labels) = &self.labels
             && let Some(last) = self.last
             && self.failures == 0
@@ -327,7 +329,20 @@ impl Document {
                 return Ok(false);
             }
         }
-        self.save(b, false)
+        self.save_due(b)
+    }
+
+    fn archive_pending(&self, b: &Browser) -> bool {
+        self.name == SESSION && b.cleaned_tabs.pending()
+    }
+
+    /// The archive and the session that names it are written together, after the writer's.
+    fn save_due(&mut self, b: &Browser) -> Result<bool, DocumentError> {
+        if self.archive_pending(b) {
+            self.flush(b)
+        } else {
+            self.save(b, false)
+        }
     }
 
     fn flush(&mut self, b: &Browser) -> Result<bool, DocumentError> {
@@ -379,10 +394,21 @@ impl Document {
     }
 
     fn write(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
-        let json = (self.render)(b)?;
+        let archive = self.archive_pending(b);
+        let json = if archive {
+            crate::recovery::forget(&self.dir, &b.cleaned_tabs.forgotten())?;
+            b.save_tabs(&self.dir)?
+        } else {
+            (self.render)(b)?
+        };
         let hash = digest(&json);
         if let Some(labels) = &mut self.labels {
             labels.remember(b);
+        }
+        if archive {
+            self.report.archive_writes += 1;
+            self.last = Some(hash);
+            return Ok(true);
         }
         if self.last == Some(hash) && self.failures == 0 {
             return Ok(false);
@@ -528,6 +554,9 @@ impl Drop for Writer {
         self.shared.1.notify_all();
     }
 }
+
+#[cfg(test)]
+mod archive_tests;
 
 #[cfg(test)]
 mod tests {
