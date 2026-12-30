@@ -24,12 +24,10 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
+use super::rows::{self, SLICE};
 use super::{LibraryState, state};
 use crate::Host;
 use crate::artwork::INK;
-
-/// A row with its group's edge round it.
-const SLICE: f32 = ListRow::TALL + 2. * space::TIGHT;
 
 /// Something a click does.
 pub type Action = Rc<dyn Fn(&mut App)>;
@@ -209,44 +207,42 @@ impl Body {
     }
 }
 
-/// Cards in rows of the grid's columns, in a list padded so its edges (with the cells') are the grid's margin.
+/// Ask for the documents, thumbnails and interactions of just the cards near the viewport.
 fn grid(
     id: &'static str,
     b: &Body,
     width: f32,
-    cards: Vec<AnyElement>,
-    keys: impl Iterator<Item = impl std::hash::Hash>,
+    ids: Vec<String>,
+    make: impl Fn(&Body, &str, Grid, &mut gpui::Window, &mut App) -> Option<AnyElement> + 'static,
 ) -> AnyElement {
     let (g, beside) = b.grid(width);
-    let (content_x, _, content_bottom) = g.content;
+    let items = rows::grid(g, &ids);
     let (cell_x, cell_bottom) = g.cell;
-    let mut rows: Vec<AnyElement> = Vec::new();
-    let mut cards = cards.into_iter().peekable();
-    while cards.peek().is_some() {
-        let row: Vec<AnyElement> = cards
-            .by_ref()
+    let body = b.clone();
+    rows::list(id, &b.scroll, &items, move |index, window, cx| {
+        if index == 0 {
+            return div().into_any_element();
+        }
+        let start = (index - 1) * g.columns;
+        let cards = ids
+            .get(start..)
+            .unwrap_or_default()
+            .iter()
             .take(g.columns)
-            .map(|card| {
+            .map(|key| {
                 div()
+                    .flex_none()
                     .px(px(cell_x as f32))
                     .pb(px(cell_bottom as f32))
                     .w(px((g.card_width + 2. * cell_x) as f32))
-                    .child(card)
-                    .into_any_element()
-            })
-            .collect();
-        rows.push(div().flex().children(row).into_any_element());
-    }
-    b.scroll
-        .children(id, keys.enumerate().map(|(i, key)| (i / g.columns, key)))
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .px(px(beside + content_x as f32))
-        .pt(px(space::TIGHT))
-        .pb(px(content_bottom as f32))
-        .children(rows)
-        .into_any_element()
+                    .children(make(&body, key, g, window, cx))
+            });
+        div()
+            .flex()
+            .px(px(beside + g.content.0 as f32))
+            .children(cards)
+            .into_any_element()
+    })
 }
 
 /// A picture or a board over its name and a word about it, with its menu.
@@ -304,12 +300,11 @@ fn face(id: String, height: f32, roles: &Roles) -> Stateful<gpui::Div> {
 }
 
 fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
-    let r = &b.roles;
     let shown: Vec<_> = state(cx)
         .map(|s| {
             media_shown(&s.data, &b.query)
                 .into_iter()
-                .cloned()
+                .map(|item| item.id.clone())
                 .collect()
         })
         .unwrap_or_default();
@@ -320,10 +315,14 @@ fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             "Import images, or save a capture to the Library.",
         );
     }
-    let (g, _) = b.grid(width);
-    let cards = shown
-        .iter()
-        .map(|m| {
+    grid(
+        "library-media",
+        b,
+        width,
+        shown,
+        move |b, id, g, window, cx| {
+            let r = &b.roles;
+            let m = &state(cx)?.data.media.get(id)?.clone();
             let available = super::images::file_there(&m.path, cx);
             let menu: Action = {
                 let (host, w, id) = (b.host.clone(), b.window_id.clone(), m.id.clone());
@@ -331,7 +330,7 @@ fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             };
             let picture = face(format!("media-{}", m.id), g.card_height as f32, r);
             let image = available
-                .then(|| super::images::get(&m.path, cx))
+                .then(|| super::images::get(&m.path, window, cx))
                 .flatten()
                 .map(|image| {
                     img(image)
@@ -366,20 +365,24 @@ fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                 picture
             };
             let id = format!("media-more-{}", m.id);
-            card(id, r, picture, &m.name, media_detail(m, available), menu)
-        })
-        .collect();
-    let keys = shown.iter().map(|item| &item.id);
-    grid("library-media", b, width, cards, keys)
+            Some(card(
+                id,
+                r,
+                picture,
+                &m.name,
+                media_detail(m, available),
+                menu,
+            ))
+        },
+    )
 }
 
 fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
-    let r = &b.roles;
     let shown: Vec<_> = state(cx)
         .map(|s| {
             easels_shown(&s.data, &b.query)
                 .into_iter()
-                .cloned()
+                .map(|item| item.id.clone())
                 .collect()
         })
         .unwrap_or_default();
@@ -390,11 +393,15 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             "Arrange images, links and notes on an Easel.",
         );
     }
-    let (g, _) = b.grid(width);
     let (now, style) = (b.host.store(cx).now(), date_style());
-    let cards = shown
-        .iter()
-        .map(|e| {
+    grid(
+        "library-easels",
+        b,
+        width,
+        shown,
+        move |b, id, g, window, cx| {
+            let r = &b.roles;
+            let e = &state(cx)?.data.easels.get(id)?.clone();
             let menu: Action = {
                 let (host, w, id) = (b.host.clone(), b.window_id.clone(), e.id.clone());
                 Rc::new(move |cx| super::easel_menu(&host, &w, &id, cx))
@@ -408,7 +415,7 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                     let [x, y, w, h] = p.frame.map(|v| v as f32);
                     let inner = match (item.kind.as_str(), &item.path) {
                         ("image", Some(path)) if super::images::file_there(path, cx) => {
-                            match super::images::get(path, cx) {
+                            match super::images::get(path, window, cx) {
                                 Some(image) => img(image)
                                     .size_full()
                                     .object_fit(ObjectFit::Contain)
@@ -464,18 +471,16 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             };
             let board = picture_button(board, format!("Open {title}"), corner::CARD, r, open);
             let edited = edited_label(e.updated_at.0, now, style);
-            card(
+            Some(card(
                 format!("easel-more-{}", e.id),
                 r,
                 board,
                 title,
                 edited,
                 menu,
-            )
-        })
-        .collect();
-    let keys = shown.iter().map(|item| &item.id);
-    grid("library-easels", b, width, cards, keys)
+            ))
+        },
+    )
 }
 
 /// A tab as a row that shows it.
@@ -706,38 +711,48 @@ fn archive(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             .child(b.nothing("archivebox", title, detail))
             .into_any_element();
     }
-    let before = usize::from(filter.is_some());
-    let restore_all = restore_all_button(b, cx);
+    let mut filter = filter;
+    let restore =
+        !b.only_small && b.query.trim().is_empty() && !b.host.store(cx).cleaned_tabs.is_empty();
+    let items = rows::archive(&shown, b.compact, filter.is_some(), restore);
     let style = date_style();
-    let rows = shown
-        .iter()
-        .map(|entry| archive_row(b, entry, style, cx))
-        .collect();
-    let keys = shown.iter().enumerate();
-    b.list(
-        "library-archive",
-        width,
-        keys.map(|(i, entry)| (i + before, &entry.id)),
-    )
-    .children(filter)
-    .children(b.rows(rows))
-    .children(restore_all)
-    .into_any_element()
+    let margin = b.margin(width);
+    let position = &b.scroll;
+    let b = b.clone();
+    rows::list("library-archive", position, &items, move |index, _, cx| {
+        let place = div().size_full().px(px(margin));
+        if index == 0 {
+            return place
+                .pt(px(space::TIGHT))
+                .children(filter.take())
+                .into_any_element();
+        }
+        let at = index - 1;
+        let Some(entry) = shown.get(at) else {
+            return place
+                .flex()
+                .flex_col()
+                .children(restore.then(|| restore_all_button(&b, cx)))
+                .into_any_element();
+        };
+        let row = archive_row(&b, entry, style, cx);
+        if b.compact {
+            place.child(row).into_any_element()
+        } else {
+            place
+                .child(group_slice(&b.roles, at == 0, at + 1 == shown.len(), row))
+                .into_any_element()
+        }
+    })
 }
 
-fn restore_all_button(b: &Body, cx: &App) -> Option<Button> {
-    if b.only_small || !b.query.trim().is_empty() {
-        return None;
-    }
+fn restore_all_button(b: &Body, cx: &App) -> Button {
     let store = b.host.store(cx);
     let ids: Vec<_> = store.cleaned_tabs.iter().map(|e| e.id.clone()).collect();
     let count = ids.len();
-    if count == 0 {
-        return None;
-    }
     let (host, w) = (b.host.clone(), b.window_id.clone());
     let label = format!("Restore {} across all Spaces…", tab_count(count));
-    Some(Button::new("restore-all-spaces", label, &b.roles)
+    Button::new("restore-all-spaces", label, &b.roles)
         .size(ButtonSize::Small)
         .on_click(move |_, _, cx| {
             let weak = host.weak_library();
@@ -767,7 +782,7 @@ fn restore_all_button(b: &Body, cx: &App) -> Option<Button> {
                     host.toast(cx, &w, toast);
                 }
             }));
-        }))
+        })
 }
 
 fn archive_row(b: &Body, entry: &ArchiveEntry, style: DateStyle, cx: &mut App) -> ListRow {

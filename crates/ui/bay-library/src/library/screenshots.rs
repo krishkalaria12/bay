@@ -152,7 +152,14 @@ fn hide(host: &Host, window: &str, shot: &Shot, cx: &mut App) {
     save(host, window, "hidden", cx);
 }
 
-pub fn rows(host: &Host, window: &str, roles: &Roles, limit: usize, cx: &mut App) -> Vec<ListRow> {
+pub fn rows(
+    host: &Host,
+    window: &str,
+    roles: &Roles,
+    limit: usize,
+    view: &mut gpui::Window,
+    cx: &mut App,
+) -> Vec<ListRow> {
     let Some(feed) = cx.try_global::<Feed>() else {
         return Vec::new();
     };
@@ -180,7 +187,7 @@ pub fn rows(host: &Host, window: &str, roles: &Roles, limit: usize, cx: &mut App
         .filter_map(|shot| {
             let name = Path::new(&shot.path).file_name()?.to_str()?;
             let id = format!("recent-shot-{}", shot.id);
-            let picture = recent::thumbnail(&shot.path, roles, cx);
+            let picture = recent::thumbnail(&shot.path, roles, view, cx);
             let row = recent::file_row(id.clone(), name, &shot.path, picture, window, roles, cx);
             let (pages, w, path) = (host.pages(), window.to_owned(), shot.path.clone());
             let row = row.dress(move |row| {

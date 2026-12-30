@@ -77,13 +77,14 @@ async function launchMac(build, data, fixture, switches) {
  * Starts the app with one tab for each of `tabs` (their titles), and hands `work` a way to ask it things. Its data is
  * deleted afterwards.
  */
-export async function withScratchApp({ build = defaultBuild, tabs = ["Start"] }, work) {
+export async function withScratchApp({ build = defaultBuild, tabs = ["Start"], cleanedTabs = [] }, work) {
   // Not in the checkout: macOS asks before an app may read the Desktop folder.
   const data = realpathSync(mkdtempSync(join(tmpdir(), "bay-gpui-scratch-")));
   const server = await servePages();
   const switches = [`--host-resolver-rules=MAP ${SITE} 127.0.0.1:${server.address().port}`];
 
   const fixture = session({
+    cleanedTabs,
     tabs: tabs.map((title, at) => ({ id: `tab-${at}`, title, url: `http://${SITE}/${encodeURIComponent(title)}` })),
     settings: { restoreSession: true, launchTab: "lastTab", searchSuggestions: false },
   });

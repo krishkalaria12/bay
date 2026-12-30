@@ -1,11 +1,7 @@
 //! Paints an Easel (EaselCanvasView.drawContents): its background, each item's marks in order (bay-runtime's draw),
 //! the draft being drawn, then the selection's box and handles and the marquee, in the canvas's own points.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::sync::Arc;
-
-use bay_parts::drawing::decode_image;
+use super::images;
 use bay_runtime::easel::draw::{DrawOp, draw_item};
 use bay_runtime::easel::editor::EaselEditor;
 use bay_runtime::easel::geometry::{Point, Rect};
@@ -15,47 +11,13 @@ use bay_widgets::color;
 use bay_widgets::ui::ink;
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, Corners, Hsla, LineCap, PathBuilder, PathStyle, Pixels,
-    RenderImage, SharedString, StrokeOptions, TextAlign, TextRun, Window, point, px, quad, size,
+    SharedString, StrokeOptions, TextAlign, TextRun, Window, point, px, quad, size,
 };
-
-thread_local! {
-    static IMAGES: RefCell<VecDeque<(String, Arc<RenderImage>)>> = const { RefCell::new(VecDeque::new()) };
-}
 
 /// How much of the selection's color is inside the marquee.
 const MARQUEE_FILL: f32 = 0.08;
 /// The canvas's text is in the system font, as EaselDrawing draws it (NSFont.systemFont).
 const SYSTEM_FONT: &str = ".SystemUIFont";
-/// The image at `path`, decoded the first time it's asked for.
-pub fn image(path: &str) -> Option<Arc<RenderImage>> {
-    const LIMIT: usize = 64 * 1024 * 1024;
-    IMAGES.with_borrow_mut(|cache| {
-        if let Some(at) = cache.iter().position(|(key, _)| key == path) {
-            let entry = cache.remove(at)?;
-            let image = entry.1.clone();
-            cache.push_back(entry);
-            return Some(image);
-        }
-        let image = decode_image(path)?;
-        let bytes = |img: &RenderImage| img.as_bytes(0).map_or(0, <[u8]>::len);
-        if bytes(&image) <= LIMIT {
-            let mut used = bytes(&image) + cache.iter().map(|(_, i)| bytes(i)).sum::<usize>();
-            while used > LIMIT
-                && let Some((_, old)) = cache.pop_front()
-            {
-                used -= bytes(&old);
-            }
-            cache.push_back((path.into(), image.clone()));
-        }
-        Some(image)
-    })
-}
-
-/// Whether the image at `path` can be drawn.
-pub fn image_shown(path: &str) -> bool {
-    image(path).is_some()
-}
-
 /// The width of `text` at `size` points in the canvas's font.
 pub fn measure(window: &Window, text: &str, size: f64) -> f64 {
     if text.is_empty() {
@@ -124,7 +86,7 @@ fn stroke(window: &mut Window, points: &[gpui::Point<Pixels>], width: f32, c: Hs
     }
 }
 
-fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
+fn paint_op(op: &DrawOp, v: &View, images: &images::Frame, window: &mut Window, cx: &mut App) {
     let z = v.zoom as f32;
     match op {
         DrawOp::Fill { rect, color, alpha } => {
@@ -199,9 +161,16 @@ fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
             let _ = line.paint(v.at(*at), font_px * 1.25, TextAlign::Left, None, window, cx);
         }
         DrawOp::Image { path, rect } => {
-            if let Some(data) = image(path) {
-                let b = v.rect(*rect);
-                let _ = window.paint_image(b, b, Corners::default(), data, 0, false);
+            if let Some(Some(picture)) = images.get(path) {
+                let region = picture.region;
+                let b = v.rect(Rect::new(
+                    rect.x + region.x * rect.width,
+                    rect.y + region.y * rect.height,
+                    region.width * rect.width,
+                    region.height * rect.height,
+                ));
+                let _ =
+                    window.paint_image(b, b, Corners::default(), picture.image.clone(), 0, false);
             }
         }
         DrawOp::Clip(_) | DrawOp::Unclip => {}
@@ -209,7 +178,7 @@ fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
 }
 
 /// Paints the ops, those between a clip and its end clipped to it.
-fn paint_ops(ops: &[DrawOp], v: &View, window: &mut Window, cx: &mut App) {
+fn paint_ops(ops: &[DrawOp], v: &View, images: &images::Frame, window: &mut Window, cx: &mut App) {
     let mut i = 0;
     while i < ops.len() {
         if let DrawOp::Clip(r) = &ops[i] {
@@ -221,12 +190,12 @@ fn paint_ops(ops: &[DrawOp], v: &View, window: &mut Window, cx: &mut App) {
             let inner = &ops[i + 1..end];
             window.with_content_mask(Some(mask), |window| {
                 for op in inner {
-                    paint_op(op, v, window, cx);
+                    paint_op(op, v, images, window, cx);
                 }
             });
             i = end + 1;
         } else {
-            paint_op(&ops[i], v, window, cx);
+            paint_op(&ops[i], v, images, window, cx);
             i += 1;
         }
     }
@@ -242,6 +211,21 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn prepare_images(
+        &self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> images::Frame {
+        let view = Rect::new(
+            self.viewport.x,
+            self.viewport.y,
+            f64::from(f32::from(bounds.size.width)) / self.zoom,
+            f64::from(f32::from(bounds.size.height)) / self.zoom,
+        );
+        images::prepare(self.items.iter(), view, self.zoom, window, cx)
+    }
+
     pub fn of(editor: &EaselEditor) -> Self {
         Self {
             items: editor
@@ -261,6 +245,7 @@ impl Snapshot {
 /// Paints the canvas into `bounds`; `roles` are its color's own.
 pub fn paint(
     editor: &Snapshot,
+    images: &images::Frame,
     bounds: Bounds<Pixels>,
     roles: &Roles,
     window: &mut Window,
@@ -274,12 +259,13 @@ pub fn paint(
     };
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         let measure = |text: &str, size: f64| measure(window, text, size);
+        let image_shown = |path: &str| !matches!(images.get(path), Some(None));
         let ops: Vec<DrawOp> = editor
             .items
             .iter()
             .flat_map(|item| draw_item(item, &image_shown, &measure))
             .collect();
-        paint_ops(&ops, &v, window, cx);
+        paint_ops(&ops, &v, images, window, cx);
         let edge = ink(roles.accent);
         if let Some(selected) = editor.selected {
             let b = v.rect(selected);
