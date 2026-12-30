@@ -193,25 +193,29 @@ pub fn display_url(url: &str) -> String {
 }
 
 fn page_key(url: &str) -> String {
+    page_key_ref(url).to_owned()
+}
+
+fn page_key_ref(url: &str) -> &str {
     let without_hash = match url.find('#') {
         Some(at) if !url[at..].contains('\n') => &url[..at],
         _ => url,
     };
-    without_hash
-        .strip_suffix('/')
-        .unwrap_or(without_hash)
-        .to_owned()
+    without_hash.strip_suffix('/').unwrap_or(without_hash)
 }
 
 /// Addresses the rows show alike: `page_key` without its http(s):// and "www.". A typed address and what opens stay
 /// exact; this only folds rows that can't be told apart.
 fn look_key(url: &str) -> String {
-    let key = page_key(url);
-    let bare = http_origin(&key).map_or(key.as_str(), |_| {
+    look_key_ref(url).to_owned()
+}
+
+fn look_key_ref(url: &str) -> &str {
+    let key = page_key_ref(url);
+    http_origin(key).map_or(key, |_| {
         let rest = key.split_once("://").map_or("", |(_, rest)| rest);
         rest.strip_prefix("www.").unwrap_or(rest)
-    });
-    bare.to_owned()
+    })
 }
 
 /// Matching may ignore accents. Display and inline completion always use the original string.
@@ -235,10 +239,10 @@ struct PageText {
 }
 
 impl PageText {
-    fn new(url: &str, title: &str, key: &dyn Fn(&str) -> String) -> Self {
+    fn new(url: &str, title: &str, key: String) -> Self {
         let shown = display_url(url);
         Self {
-            key: key(url),
+            key,
             shown_lower: fold_for_match(&shown),
             host: host_part(&shown).to_lowercase(),
             origin: http_origin(url).map(str::to_owned),
@@ -273,53 +277,50 @@ fn pool(
     bookmarks: &[SuggestBookmark],
     key: &dyn Fn(&str) -> String,
 ) -> Pool {
-    let mut bookmark_list: Vec<Candidate> = Vec::new();
-    let mut bookmark_keys: HashSet<String> = HashSet::new();
-    for row in bookmarks {
-        let text = PageText::new(&row.url, &row.title, key);
-        if bookmark_keys.insert(text.key.clone()) {
-            bookmark_list.push(Candidate {
-                url: row.url.clone(),
-                title: row.title.clone(),
-                favicon: row.favicon.clone(),
-                visits: 0.0,
-                last_visit: 0.0,
-                bookmarked: true,
-                tab_id: None,
-                cleaned_id: None,
-                text,
-            });
-        }
-    }
-    let mut list: Vec<Candidate> = Vec::new();
-    let mut by_key: HashMap<String, usize> = HashMap::new();
-    for row in history {
-        let text = PageText::new(&row.url, &row.title, key);
-        if by_key.contains_key(&text.key) {
-            continue;
-        }
-        by_key.insert(text.key.clone(), list.len());
+    use std::collections::hash_map::Entry;
+    // Build in display order. Overlapping bookmarks only mark the winning
+    // history row, so they don't need another normalized title, URL or icon.
+    let capacity = history.len().max(bookmarks.len());
+    let mut list: Vec<Candidate> = Vec::with_capacity(capacity);
+    let mut by_key: HashMap<String, usize> = HashMap::with_capacity(capacity);
+    let mut by_look = HashMap::with_capacity(capacity);
+    let visits = history.iter().map(|row| {
+        (
+            &row.url,
+            &row.title,
+            &row.favicon,
+            row.visits,
+            row.last_visit,
+            false,
+        )
+    });
+    let saved = bookmarks
+        .iter()
+        .map(|row| (&row.url, &row.title, &row.favicon, 0.0, 0.0, true));
+    for (url, title, favicon, visits, last_visit, bookmarked) in visits.chain(saved) {
+        let vacant = match by_key.entry(key(url)) {
+            Entry::Occupied(row) => {
+                if bookmarked {
+                    list[*row.get()].bookmarked = true;
+                }
+                continue;
+            }
+            Entry::Vacant(row) => row,
+        };
+        let text = PageText::new(url, title, vacant.key().clone());
+        vacant.insert(list.len());
+        by_look.entry(look_key(url)).or_insert(list.len());
         list.push(Candidate {
-            url: row.url.clone(),
-            title: row.title.clone(),
-            favicon: row.favicon.clone(),
-            visits: row.visits,
-            last_visit: row.last_visit,
-            bookmarked: bookmark_keys.contains(&text.key),
+            url: url.clone(),
+            title: title.clone(),
+            favicon: favicon.clone(),
+            visits,
+            last_visit,
+            bookmarked,
             tab_id: None,
             cleaned_id: None,
             text,
         });
-    }
-    for candidate in bookmark_list {
-        if !by_key.contains_key(&candidate.text.key) {
-            by_key.insert(candidate.text.key.clone(), list.len());
-            list.push(candidate);
-        }
-    }
-    let mut by_look = HashMap::new();
-    for (index, candidate) in list.iter().enumerate() {
-        by_look.entry(look_key(&candidate.url)).or_insert(index);
     }
     Pool {
         list,
@@ -364,7 +365,7 @@ fn tabs_over(
                 .entry(tab.url.clone())
                 .or_insert_with(|| tab.id.clone());
         }
-        let text = PageText::new(&tab.url, &tab.title, key);
+        let text = PageText::new(&tab.url, &tab.title, key(&tab.url));
         if over.tab_ids.contains_key(&text.key) {
             continue;
         }
@@ -392,7 +393,7 @@ fn tabs_over(
         if row.url.is_empty() {
             continue;
         }
-        let text = PageText::new(&row.url, &row.title, key);
+        let text = PageText::new(&row.url, &row.title, key(&row.url));
         if over.tab_ids.contains_key(&text.key) || over.cleaned_ids.contains_key(&text.key) {
             continue;
         }
@@ -1015,7 +1016,7 @@ impl SuggestionIndex {
                 };
             }
             // The page it looks like names it, and folds into it.
-            let twin = pool.by_look.get(&look_key(url)).map(|&i| &pool.list[i]);
+            let twin = pool.by_look.get(look_key_ref(url)).map(|&i| &pool.list[i]);
             row.unwrap_or_else(|| Suggestion::Page {
                 url: url.into(),
                 title: twin.map(|c| c.title.clone()).unwrap_or_default(),
@@ -1049,7 +1050,7 @@ impl SuggestionIndex {
                 .tab_id
                 .as_deref()
                 .or_else(|| over.tab_ids.get(&c.text.key).map(String::as_str))
-                .or_else(|| over.tab_looks.get(&look_key(&c.url)).map(String::as_str));
+                .or_else(|| over.tab_looks.get(look_key_ref(&c.url)).map(String::as_str));
             let cleaned_id = if tab_id.is_some() {
                 None
             } else {
@@ -1164,7 +1165,7 @@ impl SuggestionIndex {
                 if let Suggestion::Page { url, tab_id, .. } = &mut row
                     && tab_id.is_none()
                 {
-                    *tab_id = over.tab_looks.get(&look_key(url)).cloned();
+                    *tab_id = over.tab_looks.get(look_key_ref(url)).cloned();
                 }
                 row
             })
@@ -1234,6 +1235,37 @@ impl SuggestionIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_bookmarks_keep_the_first_history_row_and_the_first_unvisited_bookmark() {
+        let history = ["https://a.test/#new", "https://a.test/#old"].map(|url| SuggestHistory {
+            url: url.into(),
+            title: url.into(),
+            favicon: Some("visited".into()),
+            visits: 3.,
+            last_visit: 42.,
+        });
+        let bookmarks = [
+            "https://b.test/",
+            "https://a.test",
+            "https://b.test/#dup",
+            "https://a.test/",
+        ]
+        .map(|url| SuggestBookmark {
+            url: url.into(),
+            title: "saved".into(),
+            favicon: None,
+        });
+        let rows = pool(&history, &bookmarks, &page_key);
+        assert_eq!(rows.list.len(), 2);
+        assert!(rows.list.iter().all(|r| r.bookmarked));
+        assert_eq!(rows.list[0].title, history[0].title);
+        assert_eq!(rows.list[0].visits, 3.);
+        assert_eq!(rows.list[0].favicon, history[0].favicon);
+        assert_eq!(rows.list[1].url, bookmarks[0].url);
+        assert_eq!(rows.by_look["a.test"], 0);
+        assert_eq!(rows.by_key["https://b.test"], 1);
+    }
 
     #[test]
     fn visit_evidence_halves_continuously_and_bookmarks_and_tabs_stay_eligible() {

@@ -239,11 +239,25 @@ pub struct CommandBar {
 }
 
 impl CommandBar {
+    /// A closed palette stays attached to its window. Keep the index through
+    /// the fade, then release it without dropping thousands of strings on the UI thread.
+    fn release_source(&mut self, cx: &App) {
+        if let Some((_, source)) = self.source.take()
+            && source.row_count() >= 1_000
+            && let Some(source) = Rc::into_inner(source)
+        {
+            cx.background_executor()
+                .spawn(async move { drop(source) })
+                .detach();
+        }
+    }
+
     /// The background replay's field, rows and selection, and where the bar was last drawn.
     pub fn dev_state(&self, cx: &App) -> serde_json::Value {
         let (open, shown) = (self.is_open(cx), self.drawn.shown);
         serde_json::json!({
             "typed": self.typed, "completion": self.completion, "selected": self.selected,
+            "sourceRows": self.source.as_ref().map(|(_, source)| source.row_count()),
             "scope": self.scope, "rows": self.items, "sections": self.sections,
             "pageContext": self.page_context, "newTab": self.new_tab,
             "open": open, "progress": shown, "moving": if open { shown < 1. } else { shown > 0. },
@@ -326,6 +340,9 @@ impl CommandBar {
             // Only a bar that was open (or is still fading) has anything to redraw.
             let closing = self.drawn.shown > 0. || self.session.is_some();
             self.session = None;
+            if self.drawn.shown == 0. {
+                self.release_source(cx);
+            }
             self.addons = None;
             self.sync_requests(cx);
             if closing {
@@ -360,7 +377,7 @@ impl CommandBar {
         self.search_tabs = panel.mode.as_deref() == Some("searchTabs");
         self.initial.clone_from(&panel.initial_text);
         // The palette shows an address without its scheme (CommandBar.tsx initial).
-        self.source = None;
+        self.release_source(cx);
         self.typed = strip_scheme(&panel.initial_text).to_owned();
         self.edited = false;
         self.suppress_completion = false;
@@ -398,7 +415,7 @@ impl CommandBar {
     /// Before anything is typed (usePaletteStart, currentPageActions): the page's actions for ⌘L on a page, else the
     /// window's recent tabs and the space's frequent sites.
     fn show_start(&mut self, cx: &mut Context<Self>) {
-        self.source = None;
+        self.release_source(cx);
         use bay_core::input::search_history::SearchTemplates;
         use bay_runtime::palette_start::{PaletteRow, current_page_actions, palette_start_for};
         let b = self.host.store(cx);
@@ -618,7 +635,7 @@ impl CommandBar {
             .flatten();
         let cleared = self.history_cleared(cx);
         if cleared {
-            self.source = None;
+            self.release_source(cx);
         }
         if !late {
             self.plugin = None;
@@ -705,10 +722,17 @@ impl CommandBar {
         }
         let engine = self.engine(cx);
         let current_revision = self.host.revision(cx);
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|(rev, _)| *rev != current_revision)
+        {
+            self.release_source(cx);
+        }
         let b = self.host.store(cx);
         let source = match &self.source {
-            Some((revision, source)) if *revision == current_revision => source.clone(),
-            _ => {
+            Some((_, source)) => source.clone(),
+            None => {
                 let url = b
                     .active_tab_id(&self.window_id, None)
                     .and_then(|id| b.tabs.get(&id))
@@ -1028,7 +1052,7 @@ impl CommandBar {
                 );
             }
         });
-        self.source = None;
+        self.release_source(cx);
         self.restore_typed(cx);
         self.refresh_typed(cx);
         cx.notify();

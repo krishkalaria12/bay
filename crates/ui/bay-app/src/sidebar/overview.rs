@@ -16,6 +16,7 @@ use std::collections::HashMap;
 const COLUMN: f32 = 260.;
 const PAD: f32 = space::SMALL;
 const PICTURE: (f32, f32) = (58., 40.);
+const ROW_HEIGHT: f32 = PICTURE.1 + 2. * space::LABEL;
 /// The mark of a space's color before its name.
 const MARK: (f32, f32) = (4., 22.);
 
@@ -25,6 +26,8 @@ pub(crate) struct Overview {
     previous: Option<FocusHandle>,
     columns: ScrollHandle,
     lists: HashMap<String, ScrollHandle>,
+    #[cfg(feature = "harness")]
+    pub(crate) rendered_cards: usize,
 }
 
 impl Overview {
@@ -104,8 +107,13 @@ impl BrowserWindow {
     pub(crate) fn render_overview(
         &mut self,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        #[cfg(feature = "harness")]
+        {
+            self.sidebar.overview.rendered_cards = 0;
+        }
         let focus = self.sidebar.overview.focus.clone()?;
         let b = &self.shell.read(cx).store;
         let win = b.windows.get(&self.id)?;
@@ -120,6 +128,11 @@ impl BrowserWindow {
         let roles = &theme.roles(Ground::Panel);
         let (hovered, selected_fill) = (ink(roles.hovered), ink(roles.selected));
         let row_corner = corner::nested(corner::CARD, PAD / 2.);
+        // Keep every tab stop while navigating by keyboard or building the
+        // accessibility tree. A focused button also survives a switch to mouse.
+        let all_rows = window.is_a11y_active()
+            || window.last_input_was_keyboard()
+            || (focus.contains_focused(window, cx) && !focus.is_focused(window));
         let mut columns = Vec::new();
         for id in &b.space_order {
             let Some(space) = b.spaces.get(id) else {
@@ -131,9 +144,9 @@ impl BrowserWindow {
             let (select, drop_id, source, owner) =
                 (id.clone(), id.clone(), id.clone(), self.id.clone());
             let mut cards = b
-                .view_tab_ids(&self.id, Some(id))
-                .into_iter()
-                .filter_map(|key| b.tabs.get(&key))
+                .list_ids(id)
+                .iter()
+                .filter_map(|key| b.tabs.get(key))
                 .filter(|tab| {
                     tab.space_id == *id && !bay_state::store::is_incognito_space(&tab.space_id)
                 })
@@ -143,8 +156,25 @@ impl BrowserWindow {
                     .cmp(&a.pinned_page())
                     .then_with(|| b.last_active_at.0.total_cmp(&a.last_active_at.0))
             });
-            let mut rows = Vec::new();
-            for tab in cards {
+            let count = cards.len();
+            let shown = if all_rows || count <= 40 {
+                0..count
+            } else {
+                let layout =
+                    bay_widgets::ListLayout::from_heights(std::iter::repeat_n(ROW_HEIGHT, count));
+                bay_widgets::visible_range(&layout, scroll)
+            };
+            #[cfg(feature = "harness")]
+            {
+                self.sidebar.overview.rendered_cards += shown.len();
+            }
+            // Spacers retain the full scroll extent and column drop target.
+            let spacer = |n: usize| div().flex_none().h(px(n as f32 * ROW_HEIGHT));
+            let mut rows = Vec::with_capacity(shown.len() + 2);
+            if shown.start > 0 {
+                rows.push(spacer(shown.start));
+            }
+            for &tab in &cards[shown.clone()] {
                 let title: SharedString = tab_title(tab).into();
                 let card = Card {
                     id: tab.id.clone(),
@@ -243,6 +273,7 @@ impl BrowserWindow {
                 rows.push(
                     div()
                         .w_full()
+                        .h(px(ROW_HEIGHT))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -254,7 +285,9 @@ impl BrowserWindow {
                         .when(b.space_order.len() > 1, |d| d.child(button)),
                 );
             }
-            let count = rows.len();
+            if shown.end < count {
+                rows.push(spacer(count - shown.end));
+            }
             columns.push(
                 div()
                     .id(SharedString::from(format!("overview-column:{id}")))

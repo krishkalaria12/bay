@@ -178,6 +178,7 @@ impl BrowserWindow {
     pub fn dev_overlay_state(&self, cx: &App) -> serde_json::Value {
         serde_json::json!({
             "palette": self.command_bar.read(cx).dev_state(cx),
+            "overviewRenderedCards": self.sidebar.overview.rendered_cards,
             "switcher": self.switcher.as_ref().map(switcher::TabSwitcher::dev_state),
             "hover": self.sidebar.hover.as_ref().map(|h| format!("{:?}", h.target)),
             "findText": self.find_field.read(cx).text(),
@@ -1875,7 +1876,7 @@ impl Render for BrowserWindow {
                     root.child(self.command_bar.clone())
                 },
             )
-            .children(self.render_overview(&theme, cx))
+            .children(self.render_overview(&theme, window, cx))
             .children(live_icon)
             .children(crate::tidy::preview::overlay(&self.id, cx))
             .children(crate::onboarding::overlay(&self.id, cx))
