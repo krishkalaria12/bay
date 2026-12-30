@@ -159,6 +159,19 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 impl PhoneTelemetry {
+    pub(crate) fn sync_state_bytes(&self, bytes: u64, now_ms: i64) {
+        let mut state = self.lock();
+        if bytes > 0 && state.client.saved.sharing {
+            let now = now_ms as f64;
+            state.client.record(
+                "usage_counts",
+                json!({"sync_state_bytes": bytes}),
+                random_id(now),
+                now,
+            );
+        }
+    }
+
     pub(crate) fn sync_records_skipped(&self, kind: &'static str, count: usize, now_ms: i64) {
         let mut state = self.lock();
         if count > 0 && state.client.saved.sharing {
@@ -683,6 +696,19 @@ mod tests {
         assert!(phone.set_sharing(true, START + 2));
         let before = phone.lock().client.queued();
         phone.icon_fill(0, START + 3);
+        assert_eq!(phone.lock().client.queued(), before + 1);
+    }
+
+    #[test]
+    fn sync_writes_require_consent_and_nonzero_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = open(dir.path(), SettingsPlatform::Ios, true);
+        phone.sync_state_bytes(4096, START + 1);
+        assert_eq!(phone.lock().client.queued(), 0);
+        assert!(phone.set_sharing(true, START + 2));
+        let before = phone.lock().client.queued();
+        phone.sync_state_bytes(0, START + 3);
+        phone.sync_state_bytes(4096, START + 4);
         assert_eq!(phone.lock().client.queued(), before + 1);
     }
 

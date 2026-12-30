@@ -228,7 +228,7 @@ fn deps(chain: &Arc<Chain>, store: &Arc<MemStore>, now: i64) -> CycleDeps {
         store: store.clone(),
         bar_title: "Bookmarks bar".into(),
         history_limit: HISTORY_LIMIT,
-        save: Arc::new(|_| Ok(())),
+        save: Arc::new(|_, _| Ok(())),
         new_sync_id: Arc::new(|| "phone-space".into()),
         now: Arc::new(move || now),
     }
@@ -446,7 +446,7 @@ fn phone_idle_cycles_skip_disk_saves_while_updating_last_synced_at_and_catching_
     let clock_now = Arc::new(AtomicI64::new(mac.now));
     let clock_now_c = clock_now.clone();
     let deps = CycleDeps {
-        save: Arc::new(move |_| {
+        save: Arc::new(move |_, _| {
             saves_c.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }),
@@ -806,4 +806,53 @@ fn a_phone_joins_sixty_thousand_records_and_keeps_syncing_the_next_space() {
         assert_eq!(doc.scopes["p:work"].vv["writer"], 2);
         assert_eq!(doc.scopes["p:personal"].vv["writer"], 600);
     });
+}
+
+#[test]
+fn randomized_cycles_replay_like_a_full_document_at_every_save() {
+    use super::saved::SavedDoc;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let (mut saved, _) = SavedDoc::load(path.clone());
+    let mut doc = SyncDoc::new("phone");
+    saved.start(doc.clone()).unwrap();
+    let saved = Mutex::new(saved);
+    let chain = Arc::new(Chain::default());
+    let mut mac = Computer::new();
+    mac.sync(&chain);
+    let store = phone(mac.now);
+    let deps = CycleDeps {
+        save: Arc::new(move |doc, turn| {
+            let mut saved = saved.lock().unwrap();
+            saved.save(doc, turn, doc.types).unwrap();
+            let mut expected = doc.clone();
+            if let Some((name, scope)) = turn {
+                expected.scopes.insert(name.to_owned(), scope.clone());
+            }
+            let (reopened, actual) = SavedDoc::load(path.clone());
+            assert_eq!(
+                serde_json::to_vec(&actual.unwrap()).unwrap(),
+                serde_json::to_vec(&expected).unwrap()
+            );
+            *saved = reopened;
+            Ok(())
+        }),
+        ..deps(&chain, &store, mac.now)
+    };
+    let mut seed = 193u32;
+    for step in 0..48 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        store.dispatch(Action::Visit {
+            space_id: "personal".into(),
+            url: format!("https://example.test/{}", seed % 13),
+            title: seed.to_string(),
+            favicon: None,
+            now: mac.now + step,
+        });
+        doc.types.tabs = seed & 16 == 0;
+        if seed & 32 == 0 {
+            mac.sync(&chain);
+        }
+        pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    }
 }
