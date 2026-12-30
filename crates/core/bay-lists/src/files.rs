@@ -310,6 +310,7 @@ fn compile(lists: &[ListSource], path: impl Fn(&str) -> PathBuf) -> Blocker {
         .map(|(list, text)| FilterList {
             text,
             hosts: list.hosts,
+            security: crate::security_list(&list.id),
             // As in uBO, only its own uAssets lists may invoke privileged scriptlets.
             permissions: u8::from(list.id.starts_with("ublock-")),
         })
@@ -456,7 +457,7 @@ pub fn write_stand_in(bundled: &Path, lists: &[ListSource]) -> io::Result<Vec<St
 }
 
 /// Bump with a change to how lists become WebKit rules: every WebKit rule list a host compiled is rebuilt.
-pub const WEBKIT_RULES_FORMAT: &str = "bay-webkit-rules 1";
+pub const WEBKIT_RULES_FORMAT: &str = "bay-webkit-rules 2";
 
 /// The key WebKit rules for `ids` (and the person's own `extra` rules) were made for: a host keeps its compiled rule
 /// lists while the key is the same.
@@ -625,7 +626,7 @@ mod tests {
         assert!(
             std::fs::read_to_string(dir.join("engine.key"))
                 .unwrap()
-                .starts_with("bay-adblock 8\nublock-filters ")
+                .starts_with("bay-adblock 9\nublock-filters ")
         );
 
         let second = build(dir, &lists, None, true);

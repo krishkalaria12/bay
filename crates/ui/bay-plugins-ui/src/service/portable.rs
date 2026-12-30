@@ -115,9 +115,8 @@ pub(super) fn start(
     ));
     let cleanup = resources.clone();
     let (host, receiver) =
-        PluginHost::spawn_with_cleanup(&executable()?, generation, &source, move || {
-            cleanup.stop()
-        })?;
+        PluginHost::spawn_with_cleanup(&executable()?, generation, &source, move || cleanup.stop())
+            .inspect_err(|_| desktop.count("plugin_host_failed"))?;
     let events = resources.tasks.events();
     let sensitive = inspector::private(&package.manifest);
     let epoch = SystemTime::now()
@@ -240,6 +239,7 @@ pub(super) fn start(
                     error,
                 } => {
                     if g == generation {
+                        desktop.count("plugin_host_failed");
                         stop_one(&id, Status::Failed, Some(&inspector::plain(&error)));
                     }
                     cx.update(|cx| cx.refresh_windows());
@@ -248,6 +248,7 @@ pub(super) fn start(
             }
         }
         if current(&id, generation) {
+            desktop.count("plugin_host_failed");
             stop_one(&id, Status::Failed, Some("The plugin process exited"));
             cx.update(|cx| cx.refresh_windows());
         }

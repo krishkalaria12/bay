@@ -122,13 +122,17 @@ impl Blocker {
         })
     }
 
-    /// Whether a category's switch shows on: the blocker on and one of its lists on (categoryOn).
+    pub fn list_on(&self, list: &FilterList) -> bool {
+        list.enabled && (self.enabled || list.category == "security")
+    }
+
+    /// Selecting a security list leaves the ordinary blocker switch alone.
+    pub fn enabling_list_turns_on_blocker(&self, id: &str) -> bool {
+        !self.enabled && !self.lists_in("security").any(|list| list.id == id)
+    }
+
     pub fn category_on(&self, category: &str) -> bool {
-        self.enabled
-            && self
-                .lists
-                .iter()
-                .any(|l| l.category == category && l.enabled)
+        self.lists_in(category).any(|list| self.list_on(list))
     }
 
     /// The lists of a category.
@@ -150,7 +154,10 @@ impl Blocker {
             })
             .map(|l| (l.id.clone(), on))
             .collect();
-        let any_on = CATEGORIES.iter().any(|c| {
+        if category == "security" {
+            return (lists, None);
+        }
+        let any_on = CATEGORIES.iter().filter(|c| c.id != "security").any(|c| {
             if c.id == category {
                 on
             } else {
@@ -586,6 +593,27 @@ mod tests {
                 .unwrap()
                 .unreadable
         );
+    }
+
+    #[test]
+    fn security_lists_are_independent_of_ordinary_blocking() {
+        let mut b = blocker();
+        b.lists.push(FilterList {
+            id: "curben-phishing".into(),
+            category: "security".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        assert_eq!(b.category_change("ads", false).1, Some(false));
+        b.enabled = false;
+        assert!(b.category_on("security"));
+        assert!(!b.category_on("ads"));
+        assert!(!b.enabling_list_turns_on_blocker("curben-phishing"));
+        assert!(b.enabling_list_turns_on_blocker("easylist"));
+        assert_eq!(b.category_change("security", true).1, None);
+        b.lists.last_mut().unwrap().enabled = false;
+        b.enabled = true;
+        assert!(!b.category_on("security"));
     }
 
     #[test]

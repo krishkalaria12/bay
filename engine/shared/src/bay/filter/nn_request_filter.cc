@@ -295,6 +295,12 @@ struct FilterHop {
     return PausedFor(repair, main_frame, resource.url, top);
   }
 
+  // Only desktop hosts with the prepared hooks have separate security rules.
+  bool SecurityBlocked(const std::string& url, const char* type) const {
+    return request && hooks->match(request.get(), url.c_str(), /*top=*/nullptr, type,
+                                   nullptr, nullptr);
+  }
+
   void Prepare(const std::string& url, const std::string& source, const char* type,
                const char* method) {
     request.reset();
@@ -309,7 +315,7 @@ struct FilterHop {
 Decision Match(const network::ResourceRequest& request, const std::string& factory_source,
                const std::string& factory_top, FilterHop& hop, bool reuse = false) {
   RequestFilter filter = g_filter.load(std::memory_order_acquire);
-  if (!filter || !IsWeb(request.url) || hop.Paused(request, factory_top)) {
+  if (!filter || !IsWeb(request.url)) {
     hop.request.reset();
     return {};
   }
@@ -319,6 +325,10 @@ Decision Match(const network::ResourceRequest& request, const std::string& facto
   Decision result;
   if (!reuse || !hop.request) {
     hop.Prepare(request.url.spec(), context.source, TypeOf(request), request.method.c_str());
+  }
+  if (hop.Paused(request, factory_top)) {
+    result.blocked = hop.SecurityBlocked(request.url.spec(), TypeOf(request));
+    return result;
   }
   result.blocked =
       hop.request
@@ -1438,11 +1448,15 @@ scoped_refptr<base::SequencedTaskRunner> FilterTaskRunner() {
 // Keep the throttle's reference until the loader takes its own, or the
 // navigation ends. Re-evaluate policy independently on each sequence.
 bool NavigationBlocked(FilterHop& hop, RequestFilter filter, content::NavigationHandle* navigation,
-                       const std::string& source, const std::string& top, const char* type) {
+                       const std::string& source, const std::string& top, const char* type,
+                       bool paused) {
   const std::string& url = navigation->GetURL().spec();
   const char* method = navigation->IsPost() ? "POST" : "GET";
   hop.navigation_id = navigation->GetNavigationId();
   hop.Prepare(url, source, type, method);
+  if (paused) {
+    return hop.SecurityBlocked(url, type);
+  }
   return hop.request
              ? hop.hooks->match(hop.request.get(), url.c_str(), top.c_str(), type, nullptr, nullptr)
              : filter(url.c_str(), source.c_str(), top.c_str(), type, method, nullptr, nullptr);
@@ -1466,11 +1480,11 @@ class RequestFilterThrottle : public content::NavigationThrottle {
     content::NavigationHandle* navigation = navigation_handle();
     const GURL& url = navigation->GetURL();
     content::RenderFrameHost* parent = navigation->GetParentFrameOrOuterDocument();
-    if (!filter || !parent || !IsWeb(url) ||
-        RepairFor(parent).Allows(OriginURL(
-            parent->GetOutermostMainFrame()->GetLastCommittedOrigin()))) {
+    if (!filter || !parent || !IsWeb(url)) {
       return PROCEED;
     }
+    const bool paused = RepairFor(parent).Allows(
+        OriginURL(parent->GetOutermostMainFrame()->GetLastCommittedOrigin()));
     // The network loader sees the initiator origin. For web parents only the
     // hostname contributes to network matching, so use the same origin here.
     const GURL& parent_url = parent->GetLastCommittedURL();
@@ -1480,7 +1494,7 @@ class RequestFilterThrottle : public content::NavigationThrottle {
             : parent_url.spec();
     const std::string top =
         parent->GetOutermostMainFrame()->GetLastCommittedURL().spec();
-    return NavigationBlocked(hop_, filter, navigation, source, top, "subdocument")
+    return NavigationBlocked(hop_, filter, navigation, source, top, "subdocument", paused)
                ? BLOCK_REQUEST_AND_COLLAPSE
                : PROCEED;
   }
@@ -1523,12 +1537,10 @@ class MainFrameThrottle : public content::NavigationThrottle {
                          navigation->GetWebContents()->GetWeakPtr()));
       return CANCEL;
     }
-    if (navigation->IsInPrimaryMainFrame() &&
-        RepairFor(navigation->GetWebContents()->GetPrimaryMainFrame())
-            .Allows(RepairOrigin(navigation->GetURL()))) {
-      return PROCEED;
-    }
-    if (!NavigationBlocked(hop_, filter, navigation, url, url, "document")) {
+    const bool paused = navigation->IsInPrimaryMainFrame() &&
+                        RepairFor(navigation->GetWebContents()->GetPrimaryMainFrame())
+                            .Allows(RepairOrigin(navigation->GetURL()));
+    if (!NavigationBlocked(hop_, filter, navigation, url, url, "document", paused)) {
       return PROCEED;
     }
     // A prerender just stops: nothing is shown, and a real visit is asked again.
@@ -1681,7 +1693,9 @@ bool ShouldBlockWebSocket(content::RenderFrameHost* frame,
       frame ? OriginURL(frame->GetOutermostMainFrame()->GetLastCommittedOrigin())
             : source;
   if (RepairFor(frame).Allows(top)) {
-    return false;
+    FilterHop hop;
+    hop.Prepare(url.spec(), source, "websocket", "GET");
+    return hop.SecurityBlocked(url.spec(), "websocket");
   }
   return filter(url.spec().c_str(), source.c_str(), top.c_str(), "websocket",
                 "GET", nullptr, nullptr);

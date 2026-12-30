@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::calc::calculate;
+use super::suggest_privacy::looks_sensitive;
 use super::url::{host_of, search_url_for};
 use super::{Pattern, pattern};
 use crate::js;
@@ -171,6 +172,7 @@ pub fn should_fetch_suggestions(query: &str) -> Option<&str> {
         || ADDRESS_OR_PATH.is_match(words)
         || ARITHMETIC.is_match(words)
         || calculate(words).is_some()
+        || looks_sensitive(words)
     {
         return None;
     }

@@ -277,6 +277,25 @@ pub unsafe extern "C" fn bay_lists_selected_ids(lists: *const BayLists) -> *mut 
     }
 }
 
+/// Selected lists to check for updates. Security feeds refresh independently of the ad blocker.
+///
+/// # Safety
+/// `lists` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_lists_update_ids(lists: *const BayLists) -> *mut c_char {
+    // SAFETY: as the caller's.
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            let state = lists.lock();
+            let mut ids = state.settings.selected_in_order(&lists.catalogue);
+            if !state.settings.enabled {
+                ids.retain(|id| crate::security_list(id));
+            }
+            give_json(&json!(ids))
+        })
+    }
+}
+
 /// The URLs to download list `id` from, first choice first: a JSON array, or null for a list the catalogue lacks.
 ///
 /// # Safety
@@ -778,16 +797,18 @@ pub unsafe extern "C" fn bay_lists_webkit_key(
     directory: *const c_char,
     lists: *const c_char,
     extra: *const c_char,
+    security: bool,
 ) -> *mut c_char {
     guard(std::ptr::null_mut(), || {
         // SAFETY: as the caller's.
-        let (Some(directory), Some(sources), extra) = (
+        let (Some(directory), Some(mut sources), extra) = (
             unsafe { read(directory) },
             unsafe { sources_of(lists) },
             unsafe { read(extra) },
         ) else {
             return std::ptr::null_mut();
         };
+        sources.retain(|list| crate::security_list(&list.id) == security);
         let ids: Vec<String> = sources
             .iter()
             .filter(|list| files::list_path(Path::new(&directory), &list.id).exists())
@@ -796,7 +817,11 @@ pub unsafe extern "C" fn bay_lists_webkit_key(
         give(files::webkit_rules_key(
             Path::new(&directory),
             &ids,
-            &extra.unwrap_or_default(),
+            if security {
+                ""
+            } else {
+                extra.as_deref().unwrap_or_default()
+            },
         ))
     })
 }
@@ -810,20 +835,26 @@ pub unsafe extern "C" fn bay_lists_webkit_rule_chunks(
     directory: *const c_char,
     lists: *const c_char,
     extra: *const c_char,
+    security: bool,
 ) -> *mut c_char {
     guard(std::ptr::null_mut(), || {
         // SAFETY: as the caller's.
-        let (Some(directory), Some(sources), extra) = (
+        let (Some(directory), Some(mut sources), extra) = (
             unsafe { read(directory) },
             unsafe { sources_of(lists) },
             unsafe { read(extra) },
         ) else {
             return std::ptr::null_mut();
         };
+        sources.retain(|list| crate::security_list(&list.id) == security);
         give(files::webkit_rule_chunks(
             Path::new(&directory),
             &sources,
-            &extra.unwrap_or_default(),
+            if security {
+                ""
+            } else {
+                extra.as_deref().unwrap_or_default()
+            },
         ))
     })
 }
@@ -974,6 +1005,43 @@ mod tests {
         // SAFETY: as above, released once.
         unsafe { bay_string_free(raw) };
         value
+    }
+
+    #[test]
+    fn only_selected_security_feeds_update_while_ad_blocking_is_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = text(directory.path().to_str().unwrap());
+        let catalogue = text(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../packages/chromium/macos/filter_lists.json"
+        ));
+        // SAFETY: all strings are live and the test owns the returned lists.
+        unsafe {
+            let lists = bay_lists_open(dir.as_ptr(), catalogue.as_ptr(), NONE);
+            assert_eq!(
+                take(bay_lists_update_ids(lists)),
+                take(bay_lists_selected_ids(lists))
+            );
+            bay_lists_set_enabled(lists, false);
+            assert_eq!(
+                take(bay_lists_update_ids(lists)),
+                json!(["ublock-badware", "urlhaus-1", "curben-phishing"])
+            );
+            assert_eq!(
+                bay_lists_set_list(lists, c"curben-phishing".as_ptr(), false),
+                1
+            );
+            assert_eq!(
+                take(bay_lists_update_ids(lists)),
+                json!(["ublock-badware", "urlhaus-1"])
+            );
+            assert!(!bay_lists_enabled(lists));
+            assert!(bay_lists_set_enabled(lists, true));
+            let ids = take(bay_lists_update_ids(lists));
+            assert_eq!(ids, take(bay_lists_selected_ids(lists)));
+            assert!(!ids.as_array().unwrap().contains(&json!("curben-phishing")));
+            bay_lists_free(lists);
+        }
     }
 
     #[test]
@@ -1259,6 +1327,7 @@ mod tests {
             ("catalogue_size", |l| bay_lists_catalogue_size(l) == 0),
             ("known", |l| !bay_lists_known(l, c"a".as_ptr())),
             ("selected", |l| no_text(bay_lists_selected(l))),
+            ("update_ids", |l| no_text(bay_lists_update_ids(l))),
             ("selected_ids", |l| no_text(bay_lists_selected_ids(l))),
             ("urls", |l| no_text(bay_lists_urls(l, c"a".as_ptr()))),
             ("live", |l| no_text(bay_lists_live(l))),
@@ -1361,10 +1430,10 @@ mod tests {
                 bay_lists_store(dir, c"a".as_ptr(), body.as_ptr(), body.len(), 1.0) == -2
             });
             survives_a_panic("webkit_key", || {
-                no_text(bay_lists_webkit_key(dir, selected, NONE))
+                no_text(bay_lists_webkit_key(dir, selected, NONE, false))
             });
             survives_a_panic("webkit_rule_chunks", || {
-                no_text(bay_lists_webkit_rule_chunks(dir, selected, NONE))
+                no_text(bay_lists_webkit_rule_chunks(dir, selected, NONE, false))
             });
 
             let bundled = directory.path().join("bundled");
@@ -1478,11 +1547,11 @@ mod tests {
                 ),
                 (
                     "webkit_key",
-                    no_text(bay_lists_webkit_key(NONE, NONE, NONE)),
+                    no_text(bay_lists_webkit_key(NONE, NONE, NONE, false)),
                 ),
                 (
                     "webkit_rule_chunks",
-                    no_text(bay_lists_webkit_rule_chunks(NONE, NONE, NONE)),
+                    no_text(bay_lists_webkit_rule_chunks(NONE, NONE, NONE, false)),
                 ),
             ] {
                 assert!(fell_back, "{name}");

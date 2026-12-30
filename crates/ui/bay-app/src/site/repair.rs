@@ -84,7 +84,7 @@ impl Target {
                 .read(cx)
                 .tab_command(&target.id, "reloadIgnoringCache");
             if requested {
-                let toast = Toast::new("shield.lefthalf.filled", "Blocking paused in this tab")
+                let toast = Toast::new("shield.lefthalf.filled", "Ad blocking paused in this tab")
                     .message("Until you leave this site")
                     .action("Resume", move |cx| {
                         // A reload changes the document stamp, but the engine
@@ -153,7 +153,7 @@ pub(super) fn resume_row(shell: &Entity<Shell>, id: &str, r: &Roles, cx: &App) -
     }
     let shell = shell.clone();
     Some(
-        MenuRow::new("repair-resume", "Resume Blocking", r)
+        MenuRow::new("repair-resume", "Resume Ad Blocking", r)
             .icon("shield.lefthalf.filled")
             .under("Paused in this tab until you leave this site")
             .on_click(move |_, _, cx| {
@@ -270,7 +270,7 @@ pub(super) fn panel(
         if temporary == Some(false) {
             panel = panel.child(entry(
                 "repair-blocker-tab",
-                "Reload Without Blocking in This Tab",
+                "Reload Without Ad Blocking in This Tab",
                 "shield.lefthalf.filled",
                 Some("Until you leave this site"),
                 Action::Temporary(true),
@@ -279,9 +279,9 @@ pub(super) fn panel(
         panel = panel.child(entry(
             "repair-blocker",
             if blocker.allowed {
-                "Resume Blocking"
+                "Resume Ad Blocking"
             } else {
-                "Turn Off Blocking for This Site"
+                "Turn Off Ad Blocking for This Site"
             },
             "shield.lefthalf.filled",
             Some("In every space, until you change it back"),

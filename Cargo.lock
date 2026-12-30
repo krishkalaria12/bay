@@ -1334,6 +1334,7 @@ dependencies = [
  "bay-engine-api",
  "bay-live",
  "bay-plugins",
+ "bay-script-engine",
  "bay-state",
  "bay-telemetry",
  "bay-theme",
@@ -1363,6 +1364,7 @@ dependencies = [
 name = "bay-script-engine"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "oxc_allocator",
  "oxc_ast",
@@ -1376,6 +1378,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -10,10 +10,13 @@ const crates = fileURLToPath(new URL("../../crates/", import.meta.url));
 const app = join(crates, "ui/bay-app/src");
 const core = join(crates, "core/bay-telemetry");
 const schema = JSON.parse(readFileSync(join(core, "events.json"), "utf8")).events;
-const source = readdirSync(app, { recursive: true })
-  .filter((path) => path.endsWith(".rs"))
-  .map((path) => readFileSync(join(app, path), "utf8"))
-  .join("\n");
+function rustSource(directory) {
+  return readdirSync(directory, { recursive: true })
+    .filter((path) => path.endsWith(".rs"))
+    .map((path) => readFileSync(join(directory, path), "utf8"))
+    .join("\n");
+}
+const source = rustSource(app);
 
 test("every disclosed usage counter has a desktop emitter and every counter is disclosed", () => {
   const perf = readFileSync(join(core, "src/perf.rs"), "utf8");
@@ -21,7 +24,7 @@ test("every disclosed usage counter has a desktop emitter and every counter is d
   const observed = readFileSync(join(app, "telemetry.rs"), "utf8");
   const engine = readFileSync(join(app, "diagnostics.rs"), "utf8");
   // The plugin service counts through its host.
-  const plugins = ["mods.rs", "portable.rs"].map((file) => readFileSync(join(crates, "ui/bay-plugins-ui/src/service", file), "utf8")).join("\n");
+  const plugins = rustSource(join(crates, "ui/bay-plugins-ui/src/service"));
   const counters = new Set();
   for (const [, field] of source.matchAll(/\bhit\(\s*"([a-z_]+)"/g)) counters.add(field);
   for (const [, field] of source.matchAll(/\bdiagnostics::add\(\s*"([a-z_]+)"/g)) counters.add(field);

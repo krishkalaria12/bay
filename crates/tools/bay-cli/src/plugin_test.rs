@@ -10,9 +10,11 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+#[cfg(not(windows))]
 use tokio::process::Command;
 
 pub const HOST: &str = "--internal-plugin-test-host";
@@ -168,18 +170,32 @@ pub async fn run(
         secrets: BTreeMap::new(),
     };
     let source = std::str::from_utf8(&source).map_err(|_| "Plugin entry must be UTF-8")?;
-    let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-        .arg(HOST)
-        .env_clear()
-        .current_dir(profile.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let mut input = child.stdin.take().ok_or("missing host input")?;
-    let mut output = BufReader::new(child.stdout.take().ok_or("missing host output")?);
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let (child, mut input, output) = {
+        use bay_script_engine::host::windows::{Mode, spawn};
+        let (child, input, output) = spawn(&exe, Mode::Scratch).map_err(|e| e.to_string())?;
+        let input = tokio::process::ChildStdin::from_std(input).map_err(|e| e.to_string())?;
+        let output = tokio::process::ChildStdout::from_std(output).map_err(|e| e.to_string())?;
+        (child, input, output)
+    };
+    #[cfg(not(windows))]
+    let (mut child, mut input, output) = {
+        let mut child = Command::new(exe)
+            .arg(HOST)
+            .env_clear()
+            .current_dir(profile.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let input = child.stdin.take().ok_or("missing host input")?;
+        let output = child.stdout.take().ok_or("missing host output")?;
+        (child, input, output)
+    };
+    let mut output = BufReader::new(output);
     let exchange = async {
         let mut request = json!({"kind":"start","source":source}).to_string();
         let mut calls = 0;
@@ -262,6 +278,9 @@ pub async fn run(
             }
         };
         drop(input);
+        #[cfg(windows)]
+        let status = tokio::task::spawn_blocking(child.waiter()?).await??;
+        #[cfg(not(windows))]
         let status = child.wait().await?;
         if !status.success() {
             return Err(io::Error::other(format!("host exited with {status}")));
@@ -275,6 +294,7 @@ pub async fn run(
         },
         _ = tokio::signal::ctrl_c() => Err("plugin test cancelled".into()),
     };
+    #[cfg(not(windows))]
     if result.is_err() {
         let _ = child.kill().await;
         let _ = child.wait().await;

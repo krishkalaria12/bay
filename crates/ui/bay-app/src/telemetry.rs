@@ -720,15 +720,14 @@ pub fn tick(b: &bay_state::Browser) {
     deliver();
 }
 
-fn active_filter(state: &Value, id: &str) -> bool {
-    state["enabled"] == true
-        && state["lists"].as_array().is_some_and(|lists| {
-            lists.iter().any(|list| {
-                list["id"] == id
-                    && list["enabled"] == true
-                    && list["filters"].as_f64().is_some_and(|n| n > 0.0)
-            })
+fn active_security_list(state: &Value, id: &str) -> bool {
+    state["lists"].as_array().is_some_and(|lists| {
+        lists.iter().any(|list| {
+            list["id"] == id
+                && list["enabled"] == true
+                && list["filters"].as_f64().is_some_and(|n| n > 0.0)
         })
+    })
 }
 
 /// How soon the content blocker's first engine was live, asked once the launch has settled.
@@ -758,8 +757,9 @@ fn blocker_ready() {
                 json!({
                     "ready_ms": state["stats"]["readyMs"],
                     "ready_from": from,
-                    "phishing_list_active": active_filter(&state, "curben-phishing"),
-                    "malware_list_active": active_filter(&state, "urlhaus-1"),
+                    "blocker_enabled": state["enabled"] == true,
+                    "phishing_list_active": active_security_list(&state, "curben-phishing"),
+                    "malware_list_active": active_security_list(&state, "urlhaus-1"),
                 }),
             );
         }
@@ -843,18 +843,20 @@ mod tests {
     };
 
     #[test]
-    fn only_enabled_loaded_lists_count_as_active() {
+    fn security_lists_require_loaded_rules_but_not_ad_blocking() {
         let mut state = json!({"enabled":true,"lists":[
             {"id":"curben-phishing","enabled":true,"filters":42.0},
             {"id":"urlhaus-1","enabled":true,"filters":0},
             {"id":"other","enabled":false,"filters":20}
         ]});
-        assert!(active_filter(&state, "curben-phishing"));
-        assert!(!active_filter(&state, "urlhaus-1"));
-        assert!(!active_filter(&state, "other"));
-        assert!(!active_filter(&state, "missing"));
+        assert!(active_security_list(&state, "curben-phishing"));
+        assert!(!active_security_list(&state, "urlhaus-1"));
+        assert!(!active_security_list(&state, "other"));
+        assert!(!active_security_list(&state, "missing"));
         state["enabled"] = json!(false);
-        assert!(!active_filter(&state, "curben-phishing"));
+        assert!(active_security_list(&state, "curben-phishing"));
+        state["lists"][0]["enabled"] = json!(false);
+        assert!(!active_security_list(&state, "curben-phishing"));
     }
 
     struct Folder(PathBuf);

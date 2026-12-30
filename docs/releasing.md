@@ -184,10 +184,14 @@ cover the tracked versions. Missing data or a disappearing update leaves the iss
 Run `python3 scripts/check_chromium.py` locally for the report (exit 1 for drift, 2 for incomplete metadata).
 For local releases run `python3 scripts/check_chromium.py --gate` before packaging. Release planning runs the
 same security check for nightlies, stable builds and dry runs. It compares the shipping pin with the earliest
-Mac build in each recent desktop Stable announcement, even during staged rollouts. A newer build with an
-explicit High or Critical CVE rating blocks release (exit 1). Routine version and ungoogled drift are advisory.
-If the security feed is unavailable or unreadable, planning stops with an incomplete check (exit 2). Retry
-after restoring access or updating the parser. Run `python3 -m unittest scripts/test_check_chromium.py` offline.
+Mac build in each recent desktop Stable announcement, even during staged rollouts. The Linux and standalone
+Windows publish jobs use `--gate --platform linux` and `--gate --platform windows` to check the shared engine
+lock against each platform's announced builds before publishing. A newer announcement
+blocks release (exit 1) if it lists a High or Critical fix or reports exploitation in the wild. Exploitation
+blocks release even with a lower rating, no rating or no CVE identifier. Routine version and ungoogled drift
+are advisory. An unavailable or unreadable feed stops planning with an incomplete check (exit 2). A confirmed
+blocker takes precedence (exit 1) even if another entry is unreadable. Retry after restoring access or
+updating the parser. Run `python3 -m unittest scripts/test_check_chromium.py` offline.
 
 The checker uses published release metadata. It cannot establish individual backports, platform applicability or
 undisclosed fixes. Review linked announcements, validate the ungoogled patches and test the desktop builds before

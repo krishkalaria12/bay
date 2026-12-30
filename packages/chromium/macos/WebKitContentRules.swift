@@ -1,26 +1,16 @@
 import Foundation
 import WebKit
 
-/// Ad blocking on WebKit pages (Settings › Privacy's lists, the same ones Chromium pages use): bay-lists turns the
-/// chosen lists into WebKit content rules (bay_lists_webkit_rule_chunks, crates/core/bay-lists), and this compiles them into
-/// WKContentRuleLists, a chunk per list under WebKit's limit, kept in WebKit's own store by the lists' key. A launch
-/// with the same lists only looks them up. Network rules and element hiding (css-display-none) convert; scriptlets
-/// don't, so a few ads on a few sites get through. A site the blocker is paused on, or a blocker turned off, gets no
-/// rules: they're set per page as its main frame navigates.
+/// WebKit uses two sets of compiled rules so ad blocking can be paused on a page
+/// without losing selected security feeds. WebKitTab checks main-frame navigations
+/// with the shared request filter so Bay can show a warning and offer Visit Anyway.
 final class WebKitContentRules {
   static let shared = WebKitContentRules()
 
-  private static let identifierPrefix = "bay-blocker-"
-  private static let keyDefault = "BayWebKitRulesKey"
-  private static let countDefault = "BayWebKitRulesCount"
-
-  private var lists: [WKContentRuleList] = []
+  private lazy var ordinary = CompiledRules(security: false) { [weak self] in self?.reapply() }
+  private lazy var security = CompiledRules(security: true) { [weak self] in self?.reapply() }
   private var enabled = true
   private var paused: [String] = []
-  private var key: String?
-  /// The newest lists asked for: `key`, or what replaces it once compiled.
-  private var wanted: String?
-  private var compiling = false
   private var started = false
 
   /// Start with the first WebKit tab. Navigations use the available lists
@@ -35,10 +25,12 @@ final class WebKitContentRules {
     refresh()
   }
 
-  /// The rules for a page on `host`: none where the blocker is off or paused on the site.
   func rules(forHost host: String?) -> [WKContentRuleList] {
-    guard enabled, let host = host?.lowercased(), !host.isEmpty else { return enabled ? lists : [] }
-    return paused.contains { host == $0 || host.hasSuffix("." + $0) } ? [] : lists
+    let host = host?.lowercased() ?? ""
+    if !enabled || paused.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+      return security.lists
+    }
+    return security.lists + ordinary.lists
   }
 
   /// Puts the rules for `url`'s host on a page's content controller, before its main frame loads it.
@@ -52,17 +44,40 @@ final class WebKitContentRules {
     enabled = state["enabled"] as? Bool ?? false
     paused = ((state["paused"] as? [String]) ?? []).map { $0.lowercased() }
     reapply()
-    guard enabled else { return }
-    NNCoreContentBlocker.webKitRulesKey { [weak self] key in
-      guard let self, self.enabled, key != self.wanted else { return }
-      self.load(key)
-    }
+    security.refresh()
+    if enabled { ordinary.refresh() }
   }
 
   private func reapply() {
     for tab in WebKitHub.shared.liveTabs() {
       guard let view = tab.webView else { continue }
       apply(to: view.configuration.userContentController, url: view.url)
+    }
+  }
+}
+
+/// Each set has its own cache and compilation queue. A failed update leaves the
+/// most recent working rules in place.
+private final class CompiledRules {
+  private let security: Bool
+  private let updated: () -> Void
+  private var identifierPrefix: String { security ? "bay-security-" : "bay-blocker-" }
+  private var keyDefault: String { security ? "BayWebKitSecurityKey" : "BayWebKitRulesKey" }
+  private var countDefault: String { security ? "BayWebKitSecurityCount" : "BayWebKitRulesCount" }
+  private(set) var lists: [WKContentRuleList] = []
+  private var key: String?
+  private var wanted: String?
+  private var compiling = false
+
+  init(security: Bool, updated: @escaping () -> Void) {
+    self.security = security
+    self.updated = updated
+  }
+
+  func refresh() {
+    NNCoreContentBlocker.webKitRulesKey(security: security) { [weak self] key in
+      guard let self, key != self.wanted else { return }
+      self.load(key)
     }
   }
 
@@ -73,15 +88,15 @@ final class WebKitContentRules {
     if compiling { return }
     compiling = true
     let store = WKContentRuleListStore.default()!
-    let prefix = Self.identifierPrefix + Self.stableHash(key) + "-"
+    let prefix = identifierPrefix + Self.stableHash(key) + "-"
     let finish = { [weak self] (compiled: [WKContentRuleList]?) in
       guard let self else { return }
       self.compiling = false
       if let compiled {
         self.lists = compiled
         self.key = key
-        self.reapply()
-        Self.removeStale(except: prefix, store: store)
+        self.updated()
+        Self.removeStale(identifierPrefix: self.identifierPrefix, except: prefix, store: store)
       } else if self.wanted == key {
         // Asked for again at the next change.
         self.wanted = self.key
@@ -89,8 +104,8 @@ final class WebKitContentRules {
       if let wanted = self.wanted, wanted != self.key { self.load(wanted) }
     }
     let defaults = UserDefaults.standard
-    if defaults.string(forKey: Self.keyDefault) == key, defaults.object(forKey: Self.countDefault) != nil {
-      return Self.lookUp(prefix: prefix, count: defaults.integer(forKey: Self.countDefault), store: store) { found in
+    if defaults.string(forKey: self.keyDefault) == key, defaults.object(forKey: self.countDefault) != nil {
+      return Self.lookUp(prefix: prefix, count: defaults.integer(forKey: self.countDefault), store: store) { found in
         if let found { return finish(found) }
         self.compile(prefix: prefix, key: key, store: store, finish: finish)
       }
@@ -99,15 +114,15 @@ final class WebKitContentRules {
   }
 
   private func compile(prefix: String, key: String, store: WKContentRuleListStore, finish: @escaping ([WKContentRuleList]?) -> Void) {
-    NNCoreContentBlocker.webKitRules { chunks in
+    NNCoreContentBlocker.webKitRules(security: security) { chunks in
       guard let chunks else {
         NSLog("[webkit] content rules couldn't be read")
         return finish(nil)
       }
       Self.compileChunks(chunks, index: 0, prefix: prefix, store: store, compiled: []) { compiled in
         if let compiled {
-          UserDefaults.standard.set(key, forKey: Self.keyDefault)
-          UserDefaults.standard.set(compiled.count, forKey: Self.countDefault)
+          UserDefaults.standard.set(key, forKey: self.keyDefault)
+          UserDefaults.standard.set(compiled.count, forKey: self.countDefault)
           NSLog("[webkit] compiled %d content rule lists", compiled.count)
         }
         finish(compiled)
@@ -147,7 +162,7 @@ final class WebKitContentRules {
     }
   }
 
-  private static func removeStale(except prefix: String, store: WKContentRuleListStore) {
+  private static func removeStale(identifierPrefix: String, except prefix: String, store: WKContentRuleListStore) {
     store.getAvailableContentRuleListIdentifiers { identifiers in
       for identifier in identifiers ?? [] where identifier.hasPrefix(identifierPrefix) && !identifier.hasPrefix(prefix) {
         store.removeContentRuleList(forIdentifier: identifier) { _ in }
