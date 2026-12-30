@@ -1104,9 +1104,9 @@ pub fn apply_adapter(
 /// Count only batches that a new snapshot could cover for the first time. Files kept for
 /// the grace period, duplicate retries and batches beyond a gap do not advance a snapshot.
 fn needs_snapshot(state: &ScopeState, now: i64, options: &ScopeOptions) -> bool {
-    // Keep the old floor for small spaces. For larger ones, amortize a full
-    // upload over roughly its own size in edits. The file cap bounds catch-up
-    // work even for a large space with only tiny changes.
+    // Wait for enough batches however old they are, or a large space with a few edits a day
+    // would upload itself daily. Then amortize a full upload over roughly its own size in
+    // edits. The file cap and age bound catch-up work when every edit is tiny.
     const MIN_BATCHES: usize = 41;
     const MAX_AGE: i64 = 24 * 60 * 60_000;
     let mut newest = state.snapshot_at;
@@ -1129,6 +1129,7 @@ fn needs_snapshot(state: &ScopeState, now: i64, options: &ScopeOptions) -> bool 
     }
     let mut batches = HashSet::new();
     let mut bytes = 0usize;
+    let mut oldest = now;
     for file in state.files.values() {
         if file.k == FileKind::Log
             && let Some(seq) = file.s
@@ -1137,15 +1138,12 @@ fn needs_snapshot(state: &ScopeState, now: i64, options: &ScopeOptions) -> bool 
             && batches.insert((file.d.as_str(), seq))
         {
             bytes = bytes.saturating_add(file.bytes);
-            if batches.len() > options.compact_after_files
-                || now.saturating_sub(file.at) >= MAX_AGE
-                || (batches.len() >= MIN_BATCHES && bytes >= snapshot_bytes)
-            {
-                return true;
-            }
+            oldest = oldest.min(file.at);
         }
     }
-    false
+    batches.len() > options.compact_after_files
+        || (batches.len() >= MIN_BATCHES
+            && (bytes >= snapshot_bytes || now.saturating_sub(oldest) >= MAX_AGE))
 }
 
 fn covered_log(file: &FileMeta, vv: &IndexMap<String, i64>, now: i64, grace: i64) -> bool {

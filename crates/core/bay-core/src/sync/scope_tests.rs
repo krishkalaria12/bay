@@ -982,12 +982,7 @@ fn recovering_a_partial_folder_preserves_the_v1_merge_for_random_log_subsets() {
     }
 }
 
-#[test]
-fn a_large_snapshot_waits_for_its_weight_in_new_batches_or_the_file_cap() {
-    let folder = Arc::new(Folder::default());
-    folder.advance(86_400_000);
-    let mut writer = Device::new("writer", &folder, ScopeOptions::default());
-    writer.options.prune_grace = 3_600_000;
+fn snapshot_a_large_record(writer: &mut Device, folder: &Folder) {
     writer.set("x:large", json!("v".repeat(128_000)));
     writer.sync().unwrap();
     let transport = writer.transport();
@@ -1003,6 +998,15 @@ fn a_large_snapshot_waits_for_its_weight_in_new_batches_or_the_file_cap() {
         ))
         .unwrap()
     );
+}
+
+#[test]
+fn a_large_snapshot_waits_for_its_weight_in_new_batches_or_the_file_cap() {
+    let folder = Arc::new(Folder::default());
+    folder.advance(86_400_000);
+    let mut writer = Device::new("writer", &folder, ScopeOptions::default());
+    writer.options.prune_grace = 3_600_000;
+    snapshot_a_large_record(&mut writer, &folder);
     let mut reader = Device::new("reader", &folder, ScopeOptions::default());
     reader.sync().unwrap();
     reader.relaunch();
@@ -1050,23 +1054,44 @@ fn a_large_snapshot_waits_for_its_weight_in_new_batches_or_the_file_cap() {
 }
 
 #[test]
-fn a_day_old_batch_compacts_once_even_after_an_interrupted_upload() {
+fn a_few_changes_a_day_never_upload_a_large_space_more_often() {
+    const DAY: i64 = 86_400_000;
+    let folder = Arc::new(Folder::default());
+    folder.advance(DAY);
+    let mut writer = Device::new("writer", &folder, ScopeOptions::default());
+    snapshot_a_large_record(&mut writer, &folder);
+    // Only the 41st batch is worth a new snapshot.
+    for batch in 1..=82 {
+        folder.advance(DAY);
+        writer.set("x:note", json!(batch));
+        assert_eq!(writer.sync().unwrap().compacted, batch % 41 == 0, "{batch}");
+    }
+}
+
+#[test]
+fn day_old_batches_compact_once_even_after_an_interrupted_upload() {
+    const DAY: i64 = 86_400_000;
     for failure in ["before", "after"] {
         let folder = Arc::new(Folder::default());
+        folder.advance(DAY);
         let mut writer = Device::new("writer", &folder, ScopeOptions::default());
         writer.options.prune_grace = 3_600_000;
-        writer.set("x:note", json!("survives"));
-        writer.sync().unwrap();
-        folder.advance(86_400_000 - 1);
+        snapshot_a_large_record(&mut writer, &folder);
+        let snapshot_at = writer.state.snapshot_at;
+        for batch in 1..=41 {
+            folder.advance(15_000);
+            writer.set("x:note", json!(batch));
+            assert!(!writer.sync().unwrap().compacted);
+        }
+        folder.advance(DAY - 40 * 15_000 - 1);
         assert!(!writer.sync().unwrap().compacted);
         folder.advance(1);
         *writer.fail_write.lock().unwrap() = Some(failure);
         assert!(writer.sync().is_err());
-        assert_eq!(writer.state.snapshot_at, 0);
-        assert_eq!(writer.state.files.len(), 1);
+        assert_eq!(writer.state.snapshot_at, snapshot_at);
         writer.relaunch();
         assert_eq!(writer.sync().unwrap().compacted, failure == "before");
-        folder.advance(86_400_000);
+        folder.advance(DAY);
         assert!(!writer.sync().unwrap().compacted);
         let mut fresh = Device::new("fresh", &folder, ScopeOptions::default());
         fresh.sync().unwrap();
