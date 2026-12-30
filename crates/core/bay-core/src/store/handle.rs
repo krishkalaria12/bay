@@ -1,11 +1,12 @@
 //! `BrowserStore`: the object both apps hold. It keeps the browsing state, applies actions through the reducer,
 //! tells the app what changed, and saves `browser.json`: written to a
-//! temporary file and moved over the saved one, once the store has been still for a moment, and at once on `flush`.
+//! temporary file and moved over the saved one after a quiet moment, periodically during continuous edits,
+//! and at once on `flush`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -49,6 +50,8 @@ const VERSION: u64 = 2;
 
 /// How long the store has to stay still before its state is written.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
+/// Five 400 ms windows cap the wait during continuous edits, such as download progress.
+const MAX_SAVE_WINDOWS: u32 = 5;
 
 /// Hears that the state changed. Called on the thread that dispatched; the apps hop to their main thread.
 #[uniffi::export(with_foreign)]
@@ -158,7 +161,7 @@ pub struct BrowserStore {
     /// Held by whoever writes the file: the save thread, or a flush.
     saving: Arc<Mutex<()>>,
     observers: Mutex<Vec<Arc<dyn StoreObserver>>>,
-    saver: Mutex<Sender<()>>,
+    saver: SyncSender<()>,
     outcome: LoadOutcome,
 }
 
@@ -426,7 +429,8 @@ impl BrowserStore {
     }
 
     fn changed(&self, revision: u64) {
-        let _ = lock(&self.saver).send(());
+        // The writer reads the latest revision. One pending wakeup covers any number of edits.
+        let _ = self.saver.try_send(());
         let observers = lock(&self.observers).clone();
         for observer in observers {
             observer.changed(revision);
@@ -534,20 +538,29 @@ impl BrowserStore {
         };
         state.record_visit();
         let state = Arc::new(Mutex::new(state));
-        let (sender, receiver) = mpsc::channel::<()>();
+        let (sender, receiver) = mpsc::sync_channel(1);
         let saving = Arc::new(Mutex::new(()));
         let (saver_state, saver_saving, saver_file) =
             (Arc::clone(&state), Arc::clone(&saving), file.clone());
         thread::Builder::new()
             .name("bay-store-save".into())
             .spawn(move || {
-                // Waits for a change, then for the store to be still for SAVE_DELAY, then saves.
                 while receiver.recv().is_ok() {
-                    loop {
-                        match receiver.recv_timeout(SAVE_DELAY) {
-                            Ok(()) => continue,
-                            Err(RecvTimeoutError::Timeout) => break,
-                            Err(RecvTimeoutError::Disconnected) => return,
+                    // An isolated change needs just one quiet interval. During a burst
+                    // sample the one-slot queue at fixed intervals, so frequent changes
+                    // neither wake the writer repeatedly nor reset the entire wait.
+                    match receiver.recv_timeout(SAVE_DELAY) {
+                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Ok(()) => {
+                            for _ in 1..MAX_SAVE_WINDOWS {
+                                thread::sleep(SAVE_DELAY);
+                                match receiver.try_recv() {
+                                    Ok(()) => continue,
+                                    Err(TryRecvError::Empty) => break,
+                                    Err(TryRecvError::Disconnected) => return,
+                                }
+                            }
                         }
                     }
                     // A failed save stays dirty and is tried again after the next change or flush.
@@ -563,7 +576,7 @@ impl BrowserStore {
             file,
             saving,
             observers: Mutex::new(Vec::new()),
-            saver: Mutex::new(sender),
+            saver: sender,
             outcome,
         })
     }
@@ -1342,6 +1355,7 @@ mod tests {
     use super::super::model::{PreferencesUpdate, SiteSettingInput};
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
 
     struct Counter(AtomicU64);
 
@@ -1890,6 +1904,42 @@ mod tests {
         assert_eq!(
             store.translation_plan("one", url, "es", None),
             TranslationPlan::default()
+        );
+    }
+
+    #[test]
+    fn continuous_changes_cannot_postpone_an_earlier_edit_indefinitely() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 5);
+        let file = dir.path().join(STATE_FILE);
+        assert!(store.dispatch(Action::NewTab {
+            tab: tab("pending", "https://example.com/"),
+            background: true,
+        }));
+        let start = Instant::now();
+        while !file.exists() {
+            assert!(
+                start.elapsed() < SAVE_DELAY * MAX_SAVE_WINDOWS * 2,
+                "save starved by changes"
+            );
+            thread::sleep(SAVE_DELAY / 4);
+            store.edit(|data| {
+                data.tabs[0].title.push('x');
+                true
+            });
+        }
+        let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert!(
+            saved["tabs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["id"] == "pending")
+        );
+        assert!(
+            saved["tabs"][0]["title"]
+                .as_str()
+                .is_some_and(|title| title.ends_with('x'))
         );
     }
 
