@@ -12,6 +12,8 @@ use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod local;
+
 use super::canon::{canonical, without_lone_surrogates};
 use super::hlc::{Clock, Hlc, hlc_wall};
 use super::http::RelayError;
@@ -183,6 +185,8 @@ pub struct ScopeState {
     pub pending: i64,
     #[serde(skip)]
     base_cache: BaseCache,
+    #[serde(skip)]
+    changes: Option<Box<local::Changes>>,
 }
 
 impl PartialEq for ScopeState {
@@ -232,7 +236,34 @@ impl ScopeState {
         }
     }
 
+    fn set_record(&mut self, key: String, record: SyncRecord) {
+        if let Some(changes) = &mut self.changes {
+            changes.records.put(&key);
+        }
+        self.records.insert(key, record);
+    }
+
+    fn set_file(&mut self, id: String, meta: FileMeta) {
+        if let Some(changes) = &mut self.changes {
+            changes.files.put(&id);
+        }
+        self.files.insert(id, meta);
+    }
+
+    fn retain_files(&mut self, keep: impl Fn(&String) -> bool) {
+        self.files.retain(|id, _| {
+            let kept = keep(id);
+            if !kept && let Some(changes) = &mut self.changes {
+                changes.files.remove(id);
+            }
+            kept
+        });
+    }
+
     fn base_insert(&mut self, key: String, json: String) {
+        if let Some(changes) = &mut self.changes {
+            changes.base.put(&key);
+        }
         let is_new = !self.base.contains_key(&key);
         let prefix = colon_prefix(&key).map(str::to_owned);
         self.base.insert(key, json);
@@ -255,6 +286,9 @@ impl ScopeState {
             return false;
         }
         self.base_cache.all_rev = self.base_cache.all_rev.wrapping_add(1);
+        if let Some(changes) = &mut self.changes {
+            changes.base.remove(key);
+        }
         if let Some(prefix) = colon_prefix(key) {
             self.base_cache.removed(prefix, 1);
         }
@@ -447,7 +481,7 @@ fn merge_record(state: &mut ScopeState, key: &str, record: SyncRecord, clock: &m
     {
         return false;
     }
-    state.records.insert(key.into(), record);
+    state.set_record(key.into(), record);
     true
 }
 
@@ -501,6 +535,9 @@ pub fn ingest_snapshot(
     state.records.retain(|key, record| {
         if !file.records.contains_key(key) && covered(&file.vv, (&record.o.0, record.o.1)) {
             changed.insert(key.clone());
+            if let Some(changes) = &mut state.changes {
+                changes.records.remove(key);
+            }
             false
         } else {
             true
@@ -572,7 +609,7 @@ fn put_record(
     if known.is_some_and(|known| known.h >= h) {
         return;
     }
-    state.records.insert(
+    state.set_record(
         key.into(),
         SyncRecord {
             h: h.clone(),
@@ -674,6 +711,9 @@ pub fn publish_adapter(
                         && !extraction.values.contains_key(key)
                         && !ignore.is_some_and(|ignore| ignore(key, parse_base(Some(raw)).as_ref()))
                     {
+                        if let Some(changes) = &mut state.changes {
+                            changes.base.remove(key);
+                        }
                         stale.push(key.clone());
                         false
                     } else {
@@ -747,7 +787,7 @@ async fn flush_inner(
     {
         let payload = serde_json::to_string(&file).expect("a log file serializes");
         let id = transport.write(scope, &payload).await?;
-        state.files.insert(
+        state.set_file(
             id,
             FileMeta {
                 d: file.device.clone(),
@@ -888,7 +928,7 @@ fn merge_listing(
             now
         });
         if now - since > options.damaged_give_up {
-            state.files.insert(
+            state.set_file(
                 id.into(),
                 FileMeta {
                     d: String::new(),
@@ -945,7 +985,7 @@ fn merge_listing(
         match file {
             SyncFile::Snapshot(snapshot) => {
                 ingest_snapshot(state, snapshot, clock, &mut changed);
-                state.files.insert(
+                state.set_file(
                     id.clone(),
                     FileMeta {
                         d: snapshot.device.clone(),
@@ -959,7 +999,7 @@ fn merge_listing(
             }
             SyncFile::Log(log) => {
                 ingest_log(state, log, clock, &mut changed);
-                state.files.insert(
+                state.set_file(
                     id.clone(),
                     FileMeta {
                         d: log.device.clone(),
@@ -977,7 +1017,7 @@ fn merge_listing(
 
     let present: HashSet<&String> = listing.present.iter().collect();
     let files_before = state.files.len();
-    state.files.retain(|id, _| present.contains(id));
+    state.retain_files(|id| present.contains(id));
     if state.files.len() != files_before {
         mutated = true;
     }
@@ -1082,6 +1122,9 @@ pub fn apply_adapter(
         let mut removed_any = false;
         state.base.retain(|k, _| {
             if remove_keys.contains(k) {
+                if let Some(changes) = &mut state.changes {
+                    changes.base.remove(k);
+                }
                 removed_any = true;
                 if let Some(prefix) = colon_prefix(k) {
                     *removed_counts.entry(prefix.to_owned()).or_insert(0) += 1;
@@ -1180,7 +1223,7 @@ async fn prune_files(
     if !prune.is_empty() {
         transport.remove(scope, &prune).await?;
         let prune_set: HashSet<String> = prune.into_iter().collect();
-        state.files.retain(|id, _| !prune_set.contains(id));
+        state.retain_files(|id| !prune_set.contains(id));
     }
     Ok(())
 }
@@ -1244,9 +1287,16 @@ pub async fn compact(
         result => result?,
     };
     // Commit expiry only once the replacement is available to every reader.
+    if let Some(changes) = &mut state.changes {
+        for key in state.records.keys() {
+            if !file.records.contains_key(key) {
+                changes.records.remove(key);
+            }
+        }
+    }
     state.records = file.records;
     state.snapshot_deferred_at = None;
-    state.files.insert(
+    state.set_file(
         id.clone(),
         FileMeta {
             d: device.into(),
@@ -1505,6 +1555,72 @@ mod perf_regression_tests {
                 }
             }
             true
+        }
+    }
+
+    #[test]
+    fn seeded_peer_edits_replay_like_full_scope_saves() {
+        use local::LocalState;
+        let temp = tempfile::tempdir().unwrap();
+        let keys = bay_sync::SyncKeys::new([4; 32]);
+        let transport = MemTransport::new();
+        let mut local = LocalState::default();
+        let mut scopes = IndexMap::from([("s".to_string(), ScopeState::default())]);
+        let mut peer = ScopeState::default();
+        let mut stores = [0, 1].map(|_| Arc::new(Mutex::new(IndexMap::new())));
+        let mut clocks = ["a", "b"].map(|id| Clock::new(id, None, Box::new(|| 1000)));
+        let options = ScopeOptions {
+            compact_after_files: 4,
+            compact_interval: 0,
+            prune_grace: 0,
+            ..ScopeOptions::default()
+        };
+        let mut seed = 0x628bd385f0123abc_u64;
+        for round in 0..64 {
+            for i in [1, 0] {
+                let store = &mut stores[i];
+                for _ in 0..4 {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    let key = format!("x:{}", seed % 20);
+                    let mut rows = store.lock().unwrap();
+                    if seed & 32 == 0 {
+                        rows.shift_remove(&key);
+                    } else {
+                        rows.insert(key, json!(seed));
+                    }
+                }
+                let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(CountingAdapter {
+                    prefix: "x:",
+                    store: store.clone(),
+                    extract_calls: Arc::default(),
+                })];
+                let state = if i == 0 { &mut scopes["s"] } else { &mut peer };
+                pollster::block_on(sync_scope(
+                    "s",
+                    state,
+                    transport.as_ref(),
+                    &mut adapters,
+                    &mut clocks[i],
+                    ["a", "b"][i],
+                    &options,
+                ))
+                .unwrap();
+            }
+            // Include two cycles with a single commit, as when a save has to be retried.
+            if round % 5 == 2 {
+                continue;
+            }
+            local
+                .save(temp.path(), &keys, "a", &mut scopes, round * 15_000)
+                .unwrap();
+            let (_, restored) = LocalState::load(temp.path(), &keys, "a").unwrap();
+            assert_eq!(
+                serde_json::to_string(&restored).unwrap(),
+                serde_json::to_string(&scopes).unwrap(),
+                "round {round}"
+            );
         }
     }
 

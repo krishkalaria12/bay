@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bay_core::sync::hlc::Clock;
 use bay_core::sync::http::Relay;
 use bay_core::sync::pairing::{FindProblem, Joining};
+use bay_core::sync::scope::local::LocalState;
 use bay_core::sync::scope::{
     Adapter, CycleResult, FileKind, LogFile, Persist, ScopeOptions, ScopeState, restore_journal,
     sync_scope, visible, written_seq,
@@ -30,7 +31,7 @@ use crate::adapters::{
     LocalFilesSyncState, PasswordsAdapter, PasswordsState, PinnedAdapter, PinnedSyncState,
     ProfileRecord, SettingsAdapter, SpacesAdapter, history_expired, resolve_link_rule_spaces,
 };
-use crate::doc::{APP_SCOPE, DataTypes, JOURNAL_FILE, ProfileLink, STATE_FILE, SYNC_DOC, SyncDoc};
+use crate::doc::{APP_SCOPE, DataTypes, JOURNAL_FILE, ProfileLink, SYNC_DOC, SyncDoc};
 use crate::folder::{Folders, has_sync_data};
 use crate::host::{Host, on_store};
 use crate::mirror::{MirrorIndex, MirrorTransport};
@@ -238,7 +239,8 @@ pub(crate) struct Engine {
     saved_json: String,
     saved_durable_json: String,
     scopes_dirty: bool,
-    scope_json_cache: HashMap<String, String>,
+    local: LocalState,
+    failed_scopes: HashMap<String, String>,
     quit_paused: bool,
     started: bool,
     ui: Arc<Mutex<SyncUi>>,
@@ -271,7 +273,8 @@ impl Engine {
             saved_json: String::new(),
             saved_durable_json: String::new(),
             scopes_dirty: false,
-            scope_json_cache: HashMap::new(),
+            local: LocalState::default(),
+            failed_scopes: HashMap::new(),
             quit_paused: false,
             started: false,
             ui,
@@ -401,10 +404,13 @@ impl Engine {
     }
 
     fn load_state(&mut self) -> Result<(), String> {
-        let scopes: IndexMap<String, ScopeState> = match self.open_sealed(STATE_FILE)? {
-            None => IndexMap::new(),
-            Some(value) => serde_json::from_value(value).map_err(|_| SAVED_DATA.to_owned())?,
-        };
+        let device = self.doc.device_id.as_deref().ok_or(NOT_SET_UP)?;
+        let (local, scopes) = LocalState::load(
+            self.setup.dir.root(),
+            self.keys.as_deref().ok_or(NOT_SET_UP)?,
+            device,
+        )
+        .map_err(|_| SAVED_DATA.to_owned())?;
         let journal: JournalMap = match self.open_sealed(JOURNAL_FILE)? {
             None => IndexMap::new(),
             Some(mut value) => match value.get_mut("journal").map(Value::take) {
@@ -454,6 +460,7 @@ impl Engine {
         });
         *self.journal.entries() = journal;
         self.clear_scopes();
+        self.local = local;
         self.scopes = scopes;
         self.scopes_dirty = restored_journal;
         self.state_loaded = true;
@@ -462,7 +469,7 @@ impl Engine {
 
     fn mark_scope_dirty(&mut self, scope: &str) {
         self.scopes_dirty = true;
-        self.scope_json_cache.remove(scope);
+        self.failed_scopes.remove(scope);
     }
 
     fn keep_scope(
@@ -481,9 +488,9 @@ impl Engine {
             && result.is_err()
             && let Ok(json) = serde_json::to_string(&state)
         {
-            if self.scope_json_cache.get(scope) != Some(&json) {
+            if self.failed_scopes.get(scope) != Some(&json) {
                 self.scopes_dirty = true;
-                self.scope_json_cache.insert(scope.into(), json);
+                self.failed_scopes.insert(scope.into(), json);
             }
         } else if !existed || result.as_ref().map_or(true, |cycle| cycle.mutated) {
             self.mark_scope_dirty(scope);
@@ -492,8 +499,9 @@ impl Engine {
     }
 
     fn clear_scopes(&mut self) {
+        self.local = LocalState::default();
         self.scopes.clear();
-        self.scope_json_cache.clear();
+        self.failed_scopes.clear();
         self.bookmarks_cache.clear();
         self.history_cache.clear();
         self.pinned_cache.clear();
@@ -589,33 +597,6 @@ impl Engine {
         doc.to_json()
     }
 
-    fn scopes_json(&mut self) -> String {
-        let cap: usize = self
-            .scopes
-            .keys()
-            .map(|k| k.len() + 4 + self.scope_json_cache.get(k).map_or(1024, String::len))
-            .sum::<usize>()
-            + 2;
-        let mut out = String::with_capacity(cap);
-        out.push('{');
-        for (idx, (name, state)) in self.scopes.iter().enumerate() {
-            if idx > 0 {
-                out.push(',');
-            }
-            let entry = self
-                .scope_json_cache
-                .entry(name.clone())
-                .or_insert_with(|| serde_json::to_string(state).unwrap_or_default());
-            if let Ok(key_json) = serde_json::to_string(name) {
-                out.push_str(&key_json);
-                out.push(':');
-                out.push_str(entry);
-            }
-        }
-        out.push('}');
-        out
-    }
-
     /// Saves sync.json and, once the state's loaded, the sealed state; the journal entries it covers go.
     pub fn save(&mut self) {
         if self.quit_paused || self.metadata_error.is_some() || !self.started {
@@ -641,26 +622,31 @@ impl Engine {
             return;
         }
         if !self.doc.enabled {
-            if self.setup.dir.write(STATE_FILE, "").is_ok() {
+            if self.local.finish(self.setup.dir.root(), None).is_ok() {
                 self.scopes_dirty = false;
-                self.scope_json_cache.clear();
+                self.failed_scopes.clear();
             }
             return;
         }
-        let Some(keys) = self.keys.clone() else {
+        let (Some(keys), Some(device)) = (&self.keys, self.doc.device_id.as_deref()) else {
             return;
         };
-        let state = self.scopes_json();
-        let seqs: IndexMap<String, i64> = self
-            .scopes
-            .iter()
-            // Keep pending file names through restart, even when the state already has the ops.
-            .map(|(k, s)| (k.clone(), written_seq(s)))
-            .collect();
-        match self.setup.dir.write(STATE_FILE, &seal_local(&keys, &state)) {
-            // Only once the state is on disk may the journal entries it covers go.
-            Ok(()) => {
+        match self.local.save(
+            self.setup.dir.root(),
+            keys,
+            device,
+            &mut self.scopes,
+            self.host.now(),
+        ) {
+            Ok(bytes) => {
+                self.host.state_written(bytes);
                 self.scopes_dirty = false;
+                // Keep pending file names until the state covering the batch is committed.
+                let seqs = self
+                    .scopes
+                    .iter()
+                    .map(|(k, s)| (k.clone(), written_seq(s)))
+                    .collect();
                 self.prune_journal(&seqs);
             }
             Err(error) => eprintln!("[sync] couldn't save the sync state: {error}"),
@@ -679,11 +665,6 @@ impl Engine {
         }
         let metadata = self.metadata_json();
         let loaded = self.doc.enabled && self.state_loaded;
-        let state = if loaded {
-            self.scopes_json()
-        } else {
-            String::new()
-        };
         let remaining: JournalMap = if loaded {
             self.journal
                 .entries()
@@ -702,20 +683,21 @@ impl Engine {
         } else {
             self.journal.entries().clone()
         };
-        let mut sealed_state = String::new();
         let mut sealed_journal = String::new();
-        if !state.is_empty() {
+        let state = if loaded {
             let keys = self
                 .keys
-                .clone()
+                .as_deref()
                 .ok_or("Couldn’t encrypt the sync state before quitting")?;
-            sealed_state = seal_local(&keys, &state);
             if !remaining.is_empty() {
                 let text = serde_json::to_string(&serde_json::json!({ "journal": &remaining }))
                     .map_err(|e| e.to_string())?;
-                sealed_journal = seal_local(&keys, &text);
+                sealed_journal = seal_local(keys, &text);
             }
-        }
+            Some((keys, &self.scopes))
+        } else {
+            None
+        };
         let write = |name: &str, text: &str| {
             self.setup
                 .dir
@@ -723,7 +705,11 @@ impl Engine {
                 .map_err(|e| format!("Couldn’t save {name}: {e}"))
         };
         // The state must be on disk before the journal entries it covers can go.
-        write(STATE_FILE, &sealed_state)?;
+        let bytes = self
+            .local
+            .finish(self.setup.dir.root(), state)
+            .map_err(|e| format!("Couldn’t save sync state: {e}"))?;
+        self.host.state_written(bytes);
         write(JOURNAL_FILE, &sealed_journal)?;
         write(SYNC_DOC, &metadata)?;
         self.saved_json = metadata;
@@ -1625,6 +1611,7 @@ mod perf_regression_tests {
     use bay_state::store::HistoryEntry;
 
     use super::*;
+    use crate::doc::STATE_FILE;
     use crate::tests::MemoryKeys as MemKeys;
 
     #[test]
