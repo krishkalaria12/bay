@@ -21,11 +21,11 @@ test("every disclosed usage counter has a desktop emitter and every counter is d
   const observed = readFileSync(join(app, "telemetry.rs"), "utf8");
   const engine = readFileSync(join(app, "diagnostics.rs"), "utf8");
   // The plugin service counts through its host.
-  const mods = readFileSync(join(crates, "ui/bay-plugins-ui/src/service/mods.rs"), "utf8");
+  const plugins = ["mods.rs", "portable.rs"].map((file) => readFileSync(join(crates, "ui/bay-plugins-ui/src/service", file), "utf8")).join("\n");
   const counters = new Set();
   for (const [, field] of source.matchAll(/\bhit\(\s*"([a-z_]+)"/g)) counters.add(field);
   for (const [, field] of source.matchAll(/\bdiagnostics::add\(\s*"([a-z_]+)"/g)) counters.add(field);
-  for (const [, field] of mods.matchAll(/\bcount\(\s*"([a-z_]+)"/g)) counters.add(field);
+  for (const [, field] of plugins.matchAll(/\bcount\(\s*"([a-z_]+)"/g)) counters.add(field);
   for (const [, field] of commands.matchAll(/=>\s*"([a-z_]+)"/g)) counters.add(field);
   for (const [, field] of observed.matchAll(/"((?:tabs|windows|spaces)_opened|period_minutes)"/g)) counters.add(field);
   for (const [, field] of engine.matchAll(/"(engine_[a-z_]+)"/g)) counters.add(field);
