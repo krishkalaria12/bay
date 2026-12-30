@@ -1,5 +1,6 @@
 //! Clipped fold bodies and retained closing rows on the virtual sidebar.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use bay_runtime::sidebar::SidebarLayout;
@@ -121,19 +122,32 @@ fn describe(frame: &Frame) -> serde_json::Value {
 
 pub fn render(
     frame: &Frame,
+    band: Range<f64>,
     context: &RowContext,
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
+    skipped: &mut usize,
 ) -> AnyElement {
-    let header = frame.row.as_ref().map(|row| match &frame.ghost {
-        Some((tab, active)) => context.closing(tab, *active, cx),
-        None => context.row(row, window, cx),
+    let editing = context.renaming.as_deref();
+    let header = frame.row.as_ref().map(|row| {
+        if (band.start >= frame.lead + frame.header || band.end <= frame.lead)
+            && editing != Some(row.key.as_str())
+        {
+            return div().h(px(frame.header as f32)).into_any_element();
+        }
+        match &frame.ghost {
+            Some((tab, active)) => context.closing(tab, *active, cx),
+            None => context.row(row, window, cx),
+        }
     });
-    let children = frame
-        .children
-        .iter()
-        .map(|child| render(child, context, window, cx))
-        .collect::<Vec<_>>();
+    let mut children = Vec::new();
+    let omitted = frame.for_each_visible_child(band, editing, |child, space, band| {
+        if space > 0. {
+            children.push(div().h(px(space as f32)).flex_none().into_any_element());
+        }
+        children.push(render(child, band, context, window, cx, skipped));
+    });
+    *skipped += omitted;
     div()
         .relative()
         .h(px((frame.height + frame.gap + frame.lead) as f32))
