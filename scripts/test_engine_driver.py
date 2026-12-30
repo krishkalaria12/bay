@@ -770,8 +770,8 @@ class BuildTests(unittest.TestCase):
                 engine.prepare(root, env, "linux")
             calls = events.mock_calls
             for call, phase in zip(calls[:2], ("patches", "domains")):
-                self.assertEqual(call.args[0][1].name, "direct-privacy.py")
-                self.assertEqual(call.args[0][2:4], ["--platform", "linux"])
+                self.assertEqual(call.args[0][1], engine.REPO / "engine/patches/build/linux/privacy.py")
+                self.assertEqual(call.args[0][2:4], ["--src", Path(env["CHROMIUM_SRC"])])
                 self.assertEqual(call.args[0][-2:], ["--phase", phase])
             self.assertEqual(calls[2], mock.call.series(root, env, "capture-base", "--phase", "chromium"))
             self.assertEqual(calls[3], mock.call.series(root, env, "apply", "--phase", "chromium"))

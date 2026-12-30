@@ -450,8 +450,8 @@ def prepare(root, env, platform="win"):
         run([sys.executable, ug / "utils/domain_substitution.py", "apply", "-r", ug / "domain_regex.list",
              "-f", filtered, "-c", cache, src], cwd=ug, env=env)
     if platform == "linux":
-        privacy = [sys.executable, REPO / "engine/patches/build/direct-privacy.py",
-                   "--platform", platform, "--src", src, "--ungoogled", root / "ungoogled"]
+        privacy = [sys.executable, REPO / "engine/patches/build/linux/privacy.py",
+                   "--src", src, "--ungoogled", root / "ungoogled"]
         step("ungoogled", lambda: run([*privacy, "--phase", "patches"], env=env))
         step("domains", lambda: run([*privacy, "--phase", "domains"], env=env))
     else:

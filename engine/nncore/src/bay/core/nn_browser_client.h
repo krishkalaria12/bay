@@ -164,10 +164,11 @@ class SharedContentBrowserClient : public ChromeContentBrowserClient {
                            mojo::NullRemote(), std::move(options.header_client));
   }
 
-#if BUILDFLAG(IS_MAC)
-  void ConfigureNetworkContextParams(
-#else
+#if BUILDFLAG(IS_WIN)
+  // The CEF-patched Windows browser client also reports success.
   bool ConfigureNetworkContextParams(
+#else
+  void ConfigureNetworkContextParams(
 #endif
       content::BrowserContext* context,
       bool in_memory,
@@ -175,7 +176,7 @@ class SharedContentBrowserClient : public ChromeContentBrowserClient {
       network::mojom::NetworkContextParams* network_context_params,
       cert_verifier::mojom::CertVerifierCreationParams*
           cert_verifier_creation_params) override {
-#if !BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_WIN)
     const bool result =
 #endif
         ChromeContentBrowserClient::ConfigureNetworkContextParams(
@@ -189,7 +190,7 @@ class SharedContentBrowserClient : public ChromeContentBrowserClient {
       network_context_params->restore_old_session_cookies = true;
       network_context_params->persist_session_cookies = true;
     }
-#if !BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_WIN)
     return result;
 #endif
   }

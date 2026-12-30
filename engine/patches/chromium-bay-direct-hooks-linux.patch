@@ -1,0 +1,67 @@
+diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -39,6 +39,7 @@
+ #include "base/threading/hang_watcher.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
++#include "bay/core/nn_strings.h"  // nogncheck
+ #include "build/build_config.h"
+ #include "chrome/common/buildflags.h"
+ #include "chrome/common/channel_info.h"
+@@ -1709,7 +1710,8 @@
+ #else
+     const std::string loaded_locale =
+         ui::ResourceBundle::InitSharedInstanceWithLocale(
+-            locale, nullptr, ui::ResourceBundle::LOAD_COMMON_RESOURCES);
++            locale, nncore::ProductStrings(),
++            ui::ResourceBundle::LOAD_COMMON_RESOURCES);
+
+     base::FilePath resources_pack_path;
+     base::PathService::Get(chrome::FILE_RESOURCES_PACK, &resources_pack_path);
+diff --git a/chrome/browser/chrome_resource_bundle_helper.cc b/chrome/browser/chrome_resource_bundle_helper.cc
+--- a/chrome/browser/chrome_resource_bundle_helper.cc
++++ b/chrome/browser/chrome_resource_bundle_helper.cc
+@@ -8,6 +8,7 @@
+ #include "base/path_service.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/trace_event/trace_event.h"
++#include "bay/core/nn_strings.h"  // nogncheck
+ #include "build/build_config.h"
+ #include "chrome/browser/metrics/chrome_feature_list_creator.h"
+ #include "chrome/browser/prefs/chrome_command_line_pref_store.h"
+@@ -86,7 +87,8 @@
+   // On a POSIX OS other than ChromeOS, the parameter that is passed to the
+   // method InitSharedInstance is ignored.
+   std::string actual_locale = ui::ResourceBundle::InitSharedInstanceWithLocale(
+-      preferred_locale, nullptr, ui::ResourceBundle::LOAD_COMMON_RESOURCES);
++      preferred_locale, nncore::ProductStrings(),
++      ui::ResourceBundle::LOAD_COMMON_RESOURCES);
+   CHECK(!actual_locale.empty())
+       << "Locale could not be found for " << preferred_locale;
+
+diff --git a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+--- a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
++++ b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+@@ -310,9 +310,21 @@
+   return false;
+ }
+
++// Bay handles prompts for hosted tabs. Chrome handles all other tabs.
++std::unique_ptr<permissions::PermissionPrompt> (*g_bay_permission_prompt)(
++    content::WebContents*, permissions::PermissionPrompt::Delegate*, bool*) = nullptr;
++
+ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPrompt(
+     content::WebContents* web_contents,
+     permissions::PermissionPrompt::Delegate* delegate) {
++  if (g_bay_permission_prompt) {
++    bool use_chrome = true;
++    auto prompt = g_bay_permission_prompt(web_contents, delegate, &use_chrome);
++    if (!use_chrome) {
++      return prompt;
++    }
++  }
++
+   if (delegate->ShouldDropCurrentRequestIfCannotShowQuietly() &&
+       IsFullScreenMode(web_contents)) {
+     return nullptr;

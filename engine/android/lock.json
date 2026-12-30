@@ -22,6 +22,7 @@
     "use_thin_lto": true,
     "thin_lto_enable_optimizations": true,
     "chrome_pgo_phase": 2,
+    "enable_android_secondary_abi": true,
     "dcheck_always_on": false,
     "symbol_level": 0,
     "blink_symbol_level": 0,

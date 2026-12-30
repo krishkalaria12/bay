@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply Bay's direct Chromium privacy policy once per fresh Chromium tree.
+"""Apply Bay's CEF-free macOS privacy policy once per fresh Chromium tree.
 
 Run patches after the host hooks, then domains before the Bay series. The
 driver owns checkout and recovery. Discard a partially patched tree on error.
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 
+PIN = json.loads(Path(__file__).with_name('mac-engine-lock.json').read_text())['ungoogledCommit']
 SKIP = {
     # Keep Safe Browsing compiled for Bay's local feeds. Reporting patches
     # still apply and domain substitution cuts the Google endpoints.
@@ -22,13 +23,11 @@ SKIP = {
     # No binary pruning, and mDNS and service discovery remain enabled.
     'core/ungoogled-chromium/fix-building-with-prunned-binaries.patch',
     'extra/ungoogled-chromium/fix-building-without-mdns-and-service-discovery.patch',
+    'extra/inox-patchset/0016-chromium-sandbox-pie.patch',
+    'extra/ungoogled-chromium/remove-disable-setuid-sandbox-as-bad-flag.patch',
     # Preserve macOS quarantine and store installs/updates.
     'extra/ungoogled-chromium/disable-download-quarantine.patch',
     'core/ungoogled-chromium/disable-webstore-urls.patch',
-}
-LINUX_ONLY = {
-    'extra/inox-patchset/0016-chromium-sandbox-pie.patch',
-    'extra/ungoogled-chromium/remove-disable-setuid-sandbox-as-bad-flag.patch',
 }
 EXCLUDE = {
     # Both hunks disable local autofill.
@@ -64,12 +63,12 @@ def adapt(name, patch):
     return patch
 
 
-def patches(src, ug, platform='mac'):
+def patches(src, ug):
     root = ug / 'patches'
     names = [line.strip() for line in (root / 'series').read_text().splitlines()
              if line.strip() and not line.lstrip().startswith('#')]
     for name in names:
-        if name in SKIP or (name in LINUX_ONLY and platform != 'linux'):
+        if name in SKIP:
             print('Skipping', name)
             continue
         print('Applying', name, flush=True)
@@ -105,25 +104,15 @@ def domains(src, ug):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--platform', choices=('mac', 'linux'), default='mac')
     parser.add_argument('--src', required=True, type=Path)
     parser.add_argument('--ungoogled', required=True, type=Path)
     parser.add_argument('--phase', required=True, choices=('patches', 'domains'))
     args = parser.parse_args()
     ug = args.ungoogled.resolve(strict=True)
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ug, text=True).strip()
-    if args.platform == 'linux':
-        lock = json.loads(Path(__file__).with_name('engine-lock.json').read_text())['platforms']['linux']
-    else:
-        lock = json.loads(Path(__file__).with_name('mac-engine-lock.json').read_text())
-    pin = lock['ungoogledCommit']
-    if head != pin:
-        parser.error(f'expected ungoogled-chromium {pin}, got {head}')
-    src = args.src.resolve(strict=True)
-    if args.phase == 'patches':
-        patches(src, ug, args.platform)
-    else:
-        domains(src, ug)
+    if head != PIN:
+        parser.error(f'expected ungoogled-chromium {PIN}, got {head}')
+    (patches if args.phase == 'patches' else domains)(args.src.resolve(strict=True), ug)
 
 
 if __name__ == '__main__':

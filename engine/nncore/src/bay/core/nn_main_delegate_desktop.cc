@@ -240,7 +240,9 @@ content::ContentRendererClient* NNMainDelegate::CreateContentRendererClient() {
   static base::NoDestructor<NNContentRendererClient> client;
   return client.get();
 }
+#if BUILDFLAG(IS_WIN)
 ui::ResourceBundle::Delegate* NNMainDelegate::GetResourceBundleDelegate() {
   return ProductStrings();
 }
+#endif
 }  // namespace nncore

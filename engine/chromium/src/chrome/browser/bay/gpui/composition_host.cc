@@ -11,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
 #include "chrome/browser/bay/gpui/composition_mask.h"
 #include "chrome/browser/bay/gpui/composition_resource.h"
 #include "components/viz/common/gpu/raster_context_provider.h"
@@ -151,7 +152,6 @@ struct CompositionHost::Page {
   CompositionMask mask;
   gfx::Rect last_bounds;
   gfx::Size last_layout_size;
-  float last_opacity = -1.0f;
   bool visible = false;
   base::WeakPtrFactory<Page> weak_factory{this};
 };
@@ -427,10 +427,10 @@ SubmitResult CompositionHost::SubmitWithLease(
       view->SetEventTargeter(std::make_unique<views::ViewTargeter>(
           std::make_unique<PageViewTargeterDelegate>(std::move(test))));
       view->SetVisible(false);
-      // The clip-window implementation keeps the viewport clip in display
-      // coordinates while scaling the page at its layout size. Its Aura
-      // container is owned by NativeViewHost, never by CompositionHost.
+#if BUILDFLAG(IS_WIN)
+      // The Windows 158 host uses a separate Aura clip window.
       view->holder()->SetLayerManagedByViews(false);
+#endif
       page->view = parent_->AddChildView(std::move(view));
       page->focused =
           page->view->AddWebContentsFocusedCallback(base::BindRepeating(
@@ -498,18 +498,25 @@ SubmitResult CompositionHost::SubmitWithLease(
       stacking_dirty = true;
     }
     index++;
-    // Aura dispatches children in stacking order, independent of Views' layer
-    // order. Keep both in scene order without replacing the compositor root.
     if (container && container->parent()) {
+#if BUILDFLAG(IS_WIN)
+      auto* display_layer = container->layer();
+#else
+      // Chromium 159 scales the native window inside the holder's layer.
+      // Keep the mask in display coordinates so its corners stay circular.
+      auto* display_layer = page->view->holder()->layer();
+#endif
       page->mask.Update(
-          container->layer(), geometry,
+          display_layer, geometry,
           gfx::Vector2dF(parent_origin.x() - container->bounds().x(),
                          parent_origin.y() - container->bounds().y()));
-      if (page->last_opacity != geometry.opacity) {
-        container->layer()->SetOpacity(geometry.opacity);
-        page->last_opacity = geometry.opacity;
+      if (display_layer->opacity() != geometry.opacity) {
+        display_layer->SetOpacity(geometry.opacity);
       }
-      if (stacking_dirty || container->parent()->children().back() != container) {
+      // ReorderChildView already reorders Views-managed native windows.
+      // The Windows clip window needs its own Aura stacking update.
+      if (BUILDFLAG(IS_WIN) &&
+          (stacking_dirty || container->parent()->children().back() != container)) {
         container->parent()->StackChildAtTop(container);
       }
     }

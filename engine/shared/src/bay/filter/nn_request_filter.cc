@@ -234,10 +234,10 @@ const char* TypeOf(const network::ResourceRequest& request) {
   }
 }
 
-// The Windows and Linux source pipelines still provide a separate cookie
-// suppression flag. Upstream Chromium uses the request's credentials mode.
+// Only the CEF-based Windows checkout has a separate suppression flag.
+// CheckRequestHeaders checks the credentials mode on every platform.
 bool DoesNotSendCookies(const network::ResourceRequest& request) {
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_WIN)
   return request.load_flags & net::LOAD_DO_NOT_SEND_COOKIES;
 #else
   return false;

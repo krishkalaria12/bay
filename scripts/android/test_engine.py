@@ -103,6 +103,13 @@ class IdentityTests(unittest.TestCase):
 
 
 class ParsingTests(unittest.TestCase):
+    def test_arm64_pgo_allows_the_webview_toolchain_during_gn_generation(self):
+        # With PGO, WebView imports build/timestamp.gni from a non-default
+        # toolchain. GN requires secondary ABI support even for an ARM64 AAR.
+        self.assertIn("enable_android_secondary_abi = true", engine.args_gn_text().splitlines())
+        self.assertEqual(engine.LOCK["gnArgs"]["target_cpu"], "arm64")
+        self.assertEqual(engine.LOCK["abi"], "arm64-v8a")
+
     def test_android_uses_arm64_profile_and_optimized_link(self):
         self.assertEqual(engine.LOCK["gnArgs"]["chrome_pgo_phase"], 2)
         self.assertIn("use_mold = false", engine.args_gn_text().splitlines())

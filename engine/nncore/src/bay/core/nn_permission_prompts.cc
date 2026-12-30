@@ -31,7 +31,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "url/origin.h"
 
-#if BUILDFLAG(IS_MAC)
+#if !BUILDFLAG(IS_WIN)
 extern std::unique_ptr<permissions::PermissionPrompt> (*g_bay_permission_prompt)(
     content::WebContents*, permissions::PermissionPrompt::Delegate*, bool*);
 #endif
@@ -415,10 +415,10 @@ bool AskToRestoreFiles(
 
 void Install(Host host) {
   TheHost() = std::move(host);
-#if BUILDFLAG(IS_MAC)
-  g_bay_permission_prompt = &CreatePrompt;
-#else
+#if BUILDFLAG(IS_WIN)
   SetCreatePermissionPromptFunction(&CreatePrompt);
+#else
+  g_bay_permission_prompt = &CreatePrompt;
 #endif
   g_bay_file_system_restore_prompt = &AskToRestoreFiles;
 }

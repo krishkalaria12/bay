@@ -90,7 +90,7 @@ sys.exit(5 if Path('wrong-revision').exists() else 0)
         self.link.parent.mkdir(parents=True)
         self.link.write_text("build framework: link obj/chrome/browser/media/impl/cdm_storage_id.o "
                              "obj/rlz/cdm_machine_id/machine_id_mac.o\n"
-                             "  ldflags = -flto=thin -Wl,-dead_strip\n")
+                             "  ldflags = -fuse-ld=lld -flto=thin -Wl,--lto-O2 -Wl,-dead_strip\n")
         self.snapshot = out / "toolchain.ninja"
         self.snapshot.write_text("  command = ./mksnapshot --target_os=mac --target_arch=arm64 "
                                  "--turbo-profiling-input ../../v8/tools/builtins-pgo/profiles/x64.profile "
@@ -128,7 +128,9 @@ sys.exit(5 if Path('wrong-revision').exists() else 0)
             "v8",
             f'gn gen {OPTIMIZED} --fail-on-unused-args --args=import("//{STANDARD}/args.gn")',
             "is_official_build = true",
+            "use_lld = true",
             "use_thin_lto = true",
+            "thin_lto_enable_optimizations = true",
             "chrome_pgo_phase = 2",
             "v8_enable_builtins_optimization = true",
             "enable_stripping = false",
@@ -172,9 +174,12 @@ sys.exit(5 if Path('wrong-revision').exists() else 0)
         for path, invalid in [
             (self.compile, "cflags = -flto=thin --target=arm64-apple-macos"),
             (self.compile, self.compile.read_text().replace("arm64", "x86_64")),
-            (self.link, "  ldflags = -flto=thin -Wcrl,strip,-x,-S"),
-            (self.link, "build Framework.dSYM/Contents/Info.plist\n  ldflags = -flto=thin"),
-            (self.link, "ldflags = -Wl,-dead_strip"),
+            (self.link, self.link.read_text().replace("-Wl,-dead_strip", "-Wcrl,strip,-x,-S")),
+            (self.link, self.link.read_text() + "build Framework.dSYM/Contents/Info.plist\n"),
+            (self.link, self.link.read_text().replace("-flto=thin", "")),
+            (self.link, self.link.read_text().replace("-fuse-ld=lld", "-fuse-ld=ld")),
+            (self.link, self.link.read_text().replace("-fuse-ld=lld", "-fuse-ld=lld --ld-path=/usr/bin/ld")),
+            (self.link, self.link.read_text().replace("--lto-O2", "--lto-O0")),
             (self.link, self.link.read_text().replace("cdm_machine_id/machine_id_mac.o", "")),
             (self.link, self.link.read_text() + " obj/rlz/rlz_lib/financial_ping.o"),
             (self.snapshot, self.snapshot.read_text().replace("x64.profile", "x86.profile")),

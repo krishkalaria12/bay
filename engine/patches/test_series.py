@@ -38,6 +38,18 @@ class PlatformRoutingTests(unittest.TestCase):
         self.assertNotIn("chromium-crashpad-handler-linux.patch", {s.name for s in linux})
         self.assertIn("chromium-safe-browsing-proto.patch", {s.name for s in linux})
 
+    def test_linux_supplies_the_resource_delegates_and_permission_factory(self):
+        name = "chromium-bay-direct-hooks-linux.patch"
+        step = next(s for s in series.read_series("linux") if s.name == name)
+        self.assertEqual(set(step.paths()), {
+            ("chrome/app/chrome_main_delegate.cc", False),
+            ("chrome/browser/chrome_resource_bundle_helper.cc", False),
+            ("chrome/browser/ui/views/permissions/permission_prompt_factory.cc", False),
+        })
+        # macOS installs these through NNCore, Windows through its CEF checkout.
+        for platform in ("mac", "win", "android"):
+            self.assertNotIn(name, {s.name for s in series.read_series(platform)})
+
     def test_linux_selects_shared_host_without_cef_or_windows_patches(self):
         selected = {step.name for step in series.read_series("linux")}
         for name in ("webui-window", "lifecycle", "extension-hooks"):

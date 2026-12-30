@@ -33,8 +33,8 @@ class NNMainDelegate : public ChromeMainDelegate {
 #endif
   content::ContentBrowserClient* CreateContentBrowserClient() override;
   content::ContentRendererClient* CreateContentRendererClient() override;
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  // The desktop WebUI source pipeline supplies this virtual.
+#if BUILDFLAG(IS_WIN)
+  // Only the Windows CEF patches supply this virtual.
   ui::ResourceBundle::Delegate* GetResourceBundleDelegate() override;
 #endif
 };

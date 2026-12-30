@@ -1,4 +1,5 @@
-"""Regression tests for the direct macOS Chromium privacy phases."""
+"""Regression tests for the direct desktop Chromium privacy phases."""
+import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -12,6 +13,16 @@ PRIVACY = runpy.run_path(str(SCRIPT))
 
 
 class DirectPrivacyTests(unittest.TestCase):
+    def test_linux_selects_its_own_pin_and_sandbox_patches(self):
+        linux = runpy.run_path(str(SCRIPT.parent / 'linux/privacy.py'))['linux_policy']()
+        lock = json.loads((SCRIPT.parent / 'engine-lock.json').read_text())
+        self.assertEqual(linux.PIN, lock['platforms']['linux']['ungoogledCommit'])
+        self.assertEqual(PRIVACY['SKIP'] - linux.SKIP, {
+            'extra/inox-patchset/0016-chromium-sandbox-pie.patch',
+            'extra/ungoogled-chromium/remove-disable-setuid-sandbox-as-bad-flag.patch',
+        })
+        self.assertFalse(linux.SKIP - PRIVACY['SKIP'])
+
     def test_wrong_checkout_rejected_before_either_phase(self):
         for phase in ('patches', 'domains'):
             argv = [str(SCRIPT), '--phase', phase, '--src', '.', '--ungoogled', '.']
