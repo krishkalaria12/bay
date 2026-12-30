@@ -126,7 +126,7 @@ static void Setup() {
   ];
   NSData *catalogue = [NSJSONSerialization dataWithJSONObject:@{@"lists": lists} options:0 error:nil];
   [catalogue writeToFile:[resources stringByAppendingPathComponent:@"filter_lists.json"] atomically:YES];
-  [@"||ads.example^\n! Expires: 4 days\n" writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/easylist.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  [@"||ads.example^\n##aside.ad\n##.slot\nsite.example##.local\n! Expires: 4 days\n" writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/easylist.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
   [@"phish.example\n" writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/curben-phishing.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
   [@"||shared.example/malware^$all\n" writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/urlhaus-1.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
   [NSFileManager.defaultManager createDirectoryAtPath:[resources stringByAppendingPathComponent:@"ContentBlocker"] withIntermediateDirectories:YES attributes:nil error:nil];
@@ -200,13 +200,24 @@ int main(int argc, char **argv) {
     NSDictionary *stats = StatsDictionary();
     Require([stats[@"readyFrom"] isEqual:@"standIn"] && [stats[@"readyMs"] isKindOfClass:NSNumber.class], "the stats say how blocking started");
     Require(!initialDone && Blocks("https://ads.example/pixel"), "bundled list blocks before regional download completes");
-    Respond(@"/french", @"||regional.example^\n! Expires: 4 days\n");
+    NSString *child = @"https://child.site.example/";
+    auto styles = [&] { return nncore_host::ContentBlockerCosmetics(child, child); };
+    auto batch = [&] { return nncore_host::ContentBlockerGenericStyle(child, child, @[@"slot", @"regional"], @[]); };
+    NSDictionary *frame = styles();
+    Require([frame[@"css"] containsString:@"aside.ad{"] && [frame[@"css"] containsString:@".local{"],
+            "shared and site styles reach the frame together");
+    Require(!nncore_host::ContentBlockerCosmetics(@"about:blank", child), "non-web frames skip cosmetics");
+    Respond(@"/french", @"||regional.example^\nsite.example#@#aside.ad\nsite.example#@#.slot\n##.regional\n! Expires: 4 days\n");
     Until(^BOOL { return initialDone && Blocks("https://regional.example/pixel"); }, "downloaded regional rules apply");
+    Require([batch() isEqualToString:@".regional{display:none!important}\n"], "a batch uses the new list and its exceptions");
+    Require([styles()[@"css"] isEqualToString:@".local{display:none!important}\n"], "an exception removes a shared rule");
+    Require([frame[@"css"] containsString:@"aside.ad{"], "the copied style survives engine replacement");
     puts("PASS: the app's stand-in engine blocks until the lists have compiled");
     puts("PASS: bundled rules load before missing regional lists; downloaded rules are added");
     CheckExactBundle();
 
     [NNCoreContentBlocker setAllowed:YES onHost:@"site.example" completion:^(NSString *error) { Require(!error, "pause succeeds"); }];
+    Require(!styles() && !batch(), "a paused site gets no cosmetic rules");
     Require(!Blocks("https://ads.example/pixel", "https://child.site.example/"), "pause covers subdomains");
     Require(Blocks("https://phish.example/pixel", "https://child.site.example/"), "a site pause keeps phishing protection");
     Require(PreparedBlocks("https://shared.example/malware", "subdocument", "https://site.example/"), "a paused site keeps malware checks");
@@ -220,6 +231,7 @@ int main(int argc, char **argv) {
     Require(PreparedBlocks("https://shared.example/malware", "script", nullptr), "a tab pause keeps malware checks");
     Require(!PreparedBlocks("https://shared.example/public", "script", nullptr), "URL rules leave unrelated paths alone");
     [NNCoreContentBlocker setEnabled:NO completion:^(NSString *error) { Require(!error, "disable succeeds"); }];
+    Require(!styles() && !batch(), "turning off skips both cosmetic lookups");
     Require(!Blocks("https://ads.example/pixel"), "disabled blocker allows requests");
     Require(nncore_host::ContentBlockerBlocksPage(@"https://phish.example/"), "disabling ad blocking keeps phishing warnings");
     Require([NNCoreContentBlocker webKitBlocksPage:@"https://phish.example/" method:@"GET"], "WebKit checks the same security lists");
@@ -305,6 +317,12 @@ int main(int argc, char **argv) {
     char *script = Scriptlets("https://news.example/story", "https://news.example");
     Require(script && strstr(script, "console.log(1)"), "a document gets its site's scriptlets");
     free(script);
+    NSString *news = @"https://news.example/story";
+    gEngineRunsScriptlets = NO;
+    Require([nncore_host::ContentBlockerCosmetics(news, news)[@"script"] containsString:@"console.log(1)"],
+            "older engines get scriptlets with the frame");
+    gEngineRunsScriptlets = YES;
+    Require(!nncore_host::ContentBlockerCosmetics(news, news)[@"script"], "modern engines skip duplicate scriptlets");
     [NNCoreContentBlocker setAllowed:YES onHost:@"news.example" completion:^(NSString *error) { Require(!error, "pause succeeds"); }];
     rewrite = nullptr;
     Filter(tracked, tracked, tracked, "document", "GET", &rewrite, nullptr);
