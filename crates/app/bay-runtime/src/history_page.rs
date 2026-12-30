@@ -14,6 +14,8 @@ pub enum HistoryItem {
     },
     Page {
         url: String,
+        /// Its place in the history the list was made from.
+        entry: usize,
         first: bool,
         last: bool,
     },
@@ -24,6 +26,43 @@ impl HistoryItem {
         match self {
             Self::Day { start, .. } => format!("d{start}"),
             Self::Page { url, .. } => url.clone(),
+        }
+    }
+}
+
+/// What a list was made from (`list_items`): while it's the same, so is the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListKey {
+    revision: u64,
+    query: String,
+    today: i64,
+    // Two zones can agree on today's offset but group older visits differently.
+    zone: Option<String>,
+    style: DateStyle,
+}
+
+impl ListKey {
+    /// `revision` is the history's (`Browser::history_revision`).
+    pub fn new(revision: u64, query: &str, now: f64, style: DateStyle) -> Self {
+        // Looking up the system zone can invalidate OS caches. Check at most once
+        // a second, like chrono's local time zone, even while scrolling.
+        thread_local! {
+            static ZONE: std::cell::RefCell<(f64, Option<String>)> =
+                const { std::cell::RefCell::new((f64::NEG_INFINITY, None)) };
+        }
+        let zone = ZONE.with_borrow_mut(|(checked, name)| {
+            if (now - *checked).abs() >= 1_000. {
+                *checked = now;
+                *name = iana_time_zone::get_timezone().ok();
+            }
+            name.clone()
+        });
+        Self {
+            revision,
+            query: query.to_owned(),
+            today: day_start(now),
+            zone,
+            style,
         }
     }
 }
@@ -339,7 +378,7 @@ pub fn list_items(
     let mut current_day = i64::MIN;
     let mut current_day_end = i64::MIN;
     let mut last_page_idx: Option<usize> = None;
-    for entry in history {
+    for (at, entry) in history.iter().enumerate() {
         if !compiled.is_empty() && !compiled.matches(&[&entry.title, &entry.url]) {
             continue;
         }
@@ -379,6 +418,7 @@ pub fn list_items(
         last_page_idx = Some(out.len());
         out.push(HistoryItem::Page {
             url: entry.url.clone(),
+            entry: at,
             first,
             last: false,
         });

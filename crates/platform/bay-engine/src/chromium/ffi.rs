@@ -208,6 +208,13 @@ pub struct FrameParams {
     pub scale_factor: f32,
 }
 #[repr(C)]
+pub struct LoadingPill {
+    pub rgba: [f32; 4],
+    pub height: f32,
+    pub duration_ms: u32,
+    pub widths: [f64; 73],
+}
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostApi {
     pub abi_version: u32,
@@ -262,6 +269,8 @@ pub struct HostApi {
     pub page_release_offer: Option<unsafe extern "C" fn(*mut c_void, Str)>,
     pub window_set_a11y_tree: Option<unsafe extern "C" fn(*mut c_void, *mut Window, Str)>,
     pub window_set_cursor: Option<unsafe extern "C" fn(*mut c_void, *mut Window, u32)>,
+    pub page_loading_pill:
+        Option<unsafe extern "C" fn(*mut c_void, *mut Window, u64, u64, *const LoadingPill) -> u64>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -419,7 +428,10 @@ const _: () = {
     assert!(std::mem::offset_of!(WindowDelegate, a11y_action) == 144);
     assert!(size_of::<TextInput>() == 80);
     assert!(size_of::<ImeEdit>() == 56);
-    assert!(size_of::<HostApi>() == 288);
+    assert!(size_of::<LoadingPill>() == 608);
+    assert!(std::mem::offset_of!(LoadingPill, widths) == 24);
+    assert!(size_of::<HostApi>() == 296);
+    assert!(std::mem::offset_of!(HostApi, page_loading_pill) == 288);
     assert!(std::mem::offset_of!(HostApi, page_release_offer) == 264);
     assert!(std::mem::offset_of!(HostApi, window_set_a11y_tree) == 272);
     assert!(std::mem::offset_of!(HostApi, window_set_cursor) == 280);

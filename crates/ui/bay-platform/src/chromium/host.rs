@@ -828,6 +828,83 @@ pub fn registered_window(window: AnyWindowHandle) -> Option<shell::ChromeWindow>
         (!adapter.detached.get() && adapter.chrome.is_live()).then(|| adapter.chrome.clone())
     })
 }
+struct LoadingPill {
+    chrome: shell::ChromeWindow,
+    view: u64,
+    lease: u64,
+    color: Rgba,
+    scale: f32,
+}
+
+impl Drop for LoadingPill {
+    fn drop(&mut self) {
+        if self.chrome.is_live()
+            && let Some(h) = engine::host()
+            && let Some(set) = h.page_loading_pill
+        {
+            // Only this lease may remove the pill. A split may have already moved it.
+            unsafe {
+                set(
+                    h.host,
+                    self.chrome.native(),
+                    self.view,
+                    self.lease,
+                    std::ptr::null(),
+                )
+            };
+        }
+    }
+}
+
+/// Keep the decoration for as long as GPUI keeps this pane. Older hosts draw it in GPUI.
+pub fn animate_loading_pill(page: &NativeView, color: Rgba, window: &mut Window) -> bool {
+    use bay_widgets::loading_pill::{HEIGHT, TURN, widths};
+
+    let Some(h) = engine::host() else {
+        return false;
+    };
+    let Some(set) = h.page_loading_pill else {
+        return false;
+    };
+    let Some(adapter) =
+        WINDOWS.with_borrow(|all| all.get(&window.window_handle()).and_then(Weak::upgrade))
+    else {
+        return false;
+    };
+    let Some(view) = adapter.native_id(page.id()) else {
+        return false;
+    };
+    if adapter.detached.get() || !adapter.chrome.is_live() {
+        return false;
+    }
+    window.with_global_id(("loading-pill", view).into(), |id, window| {
+        window.with_element_state(id, |state: Option<Option<LoadingPill>>, window| {
+            let scale = window.interface_scale();
+            let pill = state
+                .flatten()
+                .filter(|p| p.color == color && p.scale == scale)
+                .or_else(|| {
+                    let style = ffi::LoadingPill {
+                        rgba: [color.r, color.g, color.b, color.a],
+                        height: HEIGHT * scale,
+                        duration_ms: TURN.as_millis() as u32,
+                        widths: widths(scale),
+                    };
+                    // The host copies the style before returning. The window owns its native handle.
+                    let lease = unsafe { set(h.host, adapter.chrome.native(), view, 0, &style) };
+                    (lease != 0).then(|| LoadingPill {
+                        chrome: adapter.chrome.clone(),
+                        view,
+                        lease,
+                        color,
+                        scale,
+                    })
+                });
+            (pill.is_some(), pill)
+        })
+    })
+}
+
 pub(super) fn attach_page(
     page: &shell::PageView,
     window: &mut Window,

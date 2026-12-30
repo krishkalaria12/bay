@@ -125,6 +125,9 @@ macro_rules! stub {
     }};
 }
 fn setup() {
+    setup_with(|_| {});
+}
+fn setup_with(configure: impl FnOnce(&mut ffi::HostApi)) {
     engine::uninstall();
     NATIVE.with_borrow_mut(HashMap::clear);
     CLOSED.with_borrow_mut(Vec::clear);
@@ -132,7 +135,7 @@ fn setup() {
     A11Y_TREES.with_borrow_mut(Vec::clear);
     CURSORS.with_borrow_mut(Vec::clear);
     FAIL_RENDER.set(false);
-    let api = ffi::HostApi {
+    let mut api = ffi::HostApi {
         abi_version: ffi::ABI_VERSION,
         struct_size: size_of::<ffi::HostApi>() as u32,
         host: std::ptr::null_mut(),
@@ -170,7 +173,9 @@ fn setup() {
         page_release_offer: stub!((*mut c_void, ffi::Str) -> (), ()),
         window_set_a11y_tree: Some(set_a11y_tree),
         window_set_cursor: Some(set_cursor),
+        page_loading_pill: None,
     };
+    configure(&mut api);
     let params = ffi::StartParams {
         struct_size: size_of::<ffi::StartParams>() as u32,
         document_root: ffi::Str::new("/unused"),
@@ -569,3 +574,6 @@ fn a11y_tree_json_serialization_and_action_decoding_roundtrip() {
     assert!(gpui::decode_a11y_action(1, r#"{"action":"unknown"}"#).is_none());
     assert!(gpui::decode_a11y_action(1, "not-json").is_none());
 }
+
+#[path = "auxiliary_windows/loading_pill.rs"]
+pub mod loading_pill;

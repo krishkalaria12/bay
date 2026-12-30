@@ -764,3 +764,38 @@ fn hooks_reject_zero_and_keep_the_installing_shells_data_root() {
     let profile = Path::new(dir.path().file_name().unwrap()).join("profile");
     assert!(content.contains(profile.to_str().unwrap()), "{content}");
 }
+
+#[test]
+fn cli_telemetry_spools_commands_without_opening_a_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = bay_cli::browsing::documents_root(root.path());
+    std::fs::create_dir_all(&docs).unwrap();
+    let state = serde_json::json!({"version":2,"sharing":true,"epoch":1,
+        "installId":"74e72acf-abf2-46ac-9ad0-ccdb05607b5a"})
+    .to_string();
+    std::fs::write(docs.join(bay_telemetry::STATE_DOC), &state).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/otel/v1/logs", listener.local_addr().unwrap());
+    for _ in 0..3 {
+        let output = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .args(["plugins", "check", "/nonexistent/private-argument"])
+            .env("BAY_DATA_DIR", root.path())
+            .env("BAY_TEST_TELEMETRY_ENDPOINT", &url)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let lines = std::fs::read_to_string(docs.join(bay_telemetry::cli::filename(true))).unwrap();
+    assert_eq!(lines.lines().count(), 3);
+    assert!(!lines.contains("private-argument"));
+    assert!(!docs.join(bay_telemetry::QUEUE_DOC).exists());
+    assert_eq!(
+        std::fs::read_to_string(docs.join(bay_telemetry::STATE_DOC)).unwrap(),
+        state
+    );
+}

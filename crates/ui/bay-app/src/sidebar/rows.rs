@@ -66,7 +66,7 @@ pub struct RowContext {
     line_before: Option<String>,
     line_after: Option<String>,
     into: Option<String>,
-    renaming: Option<String>,
+    pub(super) renaming: Option<String>,
     rename_field: Entity<bay_widgets::text_input::TextInput>,
     folds: std::collections::HashMap<String, f64>,
     highlights: std::collections::HashMap<String, bay_runtime::sidebar_rows::Highlight>,

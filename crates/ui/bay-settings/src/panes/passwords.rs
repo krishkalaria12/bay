@@ -5,7 +5,7 @@ use super::data::{self, Sheet, ask, now_ms};
 use super::kit::{self, Kind};
 use super::site_icon;
 use crate::controls::{
-    empty_row, field_box, group, icon_row, loading_row, pop_up_row, row, row_with, search_field,
+    empty_row, field_box, group, icon_row, loading_row, long_group, pop_up_row, row, search_field,
     section_header, status_row, text_in,
 };
 use crate::{Host, SettingsWindow};
@@ -16,11 +16,46 @@ use bay_runtime::settings_nav::Setting;
 use bay_runtime::settings_panes::passwords::{self as model, Import, Login, Next, Purpose, Secret};
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::text_input::{self, TextInput};
-use bay_widgets::ui::{Button, Notice};
-use gpui::{AnyElement, AsyncApp, Context, Entity, SharedString, div, prelude::*, px};
+use bay_widgets::ui::{Button, LongRows, Notice, Row};
+use gpui::{AnyElement, App, AsyncApp, Context, Entity, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::rc::Rc;
 use zeroize::Zeroizing;
+
+/// A profile's logins and never-saved sites, with what the last search found in them.
+pub struct Saved {
+    logins: Vec<Login>,
+    never: Vec<String>,
+    found: RefCell<Option<Rc<Found>>>,
+}
+
+/// What a search finds, kept until the next one: the list may be thousands long, and is drawn many times.
+struct Found {
+    query: String,
+    /// Their places in `Saved::logins`.
+    logins: Vec<usize>,
+    rows: Rc<LongRows>,
+}
+
+impl Saved {
+    fn matching(&self, query: &str) -> Rc<Found> {
+        let mut found = self.found.borrow_mut();
+        if let Some(found) = found.as_ref().filter(|found| found.query == query) {
+            return found.clone();
+        }
+        let (logins, keys) = model::matching(&self.logins, query);
+        let query = query.to_owned();
+        let rows = Rc::new(LongRows::new(keys));
+        found
+            .insert(Rc::new(Found {
+                query,
+                logins,
+                rows,
+            }))
+            .clone()
+    }
+}
 
 /// A saved login's sheet (PasswordSheet): its password while it's unlocked, and its fields while it's edited.
 pub struct PasswordSheet {
@@ -142,9 +177,14 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
                     json!({}),
                     cx,
                     move |this, never, _| {
-                        this.data
-                            .logins
-                            .answer(&key, Some((logins, model::never_saved(&never))));
+                        this.data.logins.answer(
+                            &key,
+                            Some(Rc::new(Saved {
+                                logins,
+                                never: model::never_saved(&never),
+                                found: RefCell::default(),
+                            })),
+                        );
                     },
                 );
             },
@@ -508,51 +548,34 @@ pub(super) fn pane(
         .get_or_insert_with(|| kit::text_field("Search passwords", "", cx))
         .clone();
     let query = search.read(cx).text().to_owned();
-    let loaded = view.data.logins.value.clone();
-    let failed = matches!(loaded, Some(None));
-    let loaded = loaded.flatten();
-    let list = loaded
-        .as_ref()
-        .map(|(l, _)| l.as_slice())
-        .unwrap_or_default();
-    let shown = model::matching(list, &query);
-    let rows: Vec<AnyElement> = if failed {
-        vec![empty_row(roles, model::LIST_FAILED, None)]
-    } else if loaded.is_none() {
-        vec![loading_row(roles)]
-    } else if shown.is_empty() {
-        let how = query
-            .trim()
-            .is_empty()
-            .then_some("Bay offers to save one after you sign in to a site.");
-        vec![empty_row(roles, model::empty_title(&query), how)]
-    } else {
-        shown
-            .iter()
-            .map(|login| {
-                let (login, p) = ((*login).clone(), profile.clone());
-                let id = SharedString::from(format!("login-{}|{}", login.origin, login.username));
-                let icon = site_icon(&view.host, &login.origin, roles, cx);
-                let name = model::username_label(&login.username).to_owned();
-                row_with(roles, host_label(&login.origin), |row| {
-                    row.icon(icon)
-                        .detail(SharedString::from(name))
-                        .opens()
-                        .on_click(
-                            id,
-                            cx.listener(move |this, _, _, cx| open_login(this, &p, &login, cx)),
-                        )
-                })
-            })
-            .collect()
+    let loaded = view.data.logins.value.as_ref();
+    let list = match loaded {
+        None => group(roles, vec![loading_row(roles)]),
+        Some(None) => group(roles, vec![empty_row(roles, model::LIST_FAILED, None)]),
+        Some(Some(saved)) => {
+            let found = saved.matching(&query);
+            if found.logins.is_empty() {
+                let how = query
+                    .trim()
+                    .is_empty()
+                    .then_some("Bay offers to save one after you sign in to a site.");
+                group(
+                    roles,
+                    vec![empty_row(roles, model::empty_title(&query), how)],
+                )
+            } else {
+                logins(view, roles, &profile, saved.clone(), found, cx)
+            }
+        }
     };
+    let loaded = loaded.and_then(Option::as_deref);
     out.push(kit::header(
         roles,
-        model::list_title(loaded.as_ref().map(|(l, _)| l.len())),
+        model::list_title(loaded.map(|saved| saved.logins.len())),
         None,
         None,
     ));
-    if !list.is_empty() {
+    if loaded.is_some_and(|saved| !saved.logins.is_empty()) {
         out.push(
             div()
                 .mb(px(space::SMALL))
@@ -560,8 +583,8 @@ pub(super) fn pane(
                 .into_any_element(),
         );
     }
-    out.push(group(roles, rows));
-    let never = loaded.map(|(_, n)| n).unwrap_or_default();
+    out.push(list);
+    let never = loaded.map_or(&[][..], |saved| &saved.never);
     if !never.is_empty() {
         out.push(section_header(
             roles,
@@ -596,6 +619,35 @@ pub(super) fn pane(
         ));
     }
     out
+}
+
+/// The logins a search found, each a row that opens its sheet.
+fn logins(
+    view: &SettingsWindow,
+    roles: &Roles,
+    profile: &str,
+    saved: Rc<Saved>,
+    found: Rc<Found>,
+    cx: &Context<SettingsWindow>,
+) -> AnyElement {
+    let (this, host) = (cx.entity().downgrade(), view.host.clone());
+    let (r, profile) = (*roles, Rc::<str>::from(profile));
+    let rows = found.rows.clone();
+    long_group(roles, rows, Row::TWO_LINES, move |at, _, cx: &mut App| {
+        let login = &saved.logins[found.logins[at]];
+        let id = SharedString::from(format!("login-{}|{}", login.origin, login.username));
+        let name = model::username_label(&login.username).to_owned();
+        let (this, p, login) = (this.clone(), profile.clone(), login.clone());
+        Row::new(host_label(&login.origin), &r)
+            .icon(site_icon(&host, &login.origin, &r, cx))
+            .detail(name)
+            .truncate()
+            .opens()
+            .on_click(id, move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| open_login(this, &p, &login, cx));
+            })
+            .into_any_element()
+    })
 }
 
 /// Takes a site off “Never saved”.

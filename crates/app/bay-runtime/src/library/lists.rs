@@ -210,6 +210,7 @@ pub fn easels_shown<'a>(data: &'a LibraryData, query: &str) -> Vec<&'a Easel> {
     let mut shown: Vec<&Easel> = data
         .easels
         .values()
+        .map(AsRef::as_ref)
         .filter(|e| !is_incognito_space(&e.space_id) && matches_query(query, &[&e.title]))
         .collect();
     shown.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
