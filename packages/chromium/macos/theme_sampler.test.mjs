@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { JSON_VIEWER_SCRIPT } from "../../../crates/ui/bay-app/scripts/jsonViewerScript.ts";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const script = readFileSync(new URL("./page_script.js", import.meta.url), "utf8")
@@ -94,7 +95,9 @@ after(async () => {
 // Run a fixture with the page script installed as Bay installs it.
 const withPage = async (html, run) => {
   const file = join(dir, `page-${Math.random().toString(36).slice(2)}.html`);
-  writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8">${html}`);
+  // Headless Shell can defer the document's first script context until the first
+  // evaluation. Make document-start injection run before parsing the fixture.
+  writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><script>void 0</script>${html}`);
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -125,7 +128,10 @@ const withPage = async (html, run) => {
   try {
     await send("Page.enable");
     await send("Page.addScriptToEvaluateOnNewDocument", {
-      source: `window.__themes = []; (${script})((kind, data) => { if (kind === "theme") window.__themes.push(JSON.parse(data)); });`,
+      source: `window.__themes = []; window.__receive = (${script})((kind, data) => {
+        if (kind === "theme") window.__themes.push(JSON.parse(data));
+        if (kind === "cosmetic") window.__cosmetic?.(JSON.parse(data));
+      });`,
     });
     const load = new Promise((resolve) => loaded.push(resolve));
     await send("Page.navigate", { url: pathToFileURL(file).href });
@@ -161,6 +167,136 @@ const underEdge = (
 ) => `const t = document.getElementById("t"); const m = t.querySelectorAll(".msg")[4]; t.scrollTop += m.getBoundingClientRect().top + 10;
   if (t.scrollTop < 100 || scrollY || document.elementFromPoint(innerWidth / 2, ${y}) !== m) throw new Error("the transcript didn't scroll");`;
 const optional = { skip: chromePath ? false : "no Chrome found (set CHROME_PATH)" };
+
+test("cosmetic discovery scans nested insertions once, including moved subtrees and later changes", optional, async () => {
+  await withPage("</head><body><main></main></body></html>", async (evaluate) => {
+    const result = await evaluate(`(async () => {
+      const batch = () => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error("missing cosmetic names")), 3000);
+        window.__cosmetic = ({ ids, classes }) => {
+          clearTimeout(timer);
+          resolve({ ids: ids.sort(), classes: classes.sort() });
+        };
+      });
+      window.__receive("config", JSON.stringify({ cosmetic: true }));
+      const original = Element.prototype.querySelectorAll;
+      let scans = 0;
+      Element.prototype.querySelectorAll = function (selector) {
+        if (selector === "[id],[class]") scans++;
+        return original.call(this, selector);
+      };
+      const first = batch();
+      const root = document.body.appendChild(document.createElement("section"));
+      let node = root;
+      for (let i = 0; i < 40; i++) node = node.appendChild(document.createElement("div"));
+      node.className = "nested common";
+      const moved = node.appendChild(document.createElement("aside"));
+      moved.innerHTML = '<span id="moved" class="common other"></span>';
+      document.querySelector("main").appendChild(moved);
+      const names = await first;
+      const initialScans = scans;
+      const second = batch();
+      root.id = "later";
+      node.appendChild(moved);
+      moved.firstChild.className = "edited";
+      node.insertAdjacentHTML("beforeend", '<div><div class="fresh"></div></div>');
+      return { names, initialScans, later: await second };
+    })()`);
+    assert.deepEqual(result, {
+      names: { ids: ["moved"], classes: ["common", "nested", "other"] },
+      initialScans: 2,
+      later: { ids: ["later"], classes: ["edited", "fresh"] },
+    });
+  });
+});
+
+test("JSON Find, keyboard selection, copy path and folding work across offscreen groups", optional, async () => {
+  await withPage("</head><body><pre></pre></body></html>", async (evaluate) => {
+    const result = await evaluate(`(async () => {
+      const n = 2000;
+      const pre = document.querySelector("pre");
+      const raw = JSON.stringify(Array.from({length: n}, (_, i) => ({
+        "a.b": { name: "Person-" + i, deep: { secret: "nested-" + i + (i % 4 ? "" : "x".repeat(500)) } },
+        link: "https://example.invalid/" + i,
+      })));
+      pre.textContent = raw;
+      Object.defineProperty(document, "contentType", {value: "application/json"});
+      const messages = [];
+      // Force the initial task to yield so a selection can start on the source
+      // before even a fast renderer finishes staging the tree.
+      let tick = 0;
+      performance.now = () => (tick += 10);
+      ((post) => { ${JSON_VIEWER_SCRIPT.replace('mode: "closed"', 'mode: "open"')} })((kind, value) => {
+        if (kind === "devMode") messages.push(JSON.parse(value));
+      });
+      delete performance.now;
+      const shadow = document.querySelector("bay-json").shadowRoot;
+      const tree = shadow.querySelector(".tree");
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const wait = async (condition) => {
+        const deadline = performance.now() + 5000;
+        while (!condition()) {
+          if (performance.now() > deadline) throw Error("timed out waiting for " + condition);
+          await frame();
+        }
+      };
+      const ready = () => wait(() => !tree.hasAttribute("aria-busy"));
+      if (!tree.hasAttribute("aria-busy") || !window.find("Person-1999")) throw Error("missing source during staging");
+      await frame();
+      if (window.getSelection().toString() !== "Person-1999") throw Error("lost source selection");
+      window.getSelection().removeAllRanges();
+      await ready();
+      const height = tree.scrollHeight;
+      const initial = tree.querySelectorAll(".row").length;
+      const found = window.find("Person-1999");
+      await frame();
+      await frame();
+      const selection = shadow.getSelection();
+      const match = selection.toString();
+      selection.modify("extend", "forward", "character");
+      const extended = selection.toString();
+      selection.removeAllRanges();
+      await wait(() => tree.querySelector('a[href$="/1999"]'));
+      const stable = tree.scrollHeight === height && scrollY > 0;
+      const last = tree.lastChild;
+      const name = Array.from(last.querySelectorAll(".key")).findLast(k => k.textContent === '"name"');
+      name.click();
+      selection.selectAllChildren(tree);
+      const copy = selection.toString();
+      const copied = copy.match(/"name": "Person-[0-9]+"/g)?.length;
+      const arrows = copy.includes("▾") || copy.includes("▸");
+      selection.removeAllRanges();
+      Array.from(last.querySelectorAll(".closed .fold")).at(-1).click();
+      await ready();
+      const opened = tree.textContent.includes("nested-1999");
+      shadow.querySelector(".collapse").click();
+      await ready();
+      const collapsed = !tree.textContent.includes("Person-");
+      scrollTo(0, 0);
+      shadow.querySelector(".expand").click();
+      await ready();
+      const expanded = tree.textContent.includes("nested-0") && tree.textContent.includes("nested-1999");
+      // Even unvisited groups now have wrapped lines. End must reach the last value.
+      const wrapped = tree.scrollHeight;
+      scrollTo(0, document.documentElement.scrollHeight);
+      await wait(() => tree.querySelector('a[href$="/1999"]'));
+      const atEnd = tree.scrollHeight === wrapped && scrollY + innerHeight === document.documentElement.scrollHeight;
+      shadow.querySelector(".raw").click();
+      const original = tree.hidden && pre.style.display !== "none" && pre.textContent === raw;
+      return { height, initial, found, match, extended, stable, messages, copied, arrows, opened, collapsed, expanded, atEnd, original };
+    })()`);
+    assert.equal(result.height, (2000 * 7 + 2) * 19 + 50);
+    assert.ok(result.initial < 500);
+    assert.ok(result.found && result.stable);
+    assert.equal(result.match, "Person-1999");
+    assert.equal(result.extended, 'Person-1999"');
+    assert.deepEqual(result.messages, [{ type: "copyJsonPath", text: '$[1999]["a.b"].name' }]);
+    assert.equal(result.copied, 2000);
+    assert.equal(result.arrows, false);
+    assert.ok(result.opened && result.collapsed && result.expanded && result.original);
+    assert.ok(result.atEnd);
+  });
+});
 
 test("late activity detection compares color edits with the browser's reset value", optional, async () => {
   const activity = readFileSync(new URL("../../../crates/core/bay-core/src/activity.js", import.meta.url), "utf8");

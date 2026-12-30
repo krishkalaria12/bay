@@ -73,6 +73,44 @@ test("the JSON viewer folds deep data and reports UTF-8 sizes and null", () => {
   }
 });
 
+test("a later JSON fold or Raw cancels a pending build, even on a deeply nested response", () => {
+  const { document, run } = fixture();
+  const window = document.defaultView!;
+  const pre = document.querySelector("pre")!;
+  pre.textContent = "[".repeat(50000) + '"bottom"' + "]".repeat(50000);
+  // Force one group per task, then run stale continuations in a known order.
+  const jobs: Array<() => void> = [];
+  let time = 0;
+  Object.assign(window.performance, { now: () => (time += 10) });
+  Object.assign(window, {
+    setTimeout: (job: () => void) => jobs.push(job),
+    IntersectionObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  });
+  run(JSON_VIEWER_SCRIPT.replace('mode: "closed"', 'mode: "open"'));
+  const shadow = document.querySelector("bay-json")!.shadowRoot!;
+  const tree = shadow.querySelector(".tree")!;
+  const click = (selector: string) => shadow.querySelector<HTMLElement>(selector)!.click();
+  click(".expand");
+  assert.equal(jobs.length, 1);
+  click(".collapse");
+  jobs.shift()!();
+  assert.equal(tree.querySelectorAll(".row").length, 2);
+  assert.equal(jobs.length, 0);
+  click(".expand");
+  click(".raw");
+  jobs.shift()!();
+  assert.equal(pre.style.display, "");
+  assert.equal(jobs.length, 0);
+  click(".raw");
+  while (jobs.length) jobs.shift()!();
+  assert.equal(pre.style.display, "none");
+  assert.ok(tree.textContent.includes('"bottom"'));
+  assert.ok(tree.querySelectorAll(".row").length < 500);
+});
+
 test("desktop replace handles expanding case folds and fields without a caret", () => {
   const dom = new JSDOM('<textarea>İxy</textarea><input type="email" value="x@example.org">', { runScripts: "outside-only" });
   const { document, HTMLElement } = dom.window;

@@ -1262,13 +1262,19 @@
 
     const observer = new MutationObserver(
       guard((records) => {
+        // The parser can report every level of a tree in one delivery. noteTree sees its
+        // final descendants, so carry coverage down the chain of added elements. Check
+        // the current parent (nodes can move before delivery), and forget it next batch.
+        const covered = new Set();
         for (const record of records) {
           if (full()) break;
 
           if (record.type === "attributes") note(record.target);
           else {
             for (const node of record.addedNodes) {
-              noteTree(node);
+              if (node.nodeType !== 1 || covered.has(node)) continue;
+              if (!covered.has(node.parentElement)) noteTree(node);
+              covered.add(node);
 
               if (full()) break;
             }
