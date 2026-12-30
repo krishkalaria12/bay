@@ -111,6 +111,7 @@ pub struct Row {
     found: f32,
     status: Option<SharedString>,
     opens: bool,
+    truncate: bool,
     chosen: Option<bool>,
     checked: Option<bool>,
     selected: bool,
@@ -121,6 +122,9 @@ pub struct Row {
 
 impl Row {
     const HEIGHT: f32 = 40.;
+    /// As tall as a row is whose title and detail are a line each.
+    pub const TWO_LINES: f32 =
+        2. * space::SMALL + TextRole::Body.line() + space::HAIR + TextRole::Support.line();
 
     pub fn new(title: impl Into<SharedString>, roles: &Roles) -> Self {
         Self {
@@ -132,6 +136,7 @@ impl Row {
             found: 0.,
             status: None,
             opens: false,
+            truncate: false,
             chosen: None,
             checked: None,
             selected: false,
@@ -139,6 +144,12 @@ impl Row {
             roles: *roles,
             click: None,
         }
+    }
+
+    /// Keep the title and detail on one line each, so a two-line row stays at `TWO_LINES`.
+    pub fn truncate(mut self) -> Self {
+        self.truncate = true;
+        self
     }
 
     /// What's drawn for the title when it's more than words.
@@ -230,9 +241,10 @@ impl RenderOnce for Row {
             .flex()
             .flex_col()
             .gap(px(space::HAIR))
-            .child(title)
+            .child(title.when(self.truncate, |title| title.truncate()))
             .children(self.detail.map(|detail| {
                 typed(div(), TextRole::Support)
+                    .when(self.truncate, |detail| detail.truncate())
                     .text_color(ink(r.text_second))
                     .child(detail)
             }));
