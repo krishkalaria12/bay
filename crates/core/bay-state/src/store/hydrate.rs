@@ -45,6 +45,77 @@ struct SessionRef<'a> {
     extra: &'a crate::model::Extra,
 }
 
+/// The page-supplied fields of open tabs in the last write. The order is the
+/// document's. IDs and ordering stay in the comparison, even when tabs move.
+#[derive(Default)]
+pub struct PageLabels {
+    labels: Vec<(String, Option<String>)>,
+    activity: u64,
+}
+
+impl PageLabels {
+    // Selection and pending navigations don't appear in the saved JSON.
+    fn activity(b: &Browser) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        for id in b.windows.keys() {
+            b.selection.get(id).hash(&mut hash);
+        }
+        for tab in b.tabs.values() {
+            tab.navigation
+                .as_ref()
+                .map(|n| (&n.url, n.seq, n.user_initiated))
+                .hash(&mut hash);
+        }
+        hash.finish()
+    }
+
+    pub fn remember(&mut self, b: &Browser) {
+        self.activity = Self::activity(b);
+        let mut count = 0;
+        for (index, tab) in b.saved_tabs().enumerate() {
+            if let Some((title, icon)) = self.labels.get_mut(index) {
+                title.clone_from(&tab.title);
+                icon.clone_from(&tab.favicon);
+            } else {
+                self.labels.push((tab.title.clone(), tab.favicon.clone()));
+            }
+            count = index + 1;
+        }
+        self.labels.truncate(count);
+    }
+
+    /// Recreate the previous document only if a page label changed. Every other
+    /// field, including unknown fields and custom names, comes from the current store.
+    pub fn with_previous_labels(
+        &self,
+        b: &Browser,
+    ) -> Result<Option<String>, crate::DocumentError> {
+        if !b
+            .saved_tabs()
+            .zip(&self.labels)
+            .any(|(tab, (title, icon))| tab.title != *title || tab.favicon != *icon)
+            || Self::activity(b) != self.activity
+        {
+            return Ok(None);
+        }
+        let mut view = b.session_ref();
+        if view.tabs.len() != self.labels.len() {
+            return Ok(None);
+        }
+        for (tab, (title, icon)) in view.tabs.iter_mut().zip(&self.labels) {
+            if tab.title != *title || tab.favicon != *icon {
+                let tab = tab.to_mut();
+                tab.title.clone_from(title);
+                tab.favicon.clone_from(icon);
+            }
+        }
+        serde_json::to_string(&view)
+            .map(Some)
+            .map_err(|source| crate::DocumentError::unreadable(crate::session::SESSION, source))
+    }
+}
+
 /// The space a first launch has: Personal, in Bay's own colours.
 pub fn default_space() -> Space {
     Space {
@@ -428,6 +499,17 @@ impl Browser {
         }
     }
 
+    fn saved_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs.values().filter(|t| {
+            !is_incognito_space(&t.space_id)
+                && !self
+                    .windows
+                    .get(&t.window_id)
+                    .is_some_and(BrowserWindow::is_small)
+                && t.peek_of.is_none()
+        })
+    }
+
     /// The session to save: no private window, Little Bay or peek, nothing of a private window's.
     fn session_ref(&self) -> SessionRef<'_> {
         let windows: Vec<&BrowserWindow> = self
@@ -437,16 +519,7 @@ impl Browser {
             .collect();
         let kept: HashSet<&str> = windows.iter().map(|w| w.id.as_str()).collect();
         let tabs: Vec<Cow<'_, Tab>> = self
-            .tabs
-            .values()
-            .filter(|t| {
-                !is_incognito_space(&t.space_id)
-                    && !self
-                        .windows
-                        .get(&t.window_id)
-                        .is_some_and(BrowserWindow::is_small)
-                    && t.peek_of.is_none()
-            })
+            .saved_tabs()
             .map(|t| {
                 if kept.contains(t.window_id.as_str()) {
                     Cow::Borrowed(t)

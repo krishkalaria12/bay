@@ -1594,9 +1594,9 @@ impl Shell {
         if !self.quitting
             && let Some(saver) = &mut self.saver
         {
-            let waiting = saver.pending();
+            let waiting = saver.due_at();
             saver.changed(&self.store);
-            if !waiting {
+            if waiting.is_none() || saver.due_at() < waiting {
                 kick_tick();
             }
         }
@@ -3058,6 +3058,9 @@ impl Shell {
             let report = saver.take_report();
             if report.archive_writes > 0 {
                 crate::diagnostics::add("archive_writes", report.archive_writes);
+            }
+            if report.page_saves_deferred > 0 {
+                crate::diagnostics::hit("page_saves_deferred");
             }
             if report.failed > 0 {
                 crate::diagnostics::add("session_saves_failed", report.failed);
