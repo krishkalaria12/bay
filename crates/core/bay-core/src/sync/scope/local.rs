@@ -4,7 +4,7 @@
 //! Nothing from this format travels to another device.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use bay_sync::{SyncKeys, base64, from_base64};
@@ -251,13 +251,15 @@ impl LocalState {
         let len = 4 + frame.len() as u64;
         let digest = hex::encode(Sha256::digest(&frame));
         let next = if let Some((head, _)) = delta {
-            let mut log = File::options().append(true).open(head.path(dir))?;
+            // Windows refuses to shorten a file opened only for appending.
+            let mut log = File::options().write(true).open(head.path(dir))?;
             // Discard only an uncommitted tail left by a failed append or head write.
             match log.metadata()?.len().cmp(&head.end) {
                 std::cmp::Ordering::Less => return Err(invalid()),
                 std::cmp::Ordering::Greater => log.set_len(head.end)?,
                 std::cmp::Ordering::Equal => {}
             }
+            log.seek(SeekFrom::Start(head.end))?;
             append_frame(&mut log, &size, &frame)?;
             log.sync_all()?;
             Head {
