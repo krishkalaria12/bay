@@ -43,7 +43,7 @@ pub use menu::{
     set_menu_bar, set_menu_choice, take_menu_choice, update_menu_bar,
 };
 #[cfg(target_os = "macos")]
-pub use menu::{PopupParent, replace_submenu};
+pub use menu::{PopupParent, replace_child_submenu, replace_submenu};
 pub use panel_scroll::{PanelPositions, PanelScroll};
 pub use tooltip::{Tooltip, theme_tooltips, tooltip};
 pub use virtual_list::{
