@@ -1,0 +1,135 @@
+diff --git a/chrome/browser/ui/autofill/address_bubbles_controller.cc b/chrome/browser/ui/autofill/address_bubbles_controller.cc
+index 688cd05..60ea0f4 100644
+--- a/chrome/browser/ui/autofill/address_bubbles_controller.cc
++++ b/chrome/browser/ui/autofill/address_bubbles_controller.cc
+@@ -48,6 +48,11 @@
+
+ namespace autofill {
+
++AutofillBubbleBase* (*g_bay_webui_save_address_bubble)(
++    content::WebContents*, std::unique_ptr<SaveAddressBubbleController>&) = nullptr;
++AutofillBubbleBase* (*g_bay_webui_update_address_bubble)(
++    content::WebContents*, std::unique_ptr<UpdateAddressBubbleController>&) = nullptr;
++
+ namespace {
+
+ // Bay: FindBrowserWindowWithWebContents finds a BrowserView only; a Browser
+@@ -70,6 +75,12 @@ AutofillBubbleBase* ShowSaveBubble(
+   auto controller = std::make_unique<SaveAddressBubbleController>(
+       delegate, web_contents, profile, save_address_bubble_type);
+
++  if (g_bay_webui_save_address_bubble) {
++    if (auto* bubble =
++            g_bay_webui_save_address_bubble(web_contents, controller)) {
++      return bubble;
++    }
++  }
+   auto* browser_window = FindBubbleWindow(web_contents);
+   if (!browser_window) {
+     return nullptr;
+@@ -87,6 +98,12 @@ AutofillBubbleBase* ShowUpdateBubble(
+     base::WeakPtr<AddressBubbleControllerDelegate> delegate) {
+   auto update_controller = std::make_unique<UpdateAddressBubbleController>(
+       delegate, web_contents, profile, original_profile);
++  if (g_bay_webui_update_address_bubble) {
++    if (auto* bubble =
++            g_bay_webui_update_address_bubble(web_contents, update_controller)) {
++      return bubble;
++    }
++  }
+   auto* browser_window = FindBubbleWindow(web_contents);
+   if (!browser_window) {
+     return nullptr;
+@@ -356,6 +373,12 @@ void AddressBubblesController::MaybeShowSignInPromo(
+     return;
+   }
+
++  // Bay's WebUI window has no native sign-in promo bubble handler.
++  auto* window = FindBubbleWindow(web_contents());
++  if (!window || !window->GetAutofillBubbleHandler()) {
++    return;
++  }
++
+   DoNotShowNextQueuedBubbleGuard guard = DoNotShowNextQueuedBubble();
+
+   // Close the current save bubble.
+diff --git a/chrome/browser/ui/autofill/payments/save_card_bubble_controller_impl.cc b/chrome/browser/ui/autofill/payments/save_card_bubble_controller_impl.cc
+index 13762e1..cfd80f3 100644
+--- a/chrome/browser/ui/autofill/payments/save_card_bubble_controller_impl.cc
++++ b/chrome/browser/ui/autofill/payments/save_card_bubble_controller_impl.cc
+@@ -60,6 +60,9 @@
+
+ namespace autofill {
+
++AutofillBubbleBase* (*g_bay_webui_save_card_bubble)(
++    content::WebContents*, SaveCardBubbleController*) = nullptr;
++
+ namespace {
+
+ // SaveCardPromptMetricType will be either LegacySaveCardPromptResult or
+@@ -121,7 +124,8 @@ void SaveCardBubbleControllerImpl::OfferLocalSave(
+   }
+
+   // Don't show the bubble if it's already visible or cannot be shown.
+-  if (bubble_view() || !MaySetUpBubble() || !GetAutofillBubbleHandler()) {
++  if (bubble_view() || !MaySetUpBubble() ||
++      (!g_bay_webui_save_card_bubble && !GetAutofillBubbleHandler())) {
+     return;
+   }
+
+@@ -862,14 +866,23 @@ void SaveCardBubbleControllerImpl::DoShowBubble() {
+     return;
+   }
+
+-  AutofillBubbleHandler* autofill_bubble_handler = GetAutofillBubbleHandler();
+-  CHECK(autofill_bubble_handler);
+-  if (current_bubble_type_ == PaymentsBubbleType::kUploadComplete) {
+-    SetBubbleView(*autofill_bubble_handler->ShowSaveCardConfirmationBubble(
+-        web_contents(), this));
++  auto* bay_bubble = g_bay_webui_save_card_bubble
++                         ? g_bay_webui_save_card_bubble(web_contents(), this)
++                         : nullptr;
++  if (bay_bubble) {
++    SetBubbleView(*bay_bubble);
+   } else {
+-    SetBubbleView(*autofill_bubble_handler->ShowSaveCreditCardBubble(
+-        web_contents(), this, is_triggered_by_user_gesture_));
++    AutofillBubbleHandler* autofill_bubble_handler = GetAutofillBubbleHandler();
++    if (!autofill_bubble_handler) {
++      return;
++    }
++    if (current_bubble_type_ == PaymentsBubbleType::kUploadComplete) {
++      SetBubbleView(*autofill_bubble_handler->ShowSaveCardConfirmationBubble(
++          web_contents(), this));
++    } else {
++      SetBubbleView(*autofill_bubble_handler->ShowSaveCreditCardBubble(
++          web_contents(), this, is_triggered_by_user_gesture_));
++    }
+   }
+   CHECK(bubble_view());
+
+diff --git a/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc b/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
+index 33987c6..dbcb7f0 100644
+--- a/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
++++ b/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
+@@ -130,6 +130,8 @@ DEFINE_USER_DATA(ManagePasswordsUIController);
+
+ int ManagePasswordsUIController::save_fallback_timeout_in_seconds_ = 90;
+
++bool (*g_bay_webui_password_bubble)(content::WebContents*) = nullptr;
++
+ namespace {
+
+ using Logger = autofill::SavePasswordProgressLogger;
+@@ -1585,6 +1587,11 @@ void ManagePasswordsUIController::ShowBubble() {
+   if (bay_engine::HandlePasswordBubble(web_contents())) {
+     return;
+   }
++#else
++  if (g_bay_webui_password_bubble &&
++      g_bay_webui_password_bubble(web_contents())) {
++    return;
++  }
+ #endif
+   if (TabDialogs* tab_dialogs = TabDialogs::FromWebContents(web_contents())) {
+     tab_dialogs->ShowManagePasswordsBubble(user_action_);

@@ -41,6 +41,10 @@ def platform_lock(platform="win"):
     if platform not in LOCK_DATA["platforms"]:
         raise ValueError(f"unsupported engine platform: {platform}")
     lock = {**{key: value for key, value in LOCK_DATA.items() if key != "platforms"}, **LOCK_DATA["platforms"][platform]}
+    if platform == "linux":
+        # Linux builds from the Stable tag directly. CEF has no branch for 8154.
+        lock.pop("cefBranch", None)
+        lock.pop("cefCommit", None)
     # The pin names the WebUI host; the build is the same pin with the GPUI app in the browser process.
     lock["runtime"] = "chrome-gpui"
     return lock
@@ -76,6 +80,8 @@ def gn_args(platform="win"):
     args = dict(GN_ARGS)
     if platform == "linux":
         args.pop("enable_iterator_debugging")
+        args.pop("enable_cef")
+        args.update(chrome_pgo_phase=2, thin_lto_enable_optimizations=True)
         args.update(use_sysroot=True, use_vaapi=True, rtc_use_pipewire=True)
         # Chromium's virtual-call CFI requires a non-component release build with ThinLTO.
         # GPUI passes function pointers from a separately compiled Rust archive, outside
@@ -365,25 +371,27 @@ def download(root, env, platform="win"):
     if platform == "linux":
         run([root / "depot_tools/ensure_bootstrap"], env=env)
         chromium = root / "chromium_git/chromium"
-        if (chromium / ".gclient").exists():
-            version_file = chromium / "src/chrome/VERSION"
-            if version_file.exists():
-                version = dict(line.split("=", 1) for line in version_file.read_text().splitlines() if "=" in line)
-                if ".".join(version[key] for key in ("MAJOR", "MINOR", "BUILD", "PATCH")) != lock["chromium"]:
-                    raise RuntimeError("existing Chromium version differs from the pin; use a fresh build root")
-            # automate-git skips sync when src already exists, even if the
-            # previous sync failed partway through fetching dependencies.
-            run(["gclient", "sync", "--no-history", "--jobs=1"], cwd=chromium, env=env)
+        src = chromium / "src"
+        url = "https://chromium.googlesource.com/chromium/src.git"
+        if not (src / ".git").is_dir():
+            src.mkdir(parents=True, exist_ok=True)
+            run(["git", "init", "-q"], cwd=src, env=env)
+            run(["git", "remote", "add", "origin", url], cwd=src, env=env)
+            run(["git", "fetch", "--depth", "1", "origin", f"refs/tags/{lock['chromium']}"], cwd=src, env=env)
+            run(["git", "checkout", "-q", "--detach", "FETCH_HEAD"], cwd=src, env=env)
+        verify_checkout(root, platform)
+        # Chromium's DEPS hook fetches the profile named by chrome/build/linux.pgo.txt.
+        solution = {"name": "src", "url": url, "managed": False, "custom_deps": {},
+                    "custom_vars": {"checkout_pgo_profiles": True}}
+        (chromium / ".gclient").write_text(f"solutions = {[solution]!r}\n")
+        run(["gclient", "sync", "--no-history", "--jobs=1"], cwd=chromium, env=env)
+        verify_checkout(root, platform)
+        return
     automate = root / "automate/automate-git.py"
     automate.parent.mkdir(parents=True, exist_ok=True)
     url = f"https://raw.githubusercontent.com/chromiumembedded/cef/{lock['cefCommit']}/tools/automate/automate-git.py"
     with urllib.request.urlopen(url, timeout=90) as response:
         script = response.read().decode("utf-8")
-    if platform == "linux":
-        anchor = 'run("gclient sync %s" % sync_args, chromium_dir)'
-        if script.count(anchor) != 1:
-            raise RuntimeError("CEF download script changed; recheck its initial sync concurrency")
-        script = script.replace(anchor, 'run("gclient sync --jobs=1 %s" % sync_args, chromium_dir)')
     automate.write_text(script, encoding="utf-8")
     run([sys.executable, automate, f"--download-dir={root / 'chromium_git'}",
          f"--depot-tools-dir={root / 'depot_tools'}", f"--branch={lock['cefBranch']}",
@@ -399,6 +407,11 @@ def verify_checkout(root, platform="win"):
     actual = ".".join(version[key] for key in ("MAJOR", "MINOR", "BUILD", "PATCH"))
     if actual != lock["chromium"]:
         raise RuntimeError(f"Chromium version {actual} does not match {lock['chromium']}")
+    if platform == "linux":
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+        if revision != lock["chromiumCommit"]:
+            raise RuntimeError(f"Chromium revision {revision} does not match engine-lock.json")
+        return
     actual_cef = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src / "cef", text=True).strip()
     if actual_cef != lock["cefCommit"]:
         raise RuntimeError(f"CEF revision {actual_cef} does not match engine-lock.json")
@@ -423,14 +436,6 @@ def prepare(root, env, platform="win"):
             completed.append(name)
             state.write_text(json.dumps(completed, indent=2) + "\n")
 
-    def compatibility():
-        # Retain the pinned source patch baseline shared with macOS, while
-        # compiling Chrome with ENABLE_CEF=false. Bay's CEF-only API patches
-        # are macOS-only in series and are never installed on Windows.
-        run([sys.executable, "tools/patcher.py"], cwd=src / "cef", env=env)
-    step("chromium-compat", compatibility)
-    step("ungoogled", lambda: run([sys.executable, REPO / "engine/patches/build/03-ungoogled.py"], env=env))
-
     def substitute():
         ug = root / "ungoogled"
         patterns = [line.strip() for line in (REPO / "engine/patches/build/domsub-keep-store.txt").read_text().splitlines()
@@ -443,7 +448,15 @@ def prepare(root, env, platform="win"):
             raise RuntimeError(f"{cache} already exists without a completed domain step; inspect/revert it before retrying")
         run([sys.executable, ug / "utils/domain_substitution.py", "apply", "-r", ug / "domain_regex.list",
              "-f", filtered, "-c", cache, src], cwd=ug, env=env)
-    step("domains", substitute)
+    if platform == "linux":
+        privacy = [sys.executable, REPO / "engine/patches/build/direct-privacy.py",
+                   "--platform", platform, "--src", src, "--ungoogled", root / "ungoogled"]
+        step("ungoogled", lambda: run([*privacy, "--phase", "patches"], env=env))
+        step("domains", lambda: run([*privacy, "--phase", "domains"], env=env))
+    else:
+        step("chromium-compat", lambda: run([sys.executable, "tools/patcher.py"], cwd=src / "cef", env=env))
+        step("ungoogled", lambda: run([sys.executable, REPO / "engine/patches/build/03-ungoogled.py"], env=env))
+        step("domains", substitute)
     series(root, env, "capture-base", "--phase", "chromium")
     series(root, env, "apply", "--phase", "chromium")
     series(root, env, "check")
@@ -458,13 +471,6 @@ def generate_gn(root, env, platform="win"):
     if platform == "linux":
         require_tools(("pkg-config", "ar", "tar", "xz"), env)
         linux_sysroot.install(root, src / "build/linux" / lock["sysroot"]["directory"], env, run)
-        cef = src / "cef"
-        if not (cef / "cef_paths.gypi").is_file():
-            run([sys.executable, "tools/version_manager.py", "-u", "--fast-check"], cwd=cef, env=env)
-            if not (cef / "cef_paths.gypi").is_file():
-                raise RuntimeError("CEF generation did not create cef_paths.gypi")
-    # Chrome uses ordinary GN args. CEF's config merger would add client API
-    # and CDM requirements that this desktop Chrome target does not need.
     directory = src / lock["outputDirectory"]
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "args.gn").write_text("\n".join(f"{key} = {json.dumps(value)}"
@@ -491,6 +497,10 @@ def require_linux_cfi(directory):
             or "-fvisibility=default" in compile_flags
             or {"-fno-sanitize=cfi", "-fno-sanitize=cfi-vcall", "-fno-lto"} & (compile_flags | link_flags)):
         raise RuntimeError(f"Linux CFI requires virtual-call checks, hidden visibility and ThinLTO with LLD in {target}")
+    profile = (directory.parents[1] / "chrome/build/linux.pgo.txt").read_text().strip()
+    if (f"-fprofile-use=../../chrome/build/pgo_profiles/{profile}" not in compile_flags
+            or "-Wl,--lto-O2" not in link_flags):
+        raise RuntimeError(f"Linux requires pinned Chromium PGO and optimized ThinLTO in {target}")
 
 
 SQLITE_WIN32_HELPERS = ("compact_heap", "mbcs_to_utf8", "mbcs_to_utf8_v2", "reset_heap", "set_directory",

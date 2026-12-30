@@ -49,10 +49,11 @@ class Step:
 
     @property
     def patch(self):
-        if self.target == "mac" and self.kind == "chromium":
-            override = os.path.join(HERE, "direct", self.name)
-            if os.path.isfile(override):
-                return override
+        if self.kind == "chromium" and self.target in ("mac", "linux"):
+            for folder in (("linux-direct", "direct") if self.target == "linux" else ("direct",)):
+                override = os.path.join(HERE, folder, self.name)
+                if os.path.isfile(override):
+                    return override
         return os.path.join(HERE, self.name)
 
     def created(self):
@@ -285,7 +286,7 @@ def cmd_apply(args):
         if step.kind != "layer" and is_applied(step, SRC, steps[index + 1:]):
             print(f"already applied {step.name}")
             continue
-        error = apply_step(step, SRC, strict=step.target == "mac")
+        error = apply_step(step, SRC, strict=step.target in ("mac", "linux"))
         if error:
             sys.exit(f"error: {step} does not apply:\n{error}")
         print(f"applied {step}")

@@ -11,6 +11,7 @@
 #include "base/test/bind.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/test_future.h"
+#include "build/build_config.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
@@ -34,8 +35,12 @@ class Registry final : public content::NavigationThrottleRegistry {
  public:
   explicit Registry(content::NavigationHandle* handle) : handle_(handle) {}
   content::NavigationHandle& GetNavigationHandle() override { return *handle_; }
+#if BUILDFLAG(IS_WIN)
   void AddThrottle(std::unique_ptr<content::NavigationThrottle> throttle,
                    bool = false) override {
+#else
+  void AddThrottle(std::unique_ptr<content::NavigationThrottle> throttle) override {
+#endif
     throttles_.push_back(std::move(throttle));
   }
   bool HasThrottle(const std::string&) override { return false; }

@@ -1,0 +1,53 @@
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+index 6a57314..2563716 100644
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -415,6 +415,14 @@ std::u16string (*g_bay_context_search_title)(
+ bool (*g_bay_context_search)(content::WebContents* contents,
+                              const std::u16string& selection,
+                              int event_flags) = nullptr;
++// Bay's web desktop host removes the items its windows have no UI for.
++void (*g_bay_context_menu_built)(content::WebContents* contents,
++                                 ui::SimpleMenuModel* menu,
++                                 const GURL& link) = nullptr;
++bool (*g_bay_context_peek)(content::WebContents* contents,
++                           int command,
++                           const GURL& link,
++                           bool execute) = nullptr;
+
+ using base::UserMetricsAction;
+ using blink::ContextMenuData;
+@@ -1672,6 +1680,10 @@ void RenderViewContextMenu::InitMenu() {
+       AppendReadAnythingItem();
+     }
+   }
++
++  if (g_bay_context_menu_built) {
++    g_bay_context_menu_built(source_web_contents_, &menu_model_, params_.link_url);
++  }
+ }
+
+ Profile* RenderViewContextMenu::GetProfile() const {
+@@ -3579,6 +3591,10 @@ void RenderViewContextMenu::AppendLiveCaptionItem() {
+ // Menu delegate functions -----------------------------------------------------
+
+ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
++  if (g_bay_context_peek &&
++      g_bay_context_peek(source_web_contents_, id, params_.link_url, false)) {
++    return IsCommandIdEnabled(IDC_CONTENT_CONTEXT_OPENLINKNEWTAB);
++  }
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Disable context menu in locked fullscreen mode to prevent users from
+   // exiting this mode (the menu is not really disabled as the user can still
+@@ -4023,6 +4039,11 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+   }
+   command_executed_ = true;
+
++  if (g_bay_context_peek &&
++      g_bay_context_peek(source_web_contents_, id, params_.link_url, true)) {
++    return;
++  }
++
+   if (id == IDC_CONTENT_CONTEXT_SEARCHWEBFOR && g_bay_context_search &&
+       g_bay_context_search(source_web_contents_, params_.selection_text,
+                            event_flags)) {

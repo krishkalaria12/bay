@@ -26,14 +26,17 @@ class PlatformRoutingTests(unittest.TestCase):
         overrides = set((HERE / "direct").glob("*.patch"))
         self.assertTrue(overrides)
         self.assertLessEqual(overrides, {Path(s.patch) for s in mac})
-        for platform in ("win", "linux", "android"):
+        for platform in ("win", "android"):
             self.assertFalse(overrides.intersection(Path(s.patch) for s in series.read_series(platform)))
 
-    def test_crashpad_handler_patch_is_linux_only(self):
-        name = "chromium-crashpad-handler-linux.patch"
-        self.assertIn(name, {step.name for step in series.read_series("linux")})
-        for platform in ("mac", "win"):
-            self.assertNotIn(name, {step.name for step in series.read_series(platform)})
+    def test_linux_uses_direct_chromium_hooks(self):
+        linux = series.read_series("linux")
+        patches = {Path(s.patch) for s in linux if s.kind == "chromium"}
+        self.assertLessEqual(set((HERE / "linux-direct").glob("*.patch")), patches)
+        self.assertTrue(patches.intersection((HERE / "direct").glob("*.patch")))
+        self.assertFalse(any("cef-off" in path.name for path in patches))
+        self.assertNotIn("chromium-crashpad-handler-linux.patch", {s.name for s in linux})
+        self.assertIn("chromium-safe-browsing-proto.patch", {s.name for s in linux})
 
     def test_linux_selects_shared_host_without_cef_or_windows_patches(self):
         selected = {step.name for step in series.read_series("linux")}

@@ -22,14 +22,19 @@
         "useSysroot": true,
         "revision": "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
         "revisionType": "sha256",
-        "chromiumCommit": "5ff9b21a37fbc784561076fb23670ae4694bb605",
+        "chromiumCommit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
         "metadataFile": "build/linux/sysroot_scripts/sysroots.json",
         "metadataKey": "bullseye_amd64",
         "directory": "debian_bullseye_amd64-sysroot",
         "tarball": "debian_bullseye_amd64_sysroot.tar.xz",
         "url": "https://commondatastorage.googleapis.com/chrome-linux-sysroot"
       },
-      "minimumGlibc": null
+      "minimumGlibc": null,
+      "chromium": "159.0.8154.113",
+      "chromiumCommit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
+      "depotToolsCommit": "c4cdaeebba9b9ed92d041997317ffdbd042158ac",
+      "ungoogledCommit": "f14b2da7fafc8546ae2b303fcbb5df360ecb04a3",
+      "ungoogledVersion": "159.0.8154.112-1"
     }
   }
 }
