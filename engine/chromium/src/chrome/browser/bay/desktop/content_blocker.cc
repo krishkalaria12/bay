@@ -395,7 +395,7 @@ void ContentBlocker::UpdateLists() {
             return StringsFrom(
                 bay_lists_due(Utf8(directory).c_str(), ids.c_str(), Now()));
           },
-          directory_, TextFrom(bay_lists_selected_ids(lists_))),
+          directory_, TextFrom(bay_lists_update_ids(lists_))),
       base::BindOnce(
           [](ContentBlocker* self, std::vector<std::string> due) {
             self->Fetch(std::move(due), 0, false,
@@ -489,8 +489,7 @@ void ContentBlocker::ScheduleUpdates(base::TimeDelta after) {
   updates_.Start(
       FROM_HERE, after, base::BindOnce(
                             [](ContentBlocker* self) {
-                              if (bay_lists_enabled(self->lists_))
-                                self->UpdateLists();
+                              self->UpdateLists();
                               self->ScheduleUpdates(base::Seconds(
                                   bay_lists_update_every_seconds()));
                             },

@@ -37,6 +37,8 @@ bool bay_lists_known(const BayLists *lists, const char *id);
 char *bay_lists_selected(const BayLists *lists);
 // Their ids, a JSON array, for bay_lists_seed, bay_lists_absent and bay_lists_due.
 char *bay_lists_selected_ids(const BayLists *lists);
+// Selected lists due for periodic checks (only security feeds while the ad blocker is off).
+char *bay_lists_update_ids(const BayLists *lists);
 // The URLs to download list `id` from, first choice first (a JSON array); null for a list the catalogue lacks.
 char *bay_lists_urls(const BayLists *lists, const char *id);
 // What the request filter needs: {"enabled": bool, "allowed": [hosts], "pages": [hosts]}.
@@ -103,9 +105,10 @@ void bay_lists_built_free(BayListsBuilt *built);
 // WebKit content rules (macOS's WebKit pages): `lists` as for bay_lists_build, `extra` the person's own rules in
 // adblock syntax, or null. The key changes with the list files and `extra`; a host keeps its compiled rule lists while
 // it's the same. Building the network and element-hiding rules blocks on disk and CPU.
-char *bay_lists_webkit_key(const char *directory, const char *lists, const char *extra);
+// Compile and cache the selected security feeds separately from ordinary lists and extra rules.
+char *bay_lists_webkit_key(const char *directory, const char *lists, const char *extra, bool security);
 // Newline-separated WKContentRuleList JSON arrays of up to 50,000 rules. Empty string for no rules.
-char *bay_lists_webkit_rule_chunks(const char *directory, const char *lists, const char *extra);
+char *bay_lists_webkit_rule_chunks(const char *directory, const char *lists, const char *extra, bool security);
 
 #ifdef __cplusplus
 }

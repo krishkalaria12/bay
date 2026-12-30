@@ -62,6 +62,7 @@ const BayFilterRequest *bay_filter_new(const char *url, const char *source, cons
                                        int64_t navigation_id);
 void bay_filter_free(const BayFilterRequest *hop);
 BayBlockerMatch bay_filter_match(const BayBlocker *blocker, const BayFilterRequest *hop);
+bool bay_filter_security_blocked(const BayBlocker *blocker, const BayFilterRequest *hop);
 char *bay_filter_csp(const BayBlocker *blocker, const BayFilterRequest *hop);
 // The callback is synchronous, called at most once, and its JSON must live until bay_filter_response returns.
 char *bay_filter_response(const BayBlocker *blocker, const BayFilterRequest *hop, const char *ip, void *context,

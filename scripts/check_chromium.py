@@ -114,32 +114,33 @@ class Bulletin:
         return f"- [Chrome {self.fixed}]({self.url}) — " + (" · ".join(details) or "no rated fixes listed")
 
 
-def mac_floor(text):
+def desktop_floor(text, platform):
     # Both versions in e.g. "123.0.4.9/.10 for Windows and Mac" include the
-    # announced fixes. Take the lower one, never a Linux-only build number.
+    # announced fixes. Only use a version attributed to the requested platform.
+    label = {"mac": "Mac(?:OS)?", "linux": "Linux", "windows": "Windows"}[platform]
     matches = re.findall(
         rf"\b({VERSION})(?:\s*/\s*\.?({VERSION}|[0-9]+))?\s+(?:(?:for|on|to)\s+)?"
-        r"\(?(?:(?:Windows|Linux)\s*(?:,|/|and|&)\s*)*(?:and\s+)?Mac(?:OS)?\b",
+        rf"\(?(?:(?:Windows|Linux|Mac(?:OS)?)\s*(?:,|/|and|&)\s*)*(?:and\s+)?{label}\b",
         text, re.I)
     if len(set(matches)) != 1:
-        raise ValueError("cannot identify the Mac Stable version")
+        raise ValueError(f"cannot identify the {platform} Stable version")
     base, alternate = matches[0]
     if not alternate:
         return base
     if "." not in alternate:
         alternate = base.rsplit(".", 1)[0] + "." + alternate
     if version(alternate)[:3] != version(base)[:3]:
-        raise ValueError("ambiguous Mac Stable branches")
+        raise ValueError(f"ambiguous {platform} Stable branches")
     return min(base, alternate, key=version)
 
 
-def parse_post(entry):
+def parse_post(entry, platform):
     link = entry.find(ATOM + "link[@rel='alternate']")
     url = link.get("href", "") if link is not None else ""
     if not re.fullmatch(re.escape(BLOG) + r"/[0-9]{4}/[0-9]{2}/[\w.-]+\.html", url):
         raise ValueError("missing official desktop announcement link")
     text = PostText(entry.findtext(ATOM + "content") or "").text
-    fixed = mac_floor(text)
+    fixed = desktop_floor(text, platform)
     fixes = {}
     for level, cve in re.findall(rf"\b(Critical|High|Medium|Low)\s*:?\s*({CVE})\b", text, re.I):
         fixes.setdefault(level.title(), set()).add(cve.upper())
@@ -153,14 +154,14 @@ def parse_post(entry):
     return Bulletin(fixed, url, {k: sorted(v) for k, v in fixes.items()}, exploited)
 
 
-def bulletins(xml, errors):
+def bulletins(xml, errors, platform="mac"):
     posts = []
     for entry in ET.fromstring(xml).findall(ATOM + "entry"):
         title = (entry.findtext(ATOM + "title") or "").strip()
         if title.lower() != "stable channel update for desktop":
             continue
         try:
-            posts.append(parse_post(entry))
+            posts.append(parse_post(entry, platform))
         except ValueError as exc:
             # Keep known fixes from other entries, even when a post changes format.
             print(f"Chrome announcement check failed: {exc}", file=sys.stderr)
@@ -182,7 +183,7 @@ class Report:
 
     @property
     def blocked(self):
-        return any(post.severity in ("Critical", "High") for post in self.missing)
+        return any(post.exploited or post.severity in ("Critical", "High") for post in self.missing)
 
     @property
     def severity(self):
@@ -209,7 +210,8 @@ class Report:
         if self.patch:
             lines.append(f"[Latest ungoogled release]({RELEASES}/tag/{self.patch}) {self.patch}.")
         if self.blocked:
-            lines.append("**Release blocked** — the shipping pin predates published High or Critical fixes.")
+            lines.append("**Release blocked** — a newer desktop Stable announcement reports "
+                         "exploitation in the wild or a High or Critical fix.")
         if self.missing:
             lines.append("Newer desktop Stable announcements\n\n" + "\n".join(p.summary() for p in self.missing))
         if self.errors:
@@ -237,8 +239,8 @@ def registered_mac_engine():
     return committed == CANDIDATE.read_text()
 
 
-def check(gate, require_prebuilt=False):
-    registered = registered_mac_engine()
+def check(gate, require_prebuilt=False, platform="mac"):
+    registered = platform == "mac" and registered_mac_engine()
     if require_prebuilt and not registered:
         raise ValueError("No matching macOS prebuilt and Chromium revision for the committed engine tree")
     pin = Pin.read(CANDIDATE if registered else LOCK)
@@ -252,7 +254,7 @@ def check(gate, require_prebuilt=False):
             errors.append(name)
             return None
 
-    posts = fetch("Chrome security announcements", SECURITY, lambda raw: bulletins(raw, errors))
+    posts = fetch("Chrome security announcements", SECURITY, lambda raw: bulletins(raw, errors, platform))
     missing = [p for p in posts or [] if version(p.fixed) > version(pin.chromium)]
     candidate = stable = patch = None
     if not gate:
@@ -328,9 +330,13 @@ def main(argv=None):
     modes.add_argument("--gate", action="store_true", help="check shipping security fixes only")
     modes.add_argument("--sync-issue", action="store_true", help="maintain the GitHub tracking issue")
     parser.add_argument("--prebuilt", action="store_true", help="require the registered macOS framework")
+    parser.add_argument("--platform", choices=("mac", "linux", "windows"), default="mac",
+                        help="desktop platform to check with --gate (default: mac)")
     args = parser.parse_args(argv)
+    if args.platform != "mac" and (not args.gate or args.prebuilt):
+        parser.error("Linux and Windows require --gate without --prebuilt")
     try:
-        report = check(args.gate, args.prebuilt)
+        report = check(args.gate, args.prebuilt, args.platform)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         print(f"Chromium pin check failed: {exc}", file=sys.stderr)
         return 2

@@ -158,6 +158,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   private var muted = false
   private var errorURL: URL?
   private var showingError = false
+  private var warningNavigation: WKNavigation?
   private var pendingGet: URL?
   private var committedGet: URL?
   private var findText = ""
@@ -419,7 +420,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     guard let view = webView else { return }
     let theme = view.themeColor.flatMap(Self.hex)
     emit("navigation", [
-      "url": view.url?.absoluteString ?? "",
+      "url": (showingError ? errorURL : view.url)?.absoluteString ?? "",
       "committedUrl": showingError ? "" : (view.backForwardList.currentItem?.url.absoluteString ?? ""),
       "title": showingError ? "Can’t open this page" : (view.title ?? ""),
       "canGoBack": view.canGoBack,
@@ -805,8 +806,12 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
       }
       if flags.contains(.option) { return decisionHandler(.download) }
     }
-    // The page's ad blocking rules follow its main frame's site (paused sites get none).
     if action.targetFrame?.isMainFrame == true {
+      if (scheme == "http" || scheme == "https"),
+         NNCoreContentBlocker.webKitBlocksPage(url.absoluteString, method: action.request.httpMethod ?? "GET") {
+        decisionHandler(.cancel)
+        return showSecurityWarning(webView, url)
+      }
       networkAuthenticationURL = nil
       pendingGet = action.request.httpMethod == "GET" && !action.shouldPerformDownload ? url : nil
       committedGet = nil
@@ -815,7 +820,25 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     decisionHandler(action.shouldPerformDownload ? .download : .allow)
   }
 
+  private func showSecurityWarning(_ webView: WKWebView, _ url: URL) {
+    // Keep the blocked address for Visit Anyway and Reload. The blank document
+    // behind Bay's warning must never load anything from that address.
+    createdURL = nil
+    errorURL = url
+    showingError = true
+    warningNavigation = webView.loadHTMLString("", baseURL: nil)
+    emit("loadError", ["url": url.absoluteString, "code": -20, "text": "Blocked by Bay", "blockedPage": true])
+    queueNavigation()
+  }
+
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    // WebKit can follow server redirects without another navigation action.
+    if response.isForMainFrame, let url = response.response.url,
+       url.scheme == "https" || url.scheme == "http",
+       NNCoreContentBlocker.webKitBlocksPage(url.absoluteString, method: "GET") {
+      decisionHandler(.cancel)
+      return showSecurityWarning(webView, url)
+    }
     if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
        http.statusCode == 511, http.url?.scheme == "http", pendingGet == http.url {
       networkAuthenticationURL = http.url
@@ -864,7 +887,8 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-    if showingError && webView.url != errorURL { showingError = false }
+    if navigation !== warningNavigation, showingError, webView.url != errorURL { showingError = false }
+    warningNavigation = nil
     emit("status", ["text": ""])
   }
 

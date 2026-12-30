@@ -4,7 +4,6 @@ use super::address;
 use super::engines::{self, SearchEngine};
 use super::scope_suggest;
 use super::site_search::SearchScope;
-use super::suggest_privacy::words_to_send;
 
 /// The chosen search engine: a built-in one by id, or the custom address when the id is "custom".
 #[uniffi::export]
@@ -21,14 +20,14 @@ pub fn address_for(input: String, engine: SearchEngine) -> Option<String> {
 /// Where to ask `engine` for suggestions for `query`, if it offers them and nothing in it should stay on the phone.
 #[uniffi::export]
 pub fn suggestions_request_url(engine: SearchEngine, query: String) -> Option<String> {
-    engines::suggest_request_url(&engine, words_to_send(&query)?)
+    engines::suggest_request_url(&engine, &query)
 }
 
 /// Where to ask the site for results for `query`, when Bay knows how to read its answer and nothing in it should
 /// stay on the phone.
 #[uniffi::export]
 pub fn scope_suggest_request(scope: SearchScope, query: String) -> Option<String> {
-    scope_suggest::scope_suggest_request(scope, words_to_send(&query)?.to_owned())
+    scope_suggest::scope_suggest_request(scope, query)
 }
 
 #[cfg(test)]

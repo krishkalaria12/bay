@@ -25,7 +25,13 @@ pub const VERSION: &str = "adblock-rust 0.13.5";
 
 /// Bump with a change to how lists compile (the crate, its features): every cached engine is rebuilt, and a bundled
 /// stand-in from before isn't used.
-pub const ENGINE_FORMAT: &str = "bay-adblock 8";
+pub const ENGINE_FORMAT: &str = "bay-adblock 9";
+
+/// Only these built-in feeds keep blocking and refreshing while ordinary blocking is off.
+/// The desktop catalogue test checks that this matches its security category.
+pub(crate) fn security_list(id: &str) -> bool {
+    matches!(id, "ublock-badware" | "urlhaus-1" | "curben-phishing")
+}
 
 /// When the hosts first check for list updates after launch, in seconds.
 pub const FIRST_UPDATE_SECONDS: f64 = 60.0;

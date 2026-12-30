@@ -20,11 +20,17 @@ const TURN: Duration = Duration::from_millis(250);
 
 #[cfg(target_os = "macos")]
 mod sandbox;
+#[cfg(target_os = "linux")]
+mod sandbox_linux;
+#[cfg(target_os = "linux")]
+use sandbox_linux as sandbox;
+#[cfg(windows)]
+pub mod windows;
 
 /// Runs the child protocol until EOF, a fatal transport error, or a poisoned generation.
 ///
 /// # Safety
-/// On macOS call only at startup of a dedicated child, before threads or
+/// Call only at startup of a dedicated child, before threads or
 /// owned handles other than stdio. The sandbox closes inherited descriptors.
 pub unsafe fn serve() -> io::Result<()> {
     // SAFETY: the caller guarantees exclusive ownership of inherited descriptors.
@@ -35,7 +41,7 @@ pub unsafe fn serve() -> io::Result<()> {
 /// cumulative CLI report after loading and after each simulated picker event.
 ///
 /// # Safety
-/// On macOS call only at startup of a dedicated child, before threads or
+/// Call only at startup of a dedicated child, before threads or
 /// owned handles other than stdio. The sandbox closes inherited descriptors.
 pub unsafe fn serve_scratch() -> io::Result<()> {
     // SAFETY: the caller guarantees exclusive ownership of inherited descriptors.
@@ -44,11 +50,13 @@ pub unsafe fn serve_scratch() -> io::Result<()> {
 
 unsafe fn serve_child(scratch: bool) -> io::Result<()> {
     // Apply once in the dedicated child, before reading even the start frame.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     // SAFETY: the process startup requirements are passed through from the entry points.
     unsafe {
         sandbox::enter()?
     };
+    #[cfg(windows)]
+    windows::verify()?;
     run(BufReader::new(io::stdin()), io::stdout(), scratch)
 }
 

@@ -41,8 +41,7 @@ fn wikipedia_host(scope: &SearchScope) -> String {
     }
 }
 
-/// Where to ask the site for results for `query`, when Bay knows how to read its answer. The phones ask through
-/// `ffi.rs`, which keeps more on the phone.
+/// Where to ask the site for results when Bay can read its answer and the query may leave the device.
 pub fn scope_suggest_request(scope: SearchScope, query: String) -> Option<String> {
     let query = super::engines::should_fetch_suggestions(&query)?;
     let q = js::encode_uri_component(query);
@@ -217,6 +216,14 @@ mod tests {
             r"\\server\share",
             "user:pass@",
             "name@example.com",
+            "192.168.",
+            "example。com",
+            "me＠example",
+            "Summer2024!",
+            "my wifi is kX9mQ2pL",
+            "password = hunter",
+            " ?  ghp_abcdef ",
+            "4111 1111 1111 1111",
             "bay://settings",
             "about:blank",
             "file:///secret",
@@ -242,8 +249,19 @@ mod tests {
                 "{input}"
             );
         }
-        for input in ["git", "walking dea", "café", "C++", &"é".repeat(160)] {
+        for input in [
+            "git",
+            "walking dea",
+            "café",
+            "C++",
+            "iPhone15Pro",
+            &"é".repeat(160),
+        ] {
             assert!(suggest_request_url(engine, input).is_some(), "{input}");
+            assert!(
+                scope_suggest_request(youtube.clone(), input.into()).is_some(),
+                "{input}"
+            );
         }
         for url in [
             suggest_request_url(engine, " ?  walking dea "),
@@ -251,6 +269,26 @@ mod tests {
         ] {
             assert!(url.unwrap().ends_with("q=walking%20dea"));
         }
+    }
+
+    #[test]
+    fn withholding_suggestions_still_allows_an_explicit_search() {
+        use crate::input::engines::suggest_request_url;
+        use crate::input::url::resolve_input;
+
+        let engine = &built_in_engines()[0];
+        let youtube = scope("yt");
+        let input = "password = hunter";
+        assert_eq!(suggest_request_url(engine, input), None);
+        assert_eq!(scope_suggest_request(youtube.clone(), input.into()), None);
+        assert_eq!(
+            resolve_input(input, &engine.url),
+            "https://www.google.com/search?q=password%20%3D%20hunter"
+        );
+        assert_eq!(
+            scoped_search_url(youtube, input.into(), engine.url.clone()),
+            "https://www.youtube.com/results?search_query=password%20%3D%20hunter"
+        );
     }
 
     #[test]

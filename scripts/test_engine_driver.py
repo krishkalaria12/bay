@@ -44,6 +44,16 @@ def make_linux_sysroot(src, install="installer"):
     return directory
 
 
+def make_linux_browser_target(output):
+    target = output / "obj/chrome/chrome_initial.ninja"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("cflags = -flto=thin -fsplit-lto-unit -fsanitize=cfi-vcall -fvisibility=hidden\n"
+                      "cflags_cc = -std=c++23\n"
+                      "build bay: link obj/chrome/chrome_initial/chrome_main.o\n"
+                      "  ldflags = -flto=thin -fuse-ld=lld -fsanitize=cfi-vcall\n")
+    return target
+
+
 # Windows has no SIGKILL; the POSIX build tests run there too, with the signal POSIX would send.
 POSIX_SIGKILL = getattr(engine.signal, "SIGKILL", 9)
 
@@ -141,6 +151,8 @@ class PlatformTests(unittest.TestCase):
         self.assertNotIn("enable_iterator_debugging", env["GN_DEFINES"])
         self.assertNotIn("use_sysroot", engine.GN_ARGS)
         self.assertNotIn("target_sysroot", engine.gn_args("win"))
+        self.assertFalse(engine.gn_args("win")["use_thin_lto"])
+        self.assertNotIn("is_cfi", engine.gn_args("win"))
 
     def test_default_roots_and_explicit_environment_override(self):
         home = HERE / "fixture-home"
@@ -520,6 +532,8 @@ class BuildTests(unittest.TestCase):
             def generate(command, **kwargs):
                 if command[1] == "tools/version_manager.py":
                     (src / "cef/cef_paths.gypi").write_text("generated")
+                elif command[:2] == ["gn", "gen"]:
+                    make_linux_browser_target(src / command[2])
             with mock.patch.object(engine, "run", side_effect=generate) as run:
                 engine.generate_gn(root, env, "linux")
                 self.assertEqual(run.call_args_list[0].args[0][1:], ["tools/version_manager.py", "-u", "--fast-check"])
@@ -563,10 +577,14 @@ class BuildTests(unittest.TestCase):
              mock.patch.object(sys, "argv", ["engine.py", "--platform", "linux", "build", "--root", directory,
                                             "--ci-minutes", "5"]), \
              mock.patch.dict(engine.GN_ARGS), mock.patch.object(engine, "environment", return_value={}), \
-             mock.patch.object(engine, "build", return_value=False) as build, \
-             self.assertRaises(SystemExit) as stopped:
-            engine.main()
-            self.assertEqual(engine.GN_ARGS["symbol_level"], 0)
+             mock.patch.object(engine, "build", return_value=False) as build:
+            with self.assertRaises(SystemExit) as stopped:
+                engine.main()
+            args = engine.gn_args("linux")
+            self.assertEqual(args["symbol_level"], 0)
+            self.assertFalse(args["use_siso"])
+            self.assertTrue(args["is_cfi"])
+            self.assertTrue(args["use_thin_lto"])
         self.assertEqual(stopped.exception.code, engine.STOPPED_EXIT_CODE)
         self.assertEqual(build.call_args.args[4], "linux")
         self.assertEqual(build.call_args.kwargs, {"ci_minutes": 5})
@@ -817,13 +835,40 @@ class BuildTests(unittest.TestCase):
             make_linux_sysroot(src)
             (src / "cef").mkdir()
             (src / "cef/cef_paths.gypi").write_text("generated")
+            target = make_linux_browser_target(src / engine.platform_lock("linux")["outputDirectory"])
             engine.generate_gn(root, env, "linux")
             args = (src / engine.platform_lock("linux")["outputDirectory"] / "args.gn").read_text()
+            for key, value in {"is_cfi": "true", "use_thin_lto": "true", "is_clang": "true",
+                               "use_lld": "true", "is_debug": "false", "is_component_build": "false",
+                               "use_cfi_icall": "false"}.items():
+                self.assertIn(f"{key} = {value}", args.splitlines())
+                self.assertIn(f"{key}={value}", env["GN_DEFINES"].split())
             self.assertIn('use_sysroot = true', args)
             self.assertNotIn('target_sysroot', args)
             self.assertIn('clang_use_chrome_plugins = false', args)
             self.assertNotIn('enable_iterator_debugging', args)
             run.assert_called_once_with(["gn", "gen", "out/Release_GN_x64"], cwd=src, env=env)
+            target.write_text(target.read_text().replace("-fsanitize=cfi-vcall", ""))
+            with self.assertRaisesRegex(RuntimeError, "Linux CFI requires"):
+                engine.generate_gn(root, env, "linux")
+
+    def test_linux_cfi_requires_generated_browser_compile_and_link_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, "cannot verify Linux CFI"):
+                engine.require_linux_cfi(output)
+            target = make_linux_browser_target(output)
+            original = target.read_text()
+            for flag, replacement in (("-fsanitize=cfi-vcall", "-fsanitize=cfi-icall"),
+                                      ("-fuse-ld=lld -fsanitize=cfi-vcall", "-fuse-ld=lld"),
+                                      ("-fuse-ld=lld", "-fuse-ld=lld -fno-sanitize=cfi"),
+                                      ("-fvisibility=hidden", ""), ("cflags = -flto=thin", "cflags ="),
+                                      ("ldflags = -flto=thin", "ldflags ="), ("-fuse-ld=lld", ""),
+                                      ("-std=c++23", "-fno-sanitize=cfi-vcall"), ("-std=c++23", "-fno-lto")):
+                with self.subTest(flag=flag, replacement=replacement):
+                    target.write_text(original.replace(flag, replacement))
+                    with self.assertRaisesRegex(RuntimeError, "Linux CFI requires"):
+                        engine.require_linux_cfi(output)
 
     def test_series_uses_environment_platform(self):
         with mock.patch.object(engine, "run") as run:
@@ -877,6 +922,7 @@ class LinuxArchiveTests(unittest.TestCase):
     def make_build(self, root):
         binaries = root / "chromium_git/chromium/src/out/Release_GN_x64"
         binaries.mkdir(parents=True)
+        make_linux_browser_target(binaries)
         for name in ("bay", "chrome_sandbox", "chrome_crashpad_handler"):
             path = binaries / name
             path.write_bytes(b"\x7fELF fixture")
@@ -888,6 +934,16 @@ class LinuxArchiveTests(unittest.TestCase):
         (binaries / "libvendor.so").write_bytes(b"\x7fELF vendor without symbols")
         (root / "bay-engine-build.json").write_text(json.dumps(engine.build_identity("linux")))
         return binaries
+
+    def test_archive_rejects_stale_non_cfi_browser_target_despite_current_build_stamp(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
+             mock.patch.object(engine, "require_tools"), mock.patch.object(engine, "source_digest", return_value="digest"):
+            root = Path(directory)
+            binaries = self.make_build(root)
+            (binaries / "obj/chrome/chrome_initial.ninja").write_text("cflags = -flto=thin\n")
+            with self.assertRaisesRegex(RuntimeError, "Linux CFI requires"):
+                engine.archive(root, root / "archive", "linux")
+            self.assertFalse((root / "archive").exists())
 
     def fake_run(self, command, **kwargs):
         if command[0] == "objcopy" and command[1] == "--only-keep-debug":

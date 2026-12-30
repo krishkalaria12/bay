@@ -76,7 +76,11 @@ def gn_args(platform="win"):
     args = dict(GN_ARGS)
     if platform == "linux":
         args.pop("enable_iterator_debugging")
-        args.update(use_sysroot=True, is_cfi=False, use_vaapi=True, rtc_use_pipewire=True)
+        args.update(use_sysroot=True, use_vaapi=True, rtc_use_pipewire=True)
+        # Chromium's virtual-call CFI requires a non-component release build with ThinLTO.
+        # GPUI passes function pointers from a separately compiled Rust archive, outside
+        # Clang's type graph. Keep Chromium's non-official default for indirect calls.
+        args.update(is_clang=True, use_lld=True, use_thin_lto=True, is_cfi=True, use_cfi_icall=False)
         # Chromium selects this pinned x64 sysroot itself. An explicit override
         # changes pkg-config arguments and bypasses its generated query cache.
         args["clang_use_chrome_plugins"] = False
@@ -466,6 +470,27 @@ def generate_gn(root, env, platform="win"):
     (directory / "args.gn").write_text("\n".join(f"{key} = {json.dumps(value)}"
                                                 for key, value in gn_args(platform).items()) + "\n")
     run(["gn", "gen", lock["outputDirectory"]], cwd=src, env=env)
+    if platform == "linux":
+        require_linux_cfi(directory)
+
+
+def require_linux_cfi(directory):
+    """Check the generated browser target, since GN can ignore unsupported arguments."""
+    target = directory / "obj/chrome/chrome_initial.ninja"
+    if not target.is_file():
+        raise RuntimeError(f"cannot verify Linux CFI: missing {target}")
+    flags = {}
+    for line in target.read_text().splitlines():
+        key, _, value = line.strip().partition(" = ")
+        if key in ("cflags", "cflags_cc", "ldflags"):
+            flags[key] = set(value.split())
+    compile_flags = flags.get("cflags", set()) | flags.get("cflags_cc", set())
+    link_flags = flags.get("ldflags", set())
+    if (not {"-fsanitize=cfi-vcall", "-fvisibility=hidden", "-flto=thin"} <= compile_flags
+            or not {"-fsanitize=cfi-vcall", "-flto=thin", "-fuse-ld=lld"} <= link_flags
+            or "-fvisibility=default" in compile_flags
+            or {"-fno-sanitize=cfi", "-fno-sanitize=cfi-vcall", "-fno-lto"} & (compile_flags | link_flags)):
+        raise RuntimeError(f"Linux CFI requires virtual-call checks, hidden visibility and ThinLTO with LLD in {target}")
 
 
 SQLITE_WIN32_HELPERS = ("compact_heap", "mbcs_to_utf8", "mbcs_to_utf8_v2", "reset_heap", "set_directory",
@@ -750,6 +775,7 @@ def archive_linux(root, output):
     """Package a completed Linux build, extracting symbols from copies of ELF files."""
     require_tools(("zstd", "objcopy", "strip", "readelf"), os.environ)
     binaries = root / "chromium_git/chromium/src" / platform_lock("linux")["outputDirectory"]
+    require_linux_cfi(binaries)
     executables = ("bay", "chrome_sandbox", "chrome_crashpad_handler")
     # A CI build (--ci-minutes) has no symbols to split off; a release build must.
     args_file = binaries / "args.gn"

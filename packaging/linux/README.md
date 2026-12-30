@@ -5,6 +5,16 @@ beside it, and `bay-wrapper`, which `/usr/bin/bay` links to. One staged tree bec
 
 ## Build
 
+The Linux x64 engine uses Clang's control-flow integrity checks for C++ virtual calls. The build driver checks
+the browser target's generated Ninja flags for CFI, hidden visibility, ThinLTO and LLD after GN generation
+and again before archiving. Chromium's separate indirect-call checks stay off because GPUI passes callbacks
+from Rust code compiled outside Clang's ThinLTO build.
+
+Build on a native Linux x64 host. Chromium budgets 30 GiB per Linux ThinLTO link and reserves another 10 GiB
+for other work. Prefer at least 40 GiB of RAM. The Linux workflow tops up smaller runners with swap before
+allocating the engine volume. Allow disk space for the ThinLTO cache and extra time for the first full rebuild.
+Lowering `--jobs` limits concurrent Ninja tasks, while LLD still uses all hardware threads for ThinLTO.
+
 The engine archive comes from `python scripts/engine.py --platform linux archive` (`--help` lists its commands). Take its
 SHA-256 from trusted release configuration, not from a file beside the download.
 

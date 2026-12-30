@@ -54,9 +54,15 @@ extension Notification.Name {
 
 enum NNCoreContentBlocker {
   static var selected = "A"
-  static func webKitRulesState() -> [String: Any] { ["enabled": true] }
-  static func webKitRulesKey(_ completion: @escaping (String) -> Void) { completion(selected) }
-  static func webKitRules(_ completion: @escaping ([String]?) -> Void) { completion([selected]) }
+  static var enabled = true
+  static var securityList: String?
+  static func webKitRulesState() -> [String: Any] { ["enabled": enabled, "paused": ["example.test"]] }
+  static func webKitRulesKey(security: Bool, completion: @escaping (String) -> Void) {
+    completion(security ? securityList ?? "" : selected)
+  }
+  static func webKitRules(security: Bool, completion: @escaping ([String]?) -> Void) {
+    completion(security ? [securityList].compactMap { $0 } : [selected])
+  }
 }
 
 @main
@@ -100,6 +106,18 @@ struct WebKitContentRulesTests {
     select("D")
     compiled("D")
     expect("D", "and is tried again at the next change")
-    print("WebKit content rules: the newest lists win")
+    NNCoreContentBlocker.enabled = false
+    NNCoreContentBlocker.securityList = "security"
+    select("D")
+    compiled("security")
+    expect("security", "security lists work with ad blocking disabled")
+    NNCoreContentBlocker.enabled = true
+    select("D")
+    precondition(rules.rules(forHost: "child.example.test").map(\.rules) == ["security"])
+    precondition(rules.rules(forHost: "other.test").map(\.rules) == ["security", "D"])
+    NNCoreContentBlocker.securityList = nil
+    select("D")
+    expect("D", "explicitly deselecting security removes the rules")
+    print("WebKit content rules: the newest lists win and ordinary pauses preserve security")
   }
 }

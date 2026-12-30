@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  STATE_ARTIFACT: linux-engine-state-4-gpui
+  STATE_ARTIFACT: linux-engine-state-5-gpui-cfi
   ENGINE_ARTIFACT: linux-engine-gpui
   # On the volume scripts/linux/ci-disk.sh makes. The path must stay the same in every stage.
   ENGINE_ROOT: /engine/be
@@ -125,7 +125,19 @@ jobs:
           echo "No recent run built $id; compiling it"
       - name: Make room for the engine
         if: env.DONE != 'true'
-        run: bash scripts/linux/ci-disk.sh /engine
+        run: |
+          # Chromium budgets 30 GiB for a Linux ThinLTO link plus 10 GiB for
+          # other work. Ninja -j doesn't limit LLD's internal parallelism.
+          # Reserve swap on the runner disk before pooling free space for /engine.
+          deficit=$(awk '/^(MemTotal|SwapTotal):/ { kb += $2 } END { print 40*1024 - int(kb/1024) }' /proc/meminfo)
+          if (( deficit > 0 )); then
+            swap=$(sudo mktemp /mnt/bay-swap.XXXXXXXX)
+            sudo fallocate -l "${deficit}M" "$swap"
+            sudo mkswap "$swap"
+            sudo swapon "$swap"
+          fi
+          free -h
+          bash scripts/linux/ci-disk.sh /engine
       - name: Install base tools
         if: env.DONE != 'true'
         run: |
@@ -378,6 +390,9 @@ jobs:
     steps:
       # Only the scripts: nothing the build installed runs next to the keys.
       - uses: actions/checkout@v7
+      - name: Check shipping Chromium security fixes
+        shell: bash
+        run: python3 scripts/check_chromium.py --gate --platform linux | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8
         with:
           name: bay-linux-packages

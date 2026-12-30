@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
@@ -136,6 +137,9 @@ impl PluginHost {
         cleanup: impl FnOnce() + Send + 'static,
     ) -> Result<(Self, Receiver<HostEvent>), String> {
         Self::launch(
+            #[cfg(windows)]
+            exe,
+            #[cfg(not(windows))]
             Command::new(exe).arg("--internal-plugin-host"),
             generation,
             source,
@@ -144,7 +148,8 @@ impl PluginHost {
     }
 
     fn launch(
-        command: &mut Command,
+        #[cfg(windows)] exe: &Path,
+        #[cfg(not(windows))] command: &mut Command,
         generation: u64,
         source: &str,
         cleanup: impl FnOnce() + Send + 'static,
@@ -152,20 +157,30 @@ impl PluginHost {
         if source.len() > INPUT {
             return Err("plugin entry exceeds 1 MiB".into());
         }
+        #[cfg(not(windows))]
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let mut child = Process(
-            command
-                .env_clear()
-                .current_dir(dir.path())
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| e.to_string())?,
-        );
-        let pid = child.0.id();
-        let mut input = child.0.stdin.take().ok_or("missing plugin input")?;
-        let output = child.0.stdout.take().ok_or("missing plugin output")?;
+        #[cfg(windows)]
+        let (child, mut input, output) = {
+            use bay_script_engine::host::windows::{Mode, spawn};
+            spawn(exe, Mode::Plugin).map_err(|e| e.to_string())?
+        };
+        #[cfg(not(windows))]
+        let (child, mut input, output) = {
+            let mut child = Process(
+                command
+                    .env_clear()
+                    .current_dir(dir.path())
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| e.to_string())?,
+            );
+            let input = child.0.stdin.take().ok_or("missing plugin input")?;
+            let output = child.0.stdout.take().ok_or("missing plugin output")?;
+            (child, input, output)
+        };
+        let pid = child.id();
         // Reserve room for a stop, a pipe failure, a reply and a frame even when every
         // accepted job is waiting. A full pipe never blocks the watchdog.
         let (signals, inbox) = mpsc::sync_channel(QUEUE + 4);
@@ -243,6 +258,7 @@ impl PluginHost {
                 drop(child);
                 let _ = reader.join();
                 let _ = writer.join();
+                #[cfg(not(windows))]
                 drop(dir);
             })
             .map_err(|e| e.to_string())?;
@@ -359,7 +375,15 @@ impl Drop for PluginHost {
     }
 }
 
+#[cfg(not(windows))]
 struct Process(Child);
+#[cfg(not(windows))]
+impl Process {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+}
+#[cfg(not(windows))]
 impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.0.kill();
