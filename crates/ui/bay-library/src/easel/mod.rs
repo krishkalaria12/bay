@@ -108,13 +108,13 @@ thread_local! {
     static OPEN: RefCell<HashMap<String, WeakEntity<EaselPage>>> = RefCell::new(HashMap::new());
 }
 
-/// Keeps text fields that are still focused when the app quits.
+/// Finish any gesture or focused text field before the Library is flushed.
 pub fn flush(cx: &mut App) {
     let pages: Vec<_> =
         OPEN.with_borrow(|open| open.values().filter_map(WeakEntity::upgrade).collect());
     for page in pages {
         page.update(cx, |page, cx| {
-            page.flush_text(cx);
+            page.finish_edit(cx);
         });
     }
 }
@@ -176,7 +176,8 @@ impl EaselPage {
                     open.remove(&page.tab_id);
                 }
             });
-            page.flush_text(cx);
+            page.finish_edit(cx);
+            crate::library::flush_easels(cx);
         })
         .detach();
         bind_keys(cx);
@@ -273,30 +274,27 @@ impl EaselPage {
         let Some(id) = self.easel_id(cx) else {
             return;
         };
-        let doc = crate::library::state(cx).and_then(|s| s.data.easels.get(&id).cloned());
-        let Some(doc) = doc else {
+        let doc = crate::library::state(cx).and_then(|s| s.data.easels.get(&id));
+        let Some(doc) = doc.filter(|doc| doc.as_ref() != &self.editor.emitted) else {
             return;
         };
-        if doc != self.editor.document {
-            let title = doc.title.clone();
-            self.editor.load(doc);
-            self.saved = self.editor.emits;
-            self.title.update(cx, |field, cx| {
-                if field.text() != title {
-                    field.set_text(title, cx);
-                    field.move_to_end(cx);
-                }
-            });
-            cx.notify();
-        }
+        let (doc, title) = (Easel::clone(doc), doc.title.clone());
+        self.editor.load(doc);
+        self.saved = self.editor.emits;
+        self.title.update(cx, |field, cx| {
+            if field.text() != title {
+                field.set_text(title, cx);
+                field.move_to_end(cx);
+            }
+        });
+        cx.notify();
     }
 
     fn rename(&mut self, title: String, cx: &mut Context<Self>) {
-        let patch = EaselPatch {
-            title: Some(title),
-            ..Default::default()
+        let Some(id) = self.document().map(|d| d.id.clone()) else {
+            return;
         };
-        self.patch(patch, cx);
+        crate::library::keep_easel_title(cx, |d| d.title_easel(&id, &title, now_ms()));
     }
 
     fn patch(&mut self, patch: EaselPatch, cx: &mut Context<Self>) {
@@ -327,24 +325,21 @@ impl EaselPage {
         cx.notify();
     }
 
-    fn flush_text(&mut self, cx: &mut App) {
+    fn finish_edit(&mut self, cx: &mut App) {
         if let Some(latest) = crate::library::state(cx)
             .and_then(|library| library.data.easels.get(&self.editor.document.id))
-            .cloned()
         {
-            self.editor.load(latest);
+            self.editor.finish_edit(latest);
+            self.persist(cx);
         }
-        self.editor.commit_text();
-        self.persist(cx);
     }
 
     fn persist(&mut self, cx: &mut App) {
         if self.editor.emits != self.saved {
             self.saved = self.editor.emits;
-            let doc = self.editor.emitted.clone();
-            let id = doc.id.clone();
+            let doc = &self.editor.emitted;
             crate::library::keep_easel_edit(cx, |d| {
-                d.apply_easel_document(&id, &doc, now_ms(), || format!("media-{}", fresh_id()))
+                d.apply_easel_document(&doc.id, doc, now_ms(), || format!("media-{}", fresh_id()))
             });
         }
     }
@@ -900,7 +895,11 @@ impl EaselPage {
     }
 
     fn header(&self, r: &Roles, cx: &mut Context<Self>) -> AnyElement {
-        let unsaved = crate::library::state(cx).is_some_and(|s| s.data.unsaved());
+        let saved = match crate::library::state(cx).map(|s| &s.data) {
+            Some(data) if data.failing() => "Not saved yet",
+            Some(data) if data.unsaved() => "Saving…",
+            _ => "Saved on this device",
+        };
         div()
             .flex_none()
             .px(px(space::BLOCK))
@@ -921,18 +920,7 @@ impl EaselPage {
                     .text_color(ink(r.text))
                     .child(self.title.clone()),
             )
-            .child(
-                text(
-                    TextRole::Support,
-                    r.text_faint,
-                    if unsaved {
-                        "Not saved yet"
-                    } else {
-                        "Saved on this device"
-                    },
-                )
-                .whitespace_nowrap(),
-            )
+            .child(text(TextRole::Support, r.text_faint, saved).whitespace_nowrap())
             .child(
                 Button::new("easel-export-png", "Export PNG", r)
                     .on_click(cx.listener(|this, _, window, cx| this.export_png(window, cx))),

@@ -64,6 +64,11 @@ pub fn virtual_list_shared(
 
 /// The rows a list of `layout` scrolled by `scroll` draws now, overscan included: the range its rows are asked for.
 pub fn visible_range(layout: &ListLayout, scroll: &ScrollHandle) -> Range<usize> {
+    visible_rows(layout, scroll).0
+}
+
+/// The same range and its overscanned band in list coordinates, for items with virtual children.
+pub fn visible_rows(layout: &ListLayout, scroll: &ScrollHandle) -> (Range<usize>, Range<f32>) {
     let viewport = scroll.bounds().size.height.as_f32();
     let viewport = if viewport > 0.0 {
         viewport
@@ -74,7 +79,8 @@ pub fn visible_range(layout: &ListLayout, scroll: &ScrollHandle) -> Range<usize>
     // scroll doesn't draw an empty list.
     let end = (layout.total_height() - viewport).max(0.0);
     let scroll_top = (-scroll.offset().y.as_f32()).clamp(0.0, end);
-    layout.visible(scroll_top, viewport, OVERSCAN)
+    let band = (scroll_top - OVERSCAN).max(0.)..scroll_top + viewport + OVERSCAN;
+    (layout.in_band(band.clone()), band)
 }
 
 impl RenderOnce for VirtualList {
@@ -115,7 +121,11 @@ mod tests {
         let layout = ListLayout::from_heights([36.; 500]);
         let scroll = ScrollHandle::new();
         scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-100_000.0)));
-        let range = visible_range(&layout, &scroll);
+        let (range, band) = visible_rows(&layout, &scroll);
+        assert_eq!(
+            band,
+            18_000. - UNKNOWN_VIEWPORT - OVERSCAN..18_000. + OVERSCAN
+        );
         assert_eq!(range.end, 500);
         assert!(range.start > 0 && range.start < 500);
         scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));

@@ -57,6 +57,8 @@ pub struct Session {
     pub deleted_groups: Vec<ClosedGroup>,
     #[serde(default)]
     pub cleaned_tabs: Vec<ClosedTab>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_slot: Option<crate::store::ArchiveSlot>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -65,7 +67,15 @@ impl Session {
     /// The saved session, or `None` when there is none. A session from before spaces had that name (`profiles`) is
     /// migrated, `now` (milliseconds since 1970) stamping what the migration makes.
     pub fn load(dir: &DataDir, now: f64) -> Result<Option<Self>, DocumentError> {
-        Ok(Self::read(dir, now)?.map(|(session, _)| session))
+        let Some((mut saved, _)) = Self::read(dir, now)? else {
+            return Ok(None);
+        };
+        if saved.archive_slot.is_some() {
+            let archive = crate::store::Archive::take(&mut saved, dir);
+            archive.load()?;
+            saved.cleaned_tabs = archive.to_vec();
+        }
+        Ok(Some(saved))
     }
 
     /// The saved session and whether it was migrated from before spaces, `now` stamping what the migration makes.

@@ -24,7 +24,6 @@
 #include "chrome/browser/bay/desktop/bay_adblock.h"
 #include "chrome/browser/bay/desktop/bay_blocker_hooks.h"
 #include "chrome/browser/bay/desktop/bay_lists.h"
-#include "chrome/browser/bay/desktop/content_blocker_rules.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/common/chrome_paths.h"
@@ -66,7 +65,6 @@ using bay_blocker::CnameBlocked;
 using bay_blocker::ContentSecurityPolicy;
 using bay_blocker::Engine;
 using bay_blocker::Filter;
-using bay_blocker::Filtering;
 using bay_blocker::Live;
 using bay_blocker::Publish;
 using bay_blocker::RequestHeaderNames;
@@ -614,42 +612,27 @@ bool ContentBlocker::BlocksPage(const std::string& url) {
   return Filter(page, page, page, "document", "GET", nullptr, nullptr);
 }
 
-namespace {
-bool IsWeb(const std::string& url) {
-  return url.starts_with("http://") || url.starts_with("https://");
-}
-struct FrameCosmetics {
-  std::shared_ptr<const Live> live;
-  base::DictValue resources;
-};
-std::optional<FrameCosmetics> ForFrame(const std::string& frame_url,
-                                       const std::string& page_url) {
-  if (!IsWeb(frame_url))
-    return std::nullopt;
-  auto live = Filtering(page_url.c_str(), nullptr);
-  if (!live)
-    return std::nullopt;
-  auto found = JsonFrom(bay_blocker_cosmetic(live->engine->blocker(),
-                                             frame_url.c_str()));
-  if (!found || !found->is_dict())
-    return std::nullopt;
-  return FrameCosmetics{std::move(live), std::move(found->GetDict())};
-}
-}  // namespace
-
 // static
 std::optional<ContentBlocker::Cosmetics> ContentBlocker::CosmeticsFor(
     const std::string& frame_url,
     const std::string& page_url) {
-  auto frame = ForFrame(frame_url, page_url);
-  if (!frame)
+  auto live = bay_blocker::ForFrame(frame_url.c_str(), page_url.c_str());
+  if (!live)
     return std::nullopt;
+  auto frame = bay_blocker_frame_cosmetics(live->engine->blocker(),
+                                           frame_url.c_str());
   Cosmetics cosmetics;
-  cosmetics.css =
-      content_blocker::StyleFor(Strings(frame->resources.FindList("hide")));
-  cosmetics.generic = !frame->resources.FindBool("generichide").value_or(false);
-  if (auto* procedural = frame->resources.FindList("procedural"))
-    cosmetics.procedural = procedural->Clone();
+  if (frame.shared_css)
+    cosmetics.css = frame.shared_css;
+  if (frame.css) {
+    if (!cosmetics.css)
+      cosmetics.css.emplace();
+    cosmetics.css->append(frame.css);
+    bay_string_free(frame.css);
+  }
+  cosmetics.generic = frame.generic;
+  if (auto rules = JsonFrom(frame.procedural); rules && rules->is_list())
+    cosmetics.procedural = std::move(rules->GetList());
   return cosmetics;
 }
 // static
@@ -658,22 +641,19 @@ std::optional<std::string> ContentBlocker::GenericStyle(
     const std::string& page_url,
     const std::vector<std::string>& classes,
     const std::vector<std::string>& ids) {
-  auto frame = ForFrame(frame_url, page_url);
-  if (!frame || frame->resources.FindBool("generichide").value_or(false))
+  auto live = bay_blocker::ForFrame(frame_url.c_str(), page_url.c_str());
+  if (!live)
     return std::nullopt;
-  auto query = base::DictValue()
-                   .Set("classes", ListOf(classes))
-                   .Set("ids", ListOf(ids))
-                   .Set("exceptions", ListOf(Strings(frame->resources.FindList(
-                                          "exceptions"))));
-  const auto text = base::WriteJson(query);
-  if (!text)
+  const auto query = base::WriteJson(base::DictValue()
+                                         .Set("classes", ListOf(classes))
+                                         .Set("ids", ListOf(ids)));
+  if (!query)
     return std::nullopt;
-  auto selectors = JsonFrom(
-      bay_blocker_hidden_selectors(frame->live->engine->blocker(), text->c_str()));
-  if (!selectors || !selectors->is_list())
+  char* css = bay_blocker_generic_style(live->engine->blocker(),
+                                        frame_url.c_str(), query->c_str());
+  if (!css)
     return std::nullopt;
-  return content_blocker::StyleFor(Strings(&selectors->GetList()));
+  return TextFrom(css);
 }
 
 }  // namespace bay

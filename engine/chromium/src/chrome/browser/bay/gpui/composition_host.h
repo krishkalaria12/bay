@@ -82,6 +82,9 @@ class CompositionHost final : public views::ViewObserver {
   // Rebinds any mounted WebView when Chrome swaps a tab's WebContents in place.
   bool ReplacePage(content::WebContents* old_contents,
                    content::WebContents* new_contents);
+  uint64_t SetLoadingPill(uint64_t view,
+                          uint64_t lease,
+                          const nncore_gpui_loading_pill* style);
   // Explicit ownership handoff, before another host mounts the WebContents.
   bool DetachPage(uint64_t id);
   uint64_t generation() const { return generation_; }
@@ -92,6 +95,7 @@ class CompositionHost final : public views::ViewObserver {
 
  private:
   struct Page;
+  class LoadingPill;
   class SoftwareFrame;
   bool HostAvailable() const;
   void OnFrameReady();
@@ -119,6 +123,8 @@ class CompositionHost final : public views::ViewObserver {
   HitTest hit_test_;
   Focused focused_;
   std::map<uint64_t, std::unique_ptr<Page>> pages_;
+  uint64_t next_pill_ = 0;
+  std::map<uint64_t, std::unique_ptr<LoadingPill>> pills_;
   std::unique_ptr<ui::LayerWithExternalTexture> texture_;
   std::unique_ptr<SoftwareFrame> software_;
   bool software_active_ = false;

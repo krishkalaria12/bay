@@ -83,6 +83,80 @@ fn visits_move_a_page_up_and_deletions_drop_it() {
     );
 }
 
+#[test]
+fn a_history_has_a_new_revision_after_every_change_and_only_then() {
+    let mut b = browser();
+    let profile = b.engine_profiles()[0].clone();
+    let space = b.settings.default_space_id().to_owned();
+    assert_eq!(b.history_revision("gone"), 0);
+    let mut seen = std::collections::HashSet::from([b.history_revision(&space)]);
+    let mut changed = |b: &bay_state::Browser, what: &str| {
+        assert!(seen.insert(b.history_revision(&space)), "{what}");
+    };
+    let read = || {
+        (0..20)
+            .map(|i| entry(&format!("https://a.com/{i}"), f64::from(i)))
+            .collect::<Vec<_>>()
+    };
+    b.set_history_view(&profile, read());
+    changed(&b, "a read");
+    b.set_history_view(&profile, read());
+    changed(&b, "the same read again");
+    for (what, change) in [
+        (
+            "a visit",
+            HistoryChange::Visit {
+                url: "https://b.com/".into(),
+                title: "B".into(),
+                visits: 1.,
+                at: 50.,
+            },
+        ),
+        (
+            "a new title",
+            HistoryChange::Modified(vec![("https://b.com/".into(), "New".into(), 1.)]),
+        ),
+        (
+            "a deletion",
+            HistoryChange::Deleted {
+                all: false,
+                urls: vec!["https://b.com/".into()],
+            },
+        ),
+    ] {
+        b.apply_history_change(&profile, &change);
+        changed(&b, what);
+    }
+    b.edit_history_view(&space, |list| list.truncate(10));
+    changed(&b, "sync");
+    b.remove_history(&space, &["https://a.com/19".into()]);
+    changed(&b, "a page removed");
+    b.import_history(
+        &space,
+        &[HistoryRow {
+            url: "https://c.com/".into(),
+            title: "C".into(),
+            visits: 1.,
+            last_visit: 3.,
+        }],
+    );
+    changed(&b, "an import");
+    b.clear_history(&space, Some(15.));
+    changed(&b, "a range cleared");
+    b.clear_history(&space, None);
+    changed(&b, "all of it cleared");
+
+    let settled = b.history_revision(&space);
+    let window = b.create_window(CreateWindow::default());
+    let tab = b.active_tab_id(&window, None).unwrap();
+    b.navigated(&tab, "https://a.com/", "A", Default::default());
+    assert_eq!(b.history_revision(&space), settled, "a tab isn't history");
+    let mut copy = b.clone();
+    copy.set_history_view(&profile, read());
+    b.set_history_view(&profile, read());
+    assert_ne!(b.history_revision(&space), copy.history_revision(&space));
+}
+
 fn urls<'a>(b: &'a bay_state::Browser, space: &str) -> Vec<&'a str> {
     b.history_of(space).iter().map(|h| h.url.as_str()).collect()
 }
@@ -194,6 +268,7 @@ fn a_private_space_has_no_history() {
         b.edit_history_view(space, |list| list.push(entry("https://secret.com/", 4.)));
         assert!(b.history_of(space).is_empty());
         assert!(!b.history_is_ready(space));
+        assert_eq!(b.history_revision(space), 0);
         assert_eq!(b.history_floor_of(space), None);
     }
     assert!(b.take_effects().is_empty());

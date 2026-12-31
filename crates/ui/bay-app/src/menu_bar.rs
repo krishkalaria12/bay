@@ -139,16 +139,15 @@ impl Dynamic {
 }
 
 impl Dynamic {
-    fn same_except_history(&self, other: &Self) -> bool {
-        self.same_structure(other)
-            && (Rc::ptr_eq(&self.bookmarks, &other.bookmarks) || self.bookmarks == other.bookmarks)
+    fn same_bookmarks(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.bookmarks, &other.bookmarks) || self.bookmarks == other.bookmarks
     }
 
-    #[cfg(target_os = "macos")]
-    fn same_except_bookmarks(&self, other: &Self) -> bool {
-        self.closed == other.closed
-            && self.closed_groups == other.closed_groups
-            && self.same_structure(other)
+    fn same_windows(&self, other: &Self) -> bool {
+        self.windows
+            .iter()
+            .map(|w| &w.0)
+            .eq(other.windows.iter().map(|w| &w.0))
     }
 
     fn same_structure(&self, other: &Self) -> bool {
@@ -160,12 +159,6 @@ impl Dynamic {
             && self.extensions == other.extensions
             && self.shortcuts == other.shortcuts
             && self.pins == other.pins
-            && self.windows.len() == other.windows.len()
-            && self
-                .windows
-                .iter()
-                .zip(&other.windows)
-                .all(|(a, b)| a.0 == b.0)
     }
 }
 
@@ -173,7 +166,9 @@ impl PartialEq for Dynamic {
     fn eq(&self, other: &Self) -> bool {
         self.closed == other.closed
             && self.closed_groups == other.closed_groups
-            && self.same_except_history(other)
+            && self.same_structure(other)
+            && self.same_windows(other)
+            && self.same_bookmarks(other)
     }
 }
 
@@ -214,6 +209,9 @@ struct BarState {
     /// Each id's state as last sent, in `ids`' order; empty until sent.
     states: Vec<MenuState>,
     bookmarks: BookmarkCache,
+    /// The Empty header can occur in both History and unopened bookmark folders.
+    #[cfg(target_os = "macos")]
+    bookmark_headers: Vec<String>,
 }
 
 /// Where a bar goes.
@@ -310,44 +308,99 @@ impl MenuBar {
 }
 
 impl BarState {
-    /// Preserve the other menus and their last-sent state on a tab close.
+    // Closing a window can also change History, and focusing another window
+    // can change the bookmark roots. Apply all three independently.
     #[cfg(target_os = "macos")]
-    fn replace_history(&mut self, dynamic: &Dynamic) -> bool {
-        if !self
+    fn replace_dynamic(&mut self, dynamic: &Dynamic) -> bool {
+        let Some(old) = self
             .built
             .as_ref()
-            .is_some_and(|old| old.same_except_history(dynamic))
-        {
+            .filter(|old| old.same_structure(dynamic))
+        else {
             return false;
-        }
-        let items = with_shortcuts(history_menu(dynamic), &dynamic.shortcuts);
-        if !bay_widgets::replace_submenu(bay_runtime::desktop_text::label("history.title"), &items)
-        {
-            return false;
-        }
-
-        // Only the restore commands change identity. They form one contiguous
-        // range in the sorted index, even with thousands of bookmark commands.
-        let history = command_ids(&items);
-        let restores = history.iter().filter(|id| id.starts_with("restoreClosed|"));
-        let first = self
-            .ids
-            .partition_point(|id| id.as_str() < "restoreClosed|");
-        let count = self.ids[first..]
-            .iter()
-            .take_while(|id| id.starts_with("restoreClosed|"))
-            .count();
-        self.states.splice(
-            first..first + count,
-            restores.clone().map(|_| MenuState::default()),
-        );
-        self.ids.splice(first..first + count, restores.cloned());
-        for id in history {
-            if let Ok(i) = self.ids.binary_search(&id) {
-                self.states[i] = MenuState::default();
+        };
+        let windows = !old.same_windows(dynamic);
+        let history = old.closed != dynamic.closed || old.closed_groups != dynamic.closed_groups;
+        let bookmarks = !old.same_bookmarks(dynamic);
+        let folders = bookmarks && old.bookmarks.folders != dynamic.bookmarks.folders;
+        let tabs = bay_runtime::desktop_text::label("settings.group.tabs");
+        if windows {
+            let items = with_shortcuts(move_to_window(dynamic), &dynamic.shortcuts);
+            if !bay_widgets::replace_child_submenu(tabs, MOVE_TO_WINDOW, &items) {
+                return false;
             }
+            self.replace_ids("moveTabToWindow|", command_ids(&items));
+        }
+        if folders {
+            let items = with_shortcuts(bookmark_to_folder(dynamic), &dynamic.shortcuts);
+            if !bay_widgets::replace_child_submenu(tabs, ADD_TO_FOLDER, &items) {
+                return false;
+            }
+            self.replace_ids("addBookmarkToFolder|", command_ids(&items));
+        }
+        if bookmarks {
+            let mut items = with_shortcuts(bookmarks_menu(dynamic), &dynamic.shortcuts);
+            let ids = command_ids(&items);
+            self.bookmark_headers = defer_folders(&mut items);
+            if !bay_widgets::replace_submenu(
+                bay_runtime::desktop_text::label("settings.bookmarks"),
+                &items,
+            ) {
+                return false;
+            }
+            self.replace_ids("openBookmark|", ids);
+        }
+        if history || bookmarks {
+            // History and Bookmarks can both contain the disabled Empty header.
+            // Refresh the union even when its only copy is in an unopened folder.
+            let items = history_menu(dynamic);
+            let ids = command_ids(&items);
+            let mut headers = self.bookmark_headers.clone();
+            headers.extend(ids.iter().filter(|id| id.starts_with("header|")).cloned());
+            if history {
+                let items = with_shortcuts(items, &dynamic.shortcuts);
+                if !bay_widgets::replace_submenu(
+                    bay_runtime::desktop_text::label("history.title"),
+                    &items,
+                ) {
+                    return false;
+                }
+                self.replace_ids("restoreClosed|", ids);
+            }
+            headers.sort();
+            headers.dedup();
+            self.replace_ids("header|", headers);
+        }
+        if bookmarks {
+            crate::diagnostics::hit("bookmark_menu_refreshes");
         }
         true
+    }
+
+    // Argument-bearing commands form a contiguous range in the sorted index.
+    // Keep unrelated states, including the other copy of Move to New Window.
+    #[cfg(target_os = "macos")]
+    fn replace_ids(&mut self, prefix: &str, ids: Vec<String>) {
+        let first = self.ids.partition_point(|id| id.as_str() < prefix);
+        let count = self.ids[first..]
+            .iter()
+            .take_while(|id| id.starts_with(prefix))
+            .count();
+        let mut commands = ids;
+        commands.retain(|id| {
+            if id.starts_with(prefix) {
+                return true;
+            }
+            if let Ok(i) = self.ids.binary_search(id) {
+                self.states[i] = MenuState::default();
+            }
+            false
+        });
+        self.states.splice(
+            first..first + count,
+            std::iter::repeat_n(MenuState::default(), commands.len()),
+        );
+        self.ids.splice(first..first + count, commands);
     }
 
     fn refresh(
@@ -386,22 +439,25 @@ impl BarState {
             match &target {
                 #[cfg(target_os = "macos")]
                 BarTarget::Application(sender) => {
-                    if !self.replace_history(&dynamic) {
+                    if !self.replace_dynamic(&dynamic) {
                         let items = bar(&dynamic);
                         let mut items = with_shortcuts(items, &dynamic.shortcuts);
                         install_pins(&mut items, &dynamic.pins);
                         self.ids = command_ids(&items);
                         self.states.clear();
-                        let bookmarks_only = self
-                            .built
-                            .as_ref()
-                            .is_some_and(|old| old.same_except_bookmarks(&dynamic));
-                        if !bookmarks_only || !replace_bookmark_menus(&items) {
-                            let sender = (*sender).clone();
-                            set_menu_bar(&items, move |id| {
-                                let _ = sender.unbounded_send(Inbound::Menu(id.to_owned()));
-                            });
+                        if let Some(bookmarks) = items
+                            .iter_mut()
+                            .find(|item| {
+                                item.title == bay_runtime::desktop_text::label("settings.bookmarks")
+                            })
+                            .and_then(|item| item.children.as_mut())
+                        {
+                            self.bookmark_headers = defer_folders(bookmarks);
                         }
+                        let sender = (*sender).clone();
+                        set_menu_bar(&items, move |id| {
+                            let _ = sender.unbounded_send(Inbound::Menu(id.to_owned()));
+                        });
                     }
                 }
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -436,14 +492,22 @@ impl BarState {
                 states[at].title = Some(title);
             }
         }
-        let changed: BTreeMap<String, MenuState> = self
-            .ids
-            .iter()
-            .zip(&states)
-            .enumerate()
-            .filter(|(at, (_, state))| self.states.get(*at) != Some(*state))
-            .map(|(_, (id, state))| (id.clone(), state.clone()))
-            .collect();
+        let mut changed = BTreeMap::new();
+        for (at, (id, state)) in self.ids.iter().zip(&states).enumerate() {
+            if self.states.get(at) == Some(state) {
+                continue;
+            }
+            // Every bookmark has the same enabled state (commands::states_in).
+            // Send it once, including when the folders haven't been opened.
+            #[cfg(target_os = "macos")]
+            if id.starts_with("openBookmark|") {
+                if !changed.contains_key("openBookmark") {
+                    changed.insert("openBookmark".to_owned(), state.clone());
+                }
+                continue;
+            }
+            changed.insert(id.clone(), state.clone());
+        }
         if !changed.is_empty() {
             match &target {
                 #[cfg(target_os = "macos")]
@@ -456,23 +520,36 @@ impl BarState {
     }
 }
 
-/// Each space has its own bookmark roots, even when empty. Refresh both
-/// the folder destinations under Tabs and the Bookmarks tree, keeping the
-/// native application, Services, Window and Help menus installed.
+// Keep the full command index and any custom shortcuts. Only the two
+// bookmark roots are deferred, after resolving keys and collecting ids.
 #[cfg(target_os = "macos")]
-fn replace_bookmark_menus(items: &[MenuItem]) -> bool {
-    [
-        bay_runtime::desktop_text::label("settings.group.tabs"),
-        bay_runtime::desktop_text::label("settings.bookmarks"),
-    ]
-    .into_iter()
-    .all(|title| {
-        items
-            .iter()
-            .find(|item| item.title == title)
-            .and_then(|item| item.children.as_deref())
-            .is_some_and(|children| bay_widgets::replace_submenu(title, children))
-    })
+fn defer_folders(items: &mut [MenuItem]) -> Vec<String> {
+    fn inspect(item: &MenuItem, headers: &mut Vec<String>) -> bool {
+        if let Some(id) = &item.id
+            && id.starts_with("header|")
+            && !headers.contains(id)
+        {
+            headers.push(id.clone());
+        }
+        let mut has_key = !item.key.is_empty();
+        if let Some(children) = &item.children {
+            for child in children {
+                has_key |= inspect(child, headers);
+            }
+        }
+        has_key
+    }
+    let mut headers = Vec::new();
+    for item in items {
+        if !inspect(item, &mut headers)
+            && let Some(children) = item.children.as_ref()
+        {
+            item.deferred =
+                Some(serde_json::to_string(children).expect("menu descriptions serialize"));
+            item.children = None;
+        }
+    }
+    headers
 }
 
 /// Every command id the bar holds, sorted, for crate::commands::states.
@@ -518,6 +595,9 @@ fn bar(d: &Dynamic) -> Vec<MenuItem> {
     }
     items
 }
+
+const MOVE_TO_WINDOW: &str = "Move to Window";
+const ADD_TO_FOLDER: &str = "Add Bookmark to Folder";
 
 fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
     let app = "Bay";
@@ -603,7 +683,7 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
         key(cmd("Close Group", "closeTabGroup"), "w", CMD_CTRL).hidden(),
         MenuItem::separator(),
         MenuItem::submenu("Move to Space", move_to_space(d)),
-        MenuItem::submenu("Move to Window", move_to_window(d)),
+        MenuItem::submenu(MOVE_TO_WINDOW, move_to_window(d)),
         key(
             cmd_arg("Move to New Window", "moveTabToWindow", "new"),
             "n",
@@ -611,7 +691,7 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
         ),
         MenuItem::separator(),
         key(cmd("Bookmark This Page", "bookmarkPage"), "d", CMD),
-        MenuItem::submenu("Add Bookmark to Folder", bookmark_to_folder(d)),
+        MenuItem::submenu(ADD_TO_FOLDER, bookmark_to_folder(d)),
         MenuItem::separator(),
         key(cmd("Rename…", "renameTab"), "r", CMD_CTRL),
         cmd("Change Icon…", "changeTabIcon"),
