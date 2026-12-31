@@ -24,9 +24,12 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use adblock::Engine;
-use adblock::filters::network::{NetworkFilter, NetworkFilterMask, NetworkFilterMaskHelper};
-use adblock::lists::{FilterSet, ParseOptions};
-use adblock::request::Request;
+use adblock::filters::network::{
+    FilterPart, NetworkFilter, NetworkFilterFeaturesMask, NetworkFilterMask,
+    NetworkFilterMaskHelper,
+};
+use adblock::lists::{FilterSet, ParseOptions, ParsedLine, parse_filter};
+use adblock::request::{Request, RequestMethod};
 use aho_corasick::AhoCorasick;
 use base64::Engine as _;
 use percent_encoding::percent_decode_str;
@@ -88,6 +91,7 @@ struct Rule {
     exception: bool,
     types: Types,
     prefilter: Prefilter,
+    source_domains: SourceDomainScope,
     strict_party: Option<bool>,
     urlskip: Option<UrlSkip>,
     /// A `$uritransform` rule; `transform` is its directive, none on an exception (which names one by `value_key`).
@@ -117,15 +121,121 @@ struct Rule {
     block: bool,
 }
 
+enum SimplePattern {
+    /// `""`, `"*"`, or a protocol-only filter (`|https://`) whose constraints live in `mask`.
+    Any,
+    /// `||host^` or `||host/literal` with a plain ASCII hostname.
+    Host {
+        host: String,
+        path_prefix: Option<String>,
+    },
+    /// Case-insensitive substring pattern without wildcards or anchors (e.g. `/ads/banner.js`).
+    Plain(String),
+    /// Case-insensitive left-anchored literal (`|pattern`).
+    LeftAnchor(String),
+    /// Case-insensitive right-anchored literal (`pattern|`).
+    RightAnchor(String),
+    /// Case-insensitive exact URL literal (`|pattern|`).
+    Exact(String),
+    /// Complete regex (`/pattern/`, optional `$match-case`), matching `adblock-rust`'s
+    /// `RegexManager` (`regex::bytes::RegexBuilder::new(...).unicode(false)`) without building a
+    /// per-rule FlatBuffer `adblock::Engine`.
+    CompleteRegex {
+        pattern: String,
+        compiled: OnceLock<Option<regex::bytes::Regex>>,
+    },
+}
+
+impl SimplePattern {
+    fn matches(&self, mask: NetworkFilterMask, request: &Request) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Host { host, path_prefix } => {
+                let name = request
+                    .hostname
+                    .strip_suffix('.')
+                    .unwrap_or(&request.hostname);
+                if name != host
+                    && !name
+                        .strip_suffix(host.as_str())
+                        .is_some_and(|prefix| prefix.ends_with('.'))
+                {
+                    return false;
+                }
+                if let Some(prefix) = path_prefix {
+                    // Mirror adblock-rust's `check_pattern_hostname_left_anchor_filter`:
+                    // find the first occurrence of `host` in the URL and compare the
+                    // immediately following bytes case-insensitively (non-match-case).
+                    let Some(pos) = request.url.find(host.as_str()) else {
+                        return false;
+                    };
+                    let after = pos + host.len();
+                    if !request
+                        .url
+                        .get(after..after + prefix.len())
+                        .is_some_and(|slice| slice.eq_ignore_ascii_case(prefix))
+                    {
+                        return false;
+                    }
+                }
+                true
+            }
+            Self::Plain(literal) => request_url_lower(request).contains(literal.as_str()),
+            Self::LeftAnchor(literal) => request_url_lower(request).starts_with(literal.as_str()),
+            Self::RightAnchor(literal) => request_url_lower(request).ends_with(literal.as_str()),
+            Self::Exact(literal) => request_url_lower(request).as_ref() == literal.as_str(),
+            Self::CompleteRegex { pattern, compiled } => {
+                let Some(re) = compiled
+                    .get_or_init(|| {
+                        regex::bytes::RegexBuilder::new(pattern)
+                            .unicode(false)
+                            .build()
+                            .ok()
+                    })
+                    .as_ref()
+                else {
+                    return false;
+                };
+                if mask.match_case() {
+                    re.is_match(request.url.as_bytes())
+                } else {
+                    re.is_match(request_url_lower(request).as_bytes())
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn request_url_lower(request: &Request) -> Cow<'_, str> {
+    if request.url.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(request.url.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(&request.url)
+    }
+}
+
+#[inline]
+fn method_allowed(mask: NetworkFilterMask, method: Option<&RequestMethod>) -> bool {
+    if !mask.intersects(NetworkFilterMask::FROM_ANY_METHODS) {
+        return true;
+    }
+    let Some(method) = method else {
+        return false;
+    };
+    let method_mask = NetworkFilterMask::from(method);
+    !method_mask.is_empty() && mask.contains(method_mask)
+}
+
 enum RuleMatcher {
     /// An unconstrained `*$all` rule matches every supported request.
     All,
-    /// Common rule shapes (`""`, `"*"`, `||host^`, `||host/literal`, optional `1p`/`3p` and
-    /// plain `domain=`/`from=`) matched directly without constructing a per-rule FlatBuffer
+    /// Common rule shapes (`""`, `"*"`, `||host^`, `||host/literal`, plain/anchored literals,
+    /// and complete `/regex/` patterns with optional `1p`/`3p`, `method=`, `match-case`, and
+    /// `domain=`/`from=`) matched directly without constructing a per-rule FlatBuffer
     /// `adblock::Engine`.
     Simple {
-        host: Option<String>,
-        path_prefix: Option<String>,
+        pattern: SimplePattern,
         mask: NetworkFilterMask,
         included: Option<Vec<adblock::utils::Hash>>,
         excluded: Option<Vec<adblock::utils::Hash>>,
@@ -143,8 +253,7 @@ impl RuleMatcher {
         match self {
             Self::All => request.is_supported,
             Self::Simple {
-                host,
-                path_prefix,
+                pattern,
                 mask,
                 included,
                 excluded,
@@ -153,37 +262,11 @@ impl RuleMatcher {
                     || !mask.check_cpt_allowed(&request.request_type)
                     || (request.is_third_party && !mask.third_party())
                     || (!request.is_third_party && !mask.first_party())
+                    || (request.is_https && !mask.for_https())
+                    || (request.is_http && !mask.for_http())
+                    || !method_allowed(*mask, request.method.as_ref())
                 {
                     return false;
-                }
-                if let Some(host) = host {
-                    let name = request
-                        .hostname
-                        .strip_suffix('.')
-                        .unwrap_or(&request.hostname);
-                    if name != host
-                        && !name
-                            .strip_suffix(host)
-                            .is_some_and(|prefix| prefix.ends_with('.'))
-                    {
-                        return false;
-                    }
-                    if let Some(prefix) = path_prefix {
-                        // Mirror adblock-rust's `check_pattern_hostname_left_anchor_filter`:
-                        // find the first occurrence of `host` in the URL and compare the
-                        // immediately following bytes case-insensitively (non-match-case).
-                        let Some(pos) = request.url.find(host.as_str()) else {
-                            return false;
-                        };
-                        let after = pos + host.len();
-                        if !request
-                            .url
-                            .get(after..after + prefix.len())
-                            .is_some_and(|slice| slice.eq_ignore_ascii_case(prefix))
-                        {
-                            return false;
-                        }
-                    }
                 }
                 // The engine precomputes the source's suffix hashes and sorts each domain list.
                 let matches = |domains: &[adblock::utils::Hash]| {
@@ -196,7 +279,9 @@ impl RuleMatcher {
                                 .any(|hash| domains.binary_search(hash).is_ok())
                         })
                 };
-                included.as_deref().is_none_or(matches) && !excluded.as_deref().is_some_and(matches)
+                included.as_deref().is_none_or(matches)
+                    && !excluded.as_deref().is_some_and(matches)
+                    && pattern.matches(*mask, request)
             }
             Self::Engine { line, engine } => engine
                 .get_or_init(|| Box::new(build_engine(line)))
@@ -213,6 +298,7 @@ pub struct BayFilterRequest {
     pub(crate) url: String,
     pub(crate) source: String,
     pub(crate) kind: String,
+    kind_bit: Types,
     pub(crate) method: String,
     lower: String,
     source_host: String,
@@ -228,6 +314,7 @@ impl BayFilterRequest {
             url: url.into(),
             source: source.into(),
             kind: kind.into(),
+            kind_bit: Types::from_kind(kind),
             method: method.into(),
             lower: url.to_ascii_lowercase(),
             source_host: host_of(source),
@@ -245,7 +332,7 @@ impl BayFilterRequest {
     }
 
     fn matches(&self, rule: &Rule) -> bool {
-        rule.types.allows(&self.kind)
+        rule.types.allows_bit(self.kind_bit)
             && rule.prefilter.matches(&self.lower)
             && matches_rule(rule, self.parsed(), &self.source_host, &self.host)
     }
@@ -454,21 +541,101 @@ impl PrunePeak {
     }
 }
 
+#[derive(Default)]
+enum SourceDomainScope {
+    #[default]
+    Any,
+    Scoped {
+        hosts: Vec<adblock::utils::Hash>,
+        entities: Vec<adblock::utils::Hash>,
+        /// True when every positive host contains `.` (or is an entity stem), so bucketing by
+        /// source host is more selective than a generic path substring prefilter.
+        specific: bool,
+    },
+}
+
+fn parse_source_domains(kept: &[&str]) -> SourceDomainScope {
+    let mut scope = SourceDomainScope::Any;
+    for &option in kept {
+        let Some(value) = option
+            .strip_prefix("domain=")
+            .or_else(|| option.strip_prefix("from="))
+        else {
+            continue;
+        };
+        let mut hosts = Vec::new();
+        let mut entities = Vec::new();
+        let mut specific = true;
+        let mut saw_positive = false;
+        let mut unindexable = false;
+        for entry in value.split('|') {
+            if entry.starts_with('~') {
+                continue;
+            }
+            // adblock-rust filters out `/regex/` entries from pipe-delimited domains.
+            if entry.starts_with('/') && entry.ends_with('/') {
+                continue;
+            }
+            saw_positive = true;
+            if entry.is_empty() {
+                unindexable = true;
+                break;
+            }
+            let lower = entry.to_ascii_lowercase();
+            if let Some(entity) = lower
+                .strip_suffix(".*")
+                .filter(|entity| !entity.is_empty() && !entity.contains(['*', '?']))
+            {
+                entities.push(adblock::utils::fast_hash(entity));
+            } else if lower.contains(['*', '?']) {
+                unindexable = true;
+                break;
+            } else {
+                specific &= lower.contains('.');
+                hosts.push(adblock::utils::fast_hash(&lower));
+            }
+        }
+        if unindexable {
+            scope = SourceDomainScope::Any;
+        } else if saw_positive {
+            hosts.sort_unstable();
+            hosts.dedup();
+            entities.sort_unstable();
+            entities.dedup();
+            scope = SourceDomainScope::Scoped {
+                hosts,
+                entities,
+                specific,
+            };
+        }
+    }
+    scope
+}
+
 enum LiteralMatcher {
     Automaton(AhoCorasick),
     /// An oversized custom list where `AhoCorasick::new` fails: fall back to checking all literal rules.
     Fallback,
 }
 
-/// Exact prunes need a raw, case-sensitive query key. For other rules, search all
-/// mandatory literals together. A host prefilter can be a partial host (`||www.google.*`),
-/// so a suffix lookup alone would miss rules the engine accepts.
+/// Indexes modifier rules by exact query key (`$removeparam=name`), exact response IP
+/// (`$ipaddress=1.2.3.4`), positive source host / entity (`domain=`/`from=`), and URL literals
+/// (Aho-Corasick) so only genuinely unconstrained rules stay in `fallback`.
 #[derive(Default)]
 struct UrlIndex {
     names: HashMap<String, Vec<usize>>,
+    names_types: Types,
+    ips: HashMap<String, Vec<usize>>,
+    ips_types: Types,
     literals: OnceLock<LiteralMatcher>,
     literal_rules: Vec<usize>,
+    literal_types: Types,
+    source_hosts: HashMap<adblock::utils::Hash, Vec<usize>>,
+    source_hosts_types: Types,
+    source_entities: HashMap<adblock::utils::Hash, Vec<usize>>,
+    source_entities_types: Types,
     fallback: Vec<usize>,
+    fallback_types: Types,
 }
 
 impl UrlIndex {
@@ -478,12 +645,49 @@ impl UrlIndex {
             let rule = &rules[at];
             if let Some(Prune::Name { name, not: false }) = &rule.removeparam {
                 index.names.entry(name.clone()).or_default().push(at);
+                index.names_types.0 |= rule.types.0;
                 continue;
             }
-            match &rule.prefilter {
-                Prefilter::Always => index.fallback.push(at),
-                Prefilter::Host(_) | Prefilter::Contains(_) => {
+            if let Some(IpCheck::Literal(ip)) = &rule.ip {
+                index.ips.entry(ip.clone()).or_default().push(at);
+                index.ips_types.0 |= rule.types.0;
+                continue;
+            }
+            match (&rule.prefilter, &rule.source_domains) {
+                (
+                    Prefilter::Always,
+                    SourceDomainScope::Scoped {
+                        hosts, entities, ..
+                    },
+                )
+                | (
+                    Prefilter::Contains(_),
+                    SourceDomainScope::Scoped {
+                        hosts,
+                        entities,
+                        specific: true,
+                    },
+                ) => {
+                    if !hosts.is_empty() {
+                        index.source_hosts_types.0 |= rule.types.0;
+                        for &hash in hosts {
+                            index.source_hosts.entry(hash).or_default().push(at);
+                        }
+                    }
+                    if !entities.is_empty() {
+                        index.source_entities_types.0 |= rule.types.0;
+                        for &hash in entities {
+                            index.source_entities.entry(hash).or_default().push(at);
+                        }
+                    }
+                }
+                (Prefilter::Host(_) | Prefilter::Contains(_), _) => {
                     index.literal_rules.push(at);
+                    index.literal_types.0 |= rule.types.0;
+                }
+                (Prefilter::Always, SourceDomainScope::Any) => {
+                    index.fallback.push(at);
+                    index.fallback_types.0 |= rule.types.0;
                 }
             }
         }
@@ -491,7 +695,12 @@ impl UrlIndex {
     }
 
     fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.literal_rules.is_empty() && self.fallback.is_empty()
+        self.names.is_empty()
+            && self.ips.is_empty()
+            && self.literal_rules.is_empty()
+            && self.source_hosts.is_empty()
+            && self.source_entities.is_empty()
+            && self.fallback.is_empty()
     }
 
     fn matcher(&self, rules: &[Rule]) -> &LiteralMatcher {
@@ -511,10 +720,43 @@ impl UrlIndex {
         })
     }
 
-    fn candidates(&self, rules: &[Rule], lower: &str, prune_url: Option<&str>) -> Cow<'_, [usize]> {
-        // Overlapping hosts and repeated keys can select the same rule more than once.
+    fn candidates_for(
+        &self,
+        rules: &[Rule],
+        hop: &BayFilterRequest,
+        prune_url: Option<&str>,
+        ip: Option<&str>,
+    ) -> Cow<'_, [usize]> {
+        self.candidates(
+            rules,
+            &hop.lower,
+            &hop.source_host,
+            hop.kind_bit,
+            || {
+                hop.parsed()
+                    .and_then(|request| request.source_hostname_hashes.as_deref())
+            },
+            prune_url,
+            ip,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn candidates<'a, 'b>(
+        &'a self,
+        rules: &[Rule],
+        lower: &str,
+        source_host: &str,
+        kind_bit: Types,
+        source_hashes: impl FnOnce() -> Option<&'b [adblock::utils::Hash]>,
+        prune_url: Option<&str>,
+        ip: Option<&str>,
+    ) -> Cow<'a, [usize]> {
+        // Overlapping hosts, multi-label domains, and repeated keys can select the same rule
+        // more than once. Keep zero-allocation fast paths when 0 or 1 bucket matches.
+        let mut single: Option<&'a [usize]> = None;
         let mut hits: Vec<usize> = Vec::new();
-        if !self.literal_rules.is_empty() {
+        if self.literal_types.allows_bit(kind_bit) {
             match self.matcher(rules) {
                 LiteralMatcher::Automaton(matcher) => {
                     for found in matcher.find_overlapping_iter(lower) {
@@ -522,12 +764,69 @@ impl UrlIndex {
                     }
                 }
                 LiteralMatcher::Fallback => {
-                    hits.extend_from_slice(&self.literal_rules);
+                    single = Some(&self.literal_rules);
                 }
             }
         }
+        let mut push_slice = |slice: &'a [usize]| {
+            if slice.is_empty() {
+                return;
+            }
+            if !hits.is_empty() {
+                hits.extend_from_slice(slice);
+            } else if let Some(prev) = single.take() {
+                hits.reserve(prev.len() + slice.len());
+                hits.extend_from_slice(prev);
+                hits.extend_from_slice(slice);
+            } else {
+                single = Some(slice);
+            }
+        };
+        if self.source_hosts_types.allows_bit(kind_bit) && !source_host.is_empty() {
+            if source_host.is_ascii() {
+                for label in host_labels(source_host) {
+                    if let Some(indices) = self.source_hosts.get(&adblock::utils::fast_hash(label))
+                    {
+                        push_slice(indices);
+                    }
+                }
+                if let Some(stripped) = source_host.strip_suffix('.') {
+                    for label in host_labels(stripped) {
+                        if let Some(indices) =
+                            self.source_hosts.get(&adblock::utils::fast_hash(label))
+                        {
+                            push_slice(indices);
+                        }
+                    }
+                }
+            } else if let Some(hashes) = source_hashes() {
+                for hash in hashes {
+                    if let Some(indices) = self.source_hosts.get(hash) {
+                        push_slice(indices);
+                    }
+                }
+            }
+        }
+        if self.source_entities_types.allows_bit(kind_bit) && !source_host.is_empty() {
+            let host = source_host.strip_suffix('.').unwrap_or(source_host);
+            if let Some(stem) = entity_stem(host) {
+                for label in host_labels(stem) {
+                    if let Some(indices) =
+                        self.source_entities.get(&adblock::utils::fast_hash(label))
+                    {
+                        push_slice(indices);
+                    }
+                }
+            }
+        }
+        if let Some(ip) = ip
+            && self.ips_types.allows_bit(kind_bit)
+            && let Some(indices) = self.ips.get(ip)
+        {
+            push_slice(indices);
+        }
         if let Some(url) = prune_url
-            && !self.names.is_empty()
+            && self.names_types.allows_bit(kind_bit)
         {
             // Prune::apply only removes keys. If it removes the entire query, a
             // following fragment containing '?' can become the next prune's input.
@@ -538,15 +837,31 @@ impl UrlIndex {
                 for part in query.split('&') {
                     let key = part.split_once('=').map_or(part, |(key, _)| key);
                     if let Some(indices) = self.names.get(key) {
-                        hits.extend_from_slice(indices);
+                        push_slice(indices);
                     }
                 }
             }
         }
+        let fallback: &[usize] = if self.fallback_types.allows_bit(kind_bit) {
+            &self.fallback
+        } else {
+            &[]
+        };
         if hits.is_empty() {
-            return Cow::Borrowed(&self.fallback);
+            return match (single, fallback.is_empty()) {
+                (None, _) => Cow::Borrowed(fallback),
+                (Some(slice), true) => Cow::Borrowed(slice),
+                (Some(slice), false) => {
+                    let mut merged = Vec::with_capacity(slice.len() + fallback.len());
+                    merged.extend_from_slice(slice);
+                    merged.extend_from_slice(fallback);
+                    merged.sort_unstable();
+                    merged.dedup();
+                    Cow::Owned(merged)
+                }
+            };
         }
-        hits.extend_from_slice(&self.fallback);
+        hits.extend_from_slice(fallback);
         if hits.len() > 1 {
             hits.sort_unstable();
             hits.dedup();
@@ -650,7 +965,7 @@ pub struct ResponseMatch {
 
 type Bits = u16;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Types(Bits);
 
 impl Types {
@@ -696,8 +1011,9 @@ impl Types {
         })
     }
 
-    fn allows(self, kind: &str) -> bool {
-        self.0 & Self::from_kind(kind).0 != 0
+    #[inline]
+    fn allows_bit(self, bit: Self) -> bool {
+        self.0 & bit.0 != 0
     }
 }
 
@@ -725,7 +1041,12 @@ impl Prefilter {
             }
             return Self::Always;
         }
-        // A literal opening run (as in `/ads/banner`) narrows a rule that isn't host-anchored.
+        // Complete regexes (`/pattern/`) cannot use a naive leading-run literal because
+        // quantifiers (`?`, `*`, `{0,n}`) or alternation (`|`) can make the opening run optional.
+        if pattern.starts_with('/') && pattern.ends_with('/') && pattern.len() > 1 {
+            return Self::Always;
+        }
+        // A literal opening run (as in `/ads/banner.js`) narrows a rule that isn't host-anchored.
         let mut literal = String::new();
         for c in pattern.chars() {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '=') {
@@ -734,7 +1055,7 @@ impl Prefilter {
                 break;
             }
         }
-        if literal.len() >= 6 && !pattern.starts_with('/') {
+        if literal.len() >= 6 {
             Self::Contains(literal)
         } else {
             Self::Always
@@ -768,18 +1089,19 @@ fn filterable_mime(mime: &str) -> bool {
 }
 
 /// A `Content-Type`'s MIME type, lowercased, without its parameters. Without one, uBO goes by the request's type.
-fn body_mime(content_type: &str, kind: &str) -> String {
-    let mime = content_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    match (mime.is_empty(), kind) {
-        (false, _) => mime,
-        (true, "script") => "text/javascript".to_owned(),
-        (true, "stylesheet") => "text/css".to_owned(),
-        (true, _) => "text/plain".to_owned(),
+fn body_mime<'a>(content_type: &'a str, kind: &str) -> Cow<'a, str> {
+    let mime = content_type.split(';').next().unwrap_or("").trim();
+    if mime.is_empty() {
+        return Cow::Borrowed(match kind {
+            "script" => "text/javascript",
+            "stylesheet" => "text/css",
+            _ => "text/plain",
+        });
+    }
+    if mime.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(mime.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(mime)
     }
 }
 
@@ -1445,18 +1767,24 @@ impl Modifiers {
 
     /// The `$replace` directives this request matches, in list order, less what exceptions cancel.
     fn replaces_for<'a>(&'a self, hop: &BayFilterRequest) -> Vec<&'a TextReplace> {
-        if self.index.replaces.is_empty() {
+        if !self.index.has_non_exception_replaces {
             return Vec::new();
         }
         let candidates = self
             .index
             .replaces
-            .candidates(&self.rules, &hop.lower, None);
-        let matched = candidates
+            .candidates_for(&self.rules, hop, None, None);
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let matched: Vec<&Rule> = candidates
             .iter()
             .map(|&at| &self.rules[at])
             .filter(|rule| hop.matches(rule))
             .collect();
+        if matched.is_empty() {
+            return Vec::new();
+        }
         drop_excepted(matched)
             .into_iter()
             .filter_map(|rule| rule.replace.as_ref())
@@ -1512,7 +1840,10 @@ impl Modifiers {
         let candidates = self
             .index
             .request_headers
-            .candidates(&self.rules, &hop.lower, None);
+            .candidates_for(&self.rules, hop, None, None);
+        if candidates.is_empty() {
+            return Vec::new();
+        }
         candidates
             .iter()
             .map(|&at| &self.rules[at])
@@ -1559,32 +1890,38 @@ impl Modifiers {
 
         // uBO applies a URI transform first, then the query prune, and only skips a URL when neither changed it.
         if !blocked {
-            let transforms = self
-                .rules_at(
-                    &self
-                        .index
-                        .transforms
-                        .candidates(&self.rules, &hop.lower, None),
-                )
-                .filter(|rule| hop.matches(rule))
-                .collect();
-            for transform in drop_excepted(transforms)
-                .into_iter()
-                .filter_map(|rule| rule.transform.as_ref())
-            {
-                if let Some(rewritten) = transform.apply(url) {
-                    let any_origin = !same_origin(url, &rewritten);
-                    return (false, Some(rewritten), any_origin);
+            if !self.index.transforms.is_empty() {
+                let candidates = self
+                    .index
+                    .transforms
+                    .candidates_for(&self.rules, hop, None, None);
+                if !candidates.is_empty() {
+                    let transforms: Vec<&Rule> = self
+                        .rules_at(&candidates)
+                        .filter(|rule| hop.matches(rule))
+                        .collect();
+                    if !transforms.is_empty() {
+                        for transform in drop_excepted(transforms)
+                            .into_iter()
+                            .filter_map(|rule| rule.transform.as_ref())
+                        {
+                            if let Some(rewritten) = transform.apply(url) {
+                                let any_origin = !same_origin(url, &rewritten);
+                                return (false, Some(rewritten), any_origin);
+                            }
+                        }
+                    }
                 }
             }
             // A URL with no query has nothing to prune. Avoid hundreds of global
             // $removeparam lookups for ordinary scripts, stylesheets and images.
-            if url.contains('?') || rewrite.is_some() {
+            if (url.contains('?') || rewrite.is_some()) && !self.index.removeparams.is_empty() {
                 let ticket = PRUNE_STATE.ticket();
-                let candidates = self.index.removeparams.candidates(
+                let candidates = self.index.removeparams.candidates_for(
                     &self.rules,
-                    &hop.lower,
+                    hop,
                     Some(rewrite.as_deref().unwrap_or(url)),
+                    None,
                 );
                 if let Some(ticket) = ticket {
                     PRUNE_STATE.record(ticket, candidates.len());
@@ -1637,10 +1974,10 @@ impl Modifiers {
             kind,
             "document" | "subdocument" | "image" | "media" | "object" | "other"
         );
-        let skips = if skippable {
+        let skips = if skippable && !self.index.urlskips.is_empty() {
             self.index
                 .urlskips
-                .candidates(&self.rules, &hop.lower, None)
+                .candidates_for(&self.rules, hop, None, None)
         } else {
             Cow::default()
         };
@@ -1663,7 +2000,7 @@ impl Modifiers {
                     .rules_at(skip_exceptions.get_or_insert_with(|| {
                         self.index
                             .urlskip_exceptions
-                            .candidates(&self.rules, &hop.lower, None)
+                            .candidates_for(&self.rules, hop, None, None)
                     }))
                     .any(|exception| {
                         exception.urlskip_exception
@@ -1684,8 +2021,12 @@ impl Modifiers {
         if !self.index.blocks.is_empty() {
             let mut strict_blocked = false;
             let mut strict_excepted = false;
-            for rule in self.rules_at(&self.index.blocks.candidates(&self.rules, &hop.lower, None))
-            {
+            for rule in self.rules_at(&self.index.blocks.candidates_for(
+                &self.rules,
+                hop,
+                None,
+                None,
+            )) {
                 if !hop.matches(rule) {
                     continue;
                 }
@@ -1767,13 +2108,14 @@ impl Modifiers {
             &self
                 .index
                 .responses
-                .candidates(&self.rules, &hop.lower, None),
+                .candidates_for(&self.rules, hop, None, ip),
         ) {
-            if !hop.matches(rule)
+            if !rule.types.allows_bit(hop.kind_bit)
                 || rule
                     .ip
                     .as_ref()
                     .is_some_and(|check| !ip.is_some_and(|ip| check.matches(ip)))
+                || !hop.matches(rule)
                 || rule
                     .header
                     .as_ref()
@@ -2082,16 +2424,33 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
         RuleMatcher::All
     } else {
         let line = matcher_line(pattern, &kept, permissions.is_some());
-        try_simple_matcher(pattern, &kept, &line).unwrap_or_else(|| RuleMatcher::Engine {
+        let filter = match parse_filter(&line, false, ParseOptions::default()) {
+            Ok(ParsedLine::Network(filter))
+                if filter.opt_to_domains.is_none()
+                    && filter.opt_not_to_domains.is_none()
+                    && !filter.features_mask.intersects(
+                        NetworkFilterFeaturesMask::BAD_FILTER
+                            | NetworkFilterFeaturesMask::IS_CSP
+                            | NetworkFilterFeaturesMask::IS_REMOVEPARAM
+                            | NetworkFilterFeaturesMask::GENERIC_HIDE,
+                    ) =>
+            {
+                filter
+            }
+            _ => return None,
+        };
+        try_simple_matcher(filter, &kept).unwrap_or_else(|| RuleMatcher::Engine {
             line,
             engine: OnceLock::new(),
         })
     };
+    let source_domains = parse_source_domains(&kept);
     Some(Rule {
         matcher,
         exception,
         types,
         prefilter: Prefilter::of(pattern),
+        source_domains,
         strict_party,
         urlskip,
         transforms,
@@ -2147,60 +2506,83 @@ fn is_plain_hostname(host: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
 }
 
-fn try_simple_matcher(pattern: &str, kept: &[&str], line: &str) -> Option<RuleMatcher> {
-    let path_prefix = if matches!(pattern, "" | "*") {
-        None
-    } else {
-        let rest = pattern.strip_prefix("||")?;
-        if let Some(host) = rest.strip_suffix('^') {
-            if !is_plain_hostname(host) {
-                return None;
-            }
-            None
-        } else {
-            let slash = rest.find('/')?;
-            let host = &rest[..slash];
-            let path = &rest[slash..];
-            if !is_plain_hostname(host)
-                || !path.is_ascii()
-                || path.bytes().any(|b| matches!(b, b'*' | b'^' | b'|'))
-            {
-                return None;
-            }
-            Some(path.to_ascii_lowercase())
-        }
-    };
-    for &option in kept {
-        let name = option.strip_prefix('~').unwrap_or(option);
-        if !is_type_option(name)
-            && !matches!(
-                name,
-                "1p" | "3p" | "first-party" | "third-party" | "important"
-            )
-            && !option.starts_with("domain=")
-            && !option.starts_with("from=")
-        {
-            return None;
-        }
-    }
-    // Use the engine's option semantics once at list load. In particular, negated network
-    // types don't imply documents, and unsupported types must never become "other".
-    let filter = NetworkFilter::parse(line, false, ParseOptions::default()).ok()?;
-    if path_prefix.is_some()
-        && (!filter.mask.is_hostname_anchor()
-            || !filter.mask.is_left_anchor()
-            || filter.mask.is_right_anchor()
-            || filter.mask.is_regex()
-            || filter.mask.match_case()
-            || filter.mask.contains(NetworkFilterMask::IS_HOSTNAME_REGEX)
-            || filter.hostname.is_none())
+fn try_simple_matcher(filter: NetworkFilter<'_>, kept: &[&str]) -> Option<RuleMatcher> {
+    if !filter.features_mask.is_empty()
+        || kept
+            .iter()
+            .any(|option| option.trim_start_matches('~').starts_with("tag="))
     {
         return None;
     }
+    let mask = filter.mask;
+    let pattern = if !mask.is_hostname_anchor() && matches!(filter.filter, FilterPart::Empty) {
+        // `adblock-rust` leaves `IS_REGEX` set after stripping `"*"` down to `FilterPart::Empty`,
+        // where its pattern matcher unconditionally returns true.
+        SimplePattern::Any
+    } else if !mask.is_hostname_anchor() && !mask.is_regex() && !mask.is_complete_regex() {
+        match filter.filter {
+            FilterPart::Simple(text) if !mask.match_case() => {
+                let text = text.into_owned();
+                match (mask.is_left_anchor(), mask.is_right_anchor()) {
+                    (true, true) => SimplePattern::Exact(text),
+                    (true, false) => SimplePattern::LeftAnchor(text),
+                    (false, true) => SimplePattern::RightAnchor(text),
+                    (false, false) => SimplePattern::Plain(text),
+                }
+            }
+            _ => return None,
+        }
+    } else if !mask.is_hostname_anchor() && mask.is_complete_regex() {
+        match filter.filter {
+            FilterPart::Simple(text)
+                if text.len() >= 2 && text.starts_with('/') && text.ends_with('/') =>
+            {
+                let unescaped = text[1..text.len() - 1]
+                    .replace("\\/", "/")
+                    .replace("\\:", ":");
+                SimplePattern::CompleteRegex {
+                    pattern: unescaped,
+                    compiled: OnceLock::new(),
+                }
+            }
+            _ => return None,
+        }
+    } else if mask.is_hostname_anchor()
+        && !mask.is_regex()
+        && !mask.is_complete_regex()
+        && !mask.match_case()
+        && !mask.contains(NetworkFilterMask::IS_HOSTNAME_REGEX)
+    {
+        let host = filter.hostname.as_deref()?;
+        if !is_plain_hostname(host) {
+            return None;
+        }
+        match filter.filter {
+            FilterPart::Empty if mask.is_right_anchor() && !mask.is_left_anchor() => {
+                SimplePattern::Host {
+                    host: host.to_owned(),
+                    path_prefix: None,
+                }
+            }
+            FilterPart::Simple(path)
+                if mask.is_left_anchor()
+                    && !mask.is_right_anchor()
+                    && path.is_ascii()
+                    && path.starts_with('/') =>
+            {
+                SimplePattern::Host {
+                    host: host.to_owned(),
+                    path_prefix: Some(path.into_owned()),
+                }
+            }
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
     Some(RuleMatcher::Simple {
-        host: filter.hostname.map(Cow::into_owned),
-        path_prefix,
-        mask: filter.mask,
+        pattern,
+        mask,
         included: filter.opt_domains,
         excluded: filter.opt_not_domains,
     })
@@ -3135,14 +3517,41 @@ mod tests {
         let index = &rules.index;
         let url = "https://skip42.example/old?key99=1&key2=2&key2=3&Key1=4&other=key4";
         assert_eq!(
-            &*index.removeparams.candidates(&rules.rules, url, Some(url)),
+            &*index.removeparams.candidates(
+                &rules.rules,
+                url,
+                "site.example",
+                Types(Types::ALL),
+                || None,
+                Some(url),
+                None,
+            ),
             &[6, 297]
         );
-        assert_eq!(&*index.urlskips.candidates(&rules.rules, url, None), &[127]);
+        assert_eq!(
+            &*index.urlskips.candidates(
+                &rules.rules,
+                url,
+                "site.example",
+                Types(Types::ALL),
+                || None,
+                None,
+                None,
+            ),
+            &[127]
+        );
         assert!(
             index
                 .transforms
-                .candidates(&rules.rules, url, None)
+                .candidates(
+                    &rules.rules,
+                    url,
+                    "site.example",
+                    Types(Types::ALL),
+                    || None,
+                    None,
+                    None,
+                )
                 .is_empty()
         );
     }
@@ -3181,7 +3590,15 @@ mod tests {
         ));
         let url = "https://sub.shop.example/old";
         assert_eq!(
-            &*rules.index.transforms.candidates(&rules.rules, url, None),
+            &*rules.index.transforms.candidates(
+                &rules.rules,
+                url,
+                "site.example",
+                Types(Types::ALL),
+                || None,
+                None,
+                None,
+            ),
             &[0, 1, 2, 3]
         );
         assert_eq!(
@@ -4018,7 +4435,12 @@ mod tests {
         for (pattern, options) in cases {
             let kept: Vec<&str> = options.split(',').collect();
             let line = matcher_line(pattern, &kept, false);
-            let matcher = try_simple_matcher(pattern, &kept, &line)
+            let ParsedLine::Network(filter) =
+                parse_filter(&line, false, ParseOptions::default()).unwrap()
+            else {
+                panic!("expected network filter for {line}");
+            };
+            let matcher = try_simple_matcher(filter, &kept)
                 .unwrap_or_else(|| panic!("expected Simple matcher for {line}"));
             let engine = build_engine(&line);
             let urls = [
@@ -4106,5 +4528,468 @@ mod tests {
                 .filter_body(&hop, "text/html", b"<script>hello</script>")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn url_index_buckets_positive_domains_and_subdomains_out_of_fallback() {
+        let rules = modifiers(concat!(
+            "*$header=x-ad:1,domain=a.example|b.org\n",
+            "*$permissions=interest-cohort=(),from=c.example\n",
+            "*$replace=/ad/ok/,domain=d.example|~skip.d.example\n",
+            "*$removeparam=/^trk_/,domain=e.example\n",
+            "/(.*\\/old)(.*)/$doc,uritransform=/old/new/,domain=f.example\n",
+            "*$script,strict3p,domain=g.example\n",
+            "*$script,requestheader=Cookie:*ad*,domain=h.example\n",
+        ));
+        assert!(rules.index.responses.fallback.is_empty());
+        assert!(rules.index.replaces.fallback.is_empty());
+        assert!(rules.index.removeparams.fallback.is_empty());
+        assert!(rules.index.transforms.fallback.is_empty());
+        assert!(rules.index.blocks.fallback.is_empty());
+        assert!(rules.index.request_headers.fallback.is_empty());
+
+        // Exact host & subdomain hits; unrelated and empty source miss completely.
+        let hdr = [("x-ad".to_owned(), "1".to_owned())];
+        for (source, blocked) in [
+            ("https://a.example/", true),
+            ("https://sub.a.example/", true),
+            ("https://deep.sub.b.org/", true),
+            ("https://nota.example/", false),
+            ("https://other.test/", false),
+            ("", false),
+        ] {
+            let hop = BayFilterRequest::new("https://cdn.test/x.js", source, "script", "GET");
+            assert_eq!(
+                rules.test_response(&hop, None, &hdr).blocked,
+                blocked,
+                "source={source}"
+            );
+            if !blocked {
+                assert!(
+                    rules
+                        .index
+                        .responses
+                        .candidates_for(&rules.rules, &hop, None, None)
+                        .is_empty(),
+                    "unrelated source {source} should yield 0 candidates"
+                );
+            }
+        }
+
+        // Mixed positive + negated domain: `d.example` and `www.d.example` match;
+        // `skip.d.example` and `other.test` do not.
+        for (source, applies) in [
+            ("https://d.example/", true),
+            ("https://www.d.example/", true),
+            ("https://skip.d.example/", false),
+            ("https://sub.skip.d.example/", false),
+            ("https://other.test/", false),
+        ] {
+            let hop = BayFilterRequest::new("https://cdn.test/app.js", source, "script", "GET");
+            assert_eq!(
+                rules.body_filter_applies(&hop, 200, "application/javascript", ""),
+                applies,
+                "source={source}"
+            );
+        }
+
+        // Permissions (`from=c.example`), removeparam, uritransform, strict3p, requestheader.
+        let perm_hit = BayFilterRequest::new(
+            "https://c.example/",
+            "https://sub.c.example/",
+            "document",
+            "GET",
+        );
+        assert!(!rules.test_response(&perm_hit, None, &[]).headers.is_empty());
+        let perm_miss = BayFilterRequest::new(
+            "https://other.test/",
+            "https://other.test/",
+            "document",
+            "GET",
+        );
+        assert!(
+            rules
+                .test_response(&perm_miss, None, &[])
+                .headers
+                .is_empty()
+        );
+
+        let prune_hit = BayFilterRequest::new(
+            "https://cdn.test/?trk_a=1&keep=2",
+            "https://sub.e.example/",
+            "xhr",
+            "GET",
+        );
+        assert_eq!(
+            rules.request(&prune_hit, false, None).1.as_deref(),
+            Some("https://cdn.test/?keep=2")
+        );
+        let prune_miss = BayFilterRequest::new(
+            "https://cdn.test/?trk_a=1&keep=2",
+            "https://other.test/",
+            "xhr",
+            "GET",
+        );
+        assert_eq!(rules.request(&prune_miss, false, None).1, None);
+
+        let xform_hit = BayFilterRequest::new(
+            "https://f.example/old/x",
+            "https://sub.f.example/",
+            "document",
+            "GET",
+        );
+        assert_eq!(
+            rules.request(&xform_hit, false, None).1.as_deref(),
+            Some("https://f.example/new/x")
+        );
+        let xform_miss = BayFilterRequest::new(
+            "https://f.example/old/x",
+            "https://other.test/",
+            "document",
+            "GET",
+        );
+        assert_eq!(rules.request(&xform_miss, false, None).1, None);
+
+        let blk_hit = BayFilterRequest::new(
+            "https://cdn.test/a.js",
+            "https://sub.g.example/",
+            "script",
+            "GET",
+        );
+        assert!(rules.request(&blk_hit, false, None).0);
+        let blk_miss = BayFilterRequest::new(
+            "https://cdn.test/a.js",
+            "https://other.test/",
+            "script",
+            "GET",
+        );
+        assert!(!rules.request(&blk_miss, false, None).0);
+
+        let rh_hit = BayFilterRequest::new(
+            "https://cdn.test/a.js",
+            "https://sub.h.example/",
+            "script",
+            "GET",
+        );
+        assert!(
+            rules.request_headers_blocked(&rh_hit, &[("Cookie".to_owned(), "x=ad".to_owned())])
+        );
+        let rh_miss = BayFilterRequest::new(
+            "https://cdn.test/a.js",
+            "https://other.test/",
+            "script",
+            "GET",
+        );
+        assert!(
+            !rules.request_headers_blocked(&rh_miss, &[("Cookie".to_owned(), "x=ad".to_owned())])
+        );
+    }
+
+    #[test]
+    fn url_index_buckets_entity_domains_and_keeps_negated_only_in_fallback() {
+        let rules = modifiers(concat!(
+            "*$replace=/ad/ok/,domain=google.*\n",
+            "*$replace=/ad/ok/,from=example.*|other.test\n",
+            "*$replace=/ad/ok/,domain=~excluded.test\n",
+            "*$replace=/ad/ok/,domain=wild*card.test\n",
+        ));
+        // Rules 0 and 1 are entity/host-bucketed; rules 2 (negated-only) and 3 (wildcard) stay in fallback.
+        assert_eq!(rules.index.replaces.fallback, &[2, 3]);
+        assert!(
+            rules
+                .index
+                .replaces
+                .source_entities
+                .contains_key(&adblock::utils::fast_hash("google"))
+        );
+        assert!(
+            rules
+                .index
+                .replaces
+                .source_entities
+                .contains_key(&adblock::utils::fast_hash("example"))
+        );
+
+        let cands = |source: &str| {
+            let hop = BayFilterRequest::new("https://cdn.test/a.js", source, "script", "GET");
+            rules
+                .index
+                .replaces
+                .candidates_for(&rules.rules, &hop, None, None)
+                .into_owned()
+        };
+        assert_eq!(cands("https://www.google.co.uk/"), vec![0, 2, 3]);
+        assert_eq!(cands("https://google.com/"), vec![0, 2, 3]);
+        assert_eq!(cands("https://mygoogle.com/"), vec![2, 3]);
+        assert_eq!(cands("https://www.example.co.uk/"), vec![1, 2, 3]);
+        assert_eq!(cands("https://other.test/"), vec![1, 2, 3]);
+        assert_eq!(cands("https://unrelated.org/"), vec![2, 3]);
+
+        // Negated-only rule still applies on non-excluded and empty sources, and skips excluded.
+        let excluded_hop = BayFilterRequest::new(
+            "https://cdn.test/a.js",
+            "https://sub.excluded.test/",
+            "script",
+            "GET",
+        );
+        assert!(!rules.body_filter_applies(&excluded_hop, 200, "application/javascript", ""));
+        let allowed_hop = BayFilterRequest::new(
+            "https://cdn.test/a.js",
+            "https://unrelated.org/",
+            "script",
+            "GET",
+        );
+        assert!(rules.body_filter_applies(&allowed_hop, 200, "application/javascript", ""));
+        let empty_src_hop = BayFilterRequest::new("https://cdn.test/a.js", "", "script", "GET");
+        assert!(rules.body_filter_applies(&empty_src_hop, 200, "application/javascript", ""));
+    }
+
+    #[test]
+    fn prefilter_distinguishes_leading_slash_paths_from_complete_regexes() {
+        assert!(matches!(
+            Prefilter::of("/ads/script.js"),
+            Prefilter::Contains(ref s) if s == "/ads/script.js"
+        ));
+        assert!(matches!(
+            Prefilter::of("/_next/static/chunks/*.js^"),
+            Prefilter::Contains(ref s) if s == "/_next/static/chunks/"
+        ));
+        assert!(matches!(
+            Prefilter::of("/Proxy.ashx?*&GR_URL=http"),
+            Prefilter::Contains(ref s) if s == "/proxy.ashx"
+        ));
+        // Complete regexes start AND end with `/`: must stay `Prefilter::Always` so alternation
+        // or quantifiers are never misclassified as mandatory path literals.
+        assert!(matches!(Prefilter::of("/ads/tracking/"), Prefilter::Always));
+        assert!(matches!(Prefilter::of("/foo.*bar/"), Prefilter::Always));
+        assert!(matches!(
+            Prefilter::of("/alpha_long|beta/"),
+            Prefilter::Always
+        ));
+
+        let rules = modifiers(concat!(
+            "/ads/script.js$script,header=x-ad:1\n",
+            "/alpha_long|beta/$script,header=x-re:1\n",
+            "/ads/tracking/$script,header=x-trk:1\n",
+        ));
+        // `/ads/script.js` is indexed in literal_rules; the two `/regex/` rules stay in fallback.
+        assert_eq!(rules.index.responses.literal_rules, &[0]);
+        assert_eq!(rules.index.responses.fallback, &[1, 2]);
+
+        let hop_beta = BayFilterRequest::new(
+            "https://site.example/beta",
+            "https://site.example/",
+            "script",
+            "GET",
+        );
+        assert!(
+            rules
+                .test_response(&hop_beta, None, &[("x-re".to_owned(), "1".to_owned())])
+                .blocked
+        );
+        // Complete regex `/ads/tracking/` strips outer slashes and matches without trailing `/`.
+        let hop_trk = BayFilterRequest::new(
+            "https://site.example/x/ads/tracking",
+            "https://site.example/",
+            "script",
+            "GET",
+        );
+        assert!(
+            rules
+                .test_response(&hop_trk, None, &[("x-trk".to_owned(), "1".to_owned())])
+                .blocked
+        );
+        let hop_path = BayFilterRequest::new(
+            "https://site.example/ads/script.js",
+            "https://site.example/",
+            "script",
+            "GET",
+        );
+        assert!(
+            rules
+                .test_response(&hop_path, None, &[("x-ad".to_owned(), "1".to_owned())])
+                .blocked
+        );
+    }
+
+    #[test]
+    fn url_index_preserves_list_order_across_all_bucket_types_and_deduplicates() {
+        let rules = modifiers(concat!(
+            "||shop.example/old$doc,uritransform=/old/first/\n",
+            "*$doc,uritransform=/old/second/,domain=sub.site.example|site.example\n",
+            "$doc,uritransform=/old/third/\n",
+            "/old/path$doc,uritransform=/old/fourth/,domain=site.example|site.example\n",
+            "*$doc,uritransform=/old/fifth/,domain=site.*|site.example\n",
+        ));
+        let hop = BayFilterRequest::new(
+            "https://shop.example/old/path",
+            "https://sub.site.example/",
+            "document",
+            "GET",
+        );
+        assert_eq!(
+            &*rules
+                .index
+                .transforms
+                .candidates_for(&rules.rules, &hop, None, None),
+            &[0, 1, 2, 3, 4]
+        );
+        assert_eq!(
+            rules.request(&hop, false, None).1.as_deref(),
+            Some("https://shop.example/first/path")
+        );
+
+        // Single-bucket zero-alloc borrowed path when fallback is empty.
+        let scoped_only = modifiers(concat!(
+            "*$doc,uritransform=/old/one/,domain=only.example\n",
+            "*$doc,uritransform=/old/two/,domain=only.example\n",
+        ));
+        let single_hop = BayFilterRequest::new(
+            "https://cdn.test/old",
+            "https://only.example/",
+            "document",
+            "GET",
+        );
+        let cands = scoped_only.index.transforms.candidates_for(
+            &scoped_only.rules,
+            &single_hop,
+            None,
+            None,
+        );
+        assert!(matches!(cands, Cow::Borrowed(&[0, 1])));
+    }
+
+    #[test]
+    fn ip_literal_response_rules_index_out_of_fallback_and_honor_exceptions() {
+        let rules = modifiers(concat!(
+            "*$doc,ipaddress=185.100.85.248\n",
+            "/^https?:\\/\\/[^\\/]+\\/[a-z]{4}\\.js$/$script,ipaddress=199.59.243.228\n",
+            "@@||ok.example^$doc,ipaddress=185.100.85.248\n",
+        ));
+        assert!(rules.index.responses.fallback.is_empty());
+
+        let doc = BayFilterRequest::new(
+            "https://bad.example/",
+            "https://bad.example/",
+            "document",
+            "GET",
+        );
+        assert!(
+            rules
+                .index
+                .responses
+                .candidates_for(&rules.rules, &doc, None, Some("1.1.1.1"))
+                .is_empty()
+        );
+        assert!(
+            rules
+                .index
+                .responses
+                .candidates_for(&rules.rules, &doc, None, None)
+                .is_empty()
+        );
+        assert!(
+            rules
+                .test_response(&doc, Some("185.100.85.248"), &[])
+                .blocked
+        );
+        assert!(!rules.test_response(&doc, Some("1.1.1.1"), &[]).blocked);
+
+        let ok_doc = BayFilterRequest::new(
+            "https://ok.example/",
+            "https://ok.example/",
+            "document",
+            "GET",
+        );
+        assert!(
+            !rules
+                .test_response(&ok_doc, Some("185.100.85.248"), &[])
+                .blocked
+        );
+
+        let script = BayFilterRequest::new(
+            "https://cdn.example/abcd.js",
+            "https://site.example/",
+            "script",
+            "GET",
+        );
+        assert!(
+            rules
+                .test_response(&script, Some("199.59.243.228"), &[])
+                .blocked
+        );
+        assert!(!rules.test_response(&script, Some("1.1.1.1"), &[]).blocked);
+    }
+
+    #[test]
+    fn expanded_simple_matcher_matches_adblock_engine_differentially() {
+        let cases = [
+            ("*", "script,domain=a.example|~sub.a.example"),
+            ("*", "doc,from=~localhost|~127.0.0.1"),
+            ("|https://", "script,3p"),
+            ("|http://", "doc"),
+            ("/ads/banner.js", "script"),
+            ("/theme/002/app.js|", "script,1p"),
+            ("|https://site.example/exact|", "xhr"),
+            ("|https://site.example/prefix", "xhr,method=post"),
+            ("/\\/m\\/js(?:drive|v)\\.js\\b/", "script,1p"),
+            (
+                "/^https:\\/\\/[a-z]+\\.example\\/Case\\.js$/",
+                "script,match-case",
+            ),
+            ("/^https:\\/\\/[a-z]+\\.example\\/case\\.js$/", "script"),
+            ("/^(?=lookahead)https:/", "script"),
+            ("||site.example^", "xhr,method=~get"),
+            ("*", "script,domain=google.*"),
+            ("*", "script,domain=Example.COM"),
+        ];
+        let urls = [
+            "https://site.example/ads/banner.js",
+            "https://site.example/ADS/BANNER.JS?v=1",
+            "https://site.example/theme/002/app.js",
+            "https://site.example/theme/002/app.js?extra=1",
+            "https://site.example/exact",
+            "https://site.example/prefix/more",
+            "https://site.example/m/jsdrive.js",
+            "https://site.example/Case.js",
+            "https://site.example/case.js",
+            "http://site.example/case.js",
+        ];
+        let sources = [
+            "https://site.example/",
+            "https://a.example/",
+            "https://sub.a.example/",
+            "https://sub.a.example./",
+            "https://localhost/",
+            "https://www.google.co.uk/",
+            "https://example.com/",
+            "",
+        ];
+        for (pattern, options) in cases {
+            let kept: Vec<&str> = options.split(',').collect();
+            let line = matcher_line(pattern, &kept, false);
+            let ParsedLine::Network(filter) =
+                parse_filter(&line, false, ParseOptions::default()).unwrap()
+            else {
+                panic!("expected network filter for {line}");
+            };
+            let matcher = try_simple_matcher(filter, &kept)
+                .unwrap_or_else(|| panic!("expected Simple matcher for {line}"));
+            let engine = build_engine(&line);
+            for url in urls {
+                for source in sources {
+                    for kind in ["document", "script", "xmlhttprequest", "image"] {
+                        for method in ["GET", "POST", "HEAD", "PUT"] {
+                            let req = Request::new(url, source, kind, method).unwrap();
+                            assert_eq!(
+                                matcher.matches(&req),
+                                engine.check_network_request(&req).should_block(),
+                                "rule={line} url={url} source={source} kind={kind} method={method}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
