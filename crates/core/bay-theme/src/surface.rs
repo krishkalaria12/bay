@@ -156,14 +156,32 @@ impl SurfaceLook {
 impl Theme {
     /// The look of a surface in a window whose glass is `glass`.
     pub fn surface(&self, role: SurfaceRole, glass: GlassState) -> SurfaceLook {
-        let solid = self.roles(Ground::Panel);
         if !(role.can_be_glass() && self.glass && glass == GlassState::On) {
             return SurfaceLook {
                 role,
                 tint: None,
-                roles: solid,
+                roles: self.roles(Ground::Panel),
             };
         }
+        if let Some(cache) = self.cached()
+            && cache.matches_base(self)
+        {
+            return SurfaceLook {
+                role,
+                tint: Some(cache.surface_glass_tint),
+                roles: cache.surface_glass_roles,
+            };
+        }
+        let solid = self.roles(Ground::Panel);
+        let (tint, roles) = self.compute_glass_surface(solid.panel);
+        SurfaceLook {
+            role,
+            tint: Some(tint),
+            roles,
+        }
+    }
+
+    pub(crate) fn compute_glass_surface(&self, solid_panel: Rgba) -> (Rgba, Roles) {
         let (grey, share) = if self.dark {
             GLASS_TINT_DARK
         } else {
@@ -174,20 +192,19 @@ impl Theme {
             ..rgb(grey)
         };
         let shades = glass_shades(self.dark);
-        let roles = self.roles_over(&shades.map(|shade| over(tint, shade)), solid.panel);
+        let roles = self.roles_over(&shades.map(|shade| over(tint, shade)), solid_panel);
         // What's behind glass changes, so its second text also reads on a chosen row, and there's none fainter.
         let second = roles.text_second;
         let chosen = roles.ground.map(|under| over(roles.selected, under));
         let second = readable(second, second.a, TEXT_CONTRAST, &chosen);
-        SurfaceLook {
-            role,
-            tint: Some(tint),
-            roles: Roles {
+        (
+            tint,
+            Roles {
                 text_second: second,
                 text_faint: second,
                 ..roles
             },
-        }
+        )
     }
 
     /// How the Glass setting turns out in a window that `supported` says can show it.
