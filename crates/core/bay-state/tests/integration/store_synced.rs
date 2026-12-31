@@ -239,3 +239,80 @@ fn an_existing_synced_group_changes_owner_before_the_source_tombstone_arrives() 
     assert_eq!(b.groups["moving-group"].tab_ids, ["destination-pin"]);
     assert_eq!(b.tabs["destination-pin"].space_id, destination);
 }
+
+#[test]
+fn apply_synced_pins_orders_groups_loose_tiles_orphan_groups_and_rows_deterministically() {
+    let mut b = browser();
+    let space = b.settings.default_space_id().to_owned();
+    let mut synced = SyncedPins::default();
+    synced.groups.insert(
+        "g-b".into(),
+        SyncedPinGroup {
+            name: "Group B".into(),
+            position: "a1".into(),
+            ..Default::default()
+        },
+    );
+    synced.groups.insert(
+        "g-a".into(),
+        SyncedPinGroup {
+            name: "Group A".into(),
+            position: "a1".into(), // Same position as g-b: tie-breaks by id ("g-a" < "g-b").
+            ..Default::default()
+        },
+    );
+    synced.groups.insert(
+        "f-1".into(),
+        SyncedPinGroup {
+            name: "Folder 1".into(),
+            position: "a2".into(),
+            folder: true,
+            ..Default::default()
+        },
+    );
+    for (id, group, pos, row, row_pos) in [
+        ("t-2", None, "b", false, None),
+        ("t-1", None, "a", false, None),
+        // References missing group: treated as a loose tile ordered with t-1/t-2.
+        ("t-orphan", Some("missing-group"), "a5", false, None),
+        ("gb-2", Some("g-b"), "z", false, None),
+        ("gb-1", Some("g-b"), "a", false, None),
+        ("ga-2", Some("g-a"), "m", false, None),
+        ("ga-1", Some("g-a"), "m", false, None), // Same position: tie-breaks by id.
+        ("r-2", Some("f-1"), "a", true, Some("z")),
+        ("r-1", Some("f-1"), "b", true, Some("a")),
+    ] {
+        synced.pins.insert(
+            id.into(),
+            SyncedPin {
+                group: group.map(str::to_owned),
+                url: format!("https://{id}.example/"),
+                title: id.into(),
+                position: pos.into(),
+                row,
+                row_position: row_pos.map(str::to_owned),
+                ..Default::default()
+            },
+        );
+    }
+
+    assert!(b.apply_synced_pins(&space, &synced));
+    assert_eq!(b.groups["g-a"].tab_ids, ["ga-1", "ga-2"]);
+    assert_eq!(b.groups["g-b"].tab_ids, ["gb-1", "gb-2"]);
+    assert!(b.tabs["t-1"].pinned && b.tabs["t-2"].pinned && b.tabs["t-orphan"].pinned);
+    assert!(b.tabs["r-1"].is_row() && b.tabs["r-2"].is_row());
+    let list = b.list_ids(&space);
+    let pos_of = |id: &str| list.iter().position(|x| x == id).unwrap();
+    assert!(pos_of("t-1") < pos_of("t-orphan"));
+    assert!(pos_of("t-orphan") < pos_of("t-2"));
+    assert!(pos_of("r-1") < pos_of("r-2"));
+
+    // Re-applying updates titles in place without duplicating tabs or losing loaded navigation.
+    b.tabs.get_mut("t-1").unwrap().unloaded = None;
+    b.tabs.get_mut("t-1").unwrap().url = "https://navigated.example/".into();
+    synced.pins.get_mut("t-2").unwrap().title = "Updated Tile 2".into();
+    assert!(b.apply_synced_pins(&space, &synced));
+    assert_eq!(b.tabs["t-1"].url, "https://navigated.example/");
+    assert_eq!(b.tabs["t-2"].title, "Updated Tile 2");
+    assert_eq!(b.list_ids(&space).len(), 9);
+}
