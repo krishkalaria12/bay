@@ -13,8 +13,10 @@ use bay_state::{Browser, DataDir, DocumentError};
 
 /// lib/constants.ts SAVE_DELAY_MS.
 pub const SAVE_DELAY_MS: f64 = 800.0;
-/// The longest a change waits while others keep coming (a page that renames itself every moment).
+/// The longest ordinary edits wait while others keep coming.
 pub const MAX_WAIT_MS: f64 = 5_000.0;
+/// A timer or unread badge can change every second. Bound the wait from the first change.
+const PAGE_LABEL_WAIT_MS: f64 = 30_000.;
 /// How long after a save fails it's tried again: the first time, the second, and every time after.
 const RETRY_MS: [u64; 3] = [2_000, 10_000, 30_000];
 /// How long launch waits before reading a session the disk refused once more.
@@ -37,10 +39,13 @@ pub enum LaunchProblem {
 /// How saves have gone since this was last asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SaveReport {
+    /// Timed writes held back because only page titles or icons changed.
+    pub page_saves_deferred: u64,
     /// Writes that failed.
     pub failed: u64,
     /// Failures a later try made good.
     pub recovered: u64,
+    pub archive_writes: u64,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -78,6 +83,8 @@ struct Document {
     dir: DataDir,
     /// When the store first and last changed, while a save waits (ms, the store's clock).
     changed: Option<(f64, f64)>,
+    labels: Option<bay_state::store::PageLabels>,
+    labels_due: Option<f64>,
     /// A hash of the document last written (or handed to the writer).
     last: Option<u64>,
     writer: Option<Writer>,
@@ -230,6 +237,12 @@ impl Saver {
     }
 }
 
+fn digest(json: &str) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    hasher.write(json.as_bytes());
+    hasher.finish()
+}
+
 impl Document {
     fn new(
         name: &'static str,
@@ -241,6 +254,8 @@ impl Document {
             render,
             dir: dir.clone(),
             changed: None,
+            labels: (name == SESSION).then(Default::default),
+            labels_due: None,
             last: None,
             writer: None,
             health: Arc::new(Mutex::new(Health {
@@ -267,15 +282,66 @@ impl Document {
     }
 
     fn due_at(&self) -> Option<f64> {
-        let (first, last) = self.changed?;
+        let Some((first, last)) = self.changed else {
+            return self.labels_due;
+        };
         let due = (last + SAVE_DELAY_MS).min(first + MAX_WAIT_MS);
+        let due = self.labels_due.map_or(due, |limit| due.min(limit));
         Some(self.retry_at.map_or(due, |retry| retry.max(due)))
     }
 
     fn tick(&mut self, b: &Browser) -> Result<bool, DocumentError> {
-        match self.due_at() {
-            Some(due) if b.now() >= due => self.save(b, false),
-            _ => Ok(false),
+        let Some(due) = self.due_at() else {
+            return Ok(false);
+        };
+        let now = b.now();
+        // A backwards clock adjustment must not strand a pending write.
+        let rolled_back = self
+            .changed
+            .is_some_and(|(first, last)| now < first || now < last)
+            || self
+                .labels_due
+                .is_some_and(|limit| now < limit - PAGE_LABEL_WAIT_MS);
+        if rolled_back {
+            // A failed attempt must start its backoff on the new clock.
+            self.changed = None;
+            return self.save_due(b);
+        }
+        if now < due {
+            return Ok(false);
+        }
+        if !self.archive_pending(b)
+            && let Some((first, _)) = self.changed
+            && let Some(labels) = &self.labels
+            && let Some(last) = self.last
+            && self.failures == 0
+        {
+            let limit = self.labels_due.unwrap_or(first + PAGE_LABEL_WAIT_MS);
+            // A single notification can include unrelated edits. Keep the ordinary
+            // deadline unless restoring just the old labels reproduces the last write.
+            if now < limit
+                && let Ok(Some(previous)) = labels.with_previous_labels(b)
+                && digest(&previous) == last
+            {
+                self.labels_due = Some(limit);
+                self.changed = None;
+                self.report.page_saves_deferred += 1;
+                return Ok(false);
+            }
+        }
+        self.save_due(b)
+    }
+
+    fn archive_pending(&self, b: &Browser) -> bool {
+        self.name == SESSION && b.cleaned_tabs.pending()
+    }
+
+    /// The archive and the session that names it are written together, after the writer's.
+    fn save_due(&mut self, b: &Browser) -> Result<bool, DocumentError> {
+        if self.archive_pending(b) {
+            self.flush(b)
+        } else {
+            self.save(b, false)
         }
     }
 
@@ -301,6 +367,7 @@ impl Document {
     }
 
     fn save(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
+        self.labels_due = None;
         let saved = self.write(b, now);
         if saved.is_err() || (matches!(saved, Ok(true)) && (now || self.writer.is_none())) {
             self.health
@@ -327,10 +394,22 @@ impl Document {
     }
 
     fn write(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
-        let json = (self.render)(b)?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        hasher.write(json.as_bytes());
-        let hash = hasher.finish();
+        let archive = self.archive_pending(b);
+        let json = if archive {
+            crate::recovery::forget(&self.dir, &b.cleaned_tabs.forgotten())?;
+            b.save_tabs(&self.dir)?
+        } else {
+            (self.render)(b)?
+        };
+        let hash = digest(&json);
+        if let Some(labels) = &mut self.labels {
+            labels.remember(b);
+        }
+        if archive {
+            self.report.archive_writes += 1;
+            self.last = Some(hash);
+            return Ok(true);
+        }
         if self.last == Some(hash) && self.failures == 0 {
             return Ok(false);
         }
@@ -475,6 +554,9 @@ impl Drop for Writer {
         self.shared.1.notify_all();
     }
 }
+
+#[cfg(test)]
+mod archive_tests;
 
 #[cfg(test)]
 mod tests {

@@ -3,6 +3,7 @@
 //! go to the engine (`Effect`) and land in the view at once.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -25,10 +26,33 @@ pub struct HistoryEntry {
     pub visit_times: Option<Vec<JsNumber>>,
 }
 
+/// The entries, and a number no other entries have had, so what's made from them can be kept until they change.
+#[derive(Clone, Debug, Default)]
+struct Entries {
+    list: Vec<HistoryEntry>,
+    /// 0 only while nothing was ever put in.
+    revision: u64,
+}
+
+impl Entries {
+    fn new(list: Vec<HistoryEntry>) -> Self {
+        let mut entries = Self::default();
+        *entries.edit() = list;
+        entries
+    }
+
+    /// The only way to change them.
+    fn edit(&mut self) -> &mut Vec<HistoryEntry> {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        self.revision = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        &mut self.list
+    }
+}
+
 /// One engine profile's history. Spaces sharing sign-ins share it.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ProfileHistory {
-    entries: Vec<HistoryEntry>,
+    entries: Entries,
     /// The engine has reported it (until then it's empty, not "no history").
     ready: bool,
     /// Where a full view ends: an address last visited at or before this may only be missing from it.
@@ -92,19 +116,16 @@ impl Browser {
         Some(self.history.entry(profile).or_default())
     }
 
-    /// Monotonic counter bumped whenever any profile's history view changes.
-    pub fn history_rev(&self) -> u64 {
-        self.history_rev
-    }
-
-    pub(super) fn bump_history_rev(&mut self) {
-        self.history_rev = self.history_rev.wrapping_add(1);
-    }
-
     /// The space's history, newest first. A private space has none.
     pub fn history_of(&self, space_id: &str) -> &[HistoryEntry] {
         self.profile_history(space_id)
-            .map_or(&[], |h| h.entries.as_slice())
+            .map_or(&[], |h| h.entries.list.as_slice())
+    }
+
+    /// Which entries `history_of` gives: the same number means the same entries, and any change to them gives another.
+    pub fn history_revision(&self, space_id: &str) -> u64 {
+        self.profile_history(space_id)
+            .map_or(0, |h| h.entries.revision)
     }
 
     /// Whether the engine has reported the space's history.
@@ -122,14 +143,13 @@ impl Browser {
         let mut seen = HashSet::new();
         self.space_engine_profiles()
             .filter(move |&p| seen.insert(p))
-            .filter_map(|p| Some((p, self.history.get(p)?.entries.as_slice())))
+            .filter_map(|p| Some((p, self.history.get(p)?.entries.list.as_slice())))
     }
 
     /// Changes the view only (sync tells the engine itself). `edit` keeps it newest first.
     pub fn edit_history_view(&mut self, space_id: &str, edit: impl FnOnce(&mut Vec<HistoryEntry>)) {
         if let Some(history) = self.profile_history_mut(space_id) {
-            edit(&mut history.entries);
-            self.bump_history_rev();
+            edit(history.entries.edit());
         }
     }
 
@@ -139,14 +159,13 @@ impl Browser {
             .into_iter()
             .map(|(profile, entries)| {
                 let history = ProfileHistory {
-                    entries,
+                    entries: Entries::new(entries),
                     ready: true,
                     floor: None,
                 };
                 (profile, history)
             })
             .collect();
-        self.bump_history_rev();
     }
 
     fn forget_archived(&mut self, space: &str, remove: impl Fn(&crate::model::ClosedTab) -> bool) {
@@ -170,7 +189,7 @@ impl Browser {
                 true
             }
         };
-        self.cleaned_tabs.retain(&mut keep);
+        self.cleaned_tabs.forget(&mut keep);
         self.closed_tabs.retain(keep);
         if !forgotten.is_empty() {
             for stack in self.sidebar_undo.values_mut() {
@@ -193,8 +212,7 @@ impl Browser {
         let Some(history) = self.profile_history_mut(space_id) else {
             return;
         };
-        history.entries.retain(|h| !urls.contains(&h.url));
-        self.bump_history_rev();
+        history.entries.edit().retain(|h| !urls.contains(&h.url));
         self.effects.push(Effect::DeleteHistoryUrls {
             profile: self.engine_profile(space_id),
             urls: urls.to_vec(),
@@ -209,10 +227,9 @@ impl Browser {
         let Some(history) = self.profile_history_mut(space_id) else {
             return;
         };
-        let list = &mut history.entries;
+        let list = history.entries.edit();
         let Some(since) = since else {
             list.clear();
-            self.bump_history_rev();
             return;
         };
         let mut kept: Vec<HistoryEntry> = list
@@ -221,7 +238,6 @@ impl Browser {
             .collect();
         by_last_visit(&mut kept);
         *list = kept;
-        self.bump_history_rev();
     }
 
     /// Adds the addresses the view doesn't have (web and file pages only); how many it added.
@@ -238,7 +254,7 @@ impl Browser {
             })
             .cloned()
             .collect();
-        let list = &mut history.entries;
+        let list = history.entries.edit();
         let mut known: HashSet<String> = list.iter().map(|h| h.url.clone()).collect();
         let mut added = 0;
         for e in &rows {
@@ -257,9 +273,6 @@ impl Browser {
         }
         by_last_visit(list);
         list.truncate(MAX_HISTORY);
-        if added > 0 {
-            self.bump_history_rev();
-        }
         self.effects.push(Effect::ImportHistory {
             profile: self.engine_profile(space_id),
             rows,
@@ -325,12 +338,11 @@ impl Browser {
         list.truncate(MAX_HISTORY);
         let floor = floor_of(&list);
         let history = ProfileHistory {
-            entries: list,
+            entries: Entries::new(list),
             ready: true,
             floor,
         };
         self.history.insert(engine.to_owned(), history);
-        self.bump_history_rev();
     }
 
     /// Applies Chrome's change to the profile's view. False when the view must be read again (a range was deleted).
@@ -341,12 +353,11 @@ impl Browser {
         let Some(history) = self.history.get_mut(engine) else {
             return true;
         };
-        apply_change(&mut history.entries, change);
+        apply_change(history.entries.edit(), change);
         // Between reads it only rises.
-        if let Some(floor) = floor_of(&history.entries) {
+        if let Some(floor) = floor_of(&history.entries.list) {
             history.floor = Some(history.floor.map_or(floor, |was| was.max(floor)));
         }
-        self.bump_history_rev();
         true
     }
 }

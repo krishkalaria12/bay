@@ -456,12 +456,12 @@ impl Browser {
         }
         self.spaces.shift_remove(id);
         self.space_order = space_order;
-        if !shared && self.history.remove(&engine).is_some() {
-            self.bump_history_rev();
+        if !shared {
+            self.history.remove(&engine);
         }
         self.groups.retain(|_, g| g.space_id != id);
         self.closed_tabs.retain(|c| c.tab.space_id != id);
-        self.cleaned_tabs.retain(|c| c.tab.space_id != id);
+        self.cleaned_tabs.forget(|c| c.tab.space_id != id);
         self.closed_groups
             .retain(|c| c.tabs.iter().all(|t| t.space_id != id));
         self.deleted_groups

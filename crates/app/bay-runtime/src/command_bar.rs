@@ -644,7 +644,7 @@ impl CommandBarSource {
             && stamp.bookmark_space == bookmark_space
             && stamp.incognito == w.incognito
             && stamp.is_small == w.is_small()
-            && (w.incognito || stamp.history_rev == b.history_rev())
+            && (w.incognito || stamp.history_rev == b.history_revision(&w.space_id))
             && stamp.bookmarks_rev == b.bookmarks.rev()
             && (w.incognito || stamp.engines_hash == engines_fingerprint(b));
         if !pool_same {
@@ -918,7 +918,11 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
         bookmark_space,
         incognito: w.incognito,
         is_small: w.is_small(),
-        history_rev: if w.incognito { 0 } else { b.history_rev() },
+        history_rev: if w.incognito {
+            0
+        } else {
+            b.history_revision(&space)
+        },
         bookmarks_rev: b.bookmarks.rev(),
         engines_hash: if w.incognito {
             0

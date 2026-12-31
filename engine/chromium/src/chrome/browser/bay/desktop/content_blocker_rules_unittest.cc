@@ -1,11 +1,11 @@
 // Copyright 2026 Bay. Apache-2.0.
-#include "chrome/browser/bay/desktop/content_blocker_rules.h"
+#include "chrome/browser/bay/desktop/bay_blocker_hooks.h"
 
 #include <string>
 
 #include "testing/gtest/include/gtest/gtest.h"
 
-namespace bay::content_blocker {
+namespace bay_blocker {
 
 TEST(ContentBlockerRulesTest, HostOfTakesTheLowercaseHostOfAUrlOrOrigin) {
   EXPECT_EQ(HostOf("https://WWW.Example.com:8443/a?b#c"), "www.example.com");
@@ -24,12 +24,4 @@ TEST(ContentBlockerRulesTest, APausedSiteCoversItsSubdomainsOnly) {
   EXPECT_FALSE(Covers("", "example.com"));
 }
 
-TEST(ContentBlockerRulesTest, EachSelectorIsItsOwnRule) {
-  EXPECT_EQ(StyleFor({".ad", "#banner"}),
-            ".ad{display:none!important}\n#banner{display:none!important}\n");
-  // A brace would escape the rule.
-  EXPECT_EQ(StyleFor({"a{color:red}", ".ok"}), ".ok{display:none!important}\n");
-  EXPECT_EQ(StyleFor({""}), std::nullopt);
-}
-
-}  // namespace bay::content_blocker
+}  // namespace bay_blocker

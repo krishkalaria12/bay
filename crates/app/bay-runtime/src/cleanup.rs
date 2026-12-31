@@ -370,14 +370,21 @@ mod tests {
             b.archive_checked(&w, &s, &ids, 0., CleanupSource::Automatic),
             ids.len()
         );
-        let original = b.cleaned_tabs[0].tab_id.take();
-        b.cleaned_tabs[0].tab_id = b.active_tab_id(&w, None);
+        let conflict = b.active_tab_id(&w, None);
+        let original = b.cleaned_tabs[0].tab_id.clone();
+        b.cleaned_tabs.update(|entries| {
+            entries[0].tab_id = conflict;
+            true
+        });
         let result = restore(&mut b, &w, None, true);
         assert_eq!(result.tabs, ids.len() - 1);
         assert_eq!(result.automatic_attempted, 1);
         assert_eq!(result.automatic_complete, 0);
         assert_eq!(b.cleaned_tabs.len(), 1);
-        b.cleaned_tabs[0].tab_id = original;
+        b.cleaned_tabs.update(|entries| {
+            entries[0].tab_id = original;
+            true
+        });
         assert_eq!(restore(&mut b, &w, None, true).automatic_complete, 1);
     }
 

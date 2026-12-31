@@ -2,13 +2,13 @@
 //! as its modifiers ask; the checkboxes pick pages to remove together.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use bay_host::HostExt;
 use bay_parts::page::{Host, date_style, open_from_page, page_favicon, page_theme};
 use bay_runtime::history_page::{
-    DateStyle, HistoryItem, host_label, list_items, site_beside, time_label,
+    DateStyle, HistoryItem, ListKey, host_label, list_items, site_beside, time_label,
 };
 use bay_runtime::open::{OpenMode, open_mode_for};
 use bay_runtime::prompts::dialog::ConfirmOptions;
@@ -20,7 +20,7 @@ use bay_widgets::ui::{
     Button, ButtonKind, Checkbox, Field, IconButton, IconButtonSize, ListRow, Notice, by_width,
     column, column_margin, group_slice, page_header, picked_count, style_field, text,
 };
-use bay_widgets::{ListItem, MenuItem, virtual_list};
+use bay_widgets::{ListItem, ListRows, MenuItem, virtual_list_shared};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -45,9 +45,11 @@ pub struct HistoryPage {
     search: Entity<TextInput>,
     /// The query the address asked for (bay://history?q=…); a new one replaces what's typed.
     initial: String,
-    selected: HashSet<String>,
+    selected: Rc<HashSet<String>>,
     last_clicked: Option<String>,
     keys: ListKeys,
+    /// What it showed last, kept until something it was made from changes.
+    listing: Option<Rc<Listing>>,
     /// Clear Browsing Data, while it shows.
     clear: Option<Entity<super::clear_data::ClearData>>,
 }
@@ -88,9 +90,10 @@ impl HistoryPage {
             tab_id: tab_id.to_owned(),
             search,
             initial,
-            selected: HashSet::new(),
+            selected: Rc::default(),
             last_clicked: None,
             keys: ListKeys::new(cx),
+            listing: None,
             clear: None,
         }
     }
@@ -150,9 +153,12 @@ impl HistoryPage {
             })
             .flatten();
         if let Some((a, b)) = range {
-            self.selected.extend(urls[a..=b].iter().cloned());
-        } else if !self.selected.remove(url) {
-            self.selected.insert(url.to_owned());
+            Rc::make_mut(&mut self.selected).extend(urls[a..=b].iter().cloned());
+        } else {
+            let selected = Rc::make_mut(&mut self.selected);
+            if !selected.remove(url) {
+                selected.insert(url.to_owned());
+            }
         }
         self.last_clicked = Some(url.to_owned());
         cx.notify();
@@ -161,8 +167,9 @@ impl HistoryPage {
     fn remove(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
         let space = self.space_id(cx);
         self.host.edit(cx, |b| b.remove_history(&space, &urls));
+        let selected = Rc::make_mut(&mut self.selected);
         for url in &urls {
-            self.selected.remove(url);
+            selected.remove(url);
         }
         cx.notify();
     }
@@ -189,7 +196,7 @@ impl HistoryPage {
             cx,
             Box::new(move |cx| {
                 let _ = weak.update(cx, |this, cx| {
-                    let urls = this.selected.drain().collect();
+                    let urls = std::mem::take(&mut this.selected).iter().cloned().collect();
                     this.remove(urls, cx);
                 });
             }),
@@ -217,7 +224,7 @@ impl HistoryPage {
         };
         match ask {
             Ask::Moved { extend: true } => {
-                self.selected.insert(url.clone());
+                Rc::make_mut(&mut self.selected).insert(url.clone());
                 self.last_clicked = Some(url);
             }
             Ask::Moved { extend: false } => {}
@@ -229,7 +236,7 @@ impl HistoryPage {
                 );
             }
             Ask::Pick => self.toggle(&url, false, urls, cx),
-            Ask::All => self.selected.extend(urls.iter().cloned()),
+            Ask::All => Rc::make_mut(&mut self.selected).extend(urls.iter().cloned()),
             Ask::Remove if self.selected.is_empty() => self.remove(vec![url], cx),
             Ask::Remove => self.delete_selected(cx),
         }
@@ -294,30 +301,25 @@ impl Render for HistoryPage {
         let query = self.search.read(cx).text().to_owned();
         let space = self.space_id(cx);
         let style = date_style();
-        let (items, entries, profile, cleared) = {
-            let b = self.host.store(cx);
-            let history = b.history_of(&space);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0., |d| d.as_millis() as f64);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0., |d| d.as_millis() as f64);
+        let b = self.host.store(cx);
+        let key = ListKey::new(b.history_revision(&space), &query, now, style);
+        let history = b.history_of(&space);
+        let (profile, cleared) = (b.engine_profile(&space), history.is_empty());
+        let kept = self.listing.take().filter(|l| l.key == key);
+        let listing = kept.unwrap_or_else(|| {
             let items = list_items(history, &query, now, style);
-            let mut by_url = HashMap::with_capacity(history.len());
-            for entry in history {
-                by_url.entry(entry.url.as_str()).or_insert(entry);
+            let listing = Listing::new(key, items);
+            // Selected pages no longer listed (removed elsewhere) drop out.
+            if !self.selected.is_empty() {
+                let listed: HashSet<&String> = listing.urls.iter().collect();
+                Rc::make_mut(&mut self.selected).retain(|u| listed.contains(u));
             }
-            let entries: HashMap<String, HistoryEntry> = items
-                .iter()
-                .filter_map(|i| match i {
-                    HistoryItem::Page { url, .. } => by_url
-                        .get(url.as_str())
-                        .map(|entry| (url.clone(), (**entry).clone())),
-                    HistoryItem::Day { .. } => None,
-                })
-                .collect();
-            (items, entries, b.engine_profile(&space), history.is_empty())
-        };
-        // Selected pages no longer listed (removed elsewhere) drop out.
-        self.selected.retain(|u| entries.contains_key(u));
+            Rc::new(listing)
+        });
+        self.listing = Some(listing.clone());
 
         let actions: Vec<AnyElement> = if self.selected.is_empty() {
             vec![
@@ -330,7 +332,7 @@ impl Render for HistoryPage {
                 picked_count(&r, self.selected.len()).into_any_element(),
                 Button::new("history-cancel", "Cancel", &r)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.selected.clear();
+                        this.selected = Rc::default();
                         cx.notify();
                     }))
                     .into_any_element(),
@@ -345,7 +347,7 @@ impl Render for HistoryPage {
         let positions = cx.default_global::<bay_widgets::PanelPositions>();
         let scroll = positions.get(panel, &query);
         let page_width = Rc::new(Cell::new(f32::INFINITY));
-        let body = if items.is_empty() {
+        let body = if listing.items.is_empty() {
             scroll.clear();
             if cleared {
                 positions.clear(panel);
@@ -359,7 +361,7 @@ impl Render for HistoryPage {
         } else {
             let width = page_width.clone();
             self.list(
-                items, entries, &scroll, r, profile, style, width, window, cx,
+                listing, &scroll, r, space, profile, style, width, window, cx,
             )
         };
         div()
@@ -390,45 +392,25 @@ impl HistoryPage {
     #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
-        items: Vec<HistoryItem>,
-        entries: HashMap<String, HistoryEntry>,
+        listing: Rc<Listing>,
         scroll: &bay_widgets::PanelScroll,
         roles: Roles,
+        space: String,
         profile: String,
         style: DateStyle,
         width: Rc<Cell<f32>>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let list: Vec<ListItem> = items
-            .iter()
-            .map(|i| {
-                let height = match i {
-                    HistoryItem::Day { .. } => HEADING,
-                    HistoryItem::Page { .. } => ROW,
-                };
-                ListItem::new(i.key(), height)
-            })
-            .chain([ListItem::new("end", space::PAGE)])
-            .collect();
-        let mut top = 0.;
-        let mut bands = Vec::new();
-        let mut urls = Vec::new();
-        for (item, place) in items.iter().zip(&list) {
-            if let HistoryItem::Page { url, .. } = item {
-                urls.push(url.clone());
-                bands.push((top, place.height));
-            }
-            top += place.height;
-        }
-        let handle = scroll.list(&list).clone();
+        let handle = scroll.rows(&listing.rows).clone();
+        let urls = listing.urls.clone();
         let current = self.keys.current(&urls, window, cx);
         let current = current.and_then(|at| urls.get(at).cloned());
-        self.keys.reveal(&handle, |at| bands[at]);
-        let urls = Rc::new(urls);
+        self.keys.reveal(&handle, |at| listing.bands[at]);
         let row = Rc::new(RowContext {
             this: cx.entity(),
             width,
+            space,
             profile,
             style,
             roles,
@@ -445,21 +427,28 @@ impl HistoryPage {
             .on_key_down(cx.listener(move |this, event, window, cx| {
                 this.key(event, &urls, window, cx);
             }))
-            .child(virtual_list(
+            .child(virtual_list_shared(
                 "history-list",
-                &list,
+                listing.rows.layout.clone(),
                 &handle,
                 move |range, _, cx| {
                     range
-                        .map(|i| match items.get(i) {
+                        .map(|i| match listing.items.get(i) {
                             Some(HistoryItem::Day { label, .. }) => heading(&row.roles, label),
-                            Some(HistoryItem::Page { url, first, last }) => {
-                                match entries.get(url) {
+                            Some(HistoryItem::Page {
+                                url,
+                                entry,
+                                first,
+                                last,
+                            }) => {
+                                let page = row.this.read(cx);
+                                let entry = page.host.store(cx).history_of(&row.space).get(*entry);
+                                match entry.filter(|e| e.url == *url).cloned() {
                                     Some(entry) => column(group_slice(
                                         &row.roles,
                                         *first,
                                         *last,
-                                        div().group(HOVERED).child(history_row(&row, entry, cx)),
+                                        div().group(HOVERED).child(history_row(&row, &entry, cx)),
                                     ))
                                     .into_any_element(),
                                     None => div().into_any_element(),
@@ -474,15 +463,58 @@ impl HistoryPage {
     }
 }
 
+/// The list as it's shown: made for all of the history, so only when `key` changes.
+struct Listing {
+    key: ListKey,
+    items: Vec<HistoryItem>,
+    rows: ListRows,
+    /// Each page's address, and its row's top and height.
+    urls: Rc<Vec<String>>,
+    bands: Vec<(f32, f32)>,
+}
+
+impl Listing {
+    fn new(key: ListKey, items: Vec<HistoryItem>) -> Self {
+        let list: Vec<ListItem> = items
+            .iter()
+            .map(|i| {
+                let height = match i {
+                    HistoryItem::Day { .. } => HEADING,
+                    HistoryItem::Page { .. } => ROW,
+                };
+                ListItem::new(i.key(), height)
+            })
+            .chain([ListItem::new("end", space::PAGE)])
+            .collect();
+        let rows = ListRows::new(&list);
+        let (urls, bands) = items
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| match item {
+                HistoryItem::Page { url, .. } => Some((url.clone(), rows.layout.band(at)?)),
+                HistoryItem::Day { .. } => None,
+            })
+            .unzip();
+        Self {
+            key,
+            items,
+            rows,
+            urls: Rc::new(urls),
+            bands,
+        }
+    }
+}
+
 /// What every row draws with and acts on.
 struct RowContext {
     this: Entity<HistoryPage>,
     /// The page's, once it's laid out.
     width: Rc<Cell<f32>>,
+    space: String,
     profile: String,
     style: DateStyle,
     roles: Roles,
-    selected: HashSet<String>,
+    selected: Rc<HashSet<String>>,
     /// The page the keyboard is on.
     current: Option<String>,
     urls: Rc<Vec<String>>,
