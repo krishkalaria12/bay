@@ -411,31 +411,6 @@ impl BarState {
         target: BarTarget<'_>,
     ) {
         if self.built.as_ref() != Some(&dynamic) {
-            // A paused chord is deliberately uninstalled, so count the transition here.
-            #[cfg(target_os = "macos")]
-            let front = true;
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
-            let front = matches!(&target, BarTarget::Window(native)
-                if Some(native.id()) == b.ui.focused_window_id.as_deref());
-            if front
-                && pins::visible(b)
-                && let Some(previous) = self.built.as_ref()
-                && previous.pins != dynamic.pins
-                && let Some(saved) = b.settings.value(pins::SETTING)
-            {
-                for (id, _) in &previous.pins {
-                    if saved.get(id).is_some()
-                        && id
-                            .strip_prefix(pins::PREFIX)
-                            .is_some_and(|tab| pins::row(b, tab).is_none())
-                    {
-                        crate::telemetry::record(
-                            "pin_shortcut_result",
-                            serde_json::json!({"outcome":"paused"}),
-                        );
-                    }
-                }
-            }
             match &target {
                 #[cfg(target_os = "macos")]
                 BarTarget::Application(sender) => {

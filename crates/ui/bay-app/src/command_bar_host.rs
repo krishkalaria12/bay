@@ -26,24 +26,6 @@ impl CommandBarHost for ShellHost {
         )
     }
 
-    fn site_search_used(&self, window: &str, cx: &App) {
-        if self
-            .0
-            .read(cx)
-            .store
-            .windows
-            .get(window)
-            .is_some_and(|win| {
-                !win.incognito && !bay_state::store::is_incognito_space(&win.space_id)
-            })
-        {
-            crate::telemetry::record(
-                "browser_action",
-                serde_json::json!({"action":"site_search_used"}),
-            );
-        }
-    }
-
     fn sync_revision(&self) -> u64 {
         crate::sync::revision()
     }
@@ -146,10 +128,6 @@ impl CommandBarHost for ShellHost {
                 .reading
                 .resume_synced(&tab.space_id, &tab.id, &tab.url, false, percent);
         }
-        crate::telemetry::record(
-            "browser_action",
-            serde_json::json!({"action":outcome.action()}),
-        );
     }
 
     fn query_timing(&self, started: bool) {
@@ -256,26 +234,11 @@ impl CommandBarHost for ShellHost {
     }
 
     fn run_action(&self, window: &str, id: &str, cx: &mut App) {
-        let launched = if let Some(extension) = id.strip_prefix(addons::EXTENSION) {
-            Some(crate::extensions::search::press(window, extension, cx))
+        if let Some(extension) = id.strip_prefix(addons::EXTENSION) {
+            crate::extensions::search::press(window, extension, cx);
+            return;
         } else if addons::is_addon(id) {
-            Some(crate::plugins::search::press(window, id, cx))
-        } else {
-            None
-        };
-        if let Some(launched) = launched {
-            if launched
-                && self.0.read(cx).store.windows.get(window).is_some_and(|w| {
-                    !w.incognito
-                        && w.private_context.is_none()
-                        && !bay_state::store::is_incognito_space(&w.space_id)
-                })
-            {
-                crate::telemetry::record(
-                    "browser_action",
-                    serde_json::json!({"action":"addon_search_invoked"}),
-                );
-            }
+            crate::plugins::search::press(window, id, cx);
             return;
         }
         self.0.update(cx, |shell, cx| {

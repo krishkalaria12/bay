@@ -316,9 +316,9 @@ impl Client {
         true
     }
 
-    pub fn expire_watch(&mut self, now: f64, elapsed_ms: f64) -> Option<&'static str> {
+    pub fn expire_watch(&mut self, now: f64, elapsed_ms: f64) -> bool {
         if self.sealed || (self.saved.watch_until.is_none() && self.saved.sharing_until.is_none()) {
-            return None;
+            return false;
         }
         let start = self.saved.watch_started_at.unwrap_or(f64::INFINITY);
         let elapsed = elapsed_ms
@@ -326,22 +326,19 @@ impl Client {
             .max(0.);
         self.saved.watch_counted_ms += elapsed;
         self.saved.watch_checked_at = Some(now);
-        let reason = if now < start {
-            "clock"
-        } else if now >= self.saved.watch_until.unwrap_or(0.)
+        let expired = now < start
+            || now >= self.saved.watch_until.unwrap_or(0.)
             || self.saved.sharing_until.is_some_and(|t| now >= t)
-            || self.saved.watch_counted_ms >= FORTNIGHT
-        {
-            "expired"
-        } else {
-            return None;
-        };
+            || self.saved.watch_counted_ms >= FORTNIGHT;
+        if !expired {
+            return false;
+        }
         if self.saved.sharing_until.is_some() {
             self.set_sharing(false, String::new(), now);
         }
         self.saved.watch_ended_notice = true;
         self.saved.clear_watch();
-        Some(reason)
+        true
     }
 
     pub fn record(&mut self, name: &str, props: Value, uuid: String, now: f64) -> bool {
@@ -548,8 +545,8 @@ mod tests {
     }
     fn capture(c: &mut Client, n: u8) -> bool {
         c.record(
-            "settings_section_opened",
-            json!({"section":"privacy"}),
+            "app_launched",
+            json!({"previous_session":"clean"}),
             id(n),
             NOW,
         )
@@ -688,7 +685,7 @@ mod tests {
         let good = queue["events"][0].clone();
         let mut bad = good.clone();
         bad["uuid"] = json!(id(11));
-        bad["properties"]["section"] = json!("https://secret.example");
+        bad["properties"]["previous_session"] = json!("https://secret.example");
         let mut unknown = good.clone();
         unknown["uuid"] = json!(id(12));
         unknown["properties"]["__proto__"] = json!("private");
@@ -696,6 +693,23 @@ mod tests {
         let c = Client::read(Some(&state), Some(&queue.to_string()));
         assert_eq!(c.queued(), 1);
         assert!(!c.documents().1.contains("secret"));
+    }
+
+    #[test]
+    fn replay_skips_retired_events_between_valid_records() {
+        let mut c = client();
+        assert!(capture(&mut c, 10));
+        assert!(capture(&mut c, 12));
+        let (state, original) = c.documents();
+        let mut queue: Value = serde_json::from_str(&original).unwrap();
+        let events = queue["events"].as_array_mut().unwrap();
+        let mut retired = events[0].clone();
+        retired["uuid"] = json!(id(11));
+        retired["event"] = json!("app_updated");
+        retired["properties"] = json!({"from_version":"1.0"});
+        events.insert(1, retired);
+        let restored = Client::read(Some(&state), Some(&queue.to_string()));
+        assert_eq!(restored.documents().1, original);
     }
 
     #[test]
@@ -726,11 +740,7 @@ mod tests {
 
     #[test]
     fn temporary_watch_ends_before_launch_on_rollback_expiry_or_elapsed_time() {
-        for (when, elapsed, expected) in [
-            (NOW - 1., 0., "clock"),
-            (NOW + FORTNIGHT, 0., "expired"),
-            (NOW + 1., FORTNIGHT, "expired"),
-        ] {
+        for (when, elapsed) in [(NOW - 1., 0.), (NOW + FORTNIGHT, 0.), (NOW + 1., FORTNIGHT)] {
             let mut c = Client::read(None, None);
             c.start_session(id(1), NOW);
             assert!(c.start_watch("FB-012345678901ABCD", id(2), NOW));
@@ -743,7 +753,7 @@ mod tests {
             );
             let (state, queue) = c.documents();
             let mut c = Client::read(Some(&state), Some(&queue));
-            assert_eq!(c.expire_watch(when, elapsed), Some(expected));
+            assert!(c.expire_watch(when, elapsed));
             assert!(c.saved.watch_ended_notice);
             assert!(!c.saved.sharing);
             assert_eq!(c.queued(), 0);

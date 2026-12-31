@@ -7,7 +7,6 @@ use crate::host::ShellHost;
 use crate::prompts::SETTINGS;
 use crate::settings::{Host, Place, SettingsHost, SettingsWindow};
 use bay_runtime::kill_switches::Active;
-use bay_runtime::settings_nav::Page;
 use bay_runtime::settings_panes::extensions::Extension;
 use bay_runtime::shortcuts::MenuShortcut;
 use bay_runtime::updates::{Action, State as UpdateState};
@@ -167,20 +166,6 @@ impl SettingsHost for ShellHost {
         crate::menu_bar::pin_key_taken(b, combo)
     }
 
-    fn pin_shortcut_rejected(&self, b: &Browser, paused: bool) {
-        if b.ui
-            .focused_window_id
-            .as_deref()
-            .is_some_and(|w| crate::feature_metrics::counted(b, w))
-        {
-            let outcome = if paused { "paused" } else { "conflict" };
-            crate::telemetry::record(
-                "pin_shortcut_result",
-                serde_json::json!({"outcome":outcome}),
-            );
-        }
-    }
-
     fn little_bay_shortcut_taken(&self) -> bool {
         crate::little_bay::shortcut_taken()
     }
@@ -208,11 +193,6 @@ impl SettingsHost for ShellHost {
             "syncContents" | "syncDevices" => crate::diagnostics::hit("sync_opened"),
             _ => {}
         }
-        crate::telemetry::settings(Page::of(pane).section().id);
-    }
-
-    fn search_ended(&self, end: bay_settings::SearchEnd) {
-        crate::telemetry::settings_search(end);
     }
 
     fn diagnostic_id(&self) -> Option<String> {

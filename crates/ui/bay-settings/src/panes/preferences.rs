@@ -5,7 +5,6 @@ use super::kit::{self, Kind};
 use crate::SettingsWindow;
 use crate::controls::{group, row, switch_row};
 use bay_core::settings::transfer::{MAX_BYTES, PreferencePlan, PreferenceRow};
-use bay_host::FeatureOutcome;
 use bay_runtime::preference_transfer::{self as transfer, Patch};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, TextRole, space};
@@ -246,7 +245,7 @@ fn confirm(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
             apply(view, review.plan, keys, None, cx);
         }
     } else if let Some(bytes) = review.plan.export_file(keys) {
-        save(view, bytes, cx);
+        save(bytes, cx);
     } else {
         status(view, Some("Couldn’t export preferences."), cx);
     }
@@ -267,7 +266,6 @@ fn apply(
     else {
         return status(view, Some(STALE), cx);
     };
-    let period = host.sharing_period();
     // Stage the complete patch before touching the engine. Once the blocker
     // accepts its one switch, finish the store edit even if Settings has closed.
     cx.spawn(async move |this, cx| {
@@ -298,7 +296,6 @@ fn apply(
             if !settings.is_empty() {
                 host.edit(cx, |b| b.update_settings(settings));
             }
-            host.finished(period, FeatureOutcome::PreferencesImported);
             true
         });
         if !applied {
@@ -327,13 +324,12 @@ fn apply(
     .detach();
 }
 
-fn save(view: &SettingsWindow, bytes: Vec<u8>, cx: &mut Context<SettingsWindow>) {
+fn save(bytes: Vec<u8>, cx: &mut Context<SettingsWindow>) {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
     let chosen = cx.prompt_for_new_path(&home, Some("Bay preferences.json"));
-    let period = view.host.sharing_period();
     cx.spawn(async move |this, cx| {
         let saved = match chosen.await {
             Ok(Ok(None)) => None,
@@ -347,8 +343,6 @@ fn save(view: &SettingsWindow, bytes: Vec<u8>, cx: &mut Context<SettingsWindow>)
         let _ = this.update(cx, |view, cx| {
             let message = saved.map(|ok| {
                 if ok {
-                    view.host
-                        .finished(period, FeatureOutcome::PreferencesExported);
                     "Preferences exported."
                 } else {
                     "Couldn’t save the preferences file."

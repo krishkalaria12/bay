@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use bay_host::{AppHost, FeatureOutcome, HostExt, Toast};
+use bay_host::{AppHost, HostExt, Toast};
 use bay_runtime::downloads::{matches, matching};
 use bay_state::model::Download;
 use bay_theme::design::{Ground, space};
@@ -106,20 +106,9 @@ pub fn clear<H: AppHost + ?Sized + 'static>(
         1 => "Cleared 1 download".to_owned(),
         n => format!("Cleared {n} downloads"),
     };
-    let counted = host
-        .store(cx)
-        .windows
-        .get(window_id)
-        .is_some_and(|w| !w.incognito);
-    if counted {
-        host.finished(host.sharing_period(), FeatureOutcome::DownloadsCleared);
-    }
     let (undo, window) = (host.clone(), window_id.to_owned());
     let toast = Toast::new("arrow.down.circle", title).action("Undo", move |cx| {
         undo.edit(cx, |b| b.restore_downloads(&window, cleared.clone()));
-        if counted {
-            undo.finished(undo.sharing_period(), FeatureOutcome::DownloadsRestored);
-        }
     });
     host.toast(cx, window_id, toast);
 }

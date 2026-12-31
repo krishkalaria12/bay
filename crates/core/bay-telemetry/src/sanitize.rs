@@ -7,11 +7,6 @@ pub static REGISTRY: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../events.json")).expect("valid telemetry registry")
 });
 
-static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\d{1,10}(?:\.\d{1,10}){0,4}(?:[-+][a-z0-9.-]{1,24})?$")
-        .expect("version pattern")
-});
-
 static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     [
     (r"(?i)-----BEGIN [^-]*PRIVATE KEY-----.*|(?:password|passwd|token|secret|api[_-]?key)\s*[:=]\s*\S+|bearer\s+\S+|(?:gh[pousr]_|github_pat_|glpat-|sk[-_]|rk_|xox[baprs]-|AKIA|ASIA)\S+|[\w+/=-]{40,}", "<token>"),
@@ -57,14 +52,6 @@ pub fn clean_properties(event: &str, props: &Value) -> Option<Value> {
             continue;
         }
         let clean = match (rule, value) {
-            (Value::String(kind), Value::String(text))
-                if kind == "string" && key == "from_version" =>
-            {
-                if !VERSION.is_match(text) {
-                    continue;
-                }
-                value.clone()
-            }
             (Value::Array(options), Value::String(_)) if options.contains(value) => value.clone(),
             (Value::String(kind), Value::Bool(_)) if kind == "boolean" => value.clone(),
             (Value::String(kind), Value::Number(n))
@@ -106,9 +93,6 @@ pub fn clean_properties(event: &str, props: &Value) -> Option<Value> {
     let required: &[&str] = match event {
         "app_launched" => &["previous_session"],
         "app_session_ended" => &["duration_minutes"],
-        "settings_section_opened" => &["section"],
-        "settings_search_ended" => &["result"],
-        "page_prompt_answered" => &["prompt", "answer"],
         "log" => &["level", "message"],
         _ => &[],
     };
@@ -165,8 +149,8 @@ mod tests {
         assert!(clean_properties("log", &json!({"level":"debug","message":"secret"})).is_none());
         assert!(
             clean_properties(
-                "app_updated",
-                &json!({"from_version":"https://secret.example"})
+                "app_launched",
+                &json!({"previous_session":"https://secret.example"})
             )
             .is_none()
         );

@@ -24,7 +24,7 @@ use gpui::{
     size,
 };
 
-pub use crate::host::{Host, IconChosen, Place, SearchEnd, SettingsHost};
+pub use crate::host::{Host, IconChosen, Place, SettingsHost};
 pub use crate::search::bind_keys;
 
 pub use panes::{kit, named_icon, restore_app_icon};
@@ -307,7 +307,6 @@ impl SettingsWindow {
     fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let layout_timing = host.observe_settings_frames(window, cx);
         cx.on_release(|view, cx| {
-            view.give_up_search(cx);
             view.host.clone().closing(view, cx);
         })
         .detach();

@@ -40,36 +40,15 @@ pub enum FeatureOutcome {
     DefaultBrowserConfirmed(bool),
     PreviousWorkOpened,
     CheckInHelp,
-    SetupChoices {
-        sidebar: bool,
-        system_appearance: bool,
-        check_in: bool,
-    },
-    ExtensionInstalled {
-        unpacked: bool,
-        success: bool,
-    },
-    ExtensionsLoaded(usize),
-    PreferencesImported,
-    PreferencesExported,
-    DownloadsCleared,
-    DownloadsRestored,
+    ExtensionInstallFailed,
     ArchiveRestored(bay_runtime::cleanup::Restored),
     DownloadAction(DownloadPlace),
     /// The tour of the window, and whether it was seen to its end.
     TourEnded {
         seen: bool,
     },
-    PasskeyAccessRequested(bool),
-    Translated(bool),
-    ScreenshotTray(&'static str),
-    TranslationRule(&'static str),
-    Imported {
-        kind: &'static str,
-        success: bool,
-        splits: usize,
-        link_rules: usize,
-    },
+    TranslationFailed,
+    ImportFailed,
     /// A save of the Library or of Boosts that failed, or one that worked after failing.
     LibrarySave {
         saved: bool,
@@ -152,7 +131,7 @@ pub trait AppHost {
     fn run_command(&self, window: &str, command: &str, cx: &mut App);
     fn move_tab_to_space(&self, tab: &str, space: &str, window: &str, cx: &mut App);
     fn ask_done(&self) -> bool;
-    fn set_sharing(&self, on: bool, source: &'static str, cx: &mut App);
+    fn set_sharing(&self, on: bool, cx: &mut App);
     /// Import from Another Browser, showing `browser` first when it's given.
     fn import(&self, browser: Option<&str>, cx: &mut App);
     /// Whether the Settings window is open.

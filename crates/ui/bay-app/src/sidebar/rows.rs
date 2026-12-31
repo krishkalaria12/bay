@@ -1811,17 +1811,6 @@ pub fn click_tab(
         }) {
             crate::diagnostics::hit("shared_favorites_opened");
         }
-        if b.windows.get(&w).is_some_and(|win| !win.incognito)
-            && b.tabs
-                .get(&t)
-                .and_then(super::tab_icon::pull_request)
-                .is_some()
-        {
-            crate::telemetry::record(
-                "browser_action",
-                serde_json::json!({"action":"pr_status_selected"}),
-            );
-        }
         b.activate(&t, Some(&w));
         shell.changed(cx);
     });

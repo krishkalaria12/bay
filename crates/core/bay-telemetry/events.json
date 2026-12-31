@@ -29,24 +29,6 @@
         "requests": "number"
       }
     },
-    "blocker_ready": {
-      "group": "Speed",
-      "line": "How long after launch filtering was ready, and whether it used saved rules, the rules that come with Bay or rules it had to prepare. Whether the content blocker was on and whether the phishing and malware lists were enabled and loaded at the startup check.",
-      "fields": {
-        "ready_ms": "number",
-        "ready_from": ["cache", "stand_in", "lists"],
-        "blocker_enabled": "boolean",
-        "phishing_list_active": "boolean",
-        "malware_list_active": "boolean"
-      }
-    },
-    "app_updated": {
-      "group": "Usage",
-      "line": "Previous app version after an update.",
-      "fields": {
-        "from_version": "string"
-      }
-    },
     "app_session_ended": {
       "group": "Usage",
       "line": "How many minutes the session lasted, and whether the system or another program ended it.",
@@ -55,39 +37,11 @@
         "terminated": "boolean"
       }
     },
-    "peek_find_result": {
-      "group": "Usage",
-      "line": "Whether Find in a link preview found a match, found none or was cancelled.",
-      "fields": {
-        "outcome": ["match", "empty", "cancelled"]
-      }
-    },
     "widget_open_result": {
       "group": "Usage",
       "line": "Whether a synced tab from a widget opened, switched to a local tab, resumed, was stale or was locked.",
       "fields": {
         "outcome": ["resumed", "opened", "switched", "stale", "locked"]
-      }
-    },
-    "pin_shortcut_result": {
-      "group": "Usage",
-      "line": "Whether a keyboard shortcut focused a pin, was paused or conflicted with another shortcut.",
-      "fields": {
-        "outcome": ["focused", "paused", "conflict"]
-      }
-    },
-    "space_copy_result": {
-      "group": "Usage",
-      "line": "Whether copying a folder or Space succeeded, skipped items, was undone or failed.",
-      "fields": {
-        "outcome": ["created", "skipped", "undone", "failed"]
-      }
-    },
-    "translation_rule_result": {
-      "group": "Usage",
-      "line": "Whether an automatic translation rule applied, was excluded, was unsupported or was reversed.",
-      "fields": {
-        "outcome": ["applied", "excluded", "unsupported", "reverted"]
       }
     },
     "highlight_jump_result": {
@@ -104,20 +58,6 @@
         "outcome": ["completed", "interrupted", "unavailable"]
       }
     },
-    "scroll_float_result": {
-      "group": "Usage",
-      "line": "Whether a video floated after scrolling, returned, was dismissed or was denied.",
-      "fields": {
-        "outcome": ["opened", "returned", "dismissed", "denied"]
-      }
-    },
-    "screenshot_tray_action": {
-      "group": "Usage",
-      "line": "Whether recent screenshots were enabled or disabled, or an item was dragged or hidden.",
-      "fields": {
-        "outcome": ["enabled", "dragged", "hidden", "disabled"]
-      }
-    },
     "lookup_intent_result": {
       "group": "Usage",
       "line": "Whether an external lookup draft was displayed, empty or blocked.",
@@ -125,116 +65,11 @@
         "outcome": ["presented", "empty", "blocked"]
       }
     },
-    "pointer_stroke_result": {
-      "group": "Usage",
-      "line": "Whether a pointer gesture navigated, showed the menu or was cancelled.",
-      "fields": {
-        "outcome": ["navigated", "menu", "cancelled"]
-      }
-    },
     "source_compare_result": {
       "group": "Usage",
       "line": "Whether comparing sources opened a source, was cancelled or fell back to ordinary results.",
       "fields": {
         "outcome": ["opened_source", "cancelled", "fallback"]
-      }
-    },
-    "browser_action": {
-      "group": "Usage",
-      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, jump to a page section, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues. Counts of tabs shared from their menu, tab group and batch edits, pin drops, returns and missing folder fallbacks, Space overviews, moves and routed links, previews parked or resumed, and split reorders, detachments and pane closes. Sharing includes counts of tab sleeps, wakes, Keep Awake choices, background loads, page recoveries, stopped pages and scroll corrections. Bay also counts Downloads lists cleared and put back, tab pairs, Wi-Fi sign-in requests, on-device and web translations, Markdown views, pull request status selections, add-on launches from search, hidden elements, layout edits, wallpaper color and grain changes, images and links dropped onto Easels, and imports and exports of Spaces and preferences. On phones it counts address edits, searches in a new tab, the address closed without going anywhere, how the tab view is opened and a Space is changed, pinned tabs opened from search, More opened in the menu, and closed or archived tabs brought back. It also counts settings opened from their search, browsing data cleared, recent pages opened and Essentials added on the start page, and removed list items put back. Synced tab actions distinguish opening, switching, copying and resuming. Nothing done in a private tab is counted.",
-      "fields": {
-        "action": [
-          "find_case",
-          "find_word",
-          "find_both",
-          "find_default",
-          "reading_resumed",
-          "outline_jump",
-          "repair_reload",
-          "repair_blocker",
-          "repair_boost",
-          "repair_permissions",
-          "repair_display",
-          "repair_clear",
-          "download_active",
-          "download_open",
-          "download_again",
-          "download_cancel",
-          "selection_open",
-          "selection_preview",
-          "edit_undone",
-          "preview_opened",
-          "preview_promoted",
-          "preview_dismissed",
-          "preview_background",
-          "command_run",
-          "site_search_used",
-          "remote_tab_opened",
-          "remote_tab_switched",
-          "remote_tab_copied",
-          "remote_tab_resumed",
-          "tab_jump",
-          "recent_tab_picked",
-          "folder_preview",
-          "download_cue",
-          "tab_group_edit",
-          "tab_batch_edit",
-          "pin_drop",
-          "pin_folder_missing",
-          "pin_home",
-          "space_overview",
-          "space_move",
-          "space_route",
-          "preview_parked",
-          "preview_resumed",
-          "split_reordered",
-          "split_detached",
-          "split_pane_closed",
-          "tab_sleep",
-          "tab_wake",
-          "tab_keep_awake",
-          "renderer_recovered",
-          "renderer_stopped",
-          "page_adoption_lost",
-          "background_load",
-          "scroll_corrected",
-          "tab_paired",
-          "network_sign_in",
-          "translation_applied",
-          "translation_web",
-          "markdown_opened",
-          "addon_search_invoked",
-          "pr_status_selected",
-          "preferences_imported",
-          "preferences_exported",
-          "element_hidden",
-          "element_layout",
-          "wallpaper_color",
-          "wallpaper_grain",
-          "easel_image_drop",
-          "easel_link_drop",
-          "space_export",
-          "space_import",
-          "downloads_cleared",
-          "downloads_restored",
-          "tab_share_opened",
-          "address_edit",
-          "new_tab_search",
-          "address_dismissed",
-          "tabs_lift",
-          "tabs_tap",
-          "search_pin_opened",
-          "space_tap",
-          "space_swipe",
-          "space_hold",
-          "menu_more",
-          "card_undo",
-          "settings_found",
-          "data_cleared",
-          "start_recent",
-          "essential_added",
-          "list_undo"
-        ]
       }
     },
     "usage_counts": {
@@ -411,15 +246,6 @@
         "open_tabs_menu_selected": "number"
       }
     },
-    "setup_choices": {
-      "group": "Usage",
-      "line": "Whether you chose sidebar tabs, system appearance and a seven-day check-in during setup.",
-      "fields": {
-        "sidebar": "boolean",
-        "system_appearance": "boolean",
-        "check_in": "boolean"
-      }
-    },
     "settings_snapshot": {
       "group": "Usage",
       "line": "Daily counts of spaces, windows and tabs, excluding private windows and Peek. Bay reports whether you use one window per space, hide the window controls bar or show reading progress in the sidebar. It also reports your choice of Solid or Glass and whether platform support or an accessibility setting prevents Glass from showing. For the interface font it reports only whether you kept the system’s, chose one of its other styles or chose another font, never which.",
@@ -432,47 +258,6 @@
         "setting_one_window_per_space": "boolean",
         "setting_window_controls_hidden": "boolean",
         "setting_sidebar_reading_progress": "boolean"
-      }
-    },
-    "settings_section_opened": {
-      "group": "Usage",
-      "line": "Which Settings section you opened.",
-      "fields": {
-        "section": [
-          "general",
-          "tabs",
-          "search",
-          "appearance",
-          "privacy",
-          "passwords",
-          "autofill",
-          "extensions",
-          "sync",
-          "shortcuts",
-          "links",
-          "calendar",
-          "liveFolders",
-          "plugins",
-          "advanced",
-          "spaces",
-          "engines",
-          "apps"
-        ]
-      }
-    },
-    "settings_search_ended": {
-      "group": "Usage",
-      "line": "Whether a Settings search led to a setting, or found nothing.",
-      "fields": {
-        "result": ["opened", "needs_another", "not_found"]
-      }
-    },
-    "page_prompt_answered": {
-      "group": "Usage",
-      "line": "Which kind of prompt a page showed, such as a permission or a password to save, and whether you accepted, refused or closed it. Never the site or what it asked for. Private windows are not counted.",
-      "fields": {
-        "prompt": ["popups", "device", "permission", "external_app", "password", "autofill"],
-        "answer": ["accepted", "refused", "closed"]
       }
     },
     "daily_active": {
@@ -698,46 +483,6 @@
         "level": ["warn", "error"]
       }
     },
-    "sharing_turned_on": {
-      "group": "Usage",
-      "line": "Where you changed the sharing setting and how many tabs showed the prompt.",
-      "fields": {
-        "ask_shown_tabs": "number",
-        "source": ["settings", "onboarding", "ask", "watch"],
-        "ask_place": ["new_tab", "banner"]
-      }
-    },
-    "sharing_turned_off": {
-      "group": "Usage",
-      "line": "Where you changed the sharing setting and how many tabs showed the prompt.",
-      "fields": {
-        "ask_shown_tabs": "number",
-        "source": ["settings", "onboarding", "ask", "watch"],
-        "ask_place": ["new_tab", "banner"]
-      }
-    },
-    "anonymous_id_reset": {
-      "group": "Usage",
-      "line": "When you reset your anonymous ID while sharing.",
-      "fields": {}
-    },
-    "local_copy_exported": {
-      "group": "Usage",
-      "line": "When you export your local copy.",
-      "fields": {
-        "format": ["zip"]
-      }
-    },
-    "report_sheet_opened": {
-      "group": "Usage",
-      "line": "When you open Report a Problem.",
-      "fields": {}
-    },
-    "report_send_blocked": {
-      "group": "Usage",
-      "line": "When a report is missing required fields.",
-      "fields": {}
-    },
     "report_sent": {
       "group": "Usage",
       "line": "Report category, attachment count and size, upload time, retries and whether follow-up is enabled.",
@@ -748,27 +493,6 @@
         "retries": "number",
         "watch": "boolean",
         "kind": ["bug", "slow", "idea", "other"]
-      }
-    },
-    "report_failed": {
-      "group": "Usage",
-      "line": "The category of a report upload error.",
-      "fields": {
-        "error_class": ["offline", "unsupported", "storage", "server", "rate_limited", "expired", "rejected"]
-      }
-    },
-    "watch_started": {
-      "group": "Usage",
-      "line": "Duration of follow-up sharing for a report.",
-      "fields": {
-        "days": "number"
-      }
-    },
-    "watch_ended": {
-      "group": "Usage",
-      "line": "Why follow-up sharing ended.",
-      "fields": {
-        "reason": ["expired", "clock", "stopped"]
       }
     },
     "feedback_submitted": {
@@ -818,22 +542,6 @@
           "hooks",
           "computer"
         ]
-      }
-    },
-    "browse_perf": {
-      "group": "Speed",
-      "line": "Browse total and IPC latency, cold-start flag, snapshot length and diff flag, batch coalesced count and parallel flag, fast-read tier, stale-ref heal count and error category, without page addresses, page contents or user text.",
-      "fields": {
-        "total_ms": "number",
-        "ipc_ms": "number",
-        "daemon_cold_start": "boolean",
-        "snapshot_chars": "number",
-        "snapshot_diff": "boolean",
-        "batch_lines_held": "number",
-        "batch_parallel": "boolean",
-        "read_method": ["accept_markdown", "md_sibling", "dom_readability", "dom_scroll", "embedded_data", "other"],
-        "stale_ref_healed": "number",
-        "error_code": ["none", "not_found", "covered_by", "outside_viewport", "disabled", "stale_ref", "outcome_unknown", "timeout", "other"]
       }
     },
     "computer_action": {
@@ -892,82 +600,6 @@
       "line": "The website counts which of its demos you use, such as switching a space or copying a command.",
       "fields": {
         "kind": ["space_switch", "tour_slide", "tour_inspect", "bench_metric", "cli_example", "cli_copy", "mcp_agent"]
-      }
-    },
-    "split_view_opened": {
-      "group": "Usage",
-      "line": "How you opened Split View, and how many panes it then had.",
-      "fields": {
-        "source": ["command", "sidebar", "address", "card"],
-        "panes": "number"
-      }
-    },
-    "space_switched": {
-      "group": "Usage",
-      "line": "How you switched spaces, including from Little Bay.",
-      "fields": {
-        "source": ["command", "swipe", "sidebar", "menu", "strip", "little_bay"]
-      }
-    },
-    "sync_records_skipped": {
-      "group": "Usage",
-      "line": "How many bookmarks, history entries or pins your phone skipped during sync.",
-      "fields": {
-        "kind": ["bookmarks", "history", "pins"],
-        "count": "number"
-      }
-    },
-    "sync_toggled": {
-      "group": "Usage",
-      "line": "Whether you enabled or disabled sync.",
-      "fields": {
-        "enabled": "boolean"
-      }
-    },
-    "pip_shown": {
-      "group": "Usage",
-      "line": "Whether Picture in Picture showed video or a document.",
-      "fields": {
-        "kind": ["video", "document"]
-      }
-    },
-    "extension_installed": {
-      "group": "Usage",
-      "line": "Extension installation method and outcome.",
-      "fields": {
-        "kind": ["store", "unpacked"],
-        "success": "boolean"
-      }
-    },
-    "extensions_loaded": {
-      "group": "Usage",
-      "line": "How many extensions loaded.",
-      "fields": {
-        "count": "number"
-      }
-    },
-    "passkey_access_requested": {
-      "group": "Usage",
-      "line": "Whether macOS allowed passkey access after you requested it in Settings.",
-      "fields": {
-        "authorized": "boolean"
-      }
-    },
-    "translate_finished": {
-      "group": "Usage",
-      "line": "Whether translation succeeded.",
-      "fields": {
-        "success": "boolean"
-      }
-    },
-    "browser_import": {
-      "group": "Usage",
-      "line": "Source browser category, whether an import succeeded and how many split views and link rules it kept.",
-      "fields": {
-        "kind": ["chrome", "chromium", "arc", "edge", "brave", "firefox", "safari", "vivaldi", "other"],
-        "success": "boolean",
-        "splits": "number",
-        "link_rules": "number"
       }
     }
   }

@@ -457,12 +457,6 @@ impl crate::window::BrowserWindow {
         } else {
             "Download started"
         };
-        if !window.incognito {
-            crate::telemetry::record(
-                "browser_action",
-                serde_json::json!({"action":"download_cue"}),
-            );
-        }
         let still = cx.reduce_motion();
         self.motion.flight = (!hidden).then(|| {
             if !window.incognito {

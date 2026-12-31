@@ -75,7 +75,6 @@ pub trait CommandBarHost: AppHost {
         prefix: bool,
         cx: &App,
     ) -> Option<SearchScope>;
-    fn site_search_used(&self, window: &str, cx: &App);
     fn completion_opened(&self);
     fn completion_rejected(&self);
     fn tab_search_event(&self, window: &str, event: TabSearchEvent, cx: &App);
@@ -1597,13 +1596,6 @@ impl CommandBar {
     ) {
         if url.is_empty() {
             return;
-        }
-        if !self.typed.trim().is_empty()
-            && let Some(scope) = self.scope.as_ref()
-            && scope.engine_id.as_deref() == Some("opensearch")
-            && url == scoped_search_url(scope.clone(), self.typed.clone(), String::new())
-        {
-            self.host.site_search_used(&self.window_id, cx);
         }
         let (w, url, new_tab) = (self.window_id.clone(), url.to_owned(), self.new_tab);
         self.host.edit(cx, |b| {
