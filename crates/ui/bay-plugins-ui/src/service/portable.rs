@@ -166,7 +166,8 @@ pub(super) fn start(
                     reply,
                 } => {
                     let started = Instant::now();
-                    let answer = dispatch(&desktop, &id, &turn, &method, args, cx).await;
+                    let (answer, verified) =
+                        dispatch(&desktop, &id, &turn, &method, args, cx).await;
                     with_live(&id, generation, |live| {
                         if let Some(p) = &mut live.portable {
                             p.inspector
@@ -178,7 +179,7 @@ pub(super) fn start(
                             }
                         }
                     });
-                    if valid(&id, &turn) {
+                    if valid_reply(&id, &turn, verified) {
                         reply.respond(answer);
                     }
                 }
@@ -258,12 +259,16 @@ pub(super) fn start(
 }
 
 pub(super) fn valid(id: &str, turn: &Turn) -> bool {
+    valid_reply(id, turn, false)
+}
+
+fn valid_reply(id: &str, turn: &Turn, approval_verified: bool) -> bool {
     with_live(id, turn.generation, |l| {
         l.portable.as_ref().is_some_and(|p| {
             p.host.is_current(turn)
                 && (matches!(turn.kind.as_str(), "start" | "event" | "settings")
                     || l.runs.contains_key(&turn.id))
-                && p.approved()
+                && (approval_verified || p.approved())
         })
     })
     .unwrap_or(false)
@@ -394,15 +399,21 @@ async fn dispatch(
     method: &str,
     args: Value,
     cx: &mut AsyncApp,
-) -> Answer {
+) -> (Answer, bool) {
     if !valid(id, turn) || turn.kind == "tool" {
-        return Err("Stale or delegated call".into());
+        return (Err("Stale or delegated call".into()), false);
     }
     if method.starts_with("ui.") {
-        return cx.update(|cx| super::ui::dispatch(desktop, id, turn, method, args, cx));
+        return (
+            cx.update(|cx| super::ui::dispatch(desktop, id, turn, method, args, cx)),
+            true,
+        );
     }
     if method == "integrations.register" {
-        return super::integrations::register(desktop, id, turn, args, cx).await;
+        return (
+            super::integrations::register(desktop, id, turn, args, cx).await,
+            false,
+        );
     }
     if matches!(
         method.split_once('.').map(|p| p.0),
@@ -419,6 +430,20 @@ async fn dispatch(
     ) {
         return resources::dispatch(desktop, id, turn, method, args, cx).await;
     }
+    (
+        dispatch_host(desktop, id, turn, method, args, cx).await,
+        false,
+    )
+}
+
+async fn dispatch_host(
+    desktop: &Desktop,
+    id: &str,
+    turn: &Turn,
+    method: &str,
+    args: Value,
+    cx: &mut AsyncApp,
+) -> Answer {
     let manifest = manifest_of(id)?;
     let name = args["name"].as_str().unwrap_or_default();
     match method {

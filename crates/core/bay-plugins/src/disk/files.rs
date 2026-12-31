@@ -147,7 +147,8 @@ impl Disk {
         if name.is_empty() || name.len() > 100 || matches!(name, "private" | "profile") {
             return Err(INVALID.into());
         }
-        let _lock = lock(&TRANSACTION);
+        let _maintenance = read_maintenance();
+        let _state = lock(&self.global_slot);
         self.active()?;
         let dir = child(&self.data(false)?, &digest(name))?;
         self.insert_grant(name, dir)
