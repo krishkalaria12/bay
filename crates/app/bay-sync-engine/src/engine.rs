@@ -32,7 +32,7 @@ use crate::adapters::{
     ProfileRecord, SettingsAdapter, SpacesAdapter, history_expired, resolve_link_rule_spaces,
 };
 use crate::doc::{APP_SCOPE, DataTypes, JOURNAL_FILE, ProfileLink, SYNC_DOC, SyncDoc};
-use crate::folder::{Folders, has_sync_data};
+use crate::folder::{FolderInfo, Folders, has_sync_data};
 use crate::host::{Host, on_store};
 use crate::mirror::{MirrorIndex, MirrorTransport};
 use crate::vault::{FolderTransport, Vault};
@@ -89,6 +89,8 @@ pub struct SyncUi {
     pub status: SyncStatus,
     pub enabled: bool,
     pub folder: Option<String>,
+    /// Cached folder metadata probed on sync's worker thread so UI renders never block on disk I/O.
+    pub folder_info: FolderInfo,
     pub types: DataTypes,
     pub profiles: IndexMap<String, ProfileLink>,
     pub last_synced_at: Option<i64>,
@@ -748,10 +750,12 @@ impl Engine {
         } else {
             None
         };
+        let folder_info = self.setup.folders.info(self.doc.folder.as_deref());
         {
             let mut ui = self.ui.lock().unwrap_or_else(PoisonError::into_inner);
             ui.enabled = self.doc.enabled;
             ui.folder = self.doc.folder.clone();
+            ui.folder_info = folder_info;
             ui.types = self.doc.types.clone();
             ui.profiles = self.doc.profiles.clone();
             ui.last_synced_at = self.doc.last_synced_at;
@@ -778,6 +782,23 @@ impl Engine {
             }
         }
         self.host.changed();
+    }
+
+    /// Re-probes the sync folder on the worker thread and notifies the UI only when it changed.
+    pub fn refresh_folder_info(&mut self) {
+        let info = self.setup.folders.info(self.doc.folder.as_deref());
+        let changed = {
+            let mut ui = self.ui.lock().unwrap_or_else(PoisonError::into_inner);
+            if ui.folder_info == info {
+                false
+            } else {
+                ui.folder_info = info;
+                true
+            }
+        };
+        if changed {
+            self.host.changed();
+        }
     }
 
     fn publish_pending(&mut self, pending: i64) {

@@ -60,17 +60,9 @@ fn now() -> f64 {
 /// sees it. A development build shows it only with BAY_ONBOARDING=1.
 pub fn at_launch(window: Option<String>, cx: &mut App) {
     let dir = host(cx).data_dir();
-    let returning = dir
-        .as_ref()
-        .is_some_and(|d| d.read("session.json").ok().flatten().is_some());
     let quick_start = std::env::var("BAY_QUICK_START").as_deref() == Ok("1");
     let asked = quick_start || std::env::var_os("BAY_ONBOARDING").is_some_and(|v| v == "1");
-    match logic::at_launch(
-        dir.as_ref().and_then(read_saved).as_deref(),
-        returning,
-        cfg!(debug_assertions),
-        asked,
-    ) {
+    match logic::launch_decision(dir.as_ref(), cfg!(debug_assertions), asked) {
         AtLaunch::Nothing => {}
         AtLaunch::MarkCompleted => save(dir, serde_json::json!({"completedAt": now()})),
         AtLaunch::Start {

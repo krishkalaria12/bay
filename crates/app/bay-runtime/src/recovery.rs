@@ -55,34 +55,79 @@ pub(crate) fn forget(
     Ok(())
 }
 
+fn valid_space(id: &str, name: &str) -> bool {
+    !id.is_empty()
+        && !is_incognito_space(id)
+        && name.len() <= 1024
+        && !name.trim().is_empty()
+        && !name.contains(char::is_control)
+}
+
+/// Raw public tab snapshot captured cheaply on the launch thread so URL filtering,
+/// JSON serialization, and `fsync` rotation can run on the background writer thread.
+#[derive(Debug, Default)]
+pub(crate) struct PendingPreview {
+    spaces: Vec<String>,
+    tabs: Vec<(usize, String)>,
+}
+
+impl PendingPreview {
+    pub(crate) fn capture(b: &Browser) -> Self {
+        let mut space_index = std::collections::HashMap::<&str, usize>::new();
+        let mut spaces = Vec::new();
+        let mut tabs = Vec::new();
+        for tab in b.tabs.values() {
+            if tab.peek_of.is_some()
+                || b.windows
+                    .get(&tab.window_id)
+                    .is_some_and(|w| w.incognito || w.is_small())
+            {
+                continue;
+            }
+            let Some(space) = b.spaces.get(&tab.space_id) else {
+                continue;
+            };
+            if !valid_space(&space.id, &space.name) {
+                continue;
+            }
+            let index = *space_index.entry(space.id.as_str()).or_insert_with(|| {
+                let idx = spaces.len();
+                spaces.push(space.name.clone());
+                idx
+            });
+            tabs.push((index, tab.url.clone()));
+        }
+        Self { spaces, tabs }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    pub(crate) fn into_preview(self) -> Preview {
+        let mut out = Preview::default();
+        for (space_idx, url) in self.tabs {
+            if bay_core::portable_space::shareable(&url) {
+                out.0
+                    .entry(self.spaces[space_idx].clone())
+                    .or_default()
+                    .push(url);
+            }
+        }
+        out
+    }
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub struct Preview(pub BTreeMap<String, Vec<String>>);
 
 impl Preview {
     pub fn current(b: &Browser) -> Self {
-        let mut out = Self::default();
-        for tab in b.tabs.values() {
-            if tab.peek_of.is_none()
-                && !b
-                    .windows
-                    .get(&tab.window_id)
-                    .is_some_and(|w| w.incognito || w.is_small())
-                && let Some(space) = b.spaces.get(&tab.space_id)
-            {
-                out.add(&space.id, &space.name, &tab.url);
-            }
-        }
-        out
+        PendingPreview::capture(b).into_preview()
     }
 
     fn add(&mut self, id: &str, name: &str, url: &str) {
-        if !id.is_empty()
-            && !is_incognito_space(id)
-            && name.len() <= 1024
-            && !name.trim().is_empty()
-            && !name.contains(char::is_control)
-            && bay_core::portable_space::shareable(url)
-        {
+        if valid_space(id, name) && bay_core::portable_space::shareable(url) {
             self.0
                 .entry(name.to_owned())
                 .or_default()

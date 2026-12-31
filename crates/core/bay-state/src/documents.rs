@@ -110,6 +110,11 @@ impl DataDir {
         }
     }
 
+    /// Whether the document file exists, without reading its contents.
+    pub fn exists(&self, name: &str) -> bool {
+        self.path(name).is_ok_and(|path| path.is_file())
+    }
+
     /// The document's text, or `None` when there is none.
     pub fn read(&self, name: &str) -> Result<Option<String>, DocumentError> {
         let path = self.path(name)?;
