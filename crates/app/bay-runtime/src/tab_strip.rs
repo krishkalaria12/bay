@@ -2,6 +2,9 @@
 
 pub mod drag;
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use bay_state::store::StripEntry;
 
 /// GroupMember's shown-tab fade is exactly Easing.out(Easing.quad).
@@ -26,6 +29,11 @@ const GROUP_TUCKED_TAIL: f64 = 4.5;
 const WIDEST: f64 = 173.;
 /// A tab's icon and the room it's clicked in.
 const NARROWEST: f64 = 28.;
+
+/// Horizontal overscan around the strip viewport when virtualizing blocks and open-group members.
+pub const OVERSCAN: f64 = 320.;
+/// Rows or open groups with at most this many items render eagerly without virtualization.
+pub const VIRTUALIZE_OVER: usize = 40;
 
 /// What a tab has room for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +161,466 @@ impl Layout<'_> {
     }
 }
 
+/// Owned equivalent of `Member<'a>`, with its precomputed offset inside its group's member strip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedMember {
+    pub id: String,
+    pub tabs: Vec<String>,
+    pub split: bool,
+    pub width: f64,
+    pub offset: f64,
+}
+
+/// Owned equivalent of `Group<'a>`, cached across frames.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedGroup {
+    pub id: String,
+    pub collapsed: bool,
+    pub chip: f64,
+    pub members: Vec<OwnedMember>,
+    pub shown: Option<usize>,
+    pub width: f64,
+    pub max_member_width: f64,
+}
+
+impl OwnedGroup {
+    pub fn width(&self) -> f64 {
+        self.width
+    }
+}
+
+/// Owned equivalent of `Block<'a>`, cached across frames.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OwnedBlock {
+    Dock(Vec<String>),
+    Tab(String),
+    Split(Vec<String>),
+    Group(OwnedGroup),
+}
+
+/// Owned equivalent of `Placed<'a>`, cached across frames.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedPlaced {
+    pub left: f64,
+    pub width: f64,
+    pub block: OwnedBlock,
+}
+
+/// Owned equivalent of `Target<'a>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnedTarget {
+    Tab(String),
+    Group(String),
+}
+
+impl OwnedTarget {
+    pub fn as_borrowed(&self) -> Target<'_> {
+        match self {
+            Self::Tab(id) => Target::Tab(id.as_str()),
+            Self::Group(id) => Target::Group(id.as_str()),
+        }
+    }
+
+    pub fn key(&self) -> String {
+        self.as_borrowed().key()
+    }
+
+    pub fn is(&self, key: &str) -> bool {
+        self.as_borrowed().is(key)
+    }
+}
+
+/// Owned equivalent of `Stop<'a>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedStop {
+    pub target: OwnedTarget,
+    pub group: Option<String>,
+    pub left: f64,
+    pub width: f64,
+}
+
+/// Owned, cacheable strip layout with O(1) active-stop access.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedLayout {
+    pub tab: f64,
+    pub placed: Vec<OwnedPlaced>,
+    pub stops: Vec<OwnedStop>,
+    pub active_stop: Option<usize>,
+    pub total: f64,
+}
+
+impl OwnedLayout {
+    pub fn fits(&self, page: f64) -> bool {
+        self.total + NEW_TAB_GAP + NEW_TAB <= page
+    }
+
+    pub fn stop(&self, key: &str) -> Option<&OwnedStop> {
+        self.stops.iter().find(|stop| stop.target.is(key))
+    }
+
+    pub fn active_stop(&self) -> Option<&OwnedStop> {
+        self.active_stop.and_then(|i| self.stops.get(i))
+    }
+
+    /// The `placed` index owning a strip drag item (`tabs:...`, `group:...`, or `pane:...`).
+    pub fn placed_index_for(
+        &self,
+        key: &str,
+        group: Option<&str>,
+        pinned: bool,
+        pane: bool,
+        ids: &[String],
+    ) -> Option<usize> {
+        if pinned {
+            return self
+                .placed
+                .first()
+                .filter(|p| matches!(p.block, OwnedBlock::Dock(_)))
+                .map(|_| 0);
+        }
+        if let Some(group_id) = group {
+            return self
+                .placed
+                .iter()
+                .position(|p| matches!(&p.block, OwnedBlock::Group(g) if g.id == group_id));
+        }
+        if pane {
+            let pane_id = ids.first().map(String::as_str)?;
+            return self.placed.iter().position(|p| match &p.block {
+                OwnedBlock::Split(tabs) => tabs.iter().any(|id| id == pane_id),
+                OwnedBlock::Group(g) => g
+                    .members
+                    .iter()
+                    .any(|m| m.split && m.tabs.iter().any(|id| id == pane_id)),
+                _ => false,
+            });
+        }
+        if let Some(group_id) = key.strip_prefix("group:") {
+            return self
+                .placed
+                .iter()
+                .position(|p| matches!(&p.block, OwnedBlock::Group(g) if g.id == group_id));
+        }
+        let first_id = ids.first().map(String::as_str)?;
+        self.placed.iter().position(|p| match &p.block {
+            OwnedBlock::Tab(id) => id == first_id,
+            OwnedBlock::Split(tabs) => tabs.first().map(String::as_str) == Some(first_id),
+            _ => false,
+        })
+    }
+}
+
+/// One emitted slot in a virtualized top strip row: either a block to render or a spacer preserving exact layout width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StripSlot {
+    Block(usize),
+    Spacer(f64),
+}
+
+/// Plans which blocks of `placed` to build for a viewport `[scrolled, scrolled + page_width]` (plus `OVERSCAN`),
+/// always keeping `keep_index` (e.g. an actively pressed/dragged block) mounted with pixel-exact spacers.
+pub fn plan_row_items(
+    placed: &[OwnedPlaced],
+    total: f64,
+    page_width: f64,
+    scrolled: f64,
+    keep_index: Option<usize>,
+) -> Vec<StripSlot> {
+    let count = placed.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    if count <= VIRTUALIZE_OVER {
+        return (0..count).map(StripSlot::Block).collect();
+    }
+    let start = scrolled - OVERSCAN;
+    let end = scrolled + page_width.max(1200.) + OVERSCAN;
+    let first = placed.partition_point(|p| p.left + p.width < start);
+    let end_idx = first + placed[first..].partition_point(|p| p.left <= end);
+    let keep = keep_index.filter(|&k| k < count);
+
+    let mut indices = Vec::with_capacity(end_idx - first + 1);
+    if let Some(k) = keep
+        && k < first
+    {
+        indices.push(k);
+    }
+    indices.extend(first..end_idx);
+    if let Some(k) = keep
+        && k >= end_idx
+    {
+        indices.push(k);
+    }
+
+    if indices.is_empty() {
+        return if total > 0. {
+            vec![StripSlot::Spacer(total)]
+        } else {
+            Vec::new()
+        };
+    }
+
+    let mut slots = Vec::with_capacity(indices.len() + 3);
+    if indices[0] > 0 {
+        slots.push(StripSlot::Spacer((placed[indices[0]].left - GAP).max(0.)));
+    }
+    for pair in indices.windows(2) {
+        let (prev, next) = (pair[0], pair[1]);
+        slots.push(StripSlot::Block(prev));
+        if next > prev + 1 {
+            slots.push(StripSlot::Spacer(
+                (placed[next].left - placed[prev + 1].left - GAP).max(0.),
+            ));
+        }
+    }
+    let last = *indices.last().unwrap();
+    slots.push(StripSlot::Block(last));
+    if last + 1 < count {
+        slots.push(StripSlot::Spacer((total - placed[last + 1].left).max(0.)));
+    }
+    slots
+}
+
+/// Plans which member indices inside a `Block::Group` should be rendered for the current viewport and animation state.
+/// Returned indices are sorted and deduplicated.
+#[allow(clippy::too_many_arguments)]
+pub fn visible_group_members(
+    group: &OwnedGroup,
+    group_left: f64,
+    open: f64,
+    collapsed: bool,
+    moving: bool,
+    page_width: f64,
+    scrolled: f64,
+    keep_indices: &[usize],
+) -> Vec<usize> {
+    let count = group.members.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let skip_hidden = collapsed && !moving && open < 0.001;
+    if skip_hidden {
+        let mut out: Vec<usize> = keep_indices
+            .iter()
+            .copied()
+            .filter(|&i| i < count)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        return out;
+    }
+    if count <= VIRTUALIZE_OVER {
+        return (0..count).collect();
+    }
+    let start = scrolled - OVERSCAN;
+    let end = scrolled + page_width.max(1200.) + OVERSCAN;
+    let base = group_left + GROUP_BEFORE + group.chip + GROUP_LEAD;
+    let max_w = group.max_member_width;
+    let open = open.max(0.);
+    let cand_first = group
+        .members
+        .partition_point(|m| base + m.offset * open + max_w < start);
+    let cand_end =
+        cand_first + group.members[cand_first..].partition_point(|m| base + m.offset * open <= end);
+
+    let mut out = Vec::with_capacity(cand_end - cand_first + keep_indices.len());
+    for (i, member) in group.members[cand_first..cand_end].iter().enumerate() {
+        let idx = cand_first + i;
+        let m_left = base + member.offset * open;
+        if m_left + member.width >= start && m_left <= end {
+            out.push(idx);
+        }
+    }
+    for &idx in keep_indices {
+        if idx < count && !out.contains(&idx) {
+            out.push(idx);
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Lays out `entries` into an owned, cacheable `OwnedLayout`.
+pub fn lay_out_owned(
+    entries: &[StripEntry],
+    active: &str,
+    page: f64,
+    chip: impl Fn(&str) -> f64,
+) -> OwnedLayout {
+    let layout = lay_out(entries, active, page, chip);
+    let placed = layout
+        .placed
+        .into_iter()
+        .map(|p| {
+            let block = match p.block {
+                Block::Dock(ids) => OwnedBlock::Dock(ids.into_iter().map(str::to_owned).collect()),
+                Block::Tab(id) => OwnedBlock::Tab(id.to_owned()),
+                Block::Split(tabs) => OwnedBlock::Split(tabs.to_vec()),
+                Block::Group(group) => {
+                    let width = group.width();
+                    let mut offset = 0.;
+                    let mut max_member_width = 0_f64;
+                    let members = group
+                        .members
+                        .into_iter()
+                        .map(|m| {
+                            let member_offset = offset;
+                            offset += m.width + GAP;
+                            max_member_width = max_member_width.max(m.width);
+                            OwnedMember {
+                                id: m.id.to_owned(),
+                                tabs: m.tabs.to_vec(),
+                                split: m.split,
+                                width: m.width,
+                                offset: member_offset,
+                            }
+                        })
+                        .collect();
+                    OwnedBlock::Group(OwnedGroup {
+                        id: group.id.to_owned(),
+                        collapsed: group.collapsed,
+                        chip: group.chip,
+                        members,
+                        shown: group.shown,
+                        width,
+                        max_member_width,
+                    })
+                }
+            };
+            OwnedPlaced {
+                left: p.left,
+                width: p.width,
+                block,
+            }
+        })
+        .collect();
+    let mut active_stop = None;
+    let stops = layout
+        .stops
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if active_stop.is_none() && s.target == Target::Tab(active) {
+                active_stop = Some(i);
+            }
+            let target = match s.target {
+                Target::Tab(id) => OwnedTarget::Tab(id.to_owned()),
+                Target::Group(id) => OwnedTarget::Group(id.to_owned()),
+            };
+            OwnedStop {
+                target,
+                group: s.group.map(str::to_owned),
+                left: s.left,
+                width: s.width,
+            }
+        })
+        .collect();
+    OwnedLayout {
+        tab: layout.tab,
+        placed,
+        stops,
+        active_stop,
+        total: layout.total,
+    }
+}
+
+/// Inputs that invalidate a cached strip's `StripEntry` list and group chip measurements.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutMetrics {
+    pub rev: u64,
+    pub active: String,
+    pub scale_bits: u32,
+    pub rem_bits: u32,
+    pub font_family: String,
+}
+
+struct CachedStrip {
+    metrics: LayoutMetrics,
+    entries: Vec<StripEntry>,
+    chips: HashMap<String, f64>,
+    page_width_bits: u64,
+    layout: Rc<OwnedLayout>,
+}
+
+/// Per-(window, space) cache of strip entries, group chip widths, and `OwnedLayout`.
+///
+/// - Steady frames (scroll, hover, drag, animation): O(1) hit (`Rc::clone`).
+/// - Window resize (`page_width` changes with same `metrics`): reuses cached `entries` and `chips`, re-runs `lay_out_owned`.
+/// - Store/font change (`metrics` changes): rebuilds entries, chip widths, and layout.
+#[derive(Default)]
+pub struct StripLayoutCache {
+    entries: HashMap<(String, String), CachedStrip>,
+}
+
+impl StripLayoutCache {
+    const KEPT: usize = 32;
+
+    pub fn get_or_build(
+        &mut self,
+        window_id: &str,
+        space_id: &str,
+        metrics: LayoutMetrics,
+        page_width: f64,
+        build_entries: impl FnOnce() -> Vec<StripEntry>,
+        mut measure_chip: impl FnMut(&str) -> f64,
+    ) -> Rc<OwnedLayout> {
+        let page_width_bits = page_width.to_bits();
+        let key = (window_id.to_owned(), space_id.to_owned());
+        if let Some(cached) = self.entries.get_mut(&key)
+            && cached.metrics == metrics
+        {
+            if cached.page_width_bits != page_width_bits {
+                let chips = &cached.chips;
+                cached.layout = Rc::new(lay_out_owned(
+                    &cached.entries,
+                    &cached.metrics.active,
+                    page_width,
+                    |id| chips.get(id).copied().unwrap_or(0.),
+                ));
+                cached.page_width_bits = page_width_bits;
+            }
+            return Rc::clone(&cached.layout);
+        }
+
+        let entries = build_entries();
+        let mut chips = HashMap::new();
+        for item in &entries {
+            if let StripEntry::Group { id, .. } = item {
+                chips.insert(id.clone(), measure_chip(id));
+            }
+        }
+        let layout = Rc::new(lay_out_owned(&entries, &metrics.active, page_width, |id| {
+            chips.get(id).copied().unwrap_or(0.)
+        }));
+        if self.entries.len() >= Self::KEPT && !self.entries.contains_key(&key) {
+            self.entries.clear();
+        }
+        self.entries.insert(
+            key,
+            CachedStrip {
+                metrics,
+                entries,
+                chips,
+                page_width_bits,
+                layout: Rc::clone(&layout),
+            },
+        );
+        layout
+    }
+
+    pub fn retain_windows(&mut self, keep: impl Fn(&str) -> bool) {
+        self.entries.retain(|(w, _), _| keep(w));
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 /// Lays out `entries` in a strip `page` wide with New Tab after them. `chip` answers how wide a group's name is.
 pub fn lay_out<'a>(
     entries: &'a [StripEntry],
@@ -162,6 +630,7 @@ pub fn lay_out<'a>(
 ) -> Layout<'a> {
     let mut dock: Vec<&str> = Vec::new();
     let mut blocks: Vec<Block> = Vec::with_capacity(entries.len());
+    let mut group_blocks: HashMap<&str, usize> = HashMap::new();
     for entry in entries {
         let (id, tabs, group, split) = match entry {
             StripEntry::Pinned(id) => {
@@ -169,6 +638,7 @@ pub fn lay_out<'a>(
                 continue;
             }
             StripEntry::Group { id, collapsed } => {
+                group_blocks.insert(id.as_str(), blocks.len());
                 blocks.push(Block::Group(Group {
                     id,
                     collapsed: *collapsed,
@@ -190,10 +660,12 @@ pub fn lay_out<'a>(
             continue;
         };
         // A group's members follow it, whatever else is between them.
-        let home = blocks.iter_mut().rev().find_map(|block| match block {
-            Block::Group(home) if home.id == group => Some(home),
-            _ => None,
-        });
+        let home = group_blocks
+            .get(group.as_str())
+            .and_then(|&index| match &mut blocks[index] {
+                Block::Group(home) => Some(home),
+                _ => None,
+            });
         if let Some(home) = home {
             if tabs.iter().any(|tab| tab == active) {
                 home.shown = Some(home.members.len());
