@@ -75,7 +75,7 @@ call, and `cargo test -p bay-platform --test integration` checks that the routes
 | `localFiles.reconnect` | Asks the person where a pin's file is now; the pin keeps its path. | yes | yes | yes |
 | `localFiles.grant` | Keeps access to files the system handed over. | yes | no: the host keeps the access when it takes a drop (`files::accept_drop`) | no: the host keeps the access when it takes a drop (`files::accept_drop`) |
 | `localFiles.watch` | Watches the folders the sidebar lists, and only those. | yes | no: the host has no folder watch; a pinned folder is read again when it's reopened | no: the host has no folder watch; a pinned folder is read again when it's reopened |
-| `localFiles.screenshots` | The folder's screenshots since a time. | yes | no: only macOS marks a file as a screenshot | no: only macOS marks a file as a screenshot |
+| `localFiles.screenshots` | The folder's screenshots since a time. | yes | no: the app reads the folder itself (`files::screenshots`) | no: the app reads the folder itself (`files::screenshots`) |
 | `localFiles.drag` | Drags a file out of a window. | yes | refused: it can start a drag only from a web page | refused: it can start a drag only from a web page |
 | `localFiles.devDrop` | Drops files on a window, for the dev harness. | yes | refused: for checks on macOS | refused: for checks on macOS |
 | `notifications.start` | Sends what the person does with Bay's notifications from now on. | yes | no: the host sends it from the start | no: the host sends it from the start |

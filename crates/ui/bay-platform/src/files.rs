@@ -2,7 +2,9 @@
 //!
 //! Pickers answer through a callback on every desktop: the Chromium host's pickers are asynchronous.
 
-use super::services::{ServiceParent, Verb};
+use super::services::ServiceParent;
+#[cfg(target_os = "macos")]
+use super::services::Verb;
 use bay_runtime::downloads::icons::Key;
 use bay_runtime::library::screenshots::Shot;
 
@@ -81,6 +83,7 @@ pub enum ScreenshotError {
     Unavailable,
 }
 
+#[cfg(target_os = "macos")]
 fn decode_screenshots(
     folder: &str,
     value: serde_json::Value,
@@ -109,10 +112,12 @@ fn decode_screenshots(
     Ok(shots)
 }
 
-/// Read system capture metadata only in the Library folder chosen by the user.
+/// What macOS marked as screen captures in the folder the person chose for the Library.
+#[cfg(target_os = "macos")]
 pub fn screenshots(
     folder: &str,
     since_ms: i64,
+    _cx: &gpui::App,
 ) -> impl Future<Output = Result<Vec<Shot>, ScreenshotError>> + 'static {
     let result = super::services::answer(
         Verb::LocalFilesScreenshots,
@@ -120,6 +125,24 @@ pub fn screenshots(
     );
     let folder = folder.to_owned();
     async move { decode_screenshots(&folder, result.await) }
+}
+
+/// The images in the folder the person chose for the Library: Windows and Linux mark no file as a screenshot.
+#[cfg(not(target_os = "macos"))]
+pub fn screenshots(
+    folder: &str,
+    since_ms: i64,
+    cx: &gpui::App,
+) -> impl Future<Output = Result<Vec<Shot>, ScreenshotError>> + 'static {
+    let folder = std::path::PathBuf::from(folder);
+    cx.background_executor().spawn(async move {
+        bay_runtime::library::screenshots::images_in(&folder, since_ms).map_err(|error| match error
+            .kind()
+        {
+            std::io::ErrorKind::PermissionDenied => ScreenshotError::AccessDenied,
+            _ => ScreenshotError::Temporary,
+        })
+    })
 }
 
 /// Open File…: the chosen files as file:// addresses (none when cancelled).
@@ -410,7 +433,7 @@ mod chromium {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod screenshot_tests {
     use super::*;
     use serde_json::json;

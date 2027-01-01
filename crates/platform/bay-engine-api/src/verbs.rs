@@ -174,7 +174,7 @@ named! {
     LocalFilesWatch = "localFiles.watch",
         on(Native, No("the host has no folder watch; a pinned folder is read again when it's reopened"));
     /// The folder's screenshots since a time.
-    LocalFilesScreenshots = "localFiles.screenshots", on(Native, No("only macOS marks a file as a screenshot"));
+    LocalFilesScreenshots = "localFiles.screenshots", on(Native, No("the app reads the folder itself (`files::screenshots`)"));
     /// Drags a file out of a window.
     LocalFilesDrag = "localFiles.drag", on(Native, HostLacks("it can start a drag only from a web page"));
     /// Drops files on a window, for the dev harness.

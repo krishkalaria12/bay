@@ -2,7 +2,7 @@
 use super::recent;
 use crate::Host;
 use bay_host::Toast;
-use bay_platform::{capabilities::CURRENT, files::ScreenshotError, services};
+use bay_platform::{files::ScreenshotError, services};
 use bay_runtime::library::lists::public_window;
 use bay_runtime::library::screenshots::{DAY_MS, FILE, Shot, Source};
 use bay_theme::design::Roles;
@@ -46,9 +46,6 @@ fn clear(cx: &mut App) {
 }
 
 pub fn enabled(cx: &mut App) -> bool {
-    if !CURRENT.mac_integration {
-        return false;
-    }
     if cx.try_global::<Feed>().is_none() {
         let source = bay_platform::data_dir()
             .and_then(|dir| dir.read(FILE).ok().flatten())
@@ -79,7 +76,7 @@ fn save(host: &Host, window: &str, cx: &mut App) {
 }
 
 pub fn toggle(host: &Host, window: &str, cx: &mut App) {
-    if !CURRENT.mac_integration || !public_window(host.store(cx), window) {
+    if !public_window(host.store(cx), window) {
         return;
     }
     if enabled(cx) {
@@ -121,7 +118,8 @@ pub fn refresh(cx: &mut App) {
     let feed = cx.global_mut::<Feed>();
     feed.loading = true;
     let ticket = feed.request;
-    let result = bay_platform::files::screenshots(&feed.source.folder, now - DAY_MS);
+    let folder = feed.source.folder.clone();
+    let result = bay_platform::files::screenshots(&folder, now - DAY_MS, cx);
     cx.spawn(async move |cx| {
         let result = result.await;
         cx.update(|cx| {

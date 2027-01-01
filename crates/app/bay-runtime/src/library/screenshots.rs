@@ -1,8 +1,12 @@
-//! Local-only selection for the Library popover. The host supplies only files
-//! marked as screen captures by the OS. No filenames go into the Library or sync.
+//! Local-only selection for the Library popover. macOS supplies only files it
+//! marked as screen captures; elsewhere the chosen folder's images are taken as
+//! them. No filenames go into the Library or sync.
+use crate::downloads::{Filter, kind_named};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::time::UNIX_EPOCH;
+use std::{fs, io};
 
 pub const FILE: &str = "recent-screenshots.json";
 pub const DAY_MS: i64 = 86_400_000;
@@ -19,6 +23,40 @@ pub struct Shot {
     pub id: String,
     pub path: String,
     pub created: i64,
+}
+
+/// The images directly in `folder` that came there since `since_ms`, links and hidden files aside: the screenshots
+/// of a desktop that marks none. Each is named by its file name, which the folder has once.
+pub fn images_in(folder: &Path, since_ms: i64) -> io::Result<Vec<Shot>> {
+    let mut shots = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        // One deleted while the folder is read is not a failure to read it.
+        let Ok(entry) = entry else { continue };
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.starts_with('.') || kind_named(&name) != Some(Filter::Images) {
+            continue;
+        }
+        let Ok(info) = entry.metadata() else { continue };
+        // Not every file system keeps when a file was made.
+        let made = info.created().or_else(|_| info.modified());
+        let Some(created) = made
+            .ok()
+            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+            .and_then(|at| i64::try_from(at.as_millis()).ok())
+        else {
+            continue;
+        };
+        if info.is_file() && created >= since_ms {
+            shots.push(Shot {
+                id: name,
+                path: entry.path().to_string_lossy().into_owned(),
+                created,
+            });
+        }
+    }
+    Ok(shots)
 }
 
 impl Source {
@@ -107,5 +145,36 @@ mod tests {
         let loaded = serde_json::from_str(&serde_json::to_string(&source).unwrap()).unwrap();
         assert_eq!(rows(&loaded, 5), ["older.png"]);
         assert!(rows(&Source::default(), 5).is_empty());
+    }
+
+    #[test]
+    fn a_folders_own_images_are_its_screenshots() {
+        let dir = std::env::temp_dir().join(format!("bay-shots-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("folder.png")).unwrap();
+        for file in [
+            "Screenshot 1.PNG",
+            "two.jpg",
+            ".hidden.png",
+            "notes.txt",
+            "folder.png/in.png",
+        ] {
+            fs::write(dir.join(file), "x").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("two.jpg"), dir.join("link.jpg")).unwrap();
+        let made = images_in(&dir, 0).unwrap();
+        let mut names: Vec<_> = made.iter().map(|shot| shot.id.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Screenshot 1.PNG", "two.jpg"]);
+
+        // What the Library then shows of them.
+        let source = Source::selected(dir.to_string_lossy().into_owned());
+        let now = made.iter().map(|shot| shot.created).max().unwrap();
+        assert_eq!(source.recent(&made, now, std::iter::empty(), 5).len(), 2);
+
+        assert!(images_in(&dir, now + 1).unwrap().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(images_in(&dir, 0).is_err());
     }
 }
