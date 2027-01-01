@@ -37,7 +37,6 @@ extension BrowserModel {
     // Set the destination before activation can mount a sleeping page.
     navigate(id, pin.url)
     activate(id)
-    app.telemetry.browserAction(action: .pinHome, nowMs: AppModel.now())
   }
 
   var selectableTabs: [BrowserTab] { switcherTabs.filter(\.pickable) }
@@ -72,18 +71,16 @@ extension BrowserModel {
                                   title: title, color: color, collapsed: collapsed)
     if editTabs(action, strings.t("tabGroup.updated")) {
       tabSelection = nil
-      app.telemetry.browserAction(action: .tabGroupEdit, nowMs: AppModel.now())
     }
   }
 
   func ungroup(_ ids: [String]) {
     if editTabs(.ungroupTabs(ids: ids), strings.t("tabGroup.removed")) {
       tabSelection = nil
-      app.telemetry.browserAction(action: .tabGroupEdit, nowMs: AppModel.now())
     }
   }
 
-  func pinCards(_ ids: [String], folder: String? = nil, beside: String? = nil, after: Bool = false, dropped: Bool = false) {
+  func pinCards(_ ids: [String], folder: String? = nil, beside: String? = nil, after: Bool = false) {
     let picked = Set(ids)
     let selected = selectableTabs.filter { picked.contains($0.id) }
     guard !selected.isEmpty, selected.count == ids.count else { return }
@@ -94,7 +91,6 @@ extension BrowserModel {
     guard editTabs(action, text) else { return }
     if let folder { pinFolderToggles[folder] = true }
     tabSelection = nil
-    app.telemetry.browserAction(action: dropped ? .pinDrop : .tabBatchEdit, nowMs: AppModel.now())
   }
 
   func shareCards(_ ids: [String]) {
@@ -110,7 +106,6 @@ extension BrowserModel {
     tabSelection = nil
     closeCards(live, archive: true, text: live.count == 1 ? strings.t("toast.oneTabArchived")
       : strings.t("toast.tabsArchived", ["count": "\(live.count)"]))
-    app.telemetry.browserAction(action: .tabBatchEdit, nowMs: AppModel.now())
   }
 
   func confirmMove(_ move: TabMove) {
@@ -124,7 +119,6 @@ extension BrowserModel {
             editTabs(.moveTabs(ids: ids, spaceId: move.destination.id),
                      strings.t("tabs.movedTo", ["space": spaceName(move.destination, strings)])) else { return }
       refreshMounted()
-      app.telemetry.browserAction(action: .tabBatchEdit, nowMs: AppModel.now())
     }
     tabSelection = nil
   }

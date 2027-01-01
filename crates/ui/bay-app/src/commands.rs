@@ -245,9 +245,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         if let (Some(window), Some(tab)) = (target.as_deref(), arg)
             && bay_runtime::shortcuts::pins::public_window(&shell.store, window)
         {
-            let focused = bay_runtime::shortcuts::pins::focus(&mut shell.store, window, tab);
-            let outcome = if focused { "focused" } else { "paused" };
-            crate::telemetry::record("pin_shortcut_result", json!({"outcome": outcome}));
+            bay_runtime::shortcuts::pins::focus(&mut shell.store, window, tab);
         }
         return;
     }
@@ -560,9 +558,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         "zoomOut" if page.is_some() => shell.page_zoom(&window_id, -1),
         "zoomReset" if page.is_some() => shell.page_zoom(&window_id, 0),
         "tabBack" | "tabForward" => {
-            if b.jump_tab(&window_id, command == "tabForward") && !b.windows[&window_id].incognito {
-                crate::telemetry::record("browser_action", json!({"action": "tab_jump"}));
-            }
+            b.jump_tab(&window_id, command == "tabForward");
         }
         "nextTab" => b.cycle(&window_id, 1),
         "previousTab" => b.cycle(&window_id, -1),

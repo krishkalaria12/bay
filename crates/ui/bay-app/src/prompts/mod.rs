@@ -400,23 +400,6 @@ pub fn follow(shell: &Shell, cx: &mut App) {
 
 // MARK: Answers (from the prompts' buttons and the harness)
 
-/// Counts how a prompt ended, outside private windows: never the site, nor what it asked for.
-fn count(tab_id: &str, prompt: &'static str, answer: &'static str, cx: &App) {
-    let private = shell_of(cx).is_none_or(|shell| {
-        let b = &shell.read(cx).store;
-        let window = b.tabs.get(tab_id).and_then(|t| b.windows.get(&t.window_id));
-        window.is_none_or(|w| w.incognito)
-    });
-    if !private {
-        let ended = json!({ "prompt": prompt, "answer": answer });
-        crate::telemetry::record("page_prompt_answered", ended);
-    }
-}
-
-fn accepted_or_refused(accepted: bool) -> &'static str {
-    if accepted { "accepted" } else { "refused" }
-}
-
 /// Allow, Don't Allow or the ✕ for the prompt the person saw (answerPermission).
 pub fn answer_permission(tab_id: &str, request_id: &str, result: PermissionResult, cx: &mut App) {
     // A site allowed to notify: the app makes sure macOS lets it (permissions.ts answerPermission).
@@ -433,12 +416,6 @@ pub fn answer_permission(tab_id: &str, request_id: &str, result: PermissionResul
         return;
     };
     send_permission(answer, cx);
-    let ended = match result {
-        PermissionResult::Accept => "accepted",
-        PermissionResult::Deny => "refused",
-        PermissionResult::Dismiss => "closed",
-    };
-    count(tab_id, "permission", ended, cx);
     if notify {
         let window = shell_of(cx).and_then(|shell| {
             let b = &shell.read(cx).store;
@@ -466,12 +443,6 @@ pub fn answer_password(tab_id: &str, answer: PasswordAnswer, cx: &mut App) {
         cx,
         json!({ "kind": "password", "tab": tab_id, "action": answer.as_str(), "username": username, "sent": !fake }),
     );
-    let ended = match answer {
-        PasswordAnswer::Save | PasswordAnswer::Update => "accepted",
-        PasswordAnswer::Never | PasswordAnswer::Nope => "refused",
-        PasswordAnswer::Dismiss => "closed",
-    };
-    count(tab_id, "password", ended, cx);
     refresh(cx);
 }
 
@@ -499,12 +470,6 @@ pub fn answer_autofill(tab_id: &str, answer: AutofillAnswer, cx: &mut App) {
         cx,
         json!({ "kind": "autofill", "tab": tab_id, "id": id, "action": answer.as_str(), "sent": !fake }),
     );
-    let ended = match answer {
-        AutofillAnswer::Accept => "accepted",
-        AutofillAnswer::Decline => "refused",
-        AutofillAnswer::Dismiss => "closed",
-    };
-    count(tab_id, "autofill", ended, cx);
     refresh(cx);
 }
 
@@ -513,7 +478,6 @@ pub fn answer_external_app(tab_id: &str, open: bool, cx: &mut App) {
         return;
     };
     send_external(answer, cx);
-    count(tab_id, "external_app", accepted_or_refused(open), cx);
     refresh(cx);
 }
 
@@ -560,7 +524,6 @@ pub fn choose_device(tab_id: &str, index: Option<usize>, cx: &mut App) {
         cx,
         json!({ "kind": "chooser", "id": id, "select": choice, "sent": id >= 0 }),
     );
-    count(tab_id, "device", "accepted", cx);
     refresh(cx);
 }
 
@@ -582,9 +545,6 @@ pub fn chooser_action(tab_id: &str, action: &str, cx: &mut App) {
         cx,
         json!({ "kind": "chooser", "id": id, "action": action, "sent": id >= 0 }),
     );
-    if action == "cancel" {
-        count(tab_id, "device", "closed", cx);
-    }
     refresh(cx);
 }
 
@@ -617,7 +577,6 @@ pub fn answer_popups(tab_id: &str, choice: &str, cx: &mut App) {
         cx,
         json!({ "kind": "popups", "tab": tab_id, "choice": choice, "count": popups.len(), "sent": !fake }),
     );
-    count(tab_id, "popups", accepted_or_refused(choice != "deny"), cx);
     refresh(cx);
 }
 
@@ -662,7 +621,6 @@ pub fn dismiss(tab_id: &str, kind: PromptKind, cx: &mut App) {
 
 pub fn close_popups(tab_id: &str, cx: &mut App) {
     with_state(cx, |s| s.prompts.show_popups(tab_id, false));
-    count(tab_id, "popups", "closed", cx);
     refresh(cx);
 }
 
@@ -762,9 +720,6 @@ pub(crate) fn pin_home(tab: &str, window: &str, cx: &mut App) {
                     && tab.pinned_url == home
                     && bay_state::store::away_from_pin(tab)
                 {
-                    if !bay_state::store::is_incognito_space(&tab.space_id) {
-                        crate::telemetry::record("browser_action", json!({"action":"pin_home"}));
-                    }
                     b.return_to_pinned_url(&id);
                 }
             });

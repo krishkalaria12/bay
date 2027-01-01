@@ -738,9 +738,7 @@ impl Pages {
             }
             // The app's own keys pressed in the page (Esc), a Tab out of it and its swipes: the app runs them (crate
             // users, bay-app's commands).
-            PageEvent::FullscreenPip { .. }
-            | PageEvent::FullscreenReturn { .. }
-            | PageEvent::Command { .. }
+            PageEvent::Command { .. }
             | PageEvent::TabOut { .. }
             | PageEvent::Swipe { .. }
             | PageEvent::Other => {
@@ -1023,16 +1021,6 @@ pub enum PageEvent {
     },
     Status(String),
     Fullscreen(bool),
-    /// Automatic PiP interrupted page full screen. Was a frame available during the handoff?
-    FullscreenPip {
-        frame: bool,
-    },
-    /// The user came back to a page Picture in Picture took out of full screen: whether it went back in, and whether
-    /// its live video showed on the way (else a frame from before they left).
-    FullscreenReturn {
-        restored: bool,
-        live: bool,
-    },
     Crashed,
     /// A click into the page.
     Focus,
@@ -1134,13 +1122,6 @@ impl PageEvent {
             }
             "status" => Self::Status(text("text")),
             "fullscreen" => Self::Fullscreen(flag("fullscreen")),
-            "fullscreenPip" => Self::FullscreenPip {
-                frame: flag("frame"),
-            },
-            "fullscreenReturn" => Self::FullscreenReturn {
-                restored: flag("restored"),
-                live: flag("live"),
-            },
             "crashed" => Self::Crashed,
             "unresponsive" => Self::Unresponsive(true),
             "responsive" => Self::Unresponsive(false),

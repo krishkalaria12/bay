@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bay_runtime::control::{
     ALL_EVENT_NAMES, CallerInfo, CallerKind, ControlError, ControlEvent, ControlPillState,
@@ -144,14 +144,10 @@ pub(super) fn sync(on: bool, cx: &mut App) {
 }
 
 /// Immediately disables terminal control, tears down the native socket, and hides the Control Pill.
-pub(super) fn stop_from_pill(public: bool, cx: &mut App) {
+pub(super) fn stop_from_pill(cx: &mut App) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
-    if public {
-        record_pill_action("stop", cx);
-        crate::telemetry::record("control_stop_scope", json!({"outcome":"all"}));
-    }
     with(cx, |s| s.socket.stop_all());
     turn_control_off(&shell, cx);
     #[cfg(target_os = "macos")]
@@ -160,27 +156,20 @@ pub(super) fn stop_from_pill(public: bool, cx: &mut App) {
 }
 
 /// A stale button must never fall back to another connection or the global switch.
-pub(super) fn disconnect_from_pill(id: u64, public: bool, cx: &mut App) {
-    let disconnected = with(cx, |s| {
-        s.socket.pill.sessions().contains_key(&id)
-            && s.socket
-                .server
-                .as_ref()
-                .is_some_and(|server| server.disconnect(id))
-    }) == Some(true);
-    if public {
-        let outcome = if disconnected { "one" } else { "unavailable" };
-        crate::telemetry::record("control_stop_scope", json!({"outcome":outcome}));
-    }
+pub(super) fn disconnect_from_pill(id: u64, cx: &mut App) {
+    with(cx, |s| {
+        if s.socket.pill.sessions().contains_key(&id)
+            && let Some(server) = &s.socket.server
+        {
+            server.disconnect(id);
+        }
+    });
     // Remove subscriptions and the row synchronously. The worker's later notification is harmless.
     handle_event(ControlEvent::Disconnected(id), cx);
 }
 
 /// Hides the Control Pill, until control is turned off and on again, without disabling control.
-pub(super) fn dismiss_pill(public: bool, cx: &mut App) {
-    if public {
-        record_pill_action("dismiss", cx);
-    }
+pub(super) fn dismiss_pill(cx: &mut App) {
     with(cx, |s| s.socket.pill.dismiss());
     cx.refresh_windows();
 }
@@ -293,7 +282,19 @@ fn handle_event(event: ControlEvent, cx: &mut App) {
             }
             cx.refresh_windows();
         }
-        ControlEvent::Request(inbound) => handle_request(*inbound, cx),
+        ControlEvent::Request(inbound) => {
+            let conn_id = inbound.connection_id;
+            handle_request(*inbound, cx);
+            // A hello or caller request may have just identified the connection.
+            match state(cx)
+                .and_then(|s| s.socket.callers.get(&conn_id))
+                .map(|c| c.kind)
+            {
+                Some(CallerKind::Cli) => crate::diagnostics::hit("cli_requests"),
+                Some(CallerKind::Agent) => crate::diagnostics::hit("agent_requests"),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -318,7 +319,7 @@ fn handle_request(inbound: InboundRequest, cx: &mut App) {
     // subscriptions, the caller label, and DevTools discovery.
     #[cfg(target_os = "macos")]
     {
-        let now = Instant::now();
+        let now = std::time::Instant::now();
         let result = with(cx, |s| {
             s.socket
                 .approvals
@@ -334,19 +335,7 @@ fn handle_request(inbound: InboundRequest, cx: &mut App) {
                 return;
             }
             Err(error) => {
-                if error.code == "pending" {
-                    let _ = inbound.reply.try_send(reply_err(inbound.request.id, error));
-                    return;
-                }
-                send_error(
-                    inbound.request.id,
-                    error,
-                    &inbound.reply,
-                    method_area(&inbound.request.method),
-                    method_mutates(&inbound.request.method),
-                    now,
-                    CallerKind::Unknown,
-                );
+                send_error(inbound.request.id, error, &inbound.reply);
                 return;
             }
             Ok(None) => {}
@@ -360,17 +349,6 @@ fn handle_request(inbound: InboundRequest, cx: &mut App) {
                     if inbound.reply.is_closed() {
                         return;
                     }
-                    record_telemetry(
-                        "control",
-                        false,
-                        now.elapsed().as_millis(),
-                        CallerKind::Unknown,
-                        if answer.get("ws").is_some() {
-                            "ok"
-                        } else {
-                            "error"
-                        },
-                    );
                     let _ = inbound.reply.try_send(reply_ok(inbound.request.id, answer));
                 },
             );
@@ -381,13 +359,11 @@ fn handle_request(inbound: InboundRequest, cx: &mut App) {
 }
 
 fn dispatch(inbound: InboundRequest, cx: &mut App) {
-    let started = Instant::now();
     let conn_id = inbound.connection_id;
     let method = inbound.request.method;
     let params = inbound.request.params;
     let id = inbound.request.id;
     let reply = inbound.reply;
-    let area = method_area(&method);
     let mutates = method_mutates(&method);
 
     if shows_control_pill(&method) {
@@ -404,11 +380,6 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
         cx.refresh_windows();
     }
 
-    let caller_kind = state(cx)
-        .and_then(|s| s.socket.callers.get(&conn_id))
-        .map(|c| c.kind)
-        .unwrap_or(CallerKind::Unknown);
-
     // Async plugin host dispatch directly over the native control socket (no 100ms CDP polling!).
     if let Some(op) = method.strip_prefix("plugins.")
         && matches!(
@@ -418,15 +389,7 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
     {
         let frame = json!({ "op": op, "args": params });
         let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
-            send_error(
-                id,
-                ControlError::control_off(),
-                &reply,
-                area,
-                mutates,
-                started,
-                caller_kind,
-            );
+            send_error(id, ControlError::control_off(), &reply);
             return;
         };
         cx.spawn(async move |cx| {
@@ -436,38 +399,15 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
             let outcome = crate::plugins::control::request(&frame, cx).await;
             let still_on = cx.update(|cx| control_on(&shell, cx));
             if reply.is_closed() || !still_on {
-                send_error(
-                    id,
-                    ControlError::control_off(),
-                    &reply,
-                    area,
-                    mutates,
-                    started,
-                    caller_kind,
-                );
+                send_error(id, ControlError::control_off(), &reply);
                 return;
             }
             match outcome {
                 Ok(value) => {
-                    record_telemetry(
-                        area,
-                        mutates,
-                        started.elapsed().as_millis(),
-                        caller_kind,
-                        "ok",
-                    );
                     let _ = reply.send(reply_ok(id, value)).await;
                 }
                 Err(error) => {
-                    send_error(
-                        id,
-                        ControlError::failed(error),
-                        &reply,
-                        area,
-                        mutates,
-                        started,
-                        caller_kind,
-                    );
+                    send_error(id, ControlError::failed(error), &reply);
                 }
             }
         })
@@ -563,10 +503,7 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
                     method,
                     params,
                     reply,
-                    area,
                     mutates,
-                    started,
-                    caller_kind,
                 },
                 cx,
             );
@@ -574,24 +511,12 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
         }
     };
 
-    let caller_kind = state(cx)
-        .and_then(|s| s.socket.callers.get(&conn_id))
-        .map(|c| c.kind)
-        .unwrap_or(caller_kind);
-
     match result {
         Ok(value) => {
-            record_telemetry(
-                area,
-                mutates,
-                started.elapsed().as_millis(),
-                caller_kind,
-                "ok",
-            );
             let _ = reply.try_send(reply_ok(id, value));
         }
         Err(error) => {
-            send_error(id, error, &reply, area, mutates, started, caller_kind);
+            send_error(id, error, &reply);
         }
     }
 }
@@ -648,96 +573,6 @@ fn read_devtools_endpoint(cx: &App) -> Result<Value, ControlError> {
     }))
 }
 
-pub(super) fn send_error(
-    id: Value,
-    error: ControlError,
-    reply: &ControlReply,
-    area: &'static str,
-    mutates: bool,
-    started: Instant,
-    caller_kind: CallerKind,
-) {
-    let outcome = match error.code {
-        "refused" | "control_off" => "refused",
-        "unauthorized" => "unauthorized",
-        "bad_request" | "unsupported_protocol" => "bad_request",
-        "unknown_method" => "unknown_method",
-        _ => "error",
-    };
-    record_telemetry(
-        area,
-        mutates,
-        started.elapsed().as_millis(),
-        caller_kind,
-        outcome,
-    );
+pub(super) fn send_error(id: Value, error: ControlError, reply: &ControlReply) {
     let _ = reply.try_send(reply_err(id, error));
-}
-
-fn method_area(method: &str) -> &'static str {
-    if matches!(
-        method,
-        "hello"
-            | "ping"
-            | "methods"
-            | "caller"
-            | "control.devtoolsEndpoint"
-            | "pair"
-            | "scripts.apply"
-    ) {
-        return "control";
-    }
-    match method.split('.').next().unwrap_or("") {
-        "plugins" => "plugins",
-        "events" => "events",
-        "workspace" | "apply" => "workspace",
-        "tabs" => "tabs",
-        "groups" | "folders" | "localFiles" => "groups",
-        "spaces" | "profiles" => "spaces",
-        "windows" => "windows",
-        "splits" | "peeks" => "splits",
-        "commands" | "run" => "commands",
-        "bookmarks" => "bookmarks",
-        "history" => "history",
-        "downloads" | "closed" => "downloads",
-        "settings" | "search" => "settings",
-        "sites" | "adaptiveDark" | "passwords" | "autofill" => "sites",
-        "shields" => "shields",
-        "extensions" => "extensions",
-        "media" => "media",
-        "boosts" => "boosts",
-        "easels" => "easels",
-        "live" => "live",
-        "sync" => "sync",
-        _ => "other",
-    }
-}
-
-fn record_pill_action(action: &'static str, cx: &App) {
-    let caller_kind = state(cx)
-        .and_then(|s| s.socket.pill.caller_kind())
-        .unwrap_or_default();
-    crate::telemetry::record(
-        "control_pill",
-        json!({ "action": action, "caller_kind": caller_kind.as_str() }),
-    );
-}
-
-pub(super) fn record_telemetry(
-    area: &'static str,
-    mutates: bool,
-    ipc_ms: u128,
-    caller_kind: CallerKind,
-    outcome: &'static str,
-) {
-    crate::telemetry::record(
-        "control_request",
-        json!({
-            "area": area,
-            "mutates": mutates,
-            "ipc_ms": ipc_ms.min(u32::MAX as u128),
-            "caller_kind": caller_kind.as_str(),
-            "outcome": outcome,
-        }),
-    );
 }

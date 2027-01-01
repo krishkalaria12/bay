@@ -55,7 +55,7 @@ impl Record {
     }
 
     fn of(value: &Value) -> Option<Self> {
-        let record: Self = serde_json::from_value(value.clone()).ok()?;
+        let record = Self::deserialize(value).ok()?;
         record.valid().then_some(record)
     }
 
@@ -175,102 +175,370 @@ fn records(
     values
 }
 
-/// The tree with the space's bookmarks the chain's. A bookmark in a folder that's gone, or in a circle of folders moved
-/// into each other on two devices, goes to Other Bookmarks.
-fn merged(b: &Bookmarks, roots: &Roots, visible: &IndexMap<String, Value>) -> Bookmarks {
-    // By node id; a key that isn't a UUID names the node `bookmark_uuid_for` gives it.
-    let mut values: IndexMap<String, (String, Record)> = IndexMap::new();
+#[derive(Clone, Copy)]
+enum ParentSlot {
+    Bar,
+    Other,
+    Folder(usize),
+}
+
+/// Pre-parsed, cycle-broken, and sibling-sorted bookmark records built off the UI thread.
+struct PreparedBookmarks {
+    values: IndexMap<String, (String, Record)>,
+    parent_of: Vec<ParentSlot>,
+    bar_children: Vec<String>,
+    other_children: Vec<String>,
+    folder_children: HashMap<usize, Vec<String>>,
+}
+
+/// Validates and parses all visible bookmark records once, resolving parents, breaking folder cycles,
+/// and sorting sibling lists without touching the live store.
+fn prepare_visible(visible: &IndexMap<String, Value>) -> Option<PreparedBookmarks> {
+    let mut values: IndexMap<String, (String, Record)> = IndexMap::with_capacity(visible.len());
     for (key, value) in visible {
-        let key = key.strip_prefix("bm:").unwrap_or(key);
-        if let Some(record) = Record::of(value) {
-            values.insert(bookmark_uuid_for(key), (key.to_owned(), record));
-        }
-    }
-    let mut parent_of: HashMap<String, String> = values
-        .iter()
-        .map(|(id, (_, record))| {
-            let parent = match record.p.as_str() {
-                "bar" => roots.bar.clone(),
-                "other" => roots.other.clone(),
-                key => Some(bookmark_uuid_for(key))
-                    .filter(|parent| values.get(parent).is_some_and(|(_, p)| p.k == "f"))
-                    .unwrap_or_else(|| roots.other.clone()),
-            };
-            (id.clone(), parent)
-        })
-        .collect();
-    let mut ids: Vec<&String> = values.keys().collect();
-    ids.sort();
-    for id in ids {
-        let mut seen = HashSet::from([id.clone()]);
-        let mut at = parent_of[id].clone();
-        while let Some(next) = parent_of.get(&at).cloned() {
-            if !seen.insert(at) {
-                parent_of.insert(id.clone(), roots.other.clone());
-                break;
-            }
-            at = next;
+        if let Some(stripped) = key.strip_prefix("bm:") {
+            let record = Record::of(value)?;
+            values.insert(bookmark_uuid_for(stripped), (stripped.to_owned(), record));
+        } else if let Some(record) = Record::of(value) {
+            values.insert(bookmark_uuid_for(key), (key.clone(), record));
         }
     }
 
-    let mut children: HashMap<&String, Vec<&String>> = HashMap::new();
-    for id in values.keys() {
-        children.entry(&parent_of[id]).or_default().push(id);
-    }
-    for ids in children.values_mut() {
-        ids.sort_by(|a, b| {
-            let (a, b) = (&values[*a], &values[*b]);
-            a.1.pos.cmp(&b.1.pos).then_with(|| a.0.cmp(&b.0))
-        });
-    }
-    let children_of = |id: &String| -> Vec<String> {
-        children
-            .get(id)
-            .map(|ids| ids.iter().map(|id| (*id).clone()).collect())
-            .unwrap_or_default()
-    };
-
-    let gone: HashSet<String> = b
-        .subtree(&[roots.bar.clone(), roots.other.clone()])
-        .into_iter()
-        .filter(|id| *id != roots.bar && *id != roots.other)
-        .collect();
-    let mut nodes = b.nodes.clone();
-    nodes.retain(|id, _| !gone.contains(id));
-    for (id, (key, record)) in &values {
-        let sync_key = (!is_bookmark_uuid(key)).then(|| key.clone());
-        let parent = parent_of[id].clone();
-        let node = if record.k == "u" {
-            BookmarkNode::Url {
-                id: id.clone(),
-                parent_id: parent,
-                title: record.t.clone(),
-                url: record.u.clone().unwrap_or_default(),
-                favicon: match b.nodes.get(id) {
-                    Some(BookmarkNode::Url { favicon, .. }) => favicon.clone(),
-                    _ => None,
-                },
-                added_at: record.a,
-                sync_key,
-            }
-        } else {
-            BookmarkNode::Folder {
-                id: id.clone(),
-                parent_id: Some(parent),
-                title: record.t.clone(),
-                children: children_of(id),
-                added_at: record.a,
-                sync_key,
+    let mut parent_of: Vec<ParentSlot> = Vec::with_capacity(values.len());
+    for (_, (_, record)) in &values {
+        let slot = match record.p.as_str() {
+            "bar" => ParentSlot::Bar,
+            "other" => ParentSlot::Other,
+            key => {
+                let parent_entry = if is_bookmark_uuid(key) {
+                    values.get_full(key)
+                } else {
+                    let parent_uuid = bookmark_uuid_for(key);
+                    values.get_full(&parent_uuid)
+                };
+                match parent_entry {
+                    Some((idx, _, (_, p))) if p.k == "f" => ParentSlot::Folder(idx),
+                    _ => ParentSlot::Other,
+                }
             }
         };
-        nodes.insert(id.clone(), node);
+        parent_of.push(slot);
     }
-    for root in [&roots.bar, &roots.other] {
-        if let Some(BookmarkNode::Folder { children, .. }) = nodes.get_mut(root) {
-            *children = children_of(root);
+
+    // Break folder cycles in deterministic sorted node-id order (matching the previous per-id walk)
+    // in O(N) without per-node HashSet allocations.
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| {
+        values
+            .get_index(a)
+            .expect("valid index")
+            .0
+            .cmp(values.get_index(b).expect("valid index").0)
+    });
+    let mut acyclic = vec![false; values.len()];
+    let mut stamp_of = vec![0u32; values.len()];
+    let mut stamp = 0u32;
+    let mut path = Vec::new();
+    for idx in order {
+        if acyclic[idx] {
+            continue;
+        }
+        match parent_of[idx] {
+            ParentSlot::Bar | ParentSlot::Other => {
+                acyclic[idx] = true;
+            }
+            ParentSlot::Folder(mut at) => {
+                if acyclic[at] {
+                    acyclic[idx] = true;
+                    continue;
+                }
+                stamp = stamp.wrapping_add(1);
+                if stamp == 0 {
+                    stamp_of.fill(0);
+                    stamp = 1;
+                }
+                stamp_of[idx] = stamp;
+                path.clear();
+                path.push(idx);
+                let mut cyclic = false;
+                loop {
+                    if acyclic[at] {
+                        break;
+                    }
+                    if stamp_of[at] == stamp {
+                        cyclic = true;
+                        break;
+                    }
+                    stamp_of[at] = stamp;
+                    path.push(at);
+                    match parent_of[at] {
+                        ParentSlot::Folder(next) => at = next,
+                        ParentSlot::Bar | ParentSlot::Other => break,
+                    }
+                }
+                if cyclic {
+                    parent_of[idx] = ParentSlot::Other;
+                    acyclic[idx] = true;
+                } else {
+                    for &node_idx in &path {
+                        acyclic[node_idx] = true;
+                    }
+                }
+            }
         }
     }
-    Bookmarks::from_parts(nodes, b.roots.clone())
+
+    let mut bar_idx: Vec<usize> = Vec::new();
+    let mut other_idx: Vec<usize> = Vec::new();
+    let mut folder_idx: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (idx, slot) in parent_of.iter().enumerate() {
+        match *slot {
+            ParentSlot::Bar => bar_idx.push(idx),
+            ParentSlot::Other => other_idx.push(idx),
+            ParentSlot::Folder(p) => folder_idx.entry(p).or_default().push(idx),
+        }
+    }
+    let sort_and_map = |mut indices: Vec<usize>| -> Vec<String> {
+        indices.sort_by(|&a, &b| {
+            let (_, (a_key, a_rec)) = values.get_index(a).expect("valid index");
+            let (_, (b_key, b_rec)) = values.get_index(b).expect("valid index");
+            a_rec.pos.cmp(&b_rec.pos).then_with(|| a_key.cmp(b_key))
+        });
+        indices
+            .into_iter()
+            .map(|i| values.get_index(i).expect("valid index").0.clone())
+            .collect()
+    };
+    let bar_children = sort_and_map(bar_idx);
+    let other_children = sort_and_map(other_idx);
+    let folder_children: HashMap<usize, Vec<String>> = folder_idx
+        .into_iter()
+        .map(|(p, indices)| (p, sort_and_map(indices)))
+        .collect();
+
+    Some(PreparedBookmarks {
+        values,
+        parent_of,
+        bar_children,
+        other_children,
+        folder_children,
+    })
+}
+
+struct BuiltBookmarks {
+    roots: Roots,
+    nodes: IndexMap<String, BookmarkNode>,
+    bar_children: Vec<String>,
+    other_children: Vec<String>,
+    values_overlap_roots: bool,
+}
+
+impl PreparedBookmarks {
+    fn build_nodes(mut self, roots: &Roots) -> BuiltBookmarks {
+        let values_overlap_roots =
+            self.values.contains_key(&roots.bar) || self.values.contains_key(&roots.other);
+        let parent_ids: Vec<String> = self
+            .parent_of
+            .iter()
+            .map(|slot| match *slot {
+                ParentSlot::Bar => roots.bar.clone(),
+                ParentSlot::Other => roots.other.clone(),
+                ParentSlot::Folder(p) => self.values.get_index(p).expect("valid index").0.clone(),
+            })
+            .collect();
+        let mut nodes = IndexMap::with_capacity(self.values.len() + 2);
+        if !values_overlap_roots {
+            for root_id in [&roots.bar, &roots.other] {
+                nodes.insert(
+                    root_id.clone(),
+                    BookmarkNode::Folder {
+                        id: root_id.clone(),
+                        parent_id: None,
+                        title: String::new(),
+                        children: Vec::new(),
+                        added_at: JsNumber(0.0),
+                        sync_key: None,
+                    },
+                );
+            }
+        }
+        for ((idx, (id, (key, record))), parent) in
+            self.values.into_iter().enumerate().zip(parent_ids)
+        {
+            let sync_key = (!is_bookmark_uuid(&key)).then_some(key);
+            let node = if record.k == "u" {
+                BookmarkNode::Url {
+                    id: id.clone(),
+                    parent_id: parent,
+                    title: record.t,
+                    url: record.u.unwrap_or_default(),
+                    favicon: None,
+                    added_at: record.a,
+                    sync_key,
+                }
+            } else {
+                BookmarkNode::Folder {
+                    id: id.clone(),
+                    parent_id: Some(parent),
+                    title: record.t,
+                    children: self.folder_children.remove(&idx).unwrap_or_default(),
+                    added_at: record.a,
+                    sync_key,
+                }
+            };
+            nodes.insert(id, node);
+        }
+        BuiltBookmarks {
+            roots: roots.clone(),
+            nodes,
+            bar_children: self.bar_children,
+            other_children: self.other_children,
+            values_overlap_roots,
+        }
+    }
+}
+
+fn collect_subtree_refs<'a>(
+    nodes: &'a IndexMap<String, BookmarkNode>,
+    root_ids: &[&str],
+    out: &mut HashSet<&'a str>,
+) {
+    fn walk<'a>(nodes: &'a IndexMap<String, BookmarkNode>, id: &str, out: &mut HashSet<&'a str>) {
+        let Some((key, node)) = nodes.get_key_value(id) else {
+            return;
+        };
+        if !out.insert(key.as_str()) {
+            return;
+        }
+        for child in node.children() {
+            walk(nodes, child, out);
+        }
+    }
+    for root in root_ids {
+        walk(nodes, root, out);
+    }
+}
+
+/// Applies pre-built bookmark nodes into `b` in place, returning replaced old nodes (when swapped)
+/// so callers can drop them off the UI thread.
+fn apply_built_in_place(
+    b: &mut Bookmarks,
+    roots: &Roots,
+    mut built: BuiltBookmarks,
+) -> Option<IndexMap<String, BookmarkNode>> {
+    let mut gone_refs: HashSet<&str> = HashSet::with_capacity(b.nodes.len());
+    collect_subtree_refs(
+        &b.nodes,
+        &[roots.bar.as_str(), roots.other.as_str()],
+        &mut gone_refs,
+    );
+    gone_refs.remove(roots.bar.as_str());
+    gone_refs.remove(roots.other.as_str());
+
+    let has_bar = b.nodes.contains_key(&roots.bar);
+    let has_other = b.nodes.contains_key(&roots.other);
+    let root_count = if roots.bar != roots.other {
+        usize::from(has_bar) + usize::from(has_other)
+    } else {
+        usize::from(has_bar)
+    };
+    let only_this_space = b.nodes.len() == gone_refs.len() + root_count;
+
+    if only_this_space && !built.values_overlap_roots && built.roots == *roots {
+        drop(gone_refs);
+        for (id, old_node) in b.nodes.iter_mut() {
+            if let BookmarkNode::Url {
+                favicon: old_fav @ Some(_),
+                ..
+            } = old_node
+                && let Some(BookmarkNode::Url { favicon, .. }) = built.nodes.get_mut(id)
+            {
+                *favicon = old_fav.take();
+            }
+        }
+        for (root_id, root_children) in [
+            (&roots.bar, built.bar_children),
+            (&roots.other, built.other_children),
+        ] {
+            if let Some(mut existing) = b.nodes.swap_remove(root_id) {
+                if let BookmarkNode::Folder { children, .. } = &mut existing {
+                    *children = root_children;
+                }
+                built.nodes.insert(root_id.clone(), existing);
+            } else {
+                built.nodes.swap_remove(root_id);
+            }
+        }
+        return Some(std::mem::replace(&mut b.nodes, built.nodes));
+    }
+
+    let keep_mask: Vec<bool> = b
+        .nodes
+        .keys()
+        .map(|id| !gone_refs.contains(id.as_str()))
+        .collect();
+    drop(gone_refs);
+
+    if !built.values_overlap_roots {
+        built.nodes.swap_remove(&built.roots.bar);
+        built.nodes.swap_remove(&built.roots.other);
+    }
+    if built.roots != *roots {
+        for node in built.nodes.values_mut() {
+            match node {
+                BookmarkNode::Url { parent_id, .. } => {
+                    if *parent_id == built.roots.bar {
+                        parent_id.clone_from(&roots.bar);
+                    } else if *parent_id == built.roots.other {
+                        parent_id.clone_from(&roots.other);
+                    }
+                }
+                BookmarkNode::Folder {
+                    parent_id: Some(parent_id),
+                    ..
+                } => {
+                    if *parent_id == built.roots.bar {
+                        parent_id.clone_from(&roots.bar);
+                    } else if *parent_id == built.roots.other {
+                        parent_id.clone_from(&roots.other);
+                    }
+                }
+                BookmarkNode::Folder {
+                    parent_id: None, ..
+                } => {}
+            }
+        }
+    }
+
+    for (id, old_node) in b.nodes.iter_mut() {
+        if let BookmarkNode::Url {
+            favicon: old_fav @ Some(_),
+            ..
+        } = old_node
+            && let Some(BookmarkNode::Url { favicon, .. }) = built.nodes.get_mut(id)
+        {
+            *favicon = old_fav.take();
+        }
+    }
+
+    let mut idx = 0usize;
+    b.nodes.retain(|_, _| {
+        let keep = keep_mask[idx];
+        idx += 1;
+        keep
+    });
+    for (id, node) in built.nodes {
+        b.nodes.insert(id, node);
+    }
+    for (root_id, root_children) in [
+        (&roots.bar, built.bar_children),
+        (&roots.other, built.other_children),
+    ] {
+        if let Some(BookmarkNode::Folder { children, .. }) = b.nodes.get_mut(root_id) {
+            *children = root_children;
+        }
+    }
+    None
 }
 
 /// Incremental delta of the tree's records against raw canonical `base` JSON.
@@ -442,14 +710,11 @@ impl Adapter for BookmarksAdapter {
         _changed: &IndexSet<String>,
         _base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
-        if visible
-            .iter()
-            .any(|(key, value)| key.starts_with("bm:") && Record::of(value).is_none())
-        {
+        let Some(prepared) = prepare_visible(visible) else {
             return false;
-        }
-        if let Some((read, engine)) = self.read.take() {
-            let mut tree = read.clone();
+        };
+        if let Some((mut tree, engine)) = self.read.take() {
+            let expected_rev = tree.rev();
             let roots = match tree.roots.get(&self.space) {
                 Some(roots) => roots.clone(),
                 None => {
@@ -457,41 +722,37 @@ impl Adapter for BookmarksAdapter {
                     root_ids_for(&engine)
                 }
             };
-            let next = merged(&tree, &roots, visible);
-            return on_store(&self.host, move |b| {
-                let same = b.bookmarks == read;
-                if same {
-                    b.bookmarks.nodes = next.nodes;
-                    b.bookmarks.roots = next.roots;
-                    b.bookmarks.mark_changed();
+            let built = prepared.build_nodes(&roots);
+            let _dropped = apply_built_in_place(&mut tree, &roots, built);
+            let old = on_store(&self.host, move |b| {
+                if b.bookmarks.rev() != expected_rev {
+                    return None;
                 }
-                same
-            })
-            .unwrap_or(false);
+                let old_nodes = std::mem::replace(&mut b.bookmarks.nodes, tree.nodes);
+                b.bookmarks.roots = tree.roots;
+                b.bookmarks.mark_changed();
+                Some(old_nodes)
+            });
+            return old.flatten().is_some();
         }
         let Some((expected_rev, engine)) = self.read_rev.take() else {
             return false;
         };
+        let expected_roots = root_ids_for(&engine);
+        let built = prepared.build_nodes(&expected_roots);
         let space = self.space.clone();
-        let visible = visible.clone();
-        on_store(&self.host, move |b| {
+        let old = on_store(&self.host, move |b| {
             if b.bookmarks.rev() != expected_rev {
-                return false;
+                return None;
             }
-            let mut tree = b.bookmarks.clone();
-            let roots = match tree.roots.get(&space) {
+            let roots = match b.bookmarks.roots.get(&space) {
                 Some(roots) => roots.clone(),
-                None => {
-                    tree.engine_roots(&space, &engine);
-                    root_ids_for(&engine)
-                }
+                None => b.bookmarks.engine_roots(&space, &engine),
             };
-            let next = merged(&tree, &roots, &visible);
-            b.bookmarks.nodes = next.nodes;
-            b.bookmarks.roots = next.roots;
+            let swapped = apply_built_in_place(&mut b.bookmarks, &roots, built);
             b.bookmarks.mark_changed();
-            true
-        })
-        .unwrap_or(false)
+            Some(swapped)
+        });
+        old.flatten().is_some()
     }
 }

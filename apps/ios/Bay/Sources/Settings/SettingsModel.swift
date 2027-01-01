@@ -105,7 +105,6 @@ final class SettingsModel: ObservableObject {
 
   /// Opens the page a search found something on, with the row lit there.
   func show(_ pages: [SettingsPage], lighting row: String) {
-    found()
     stack = pages
     lit = row
   }
@@ -117,12 +116,6 @@ final class SettingsModel: ObservableObject {
     case .page(let page): stack = settingsPath(page: page)
     default: tap(found.row)
     }
-    self.found()
-  }
-
-  /// Something a search found was used.
-  func found() {
-    browser.count(.settingsFound)
   }
 
   // MARK: What the core writes the pages from
@@ -303,7 +296,6 @@ final class SettingsModel: ObservableObject {
           since: engine.since.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) },
           tabStates: engine.cookies || choice.kinds.contains(.history))
         report("clear", .done)
-        browser.count(.dataCleared)
       } catch {
         report("clear", .failed)
       }

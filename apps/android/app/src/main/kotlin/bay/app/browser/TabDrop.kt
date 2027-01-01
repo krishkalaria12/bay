@@ -174,7 +174,7 @@ internal class TabDrop(val browser: BrowserModel, val direction: LayoutDirection
         val folder = (target as? Landing.Folder)?.id ?: beside?.folderId
         val kind = beside?.kind ?: PinKind.ROW
         val moved = when {
-            card != null -> tabs.pin(listOf(card.id), kind, folder, beside?.id, where.after, drop = true)
+            card != null -> tabs.pin(listOf(card.id), kind, folder, beside?.id, where.after)
             pin != null -> browser.movePin(pin, kind, folder, beside?.id, where.after)
             else -> false
         }

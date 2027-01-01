@@ -21,7 +21,7 @@ use gpui::{
 use serde_json::json;
 
 use super::{ASK_PREF, DownloadsPanel, HEAD};
-use bay_parts::downloads::actions::{self as download, Done, Place};
+use bay_parts::downloads::actions::{self as download, Done};
 
 /// How far from the panel's edge, and how far it slides as it opens.
 const INSET: f32 = space::SMALL;
@@ -197,8 +197,7 @@ impl DownloadsPanel {
                 let d = all.into_iter().find(|d| Some(d.id.as_str()) == id).cloned();
                 match d {
                     Some(d) => {
-                        let place = Place::Panel;
-                        download::run(&host, &self.window_id, &d, choice, place, cx, done);
+                        download::run(&host, &self.window_id, &d, choice, cx, done);
                     }
                     None => done(Err("This download is no longer in the list.".into()), cx),
                 }

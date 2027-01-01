@@ -1,8 +1,6 @@
 package bay.app.browser
 
-import bay.app.AppModel
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.SelectedAddress
 import bay.core.isWebUrl
 import bay.core.searchUrl
@@ -22,16 +20,14 @@ internal fun BrowserModel.useSelection(value: PageSelection, search: Boolean = f
         openTab(searchUrl(engine.url, value.text), tab.private)
     } else {
         val address = value.address ?: return
-        if (!tab.private) app.telemetry.browserAction(bay.core.BrowserAction.SELECTION_OPEN, AppModel.now())
         openPageLink(address.url, tab)
     }
 }
 
 internal fun BrowserModel.previewSelection(value: PageSelection) {
-    val tab = activeTab?.takeIf { it.id == value.tabId } ?: return
+    if (activeTab?.id != value.tabId) return
     val address = value.address ?: return
     selection = null
-    if (!tab.private) app.telemetry.browserAction(BrowserAction.SELECTION_PREVIEW, AppModel.now())
     showLinkMenu(EngineEvent.LinkPress(address.url, address.host, null, null, false))
 }
 
@@ -49,7 +45,6 @@ internal fun BrowserModel.parkPreview() {
         page.view.parkPreview()
         parkedPreviews.put(page.parent.id, page)?.cancel()
         if (parkedPreviews.size > 2) parkedPreviews.remove(parkedPreviews.keys.first())?.cancel()
-        if (!page.parent.private) app.telemetry.browserAction(BrowserAction.PREVIEW_PARKED, AppModel.now())
     }
     panel = null
 }
@@ -68,7 +63,6 @@ internal fun BrowserModel.resumePreview() {
     preview = page
     panel = Panel.LINK
     page.view.resumePreview()
-    if (!page.parent.private) app.telemetry.browserAction(BrowserAction.PREVIEW_RESUMED, AppModel.now())
 }
 
 internal fun BrowserModel.showLinkMenu(press: EngineEvent.LinkPress) {
@@ -89,7 +83,6 @@ internal fun BrowserModel.showLinkMenu(press: EngineEvent.LinkPress) {
         owner.isActive = false
         page.start(app.store)
         preview = page
-        if (!parent.private) app.telemetry.browserAction(BrowserAction.PREVIEW_OPENED, AppModel.now())
     }
 }
 
@@ -151,9 +144,6 @@ private fun BrowserModel.adoptPreview(page: LinkPreview, background: Boolean) {
     }
     if (background) refreshMounted() else didSelectTab()
     page.state?.takeIf { it.url.isNotEmpty() }?.let { navigated(tab.id, it) }
-    if (!tab.private) {
-        app.telemetry.browserAction(if (background) BrowserAction.PREVIEW_BACKGROUND else BrowserAction.PREVIEW_PROMOTED, AppModel.now())
-    }
 }
 
 internal fun BrowserModel.copySelection(value: PageSelection) {

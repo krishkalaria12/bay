@@ -72,7 +72,6 @@ struct SettingsIndex: View {
             ForEach(Array(group.results.enumerated()), id: \.element.row.id) { index, found in
               if index > 0 { RowDivider() }
               SettingsRowView(row: found.row, found: found.option, searched: true) { action in
-                settings.found()
                 settings.perform(action)
               } tap: {
                 searching = false

@@ -3,8 +3,10 @@
 //! closed, their rows set in), the line under it, the pinned groups, then New Tab and today's tabs (groups' members set
 //! in). A drag over the rows resolves to the store's placement from the rows' measured frames.
 
+use std::collections::{HashMap, HashSet};
+
 use bay_state::Browser;
-use bay_state::store::{Entry, GroupPlacement, TabPlacement};
+use bay_state::store::{Entry, FolderLayoutIndex, GroupPlacement, TabPlacement};
 
 /// Which pane a split row's actions address. Follow identity across reorders,
 /// skipping pins that already have a row of their own in a mixed split.
@@ -178,6 +180,7 @@ pub enum RowKind {
     Folder {
         id: String,
         collapsed: bool,
+        empty: bool,
     },
     EmptyFolder,
     /// The line under the Pinned section.
@@ -274,6 +277,7 @@ pub fn tile_columns(count: usize, inner_width: f64) -> (usize, f64) {
 
 struct Builder<'a> {
     b: &'a Browser,
+    index: &'a FolderLayoutIndex<'a>,
     unfolded: bool,
     active: Option<String>,
     rows: Vec<Row>,
@@ -323,12 +327,12 @@ impl Builder<'_> {
         );
     }
 
-    fn entry(&mut self, entry: &str, section: Section, parent: Option<&str>, indent: f64) {
+    fn entry(&mut self, entry: Entry<'_>, section: Section, parent: Option<&str>, indent: f64) {
         let b = self.b;
-        match Entry::parse(entry) {
-            Some(Entry::Tab(id)) if b.tabs.contains_key(id) => {
+        match entry {
+            Entry::Tab(id) if b.tabs.contains_key(id) => {
                 self.push(
-                    entry.to_owned(),
+                    entry.to_key(),
                     RowKind::Tab(id.to_owned()),
                     Some(section),
                     parent,
@@ -337,13 +341,13 @@ impl Builder<'_> {
                     vec![id.to_owned()],
                 );
             }
-            Some(Entry::Split(id)) => {
+            Entry::Split(id) => {
                 let Some(split) = b.splits.get(id) else {
                     return;
                 };
                 let tabs = b.split_row_tabs(split);
                 self.push(
-                    entry.to_owned(),
+                    entry.to_key(),
                     RowKind::Split {
                         id: id.to_owned(),
                         tabs: tabs.clone(),
@@ -355,13 +359,13 @@ impl Builder<'_> {
                     tabs,
                 );
             }
-            Some(Entry::Group(id)) => {
+            Entry::Group(id) => {
                 let Some(g) = b.groups.get(id) else {
                     return;
                 };
                 let collapsed = g.collapsed;
                 self.push(
-                    entry.to_owned(),
+                    entry.to_key(),
                     RowKind::Group {
                         id: id.to_owned(),
                         collapsed,
@@ -372,33 +376,50 @@ impl Builder<'_> {
                     ROW_HEIGHT,
                     g.tab_ids.clone(),
                 );
-                for child in b.group_entries(id) {
-                    if self.unfolded || !collapsed || self.holds_active(&child) {
-                        self.entry(&child, section, Some(id), indent + FOLDER_INDENT);
+                for child in self.index.group_entries(id) {
+                    if self.unfolded || !collapsed || self.holds_active(child) {
+                        self.entry(child, section, Some(id), indent + FOLDER_INDENT);
                     }
                 }
             }
-            Some(Entry::Folder(id)) => {
+            Entry::Folder(id) => {
                 let Some(f) = b.pinned_folders.get(id) else {
                     return;
                 };
                 let collapsed = f.collapsed;
-                let tabs = b.folder_tab_ids(id, true);
+                let indexed = self.index.is_indexed_folder(id);
+                let (empty, tabs) = if indexed {
+                    (
+                        self.index.folder_is_empty(id),
+                        self.index
+                            .folder_tab_ids(id)
+                            .iter()
+                            .map(|t| (*t).to_owned())
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    (b.folder_is_empty(id), b.folder_tab_ids(id, true))
+                };
+                let active_in_closed = (!self.unfolded && collapsed)
+                    .then_some(self.active.as_deref())
+                    .flatten()
+                    .filter(|a| tabs.iter().any(|t| t == a))
+                    .map(str::to_owned);
                 self.push(
-                    entry.to_owned(),
+                    entry.to_key(),
                     RowKind::Folder {
                         id: id.to_owned(),
                         collapsed,
+                        empty,
                     },
                     Some(section),
                     parent,
                     indent,
                     ROW_HEIGHT,
-                    tabs.clone(),
+                    tabs,
                 );
                 if self.unfolded || !collapsed {
-                    let children = b.folder_entries(id);
-                    if children.is_empty() {
+                    if empty {
                         self.push(
                             format!("empty:{id}"),
                             RowKind::EmptyFolder,
@@ -408,14 +429,21 @@ impl Builder<'_> {
                             ROW_HEIGHT,
                             Vec::new(),
                         );
+                    } else if indexed {
+                        for &child in self.index.folder_entries(id) {
+                            self.entry(child, section, Some(id), indent + FOLDER_INDENT);
+                        }
+                    } else {
+                        for child in b.folder_entries(id) {
+                            if let Some(parsed) = Entry::parse(&child) {
+                                self.entry(parsed, section, Some(id), indent + FOLDER_INDENT);
+                            }
+                        }
                     }
-                    for child in children {
-                        self.entry(&child, section, Some(id), indent + FOLDER_INDENT);
-                    }
-                } else if let Some(active) = self.active.clone().filter(|a| tabs.contains(a)) {
+                } else if let Some(active) = active_in_closed {
                     // A closed folder keeps the window's shown tab out, as a group does.
                     self.entry(
-                        &format!("t:{active}"),
+                        Entry::Tab(&active),
                         section,
                         Some(id),
                         indent + FOLDER_INDENT,
@@ -427,13 +455,13 @@ impl Builder<'_> {
     }
 
     /// Whether the entry is (or holds) the window's shown tab.
-    fn holds_active(&self, entry: &str) -> bool {
+    fn holds_active(&self, entry: Entry<'_>) -> bool {
         let Some(active) = &self.active else {
             return false;
         };
-        match Entry::parse(entry) {
-            Some(Entry::Tab(id)) => id == active,
-            Some(Entry::Split(id)) => self
+        match entry {
+            Entry::Tab(id) => id == active,
+            Entry::Split(id) => self
                 .b
                 .splits
                 .get(id)
@@ -481,7 +509,7 @@ pub fn sidebar_layout_files(
         return SidebarLayout::default();
     };
     let space = space_id.unwrap_or(&w.space_id).to_owned();
-    let entries = b.sidebar_entries(window_id, space_id);
+    let (entries, index) = b.sidebar_layout_index(window_id, space_id);
     let active = w.active_tab_ids.get(&space).cloned();
     let top_gap = if field_shown {
         TOP_GAP_FIELD
@@ -490,6 +518,7 @@ pub fn sidebar_layout_files(
     };
     let mut s = Builder {
         b,
+        index: &index,
         unfolded,
         active,
         rows: Vec::new(),
@@ -532,7 +561,9 @@ pub fn sidebar_layout_files(
     if !folded {
         s.y += ROW_GAP;
         for entry in &entries.pinned {
-            s.entry(entry, Section::Pinned, None, 0.);
+            if let Some(parsed) = Entry::parse(entry) {
+                s.entry(parsed, Section::Pinned, None, 0.);
+            }
         }
         for (i, file) in files.iter().enumerate() {
             s.fixed(file.key.clone(), RowKind::File(file.clone()), file.height());
@@ -559,7 +590,7 @@ pub fn sidebar_layout_files(
     }
     if !folded && !entries.pinned_groups.is_empty() {
         for group in &entries.pinned_groups {
-            s.entry(&format!("g:{group}"), Section::PinnedGroups, None, 0.);
+            s.entry(Entry::Group(group), Section::PinnedGroups, None, 0.);
         }
         s.y += PINNED_GROUPS_GAP - ROW_GAP;
     }
@@ -575,7 +606,9 @@ pub fn sidebar_layout_files(
         s.new_tab();
     }
     for entry in &entries.list {
-        s.entry(entry, Section::List, None, 0.);
+        if let Some(parsed) = Entry::parse(entry) {
+            s.entry(parsed, Section::List, None, 0.);
+        }
     }
     if !at_top {
         s.new_tab();
@@ -600,6 +633,128 @@ pub fn sidebar_layout_files(
         layout.height -= removed;
     }
     layout
+}
+
+/// A single live folder's settled block layout for a window/space, scanning the space's tabs without cloning them.
+pub fn live_block_layout(
+    b: &Browser,
+    state: &bay_live::LiveState,
+    window_id: &str,
+    space_id: Option<&str>,
+    folder_id: &str,
+    completed_open: bool,
+    now_ms: i64,
+) -> bay_live::rows::BlockLayout {
+    let Some(w) = b.windows.get(window_id) else {
+        return bay_live::rows::BlockLayout::default();
+    };
+    let space = space_id.unwrap_or(&w.space_id);
+    let active = b.active_tab_id_ref(window_id, Some(space));
+    let mut folder_tabs: Vec<(&str, &str)> = Vec::new();
+    for (id, tab) in b.view_tab_records(window_id, Some(space)) {
+        if let Some(live) = tab.live_item.as_ref()
+            && live.folder_id == folder_id
+        {
+            folder_tabs.push((id, live.item_id.as_str()));
+        }
+    }
+    let strays: Vec<String> = if folder_tabs.is_empty() {
+        Vec::new()
+    } else {
+        let items: HashSet<&str> = state
+            .items_of(folder_id)
+            .iter()
+            .map(|i| i.id.as_str())
+            .collect();
+        folder_tabs
+            .into_iter()
+            .filter(|(_, item_id)| !items.contains(*item_id))
+            .map(|(tab_id, _)| tab_id.to_owned())
+            .collect()
+    };
+    let active_live = active
+        .and_then(|id| b.tabs.get(id))
+        .and_then(|t| t.live_item.as_ref())
+        .filter(|l| l.folder_id == folder_id);
+    let active_stray = active.filter(|id| strays.iter().any(|s| s == id));
+    bay_live::rows::block_layout(
+        state,
+        folder_id,
+        &bay_live::rows::BlockView {
+            strays: &strays,
+            active_item: active_live.map(|l| l.item_id.as_str()),
+            active_stray,
+            completed_open,
+            now: now_ms,
+        },
+    )
+}
+
+/// Settled block layouts for all live folders in a window's space (none in a private window),
+/// bucketing live-item tabs by `folder_id` in a single O(N) pass over the space's tabs.
+pub fn live_sidebar_block_layouts(
+    b: &Browser,
+    state: &bay_live::LiveState,
+    window_id: &str,
+    space_id: Option<&str>,
+    completed_open: &HashSet<String>,
+    now_ms: i64,
+) -> Vec<(String, bay_live::rows::BlockLayout)> {
+    let Some(w) = b.windows.get(window_id).filter(|w| !w.incognito) else {
+        return Vec::new();
+    };
+    let space = space_id.unwrap_or(&w.space_id);
+    let folders = state.space_folders(space);
+    if folders.is_empty() {
+        return Vec::new();
+    }
+    let active = b.active_tab_id_ref(window_id, Some(space));
+    let active_live = active
+        .and_then(|id| b.tabs.get(id))
+        .and_then(|t| t.live_item.as_ref());
+    let mut live_tabs_by_folder: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
+    for (id, tab) in b.view_tab_records(window_id, Some(space)) {
+        if let Some(live) = tab.live_item.as_ref() {
+            live_tabs_by_folder
+                .entry(live.folder_id.as_str())
+                .or_default()
+                .push((id, live.item_id.as_str()));
+        }
+    }
+    folders
+        .into_iter()
+        .map(|folder| {
+            let folder_id = folder.id.as_str();
+            let strays: Vec<String> = match live_tabs_by_folder.get(folder_id) {
+                Some(tabs) => {
+                    let items: HashSet<&str> = state
+                        .items_of(folder_id)
+                        .iter()
+                        .map(|i| i.id.as_str())
+                        .collect();
+                    tabs.iter()
+                        .filter(|(_, item_id)| !items.contains(*item_id))
+                        .map(|(tab_id, _)| (*tab_id).to_owned())
+                        .collect()
+                }
+                None => Vec::new(),
+            };
+            let folder_active_live = active_live.filter(|l| l.folder_id == folder_id);
+            let active_stray = active.filter(|id| strays.iter().any(|s| s == id));
+            let layout = bay_live::rows::block_layout(
+                state,
+                folder_id,
+                &bay_live::rows::BlockView {
+                    strays: &strays,
+                    active_item: folder_active_live.map(|l| l.item_id.as_str()),
+                    active_stray,
+                    completed_open: completed_open.contains(folder_id),
+                    now: now_ms,
+                },
+            );
+            (folder.id.clone(), layout)
+        })
+        .collect()
 }
 
 /// What a tab's row, tile or top tab shows with a picture, for a screen reader.
@@ -834,6 +989,7 @@ pub fn drop_at(
                 let RowKind::Folder {
                     id,
                     collapsed: false,
+                    ..
                 } = &f.kind
                 else {
                     return false;

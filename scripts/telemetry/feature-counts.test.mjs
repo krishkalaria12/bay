@@ -30,26 +30,7 @@ test("every disclosed usage counter has a desktop emitter and every counter is d
   for (const [, field] of source.matchAll(/\bdiagnostics::add\(\s*"([a-z_]+)"/g)) counters.add(field);
   for (const [, field] of plugins.matchAll(/\bcount\(\s*"([a-z_]+)"/g)) counters.add(field);
   for (const [, field] of commands.matchAll(/=>\s*"([a-z_]+)"/g)) counters.add(field);
-  for (const [, field] of observed.matchAll(/"((?:tabs|windows|spaces)_opened|period_minutes)"/g)) counters.add(field);
+  for (const [, field] of observed.matchAll(/counts\["([a-z_]+)"\]/g)) counters.add(field);
   for (const [, field] of engine.matchAll(/"(engine_[a-z_]+)"/g)) counters.add(field);
   assert.deepEqual([...counters].sort(), Object.keys(schema.usage_counts.fields).sort());
-});
-
-test("feature events have registered fields and a public disclosure", () => {
-  for (const name of [
-    "split_view_opened",
-    "space_switched",
-    "sync_toggled",
-    "pip_shown",
-    "extension_installed",
-    "extensions_loaded",
-    "passkey_access_requested",
-    "translate_finished",
-    "browser_import",
-  ]) {
-    assert.ok(source.match(new RegExp('telemetry::record\\(\\s*"' + name + '"')), name);
-    assert.equal(schema[name].group, "Usage");
-    assert.ok(schema[name].line.trim());
-    assert.ok(Object.keys(schema[name].fields).length);
-  }
 });

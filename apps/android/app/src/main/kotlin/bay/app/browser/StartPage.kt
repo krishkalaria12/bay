@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import bay.app.AppModel
 import bay.app.Strings
-import bay.core.BrowserAction
 import bay.core.PinKind
 import bay.core.StartPageParts
 import bay.core.SyncStatus
@@ -209,7 +208,6 @@ private fun Parts(browser: BrowserModel, strings: Strings, shown: StartPageParts
                             recent.forEachIndexed { index, entry ->
                                 StartRow(app, strings, entry.url, pageTitle(entry.title, entry.url), index > 0, "start-recent-$index") {
                                     browser.open(OpenTarget.Url(entry.url), privately = false)
-                                    app.telemetry.browserAction(BrowserAction.START_RECENT, AppModel.now())
                                 }
                             }
                         }

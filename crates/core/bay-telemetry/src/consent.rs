@@ -10,7 +10,6 @@ pub struct Saved {
     pub ask_done_at: Option<f64>,
     pub install_id: Option<String>,
     pub crash_cursor: f64,
-    pub last_version: Option<String>,
     pub last_build: Option<String>,
     pub last_launch_at: Option<f64>,
     pub last_quit_at: Option<f64>,
