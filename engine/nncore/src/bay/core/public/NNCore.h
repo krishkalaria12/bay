@@ -168,6 +168,8 @@ typedef char* _Nullable (*NNCoreScriptletSource)(const char* frameURL, const cha
 - (void)engine:(NNCoreEngine*)engine
     extensionSidePanel:(NSDictionary<NSString*, id>*)panel
                    tab:(NNCoreTab*)tab;
+// A visible tab's action changed, or an extension changed its defaults.
+- (void)extensionActionsChanged;
 // Chrome's extension install prompt ("Add <extension>?": the Web Store, an extension asking
 // for more permissions, re-enabling one): JS ExtensionInstallPrompt without browserId,
 // {requestId, profile, id, name, version, type, icon (PNG data: URL or ""), permissions}.

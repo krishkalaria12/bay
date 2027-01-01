@@ -99,6 +99,8 @@
 #include "extensions/common/extension.h"
 #include "bay/core/nn_autofill_prompt.h"
 #include "bay/core/nn_browser.h"
+#include "bay/core/action_icon.h"
+#include "bay/core/action_updates.h"
 #include "bay/core/nn_extension_view.h"
 #include "bay/core/nn_installed_bubble.h"
 #include "bay/core/nn_lifetime.h"
@@ -267,12 +269,7 @@ NSString* PngDataURL(const gfx::Image& image) {
     return @"";
   }
   const gfx::ImageSkiaRep& rep = image.ToImageSkia()->GetRepresentation(2.0f);
-  std::optional<std::vector<uint8_t>> png = gfx::PNGCodec::EncodeBGRASkBitmap(
-      rep.GetBitmap(), /*discard_transparency=*/false);
-  if (!png) {
-    return @"";
-  }
-  return NS("data:image/png;base64," + base::Base64Encode(*png));
+  return NS(bay::ActionIconDataURL(rep.GetBitmap()));
 }
 
 // Chrome's automatic Picture in Picture (AutoPictureInPictureTabHelper: a page that handles
@@ -2106,6 +2103,12 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
     return states;
   }
   content::BrowserContext* context = _contents->GetBrowserContext();
+  static base::NoDestructor<bay::ActionUpdates> updates(base::BindRepeating([] {
+    if ([g_delegate respondsToSelector:@selector(extensionActionsChanged)]) {
+      [g_delegate extensionActionsChanged];
+    }
+  }));
+  updates->Watch(context);
   const int tab_id = self.tabId;
   for (NSString* extensionId in extensionIds) {
     const extensions::Extension* extension =

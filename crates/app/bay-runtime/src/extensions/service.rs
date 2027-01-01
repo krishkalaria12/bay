@@ -16,8 +16,27 @@ pub const RECONCILE_MS: f64 = 400.;
 /// An accepted install is read again after these.
 pub const INSTALL_SETTLE_FIRST_MS: f64 = 1500.;
 pub const INSTALL_SETTLE_LAST_MS: f64 = 3500.;
-/// How often the toolbar's actions and panels are looked at again: the engine has no event for them.
+/// Side panels still require a regular check. Actions use this as the initial retry delay.
 pub const ACTION_POLL_MS: f64 = 1500.;
+
+/// Engine events drive updates. Recheck the focused window occasionally for
+/// hosts without events, newly attached pages and late-loading default icons.
+#[derive(Default, Debug)]
+pub struct ActionPoll {
+    pub next: f64,
+    delay: f64,
+}
+
+impl ActionPoll {
+    pub fn refreshed(&mut self, now: f64, stable: bool) {
+        self.delay = if stable {
+            (self.delay * 2.).clamp(ACTION_POLL_MS, 30_000.)
+        } else {
+            ACTION_POLL_MS
+        };
+        self.next = now + self.delay;
+    }
+}
 
 pub fn actions_due(active: bool, last_poll: f64, now: f64) -> bool {
     active && now - last_poll >= ACTION_POLL_MS

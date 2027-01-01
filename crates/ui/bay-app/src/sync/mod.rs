@@ -235,6 +235,7 @@ impl HttpClient for EngineHttp {
             "headers": request.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
             "binary": true,
         });
+        let listing = request.method == "GET" && request.url.contains("/scopes/");
         if let Some(body) = &request.body {
             spec["bodyBase64"] =
                 Value::String(base64::engine::general_purpose::STANDARD.encode(body));
@@ -247,6 +248,9 @@ impl HttpClient for EngineHttp {
         let (answer, answered) = oneshot::channel();
         if !on_main(&self.main, move |_, _| {
             if DISPATCH.accepts(ticket) && !answer.is_canceled() {
+                if listing {
+                    crate::diagnostics::hit("sync_relay_scope_lists");
+                }
                 crate::platform::net::request(&spec, move |reply| {
                     let _ = answer.send(reply);
                 });

@@ -1104,6 +1104,7 @@ impl Engine {
             _ => {}
         }
         let (transport, mirror) = self.transport(folder)?;
+        let chain_state = block_on(transport.chain_state());
         self.share_links();
         let joining = self.doc.joining;
         if self.doc.types.settings {
@@ -1111,6 +1112,7 @@ impl Engine {
         }
         let adapters = self.app_adapters(retiring);
         let options = ScopeOptions {
+            chain_state,
             persist: self.persist_scope(APP_SCOPE),
             ..ScopeOptions::default()
         };
@@ -1160,6 +1162,7 @@ impl Engine {
             let owns = spaces.get(&space).copied().unwrap_or(false);
             let adapters = self.profile_adapters(&space, retire, owns);
             let options = ScopeOptions {
+                chain_state,
                 expired: Some(Arc::new(history_expired)),
                 persist: self.persist_scope(&scope),
                 ..ScopeOptions::default()

@@ -32,9 +32,11 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "Bay counts tabs opened, Space switches, splits, Peeks, Little Bay windows, Easels and folders created during each period. It counts use of the command bar, Library, Live Folders, Boosts, plugins, mods, translation, Picture in Picture and screenshots, plus times you enable sync or confirm Bay as default. It counts failed reads, failed or refused saves, password import and edit failures, failed imports, extension installs and translations, and plugin or browser processes that fail. It also counts commands sent to Bay by its command line tool and by coding agents. It counts how often the command bar reuses or rebuilds its suggestion source, without search terms or results.",
+      "line": "Bay counts tabs opened, Space switches, splits, Peeks, Little Bay windows, Easels and folders created during each period. It counts use of the command bar, Library, Live Folders, Boosts, plugins, mods, translation, Picture in Picture and screenshots, plus times you enable sync or confirm Bay as default. It counts failed reads, failed or refused saves, password import and edit failures, failed imports, extension installs and translations, and plugin or browser processes that fail. It also counts commands sent to Bay by its command line tool and by coding agents. It counts how often the command bar reuses or rebuilds its suggestion source, without search terms or results. It counts extension action reads and requests to list sync relay changes, without extension IDs, addresses or sync contents.",
       "fields": {
         "period_minutes": "number",
+        "extension_action_reads": "number",
+        "sync_relay_scope_lists": "number",
         "command_bar_source_reused": "number",
         "command_bar_source_rebuilt": "number",
         "session_saves_failed": "number",

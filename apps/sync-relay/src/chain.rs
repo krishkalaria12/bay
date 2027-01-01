@@ -6,6 +6,7 @@
 //! keeps only the secret's SHA-256, and every later request must carry the same secret.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -234,11 +235,7 @@ fn write_file(sql: &impl ChainSql, scope: &str, id: &str, data: &[u8], now_ms: i
     bump_version(sql)
 }
 
-fn read_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<protocol::ReadAnswer> {
-    if ids.is_empty() {
-        return Ok(protocol::ReadAnswer::default());
-    }
-
+fn read_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<Vec<u8>> {
     let unique = unique_ids(ids);
     let mut sizes: HashMap<String, i64> = HashMap::with_capacity(unique.len());
     for chunk in unique.chunks(SQL_CHUNK) {
@@ -272,52 +269,83 @@ fn read_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<protoc
         bytes += size;
     }
 
-    if selected.is_empty() {
-        return Ok(protocol::ReadAnswer {
-            files: Vec::new(),
-            missing,
-            later,
-        });
-    }
-
-    let mut unique_selected: Vec<&str> = Vec::with_capacity(selected.len());
-    let mut raw_files: HashMap<String, Vec<u8>> = HashMap::with_capacity(selected.len());
-    for &(id, size) in &selected {
-        if !raw_files.contains_key(id) {
-            unique_selected.push(id);
-            raw_files.insert(id.to_owned(), Vec::with_capacity(size));
+    // Write the ReadAnswer wire format directly into one reserved response.
+    // Keep SQL parts in their original allocations and release each file as
+    // it is encoded. Base64's alphabet needs no JSON escaping.
+    let capacity = selected
+        .iter()
+        .map(|(_, size)| size.div_ceil(3) * 4)
+        .sum::<usize>()
+        + ids.len() * (protocol::TAG_LEN + 32)
+        + 64;
+    let mut body = Vec::with_capacity(capacity);
+    body.extend_from_slice(br#"{"files":["#);
+    let mut encoded: HashMap<&str, std::ops::Range<usize>> = HashMap::new();
+    let mut remaining = selected.as_slice();
+    while !remaining.is_empty() {
+        // Keep small files batched, but avoid materializing a full 8 MiB
+        // result set when each row is itself a large blob.
+        let mut count = 1;
+        let mut size = remaining[0].1;
+        while count < remaining.len().min(SQL_CHUNK) && size + remaining[count].1 <= PART {
+            size += remaining[count].1;
+            count += 1;
         }
-    }
-
-    for chunk in unique_selected.chunks(SQL_CHUNK) {
-        let query = format!(
-            "SELECT id, data FROM parts WHERE scope = ? AND id IN ({}) ORDER BY id, n",
-            placeholders(chunk.len())
-        );
-        for (id, part) in sql.query_id_blobs(&query, Some(scope_and_ids(scope, chunk)))? {
-            if let Some(buf) = raw_files.get_mut(&id) {
-                buf.extend_from_slice(&part);
+        let (chunk, rest) = remaining.split_at(count);
+        remaining = rest;
+        let wanted: Vec<_> = chunk
+            .iter()
+            .map(|&(id, _)| id)
+            .filter(|id| !encoded.contains_key(id))
+            .collect();
+        let mut raw_files: HashMap<String, Vec<Vec<u8>>> = HashMap::new();
+        if !wanted.is_empty() {
+            let query = format!(
+                "SELECT id, data FROM parts WHERE scope = ? AND id IN ({}) ORDER BY id, n",
+                placeholders(wanted.len())
+            );
+            for (id, part) in sql.query_id_blobs(&query, Some(scope_and_ids(scope, &wanted)))? {
+                raw_files.entry(id).or_default().push(part);
             }
         }
-    }
-
-    let mut files = Vec::with_capacity(selected.len());
-    for (id, size) in selected {
-        let data = raw_files.get_mut(id).expect("selected id pre-inserted");
-        if data.len() != size {
-            data.resize(size, 0);
+        for &(id, size) in chunk {
+            if !encoded.is_empty() {
+                body.push(b',');
+            }
+            if let Some(range) = encoded.get(id) {
+                body.extend_from_within(range.clone());
+                continue;
+            }
+            let start = body.len();
+            body.extend_from_slice(br#"{"id":"#);
+            serde_json::to_writer(&mut body, id)?;
+            body.extend_from_slice(br#","data":""#);
+            let mut encoder = base64::write::EncoderWriter::new(
+                &mut body,
+                &base64::engine::general_purpose::STANDARD,
+            );
+            let mut left = size;
+            for part in raw_files.remove(id).unwrap_or_default() {
+                let n = left.min(part.len());
+                encoder.write_all(&part[..n])?;
+                left -= n;
+            }
+            // Preserve the old zero padding for an incomplete multipart file.
+            if left != 0 {
+                encoder.write_all(&vec![0; left])?;
+            }
+            encoder.finish()?;
+            drop(encoder);
+            body.extend_from_slice(br#""}"#);
+            encoded.insert(id, start..body.len());
         }
-        files.push(protocol::ReadFile {
-            id: id.to_owned(),
-            data: protocol::base64(data),
-        });
     }
-
-    Ok(protocol::ReadAnswer {
-        files,
-        missing,
-        later,
-    })
+    body.extend_from_slice(br#"],"missing":"#);
+    serde_json::to_writer(&mut body, &missing)?;
+    body.extend_from_slice(br#","later":"#);
+    serde_json::to_writer(&mut body, &later)?;
+    body.push(b'}');
+    Ok(body)
 }
 
 fn remove_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<()> {
@@ -445,7 +473,7 @@ impl Chain {
         )
     }
 
-    fn read(&self, scope: &str, ids: &[String]) -> Result<protocol::ReadAnswer> {
+    fn read(&self, scope: &str, ids: &[String]) -> Result<Vec<u8>> {
         let sql = self.state.storage().sql();
         read_scope(&WorkerSql(&sql), scope, ids)
     }
@@ -548,7 +576,9 @@ impl DurableObject for Chain {
             if !self.authorized(&hash)? {
                 return util::fail(403, "auth", None);
             }
-            return util::json(&self.read(scope, &body.ids)?);
+            let response = Response::from_bytes(self.read(scope, &body.ids)?)?;
+            response.headers().set("content-type", "application/json")?;
+            return Ok(response);
         }
 
         // POST …/scopes/{scope}/remove {ids}
@@ -849,6 +879,10 @@ mod tests {
         }
     }
 
+    fn decoded(sql: &MockSql, scope: &str, ids: &[String]) -> Result<protocol::ReadAnswer> {
+        Ok(serde_json::from_slice(&read_scope(sql, scope, ids)?)?)
+    }
+
     fn tag(n: usize) -> String {
         format!("file{n:022}")
     }
@@ -871,7 +905,7 @@ mod tests {
         // Request in reverse order to prove exact caller order is preserved across chunks.
         let requested: Vec<String> = ids.iter().rev().cloned().collect();
         sql.reset_counters();
-        let answer = read_scope(&sql, "scope-a", &requested).unwrap();
+        let answer = decoded(&sql, "scope-a", &requested).unwrap();
         let read_queries = sql.queries();
 
         assert_eq!(answer.files.len(), 500);
@@ -901,13 +935,13 @@ mod tests {
         assert_eq!(sql.full_table_scans(), 0);
 
         // Scope-b remained intact, scope-a is empty.
-        let leftover = read_scope(&sql, "scope-b", &[tag(999)]).unwrap();
+        let leftover = decoded(&sql, "scope-b", &[tag(999)]).unwrap();
         assert_eq!(leftover.files.len(), 1);
         assert_eq!(
             STANDARD.decode(&leftover.files[0].data).unwrap(),
             b"keep-other-scope"
         );
-        let gone = read_scope(&sql, "scope-a", &ids).unwrap();
+        let gone = decoded(&sql, "scope-a", &ids).unwrap();
         assert!(gone.files.is_empty());
         assert_eq!(gone.missing.len(), 500);
         // Only 8 size lookups (0 parts queries because nothing existed).
@@ -930,7 +964,7 @@ mod tests {
         // 5 MB fits; missing1 -> missing; 4 MB overflows 8 MB -> later;
         // 2 MB_a fits (5 + 2 = 7 <= 8); missing2 -> missing; 2 MB_b overflows (7 + 2 > 8) -> later.
         let req = vec![tag(1), tag(91), tag(2), tag(3), tag(92), tag(4)];
-        let ans = read_scope(&sql, "s", &req).unwrap();
+        let ans = decoded(&sql, "s", &req).unwrap();
         assert_eq!(
             ans.files.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
             vec![tag(1), tag(3)]
@@ -940,9 +974,17 @@ mod tests {
         assert_eq!(ans.missing, vec![tag(91), tag(92)]);
         assert_eq!(ans.later, vec![tag(2), tag(4)]);
 
+        let duplicates = decoded(&sql, "s", &[tag(3), tag(4), tag(3)]).unwrap();
+        assert_eq!(duplicates.files.len(), 3);
+        assert_eq!(duplicates.files[0], duplicates.files[2]);
+        assert_eq!(
+            STANDARD.decode(&duplicates.files[1].data).unwrap(),
+            two_mb_b
+        );
+
         // Empty read executes 0 queries.
         sql.reset_counters();
-        let empty = read_scope(&sql, "s", &[]).unwrap();
+        let empty = decoded(&sql, "s", &[]).unwrap();
         assert_eq!(empty, protocol::ReadAnswer::default());
         assert_eq!(sql.queries(), 0);
 
@@ -950,7 +992,7 @@ mod tests {
         let nine_mb = vec![0x99u8; 9 * 1024 * 1024];
         write_file(&sql, "big", &tag(10), &nine_mb, 10).unwrap();
         write_file(&sql, "big", &tag(11), b"tiny", 11).unwrap();
-        let big_ans = read_scope(&sql, "big", &[tag(10), tag(11)]).unwrap();
+        let big_ans = decoded(&sql, "big", &[tag(10), tag(11)]).unwrap();
         assert_eq!(big_ans.files.len(), 1);
         assert_eq!(big_ans.files[0].id, tag(10));
         assert_eq!(

@@ -3,12 +3,13 @@
 //! devices on the relay read one chain. A file once on both and then gone from one was removed there (a device compacted
 //! it): it's removed from the other too, never copied back.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::scope::SnapshotFile;
-use bay_core::sync::transport::{Listing, RelayTransport, Transport, TransportError};
+use bay_core::sync::transport::{
+    BatchSink, ChainState, Listing, RelayTransport, Transport, TransportError,
+};
 use bay_sync::SyncKeys;
 use futures::stream::{self, StreamExt};
 
@@ -150,34 +151,90 @@ impl Transport for MirrorTransport {
     }
 
     async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
+        let mut files = Vec::new();
+        let mut listing = self
+            .read_batches(scope, known, false, &mut |batch| {
+                files.extend(batch);
+                Ok(())
+            })
+            .await?;
+        listing.files.extend(files);
+        Ok(listing)
+    }
+
+    async fn chain_state(&self) -> Option<ChainState> {
+        self.relay.chain_state().await
+    }
+
+    async fn read_batches(
+        &self,
+        scope: &str,
+        known: &[String],
+        unchanged: bool,
+        sink: &mut BatchSink<'_>,
+    ) -> Result<Listing, TransportError> {
         let both: HashSet<String> = self.with_both(scope, |both| both.iter().cloned().collect());
         let known_set: HashSet<&str> = known.iter().map(String::as_str).collect();
         let mut on_folder = self.folder.read(scope, known).await?;
-        // Files already decrypted cleanly from the local folder don't need their bodies re-downloaded from the relay.
-        let relay_known: Cow<'_, [String]> = if on_folder.files.is_empty() {
-            Cow::Borrowed(known)
-        } else {
-            let mut ids = Vec::with_capacity(known.len() + on_folder.files.len());
-            ids.extend(known.iter().cloned());
-            for (id, _) in &on_folder.files {
-                if !known_set.contains(id.as_str()) {
-                    ids.push(id.clone());
-                }
-            }
-            Cow::Owned(ids)
-        };
-        let mut on_relay = self.relay.read(scope, &relay_known).await?;
-        let (folder_ids, relay_ids) = (on_folder.present.clone(), on_relay.present.clone());
+        let folder_ids = on_folder.present.clone();
         let in_folder: HashSet<&str> = folder_ids.iter().map(String::as_str).collect();
+        // A relay version says nothing about changes to the local folder.
+        // Only a fully mirrored, locally unchanged scope can reuse its listing.
+        if unchanged
+            && on_folder.files.is_empty()
+            && on_folder.damaged.is_empty()
+            && on_folder.pending.is_empty()
+            && both.len() == in_folder.len()
+            && both.len() == known_set.len()
+            && both
+                .iter()
+                .all(|id| in_folder.contains(id.as_str()) && known_set.contains(id.as_str()))
+        {
+            return Ok(on_folder);
+        }
+
+        // Fetch known names again only when the folder needs their bodies.
+        let relay_known: Vec<_> = known
+            .iter()
+            .filter(|id| in_folder.contains(id.as_str()) || both.contains(*id))
+            .cloned()
+            .chain(on_folder.files.iter().map(|(id, _)| id.clone()))
+            .collect();
+        let mut copied_to_folder = HashSet::new();
+        let mut recovered = Vec::new();
+        let mut on_relay = self
+            .relay
+            .read_batches(scope, &relay_known, false, &mut |batch| {
+                let mut fresh = Vec::new();
+                for (id, payload) in batch {
+                    if in_folder.contains(id.as_str()) {
+                        // A local placeholder or damaged file may need this copy.
+                        recovered.push((id, payload));
+                    } else if !both.contains(&id) {
+                        // Never resurrect a file deleted locally after mirroring.
+                        self.folder.write_as(scope, &id, &payload)?;
+                        self.record_both(scope, &id);
+                        copied_to_folder.insert(id.clone());
+                        if !known_set.contains(id.as_str()) {
+                            fresh.push((id, payload));
+                        }
+                    }
+                }
+                sink(fresh)
+            })
+            .await?;
+        on_relay.files = recovered;
+        let relay_ids = on_relay.present.clone();
         let in_relay: HashSet<&str> = relay_ids.iter().map(String::as_str).collect();
         // Gone from one side after both had it: removed there.
         let (mut remove_from_folder, mut copy_to_relay): (Vec<_>, Vec<_>) =
             only(&folder_ids, &in_relay)
                 .into_iter()
                 .partition(|id| both.contains(id));
-        let (remove_from_relay, copy_to_folder): (Vec<_>, Vec<_>) = only(&relay_ids, &in_folder)
+        let remove_from_relay: Vec<_> = only(&relay_ids, &in_folder)
             .into_iter()
-            .partition(|id| both.contains(id));
+            .filter(|id| both.contains(id))
+            .collect();
 
         // Remember a refusal independently of "both", including across restarts. Filter
         // before the second read so a known large file stays sealed on idle cycles.
@@ -202,15 +259,6 @@ impl Transport for MirrorTransport {
             on_folder = self
                 .folder
                 .read(scope, &without(known, &copy_to_relay))
-                .await?;
-        }
-        if copy_to_folder
-            .iter()
-            .any(|id| known_set.contains(id.as_str()))
-        {
-            on_relay = self
-                .relay
-                .read(scope, &without(&relay_known, &copy_to_folder))
                 .await?;
         }
         let payloads: HashMap<&str, &str> = on_folder
@@ -242,14 +290,6 @@ impl Transport for MirrorTransport {
                 if copied {
                     copied_to_relay.insert(id);
                 }
-            }
-        }
-        let mut copied_to_folder: HashSet<&str> = HashSet::with_capacity(copy_to_folder.len());
-        for id in &copy_to_folder {
-            if let Some(payload) = payloads.get(id.as_str()) {
-                self.folder.write_as(scope, id, payload)?;
-                self.record_both(scope, id);
-                copied_to_folder.insert(id.as_str());
             }
         }
         for (id, payload) in oversized {
