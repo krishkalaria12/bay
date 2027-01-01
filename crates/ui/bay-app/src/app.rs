@@ -290,9 +290,6 @@ pub(crate) fn launch() {
         bay_widgets::text_input::bind_keys(cx);
         cx.set_hover_fade(Duration::from_secs_f64(bay_theme::design::motion::HOVER));
         crate::platform::a11y::start(cx);
-        crate::platform::caption::set_button_observer(|_| {
-            crate::diagnostics::hit("window_caption_clicks");
-        });
         crate::platform::caption::start(cx);
         crate::import::native::start(cx);
         crate::window::bind_keys(cx);
@@ -1382,16 +1379,6 @@ impl Shell {
         self.sync_due = false;
         let scale = self.store.settings.interface_scale();
         if scale != cx.interface_scale() {
-            if !self.open.is_empty()
-                && self
-                    .store
-                    .ui
-                    .focused_window_id
-                    .as_ref()
-                    .is_some_and(|id| crate::feature_metrics::counted(&self.store, id))
-            {
-                crate::diagnostics::hit("interface_scale_changes");
-            }
             cx.set_interface_scale(scale);
         }
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
@@ -1787,11 +1774,8 @@ impl Shell {
             }
             PageOp::SetWarm { tab_id, warm } => {
                 if let Some(live) = self.live.get_mut(&tab_id) {
-                    if warm {
-                        if self.lifecycle.frozen.remove(&tab_id) {
-                            live.page.set_frozen(false);
-                        }
-                        crate::diagnostics::hit("space_swipe_previews");
+                    if warm && self.lifecycle.frozen.remove(&tab_id) {
+                        live.page.set_frozen(false);
                     }
                     live.warm = warm;
                     live.page.set_warm(warm);
@@ -2205,15 +2189,6 @@ impl Shell {
                 };
                 let counted = self.nonprivate_tab(&tab_id).is_some();
                 if counted {
-                    if matches!(&event, PageEvent::Navigation(n) if n.pending_site_change && n.is_loading)
-                        && !self
-                            .store
-                            .live
-                            .get(&tab_id)
-                            .is_some_and(|l| l.pending_site_change)
-                    {
-                        crate::diagnostics::hit("favicon_pending_site_changes");
-                    }
                     crate::diagnostics::page_event(token, &event, &payload, || {
                         bay_runtime::lifecycle::shown_tabs(&self.store).contains(&tab_id)
                     });
@@ -2644,7 +2619,6 @@ impl Shell {
                 }
             }
             Inbound::App(AppEvent::AdoptPage(offer)) => {
-                let windows = self.store.windows.len();
                 if !host::adoption::accept(
                     &mut self.store,
                     host::adoption::Offer {
@@ -2664,13 +2638,6 @@ impl Shell {
                     host::release_page_offer(&offer.adopt_id);
                 } else {
                     self.pending_offers.track(&self.store, &offer.adopt_id);
-                    if offer.source_offer.is_some() && !offer.incognito {
-                        if self.store.windows.len() > windows {
-                            crate::diagnostics::hit("chromium_sibling_windows_opened");
-                        } else {
-                            crate::diagnostics::hit("chromium_tabs_grouped");
-                        }
-                    }
                 }
             }
             Inbound::App(AppEvent::LittleBay) => {
@@ -3055,22 +3022,13 @@ impl Shell {
                 self.save_warnings = warnings;
                 cx.refresh_windows();
             }
-            let report = saver.take_report();
-            if report.archive_writes > 0 {
-                crate::diagnostics::add("archive_writes", report.archive_writes);
-            }
-            if report.page_saves_deferred > 0 {
-                crate::diagnostics::hit("page_saves_deferred");
-            }
-            if report.failed > 0 {
-                crate::diagnostics::add("session_saves_failed", report.failed);
+            let failed = saver.take_failed_writes();
+            if failed > 0 {
+                crate::diagnostics::add("session_saves_failed", failed);
                 crate::telemetry::emit(
                     "log",
                     serde_json::json!({"level":"error","message":"Session save failed"}),
                 );
-            }
-            if report.recovered > 0 {
-                crate::diagnostics::add("session_saves_recovered", report.recovered);
             }
         }
         if changed {

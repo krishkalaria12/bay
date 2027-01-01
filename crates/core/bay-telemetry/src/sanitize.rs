@@ -155,8 +155,8 @@ mod tests {
     #[test]
     fn hostile_keys_and_incorrect_types_never_reach_an_otlp_record() {
         use serde_json::json;
-        let malicious = json!({"__proto__":{"tabs_opened":9},"constructor":"bad","prototype":"bad","tabs_opened":3,"windows_opened":false,
-             "spaces_opened":[1],"period_minutes":"https://secret.example","tabs_opened\n":"bad","$session_id":"bad","watch_report":"bad","url":"bad"});
+        let malicious = json!({"__proto__":{"tabs_opened":9},"constructor":"bad","prototype":"bad","tabs_opened":3,"splits_opened":false,
+             "spaces_switched":[1],"period_minutes":"https://secret.example","tabs_opened\n":"bad","$session_id":"bad","watch_report":"bad","url":"bad"});
         assert_eq!(
             clean_properties("usage_counts", &malicious),
             Some(json!({"tabs_opened":3}))

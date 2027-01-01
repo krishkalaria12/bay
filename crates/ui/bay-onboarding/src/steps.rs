@@ -178,10 +178,9 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                 });
                 view.default_request = Some(cx.spawn(async move |this, cx| {
                     let set = rx.await.unwrap_or(false);
-                    host.finished(
-                        period,
-                        bay_host::FeatureOutcome::DefaultBrowserConfirmed(set),
-                    );
+                    if set {
+                        host.finished(period, bay_host::FeatureOutcome::DefaultBrowserConfirmed);
+                    }
                     if let Some(patch) = logic::trial_patch(set, s.check_in, super::now()) {
                         super::save(host.data_dir(), patch);
                     }

@@ -205,7 +205,6 @@ impl SettingsHost for ShellHost {
         match pane {
             "plugins" => crate::diagnostics::hit("plugins_opened"),
             "liveFolders" => crate::diagnostics::hit("live_folders_opened"),
-            "syncContents" | "syncDevices" => crate::diagnostics::hit("sync_opened"),
             _ => {}
         }
         crate::telemetry::settings(Page::of(pane).section().id);

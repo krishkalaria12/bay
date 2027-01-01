@@ -638,7 +638,6 @@ impl BrowserWindow {
             self.caption_hide = None;
             if !self.caption_hover {
                 self.caption_hover = true;
-                crate::diagnostics::hit("window_controls_revealed");
                 cx.notify();
             }
         } else if self.caption_hover && self.caption_hide.is_none() {
@@ -790,9 +789,6 @@ impl BrowserWindow {
                 .unwrap_or(0)
         };
         let next = bay_runtime::desktop_shortcuts::adjacent_region(current, pages, reverse);
-        if crate::telemetry::sharing() && crate::feature_metrics::counted(b, &self.id) {
-            crate::diagnostics::hit("focus_region_cycle");
-        }
         self.sidebar.keyboard_row = None;
         if next == pages + 1 {
             let top = b.windows.get(&self.id).is_some_and(|w| {
@@ -845,9 +841,6 @@ impl BrowserWindow {
         });
         if !top {
             return self.focus_sidebar(window, cx);
-        }
-        if crate::feature_metrics::counted(b, &self.id) {
-            crate::diagnostics::hit("tab_strip_focus");
         }
         self.shell.update(cx, |shell, cx| {
             let b = &mut shell.store;
@@ -1644,7 +1637,6 @@ impl Render for BrowserWindow {
                             if event.click_count == 2 {
                                 window.zoom_window();
                             } else {
-                                crate::diagnostics::hit("top_edge_move_requests");
                                 window.start_window_move();
                             }
                         })

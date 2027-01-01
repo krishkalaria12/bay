@@ -100,10 +100,6 @@ impl ServiceParent {
         args: &serde_json::Value,
         done: impl FnOnce(Result<serde_json::Value, String>) + 'static,
     ) {
-        if self.window.is_none() && bay_engine::chromium::services::requires_window(module, method)
-        {
-            (crate::hooks::hooks().picker_without_window)();
-        }
         bay_engine::chromium::services::call_parented(self.window, module, method, args, done);
     }
 }

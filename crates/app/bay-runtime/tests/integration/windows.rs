@@ -276,8 +276,7 @@ fn a_failed_save_is_tried_again_without_another_change() {
     assert!(saver.tick(&b).unwrap());
     assert!(folder.join("session.json").exists());
     assert!(!saver.pending());
-    let report = saver.take_report();
-    assert_eq!((report.failed, report.recovered), (2, 1));
+    assert_eq!(saver.take_failed_writes(), 2);
 }
 
 #[test]
@@ -541,7 +540,6 @@ fn fifty_flashing_pages_share_one_bounded_save() {
         writes += usize::from(saver.tick(&b).unwrap());
     }
     assert_eq!(writes, 3);
-    assert!(saver.take_report().page_saves_deferred > 0);
     b.advance(saver.due_at().unwrap() - b.now());
     assert!(saver.tick(&b).unwrap());
     assert!(!saver.pending());

@@ -1803,14 +1803,6 @@ pub fn click_tab(
         }
         anchors.insert(w.clone(), t.clone());
         b.set_selection(&w, &[]);
-        if b.tabs.get(&t).is_some_and(|tab| {
-            tab.pinned
-                && b.windows
-                    .get(&w)
-                    .is_some_and(|win| tab.space_id != win.space_id)
-        }) {
-            crate::diagnostics::hit("shared_favorites_opened");
-        }
         if b.windows.get(&w).is_some_and(|win| !win.incognito)
             && b.tabs
                 .get(&t)

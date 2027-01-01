@@ -180,7 +180,6 @@ fn check_in_body(view: &NewTab, roles: &Roles) -> Div {
             Button::new(command, label, roles)
                 .kind(ButtonKind::Plain)
                 .on_click(move |_, _, cx| {
-                    host.finished(host.sharing_period(), bay_host::FeatureOutcome::CheckInHelp);
                     super::cards::dismiss_check_in(cx);
                     if command == "sitePermissions" {
                         host.open_settings(Some(command), None, cx);
@@ -415,10 +414,6 @@ pub(super) fn start_row(
                         if bay_runtime::new_tab::previous_work(b, &w).as_ref() == Some(&id) {
                             b.close_panel(&w);
                             b.activate(&id, Some(&w));
-                            host.finished(
-                                host.sharing_period(),
-                                bay_host::FeatureOutcome::PreviousWorkOpened,
-                            );
                         }
                     });
                 },

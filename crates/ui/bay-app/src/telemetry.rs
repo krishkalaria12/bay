@@ -7,7 +7,6 @@ use crate::{
 use bay_runtime::telemetry::{
     self as runtime, Client, Delivery, QUEUE_DOC, STATE_DOC, Worker, daily::Daily, ids, keys,
 };
-use bay_state::store::Tally;
 use bay_widgets::ui::GlassState;
 use gpui::App;
 use serde_json::{Value, json};
@@ -36,13 +35,11 @@ struct Telemetry {
     watch_clock: Instant,
     summary_at: Instant,
     last_pane: Option<String>,
-    /// The browser's opened counts when last read; what opened since is in `opened`.
-    observed: Option<Tally>,
-    /// The browser's `tabs_held_back` when last read.
-    held_back: u64,
+    /// The browser's opened tab count when last read; what opened since is in `opened`.
+    observed: Option<usize>,
     /// Whether to ask the content blocker how soon it was ready: once a launch, after `app_launched`.
     blocker_due: bool,
-    opened: [usize; 3],
+    opened: usize,
     request: Option<(u64, net::RequestToken)>,
     daily_request: Option<net::RequestToken>,
     dirty_since: Option<Instant>,
@@ -186,21 +183,15 @@ impl Telemetry {
         self.last_pane = None;
         self.observed = None;
         self.blocker_due = false;
-        self.opened = [0; 3];
+        self.opened = 0;
         self.summary_at = Instant::now();
         self.launched_at = Instant::now();
         self.launch = None;
     }
     fn observe(&mut self, b: &bay_state::Browser) {
-        let now_opened = b.opened();
+        let now_opened = b.opened_tabs();
         if let Some(previous) = self.observed.replace(now_opened) {
-            self.opened[0] += now_opened.tabs.saturating_sub(previous.tabs);
-            self.opened[1] += now_opened.windows.saturating_sub(previous.windows);
-            self.opened[2] += now_opened.spaces.saturating_sub(previous.spaces);
-        }
-        let held_back = b.tabs_held_back - std::mem::replace(&mut self.held_back, b.tabs_held_back);
-        if held_back > 0 {
-            diagnostics::add("tabs_held_back", held_back);
+            self.opened += now_opened.saturating_sub(previous);
         }
         let today = ids::day(now());
         let glass = GLASS.get();
@@ -223,13 +214,9 @@ impl Telemetry {
     }
     fn summarize(&mut self, force: bool) {
         let mut counts = diagnostics::counts();
-        for (key, n) in ["tabs_opened", "windows_opened", "spaces_opened"]
-            .into_iter()
-            .zip(std::mem::take(&mut self.opened))
-        {
-            if n > 0 {
-                counts[key] = json!(n);
-            }
+        let opened = std::mem::take(&mut self.opened);
+        if opened > 0 {
+            counts["tabs_opened"] = json!(opened);
         }
         if force || counts.as_object().is_some_and(|m| !m.is_empty()) {
             counts["period_minutes"] = json!(self.summary_at.elapsed().as_secs() / 60);
@@ -307,9 +294,8 @@ fn ensure_started() {
         watch_clock: at,
         last_pane: None,
         observed: None,
-        held_back: 0,
         blocker_due: false,
-        opened: [0; 3],
+        opened: 0,
         request: None,
         daily_request: None,
         dirty_since: Some(at),
@@ -890,9 +876,8 @@ mod tests {
             summary_at: at,
             last_pane: None,
             observed: None,
-            held_back: 0,
             blocker_due: false,
-            opened: [0; 3],
+            opened: 0,
             request: None,
             daily_request: None,
             dirty_since: None,
@@ -947,7 +932,7 @@ mod tests {
         let w = b.create_window(CreateWindow::default());
         let tab = b.new_tab(&w, page("https://a.com")).unwrap();
         c.observe(&b);
-        assert_eq!(c.opened, [0; 3]);
+        assert_eq!(c.opened, 0);
 
         let private = b.create_window(CreateWindow {
             incognito: true,
@@ -957,11 +942,11 @@ mod tests {
         b.open_peek(&tab, "https://a.com/story", None, None)
             .unwrap();
         c.observe(&b);
-        assert_eq!(c.opened, [0; 3]);
+        assert_eq!(c.opened, 0);
 
         let quick = b.new_tab(&w, page("https://c.com")).unwrap();
         b.close_tab(&quick);
         c.observe(&b);
-        assert_eq!(c.opened, [1, 0, 0]);
+        assert_eq!(c.opened, 1);
     }
 }
