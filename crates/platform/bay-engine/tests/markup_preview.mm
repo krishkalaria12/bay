@@ -8,12 +8,81 @@
 
 extern "C" void *bay_capture_preview_new(const uint8_t *, size_t, uint32_t, uint32_t, uint32_t, uint32_t);
 extern "C" bool bay_capture_preview_prepare(const uint8_t *, size_t, uint32_t, uint32_t, uint32_t, uint32_t, uint8_t *, size_t);
-extern "C" void *bay_capture_preview_from_baseline(const uint8_t *, size_t, uint32_t, uint32_t, uint32_t, uint32_t);
+extern "C" void *bay_capture_preview_from_baseline(const uint8_t *, size_t, uint32_t, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t);
 extern "C" bool bay_capture_preview_draw(void *, const char *, double, uint8_t *, size_t);
 extern "C" void bay_capture_preview_drop(void *);
 
+extern "C" char *bay_capture_markup(const char *, const char *, double);
+
+// Compare the interactive surface with an actual exported PNG, including a
+// tagged wide-gamut capture. Use solid interiors for the scaled samples since
+// the two resolutions antialias edges independently.
+static void CheckExport(NSColorSpace *space, unsigned scale) {
+  constexpr unsigned width = 640, height = 400;
+  std::vector<uint8_t> source(width * height * 4, 255);
+  auto cg = CGBitmapContextCreate(source.data(), width, height, 8, width * 4, space.CGColorSpace, kCGImageAlphaPremultipliedLast);
+  auto image = CGBitmapContextCreateImage(cg);
+  auto rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+  CGImageRelease(image);
+  CGContextRelease(cg);
+  NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"png"]];
+  assert([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES]);
+  const char *marks = R"([
+    {"shape":{"kind":"stroke","points":[[50,50],[550,50]]},"color":"#FF3B30","width":20},
+    {"shape":{"kind":"arrow","from":[50,120],"to":[550,120]},"color":"#34C759","width":6},
+    {"shape":{"kind":"stroke","points":[[50,180],[550,180]]},"color":"#0A84FF","width":32,"highlighter":true},
+    {"shape":{"kind":"text","at":[50,240],"size":80,"text":"Bay"},"color":"#1C1C1E"}
+  ])";
+  char *json = bay_capture_markup(path.UTF8String, marks, 4);
+  assert(json);
+  NSDictionary *result = [NSJSONSerialization JSONObjectWithData:[@(json) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  free(json);
+  auto png = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:result[@"path"]]];
+  assert(png.pixelsWide == width && png.pixelsHigh == height);
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:result[@"path"] error:nil];
+
+  const unsigned w = width / scale, h = height / scale;
+  std::vector<uint8_t> baseline(w * h * 4), out(baseline.size());
+  assert(bay_capture_preview_prepare(source.data(), source.size(), width, height, w, h, baseline.data(), baseline.size()));
+  NSData *profile = space.ICCProfileData;
+  auto preview = bay_capture_preview_from_baseline(baseline.data(), baseline.size(), width, height, w, h,
+                                                   static_cast<const uint8_t *>(profile.bytes), profile.length);
+  assert(preview && bay_capture_preview_draw(preview, marks, 4, out.data(), out.size()));
+  bay_capture_preview_drop(preview);
+  auto sample = [&](unsigned x, unsigned y) {
+    NSUInteger rgba[4] = {};
+    [png getPixel:rgba atX:x y:y];
+    size_t i = ((y / scale) * w + x / scale) * 4;
+    for (int c = 0; c < 3; ++c) assert(abs(int(out[i + 2 - c]) - int(rgba[c])) <= 1);
+  };
+  sample(200, 50);
+  sample(200, 120);
+  sample(510, 130); // Within the arrow head sized by pixels per point.
+  sample(200, 180);
+  sample(200, 200);
+  auto textBounds = [&](bool exported) {
+    int lo = width, hi = 0, top = height, bottom = 0;
+    int step = exported ? 1 : scale;
+    for (int y = 220; y < height; y += step) for (int x = 0; x < 300; x += step) {
+      NSUInteger rgba[4] = {};
+      if (exported) [png getPixel:rgba atX:x y:y];
+      if ((exported ? rgba[0] : out[((y / scale) * w + x / scale) * 4 + 2]) >= 128) continue;
+      lo = std::min(lo, x); hi = std::max(hi, x); top = std::min(top, y); bottom = std::max(bottom, y);
+    }
+    assert(hi > lo && bottom > top);
+    return std::vector<int>{lo, hi, top, bottom};
+  };
+  auto a = textBounds(true), b = textBounds(false);
+  for (int i = 0; i < 4; ++i) assert(abs(a[i] - b[i]) <= int(scale) * 2);
+}
+
 int main() {
   @autoreleasepool {
+    for (NSColorSpace *space in @[NSColorSpace.sRGBColorSpace, NSColorSpace.displayP3ColorSpace]) {
+      CheckExport(space, 1);
+      CheckExport(space, 2);
+    }
     std::vector<uint8_t> source(16 * 16 * 4);
     for (size_t y = 0; y < 16; ++y) for (size_t x = 0; x < 16; ++x) {
       const size_t i = (y * 16 + x) * 4;
@@ -24,7 +93,7 @@ int main() {
     assert(!bay_capture_preview_new(source.data(), source.size(), 16, 16, 2048, 2048));
     std::vector<uint8_t> baseline(source.size());
     assert(bay_capture_preview_prepare(source.data(), source.size(), 16, 16, 16, 16, baseline.data(), baseline.size()));
-    void *preview = bay_capture_preview_from_baseline(baseline.data(), baseline.size(), 16, 16, 16, 16);
+    void *preview = bay_capture_preview_from_baseline(baseline.data(), baseline.size(), 16, 16, 16, 16, nullptr, 0);
     assert(preview);
     std::vector<uint8_t> out(source.size());
     assert(bay_capture_preview_draw(preview, "[]", 1, out.data(), out.size()));
@@ -51,7 +120,7 @@ int main() {
     std::fill(source.begin(), source.end(), 0);
     source.clear(); source.shrink_to_fit(); // The original source is gone before the UI installs its surface.
     started = std::chrono::steady_clock::now();
-    preview = bay_capture_preview_from_baseline(baseline.data(), baseline.size(), 4000, 3000, 1400, 1050);
+    preview = bay_capture_preview_from_baseline(baseline.data(), baseline.size(), 4000, 3000, 1400, 1050, nullptr, 0);
     assert(preview);
     const auto install_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     baseline.clear(); baseline.shrink_to_fit();

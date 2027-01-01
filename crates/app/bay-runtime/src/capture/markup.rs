@@ -60,9 +60,10 @@ pub struct Mark {
 #[derive(Clone, Debug, Default)]
 pub struct Markup {
     pub pixels: (f64, f64),
-    pub marks: Vec<Mark>,
+    marks: Vec<Mark>,
+    revision: u64,
     undone: Vec<Mark>,
-    pub current: Option<Mark>,
+    current: Option<Mark>,
 }
 
 /// A retina preview fitted to its viewport, capped at 2 Mi pixels and a 2048-pixel edge.
@@ -135,6 +136,24 @@ impl Markup {
         }
     }
 
+    pub fn settled(&self) -> &[Mark] {
+        &self.marks
+    }
+
+    pub fn current(&self) -> Option<&Mark> {
+        self.current.as_ref()
+    }
+
+    /// Only the live highlighter needs the bitmap's multiply blend. Other tools
+    /// draw their current mark as vectors over the unchanged settled bitmap.
+    pub fn highlighting(&self) -> bool {
+        self.current().is_some_and(|m| m.highlighter)
+    }
+
+    pub fn preview_revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.marks.is_empty()
     }
@@ -163,6 +182,9 @@ impl Markup {
             Tool::Rect => Shape::Rect { from: at, to: at },
             Tool::Oval => Shape::Oval { from: at, to: at },
         };
+        if self.highlighting() || tool == Tool::Highlighter {
+            self.revision += 1;
+        }
         self.current = Some(Mark {
             shape,
             color: color.to_owned(),
@@ -177,6 +199,9 @@ impl Markup {
         let Some(mark) = self.current.as_mut() else {
             return;
         };
+        if mark.highlighter {
+            self.revision += 1;
+        }
         match &mut mark.shape {
             Shape::Stroke { points } => {
                 // A highlighter held with ⇧ keeps to its first row, as a marker along a line of text.
@@ -229,18 +254,21 @@ impl Markup {
     }
 
     fn add(&mut self, mark: Mark) {
+        self.revision += 1;
         self.marks.push(mark);
         self.undone.clear();
     }
 
     pub fn undo(&mut self) {
         if let Some(last) = self.marks.pop() {
+            self.revision += 1;
             self.undone.push(last);
         }
     }
 
     pub fn redo(&mut self) {
         if let Some(next) = self.undone.pop() {
+            self.revision += 1;
             self.marks.push(next);
         }
     }
@@ -249,6 +277,7 @@ impl Markup {
         if self.marks.is_empty() {
             return;
         }
+        self.revision += 1;
         self.undone = self.marks.drain(..).rev().collect();
     }
 
@@ -257,8 +286,11 @@ impl Markup {
         serde_json::to_string(&self.marks).unwrap_or_else(|_| "[]".into())
     }
 
-    /// The on-screen compositor includes the stroke still under the pointer.
+    /// Only live highlighter strokes are baked into the on-screen bitmap.
     pub fn preview_json(&self) -> String {
+        if !self.highlighting() {
+            return self.to_json();
+        }
         serde_json::to_string(
             &self
                 .marks
@@ -273,6 +305,40 @@ impl Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_changes_on_history_edits_and_live_highlighting_only() {
+        let mut m = Markup::new((400., 300.));
+        let mut previous = m.preview_revision();
+        let mut changed = |m: &Markup| {
+            assert!(m.preview_revision() > previous);
+            previous = m.preview_revision();
+        };
+        m.add_text((1., 2.), "label", 28., "#FFFFFF");
+        changed(&m);
+        let settled = m.preview_revision();
+        m.press(Tool::Pen, (5., 6.), "#000000", 2., 2.);
+        m.drag((40., 60.), false);
+        assert_eq!(m.preview_revision(), settled);
+        assert_eq!(m.preview_json(), m.to_json());
+        m.release(2.);
+        changed(&m);
+        m.undo();
+        changed(&m);
+        m.redo();
+        changed(&m);
+        m.clear();
+        changed(&m);
+        m.press(Tool::Highlighter, (2., 2.), "#FFFF00", 4., 2.);
+        changed(&m);
+        m.drag((8., 10.), false);
+        changed(&m);
+        let live = m.preview_json();
+        m.release(2.);
+        changed(&m);
+        assert_eq!(live, m.preview_json());
+        assert_eq!(live, m.to_json());
+    }
 
     #[test]
     fn draft_preview_includes_current_marks_but_export_does_not() {
