@@ -133,6 +133,13 @@ impl CommandBarHost for ShellHost {
     fn query_timing(&self, started: bool) {
         crate::diagnostics::omnibox(started);
     }
+    fn source_reused(&self, reused: bool) {
+        if reused {
+            crate::diagnostics::hit("command_bar_source_reused");
+        } else {
+            crate::diagnostics::hit("command_bar_source_rebuilt");
+        }
+    }
     fn revision(&self, cx: &App) -> u64 {
         self.0.read(cx).revision()
     }

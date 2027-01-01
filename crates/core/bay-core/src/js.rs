@@ -150,15 +150,34 @@ pub use round as math_round;
 
 pub use bay_url::encode_uri_component;
 
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[inline]
+fn decode_hex_pair(bytes: &[u8], at: usize) -> Option<u8> {
+    let hi = hex_nibble(*bytes.get(at)?)?;
+    let lo = hex_nibble(*bytes.get(at + 1)?)?;
+    Some((hi << 4) | lo)
+}
+
 /// `decodeURIComponent`, or `None` where it throws: a `%` without two hex digits, or bytes that aren't UTF-8.
 pub fn decode_uri_component(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Some(text.to_owned());
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let hex = text.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            out.push(decode_hex_pair(bytes, i + 1)?);
             i += 3;
         } else {
             out.push(bytes[i]);
@@ -166,6 +185,51 @@ pub fn decode_uri_component(text: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
+}
+
+/// Whether `decode_uri_component(text)` would succeed, without heap allocation.
+pub fn is_valid_uri_component(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return true;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        // `text` is valid UTF-8, so every literal run begins and ends on a UTF-8 character boundary.
+        // Therefore the decoded stream is valid UTF-8 iff every `%XX` run decodes to valid UTF-8.
+        let Some(b0) = decode_hex_pair(bytes, i + 1) else {
+            return false;
+        };
+        i += 3;
+        if b0 < 0x80 {
+            continue;
+        }
+        let expected = match b0 {
+            0xC2..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF4 => 4,
+            _ => return false,
+        };
+        let mut buf = [b0, 0, 0, 0];
+        for slot in &mut buf[1..expected] {
+            if bytes.get(i) != Some(&b'%') {
+                return false;
+            }
+            let Some(next) = decode_hex_pair(bytes, i + 1) else {
+                return false;
+            };
+            *slot = next;
+            i += 3;
+        }
+        if std::str::from_utf8(&buf[..expected]).is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 /// The text's length in UTF-16 units, as JavaScript's `length`.
@@ -233,6 +297,31 @@ mod tests {
         assert_eq!(decode_uri_component("a%20b%C3%A9").as_deref(), Some("a bé"));
         assert_eq!(decode_uri_component("%E0%A4%A"), None);
         assert_eq!(decode_uri_component("%C3"), None);
+        for sample in [
+            "",
+            "plain-ascii+123",
+            "a%20b%C3%A9",
+            "caf%C3%A9+%26+C%2B%2B+%F0%9F%A5%90",
+            "literal-é-and-%C3%A9",
+            "%E0%A4%A",
+            "%C3",
+            "%C3a",
+            "%C3é",
+            "%FF",
+            "%80",
+            "%C0%AF",
+            "%ED%A0%80",
+            "%F4%90%80%80",
+            "%ZZ",
+            "%+1",
+            "trailing%",
+        ] {
+            assert_eq!(
+                is_valid_uri_component(sample),
+                decode_uri_component(sample).is_some(),
+                "mismatch for {sample:?}"
+            );
+        }
     }
 
     #[test]
