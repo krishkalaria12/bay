@@ -1,24 +1,25 @@
 //! Answer a transfer the engine held before creating a second file.
+use bay_engine::api::calls::{DownloadsCancel, DownloadsResume};
 use bay_runtime::downloads::duplicate;
 use bay_state::Browser;
 use gpui::{Context, PromptLevel};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 
 use crate::{app::Shell, platform as host};
 
 impl super::EngineLink {
     fn decide_download(&self, id: &str, manager: &str, proceed: bool) {
-        let action = if proceed { "resume" } else { "cancel" };
         if host::webkit::is_download(id) {
+            let action = if proceed { "resume" } else { "cancel" };
             host::webkit::download_command(action, id);
+            return;
+        }
+        let id = id.to_owned();
+        if proceed {
+            self.ask(manager, DownloadsResume { id }, |_| {});
         } else {
-            self.send(
-                &format!("nn_downloads_{action}"),
-                manager,
-                json!({"id":id}),
-                |_| {},
-            );
+            self.ask(manager, DownloadsCancel { id }, |_| {});
         }
     }
 }

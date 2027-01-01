@@ -12,6 +12,9 @@ use bay_adblock as _;
 use bay_lists as _;
 use bay_plugins as _;
 
+use bay_engine_api::Service;
+use bay_engine_api::calls::{AutofillImport, CookiesImport};
+
 use crate::host::decode_app_event;
 pub use crate::host::{AppEvent, HotKeyStatus, SystemState};
 
@@ -580,7 +583,7 @@ unsafe extern "C" fn event_arrived(_: *mut c_void, topic: *const c_char, json: *
 }
 
 /// The calls whose arguments hold cookies or card numbers.
-const SECRET_CALLS: [&str; 2] = ["nn_cookies_import", "nn_autofill_import"];
+const SECRET_CALLS: [&str; 2] = [CookiesImport::NAME, AutofillImport::NAME];
 
 fn wipe(value: &mut serde_json::Value) {
     use zeroize::Zeroize;

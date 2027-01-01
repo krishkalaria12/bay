@@ -313,7 +313,7 @@ answered! {
 
 answered! {
     /// A page, Chrome's count of its visits, and when the newest were, oldest first.
-    HistoryPage { url as "u": String, title as "t": String, count as "n": u32, visits as "v": Vec<f64> }
+    HistoryPage { url as "u": String, title as "t": String, count as "n": i32, visits as "v": Vec<f64> }
 }
 
 answered! {

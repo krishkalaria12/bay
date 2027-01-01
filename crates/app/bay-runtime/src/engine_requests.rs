@@ -1,10 +1,10 @@
 //! What the store asks of the engine (`bay_state::store::Effect`) as engine calls (bay-engine-api); what only the app
-//! can do (opening an app address, ending a private WebKit session) comes back as `Routed::App`.
+//! can do (opening an app address, ending a private WebKit session) comes back.
 
-use bay_engine_api::{Call, Engine, OnError, call};
-use bay_state::JsNumber;
-use bay_state::store::Effect;
-use serde_json::{Value, json};
+use bay_engine_api::calls::{HistoryDeleteUrls, HistoryImport, ImportedPage, PrefsSet};
+use bay_engine_api::{Call, Engine, OnError, Service, call};
+use bay_state::store::{Effect, HistoryRow};
+use serde_json::Value;
 
 /// Chromium defaults to enabling battery saver below 20%. Override that default
 /// at launch, even for an existing session without a saved choice. This is a
@@ -40,55 +40,50 @@ impl BatterySaver {
         // performance_manager::user_tuning::prefs::BatterySaverModeState
         const DISABLED: i32 = 0;
         const ENABLED_BELOW_THRESHOLD: i32 = 1;
-        Some(Call {
-            name: "nn_prefs_set".into(),
-            profile: String::new(),
-            args: json!({
-                "name": "performance_tuning.battery_saver_mode.state",
-                "value": if enabled { ENABLED_BELOW_THRESHOLD } else { DISABLED },
-            }),
-        })
+        let state = if enabled {
+            ENABLED_BELOW_THRESHOLD
+        } else {
+            DISABLED
+        };
+        let service = PrefsSet {
+            name: "performance_tuning.battery_saver_mode.state".to_owned(),
+            value: state.into(),
+        };
+        Some(service.to(""))
     }
 }
 
 /// What a store request needs: an engine call, or the app's own handling.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Routed {
+enum Routed {
     Engine(Call),
     App(Effect),
+    /// A history request with no rows or addresses: there is nothing to send the engine.
+    Nothing,
 }
 
 /// What a store request becomes.
-pub fn route(effect: Effect) -> Routed {
+fn route(effect: Effect) -> Routed {
     match effect {
-        Effect::DeleteHistoryUrls { profile, urls } => Routed::Engine(Call {
-            name: "nn_history_delete_urls".into(),
-            profile,
-            args: json!({ "urls": urls }),
-        }),
+        Effect::DeleteHistoryUrls { urls, .. } if urls.is_empty() => Routed::Nothing,
+        Effect::ImportHistory { rows, .. } if rows.is_empty() => Routed::Nothing,
+        Effect::DeleteHistoryUrls { profile, urls } => {
+            Routed::Engine(HistoryDeleteUrls { urls }.to(profile))
+        }
         Effect::ImportHistory { profile, rows } => {
-            // Whole numbers go as integers, as JavaScript's JSON writes them.
-            let number = |n: f64| serde_json::to_value(JsNumber(n)).unwrap_or(Value::Null);
-            let rows: Vec<Value> =
-                rows.iter().map(|r| json!({ "u": r.url, "t": r.title, "n": number(r.visits), "l": number(r.last_visit) })).collect();
-            Routed::Engine(Call {
-                name: "nn_history_import".into(),
-                profile,
-                args: json!({ "rows": rows }),
-            })
+            let rows = rows.into_iter().map(imported_page).collect();
+            Routed::Engine(HistoryImport { rows }.to(profile))
         }
         other => Routed::App(other),
     }
 }
 
-/// A history request with no rows or addresses: there is nothing to send the engine.
-fn nothing_to_send(call: &Call) -> bool {
-    ["urls", "rows"].iter().any(|key| {
-        call.args
-            .get(*key)
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
-    })
+fn imported_page(row: HistoryRow) -> ImportedPage {
+    ImportedPage {
+        url: row.url,
+        title: row.title,
+        visits: row.visits as i32,
+        last_visit: row.last_visit,
+    }
 }
 
 /// Sends what the store asked of the engine; the requests only the app can handle, in order. A request with nothing
@@ -97,10 +92,8 @@ pub fn dispatch(engine: &dyn Engine, effects: Vec<Effect>, on_error: OnError) ->
     let mut app = Vec::new();
     for effect in effects {
         match route(effect) {
+            Routed::Nothing => {}
             Routed::Engine(c) => {
-                if nothing_to_send(&c) {
-                    continue;
-                }
                 let failed = on_error.clone();
                 let sent = c.clone();
                 call(

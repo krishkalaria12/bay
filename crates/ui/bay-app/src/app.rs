@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use bay_engine::api::calls::{AdaptiveDarkSet, DownloadsCancel};
 use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
 use bay_runtime::saver::LaunchProblem;
 use bay_runtime::{PageEvent, PageOp, PageSpec, Pages, Saver, WindowOp, WindowSpec, Windows};
@@ -480,17 +481,16 @@ fn listen(sender: &UnboundedSender<Inbound>) -> Vec<(Vec<String>, Option<String>
 }
 
 fn check_engine() {
-    use bay_engine::api::{Call, Engine, call};
+    use bay_engine::api::calls::PrefsGet;
+    use bay_engine::api::{Engine, Service, call};
     let native = host::service_engine();
     eprintln!("bay: engine interface version {}", native.abi_version());
-    let ask = Call {
-        name: "nn_prefs_get".into(),
-        profile: String::new(),
-        args: serde_json::json!({ "name": "browser.enable_spellchecking" }),
+    let service = PrefsGet {
+        name: "browser.enable_spellchecking".to_owned(),
     };
     call(
         &native,
-        ask,
+        service.to(""),
         Box::new(|answer| {
             eprintln!("bay: nn_prefs_get answered {answer}");
             std::process::exit(if answer.get("error").is_some() { 1 } else { 0 });
@@ -594,7 +594,7 @@ pub struct Shell {
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
     appearance: String,
     /// Adaptive Dark Mode's plan as the engine last heard it; None before it's first used.
-    pub adaptive_dark_sent: Option<crate::adaptive_dark::Plan>,
+    pub adaptive_dark_sent: Option<AdaptiveDarkSet>,
     swipe_generation: u64,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
@@ -1799,12 +1799,9 @@ impl Shell {
             Effect::CancelDownload { id, .. } if host::webkit::is_download(&id) => {
                 host::webkit::download_command("cancel", &id)
             }
-            Effect::CancelDownload { id, profile } => self.engine.send(
-                "nn_downloads_cancel",
-                &profile,
-                serde_json::json!({ "id": id }),
-                |_| {},
-            ),
+            Effect::CancelDownload { id, profile } => {
+                self.engine.ask(&profile, DownloadsCancel { id }, |_| {})
+            }
             Effect::EndPrivateSession { space_id } => {
                 self.engine.forget_profile_icons(&space_id);
                 crate::page_engines::end_private_session(self, &space_id)

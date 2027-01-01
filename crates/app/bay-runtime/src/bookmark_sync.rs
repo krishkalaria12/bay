@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use bay_engine_api::calls;
 use bay_state::store::{BookmarkNode, Bookmarks, Roots, is_incognito_space, root_ids_for};
 use bay_state::{Browser, DataDir, JsNumber};
 use indexmap::IndexMap;
@@ -128,8 +129,8 @@ pub fn flat_from_store(b: &Bookmarks, engine: &str) -> Flat {
     flat
 }
 
-/// Chrome's tree as nn_bookmarks_tree answers it (`{bar, other}`, each `{id, k, t, u?, a, key?, c?}`).
-pub fn flat_from_engine(tree: &Value, engine: &str) -> Option<Flat> {
+/// Chrome's tree: its permanent folders, each node `{id, k, t, u?, a, key?, c?}`.
+fn flat_from_engine(tree: &calls::Bookmarks, engine: &str) -> Flat {
     let roots = root_ids_for(engine);
     let mut flat = Flat::default();
     fn walk(flat: &mut Flat, node: &Value, id: &str, parent: Option<&str>) {
@@ -165,9 +166,9 @@ pub fn flat_from_engine(tree: &Value, engine: &str) -> Option<Flat> {
             }
         }
     }
-    walk(&mut flat, tree.get("bar")?, &roots.bar, None);
-    walk(&mut flat, tree.get("other")?, &roots.other, None);
-    Some(flat)
+    walk(&mut flat, &tree.bar, &roots.bar, None);
+    walk(&mut flat, &tree.other, &roots.other, None);
+    flat
 }
 
 fn op_parent(roots: &Roots, id: &str) -> String {
@@ -1008,10 +1009,10 @@ impl BookmarkSync {
         &mut self,
         b: &mut Browser,
         profile: &str,
-        tree: Option<&Value>,
+        tree: Option<&calls::Bookmarks>,
     ) -> Option<Job> {
         let state = self.engines.entry(profile.to_owned()).or_default();
-        let Some(fetched) = tree.and_then(|t| flat_from_engine(t, profile)) else {
+        let Some(fetched) = tree.map(|t| flat_from_engine(t, profile)) else {
             state.busy = false;
             // Asked again: Chrome's change and the edits waiting on this read still have to meet.
             state.need_read = true;
