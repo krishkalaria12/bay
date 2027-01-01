@@ -6,8 +6,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-pub mod cli;
-
 const BATCH: usize = 100;
 const DELAY: f64 = 30_000.;
 const FORTNIGHT: f64 = 14. * 86_400_000.;

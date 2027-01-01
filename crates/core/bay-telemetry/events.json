@@ -506,66 +506,6 @@
         "kind": ["bug", "slow", "idea", "other"]
       }
     },
-    "cli_command": {
-      "group": "Usage",
-      "line": "Command category, duration and success, plus the number of commands in each batch, without arguments.",
-      "fields": {
-        "batch_size": "number",
-        "duration_ms": "number",
-        "success": "boolean",
-        "command": [
-          "exec",
-          "plugins",
-          "skills",
-          "scripts",
-          "mcp",
-          "on",
-          "feedback",
-          "call",
-          "methods",
-          "tabs",
-          "groups",
-          "spaces",
-          "windows",
-          "apply",
-          "commands",
-          "run",
-          "history",
-          "bookmarks",
-          "downloads",
-          "config",
-          "theme",
-          "browse",
-          "repl",
-          "notes",
-          "events",
-          "hooks",
-          "computer"
-        ]
-      }
-    },
-    "computer_action": {
-      "group": "Usage",
-      "line": "Native desktop computer-use route, tool category, duration and success, without window titles, screen contents or typed text.",
-      "fields": {
-        "computer_route": ["unsupported", "macos-native", "linux-desktop", "linux-agent-display", "windows-uia"],
-        "tool": [
-          "list_apps",
-          "list_windows",
-          "accessibility_tree",
-          "screenshot",
-          "focus_app",
-          "open_app",
-          "click",
-          "type_text",
-          "press_key",
-          "scroll",
-          "other"
-        ],
-        "duration_ms": "number",
-        "success": "boolean"
-      }
-    },
     "site_page_view": {
       "group": "Even with sharing off",
       "line": "The Bay website counts visits by page category without linking them to the app.",
@@ -582,10 +522,10 @@
     },
     "site_vital": {
       "group": "Even with sharing off",
-      "line": "The website records page speed and layout stability.",
+      "line": "The website measures how long the largest visible image or text block takes to appear.",
       "fields": {
         "value": "number",
-        "metric": ["LCP", "CLS", "INP", "FCP", "TTFB"]
+        "metric": ["LCP"]
       }
     },
     "site_error": {
@@ -593,13 +533,6 @@
       "line": "The website counts script errors by category.",
       "fields": {
         "kind": ["script", "promise"]
-      }
-    },
-    "site_interaction": {
-      "group": "Even with sharing off",
-      "line": "The website counts which of its demos you use, such as switching a space or copying a command.",
-      "fields": {
-        "kind": ["space_switch", "tour_slide", "tour_inspect", "bench_metric", "cli_example", "cli_copy", "mcp_agent"]
       }
     }
   }
