@@ -113,7 +113,7 @@ final class AppModel: ObservableObject {
       },
       media: { [weak self] control in self?.mediaControl?(control) }
     )
-    sync.attachReading(reading: reading, telemetry: telemetry)
+    sync.attachReading(reading: reading)
     sync.observe(observer: SyncChanges(model: self))
     blocker = ContentBlocker(lists: FilterListStore(documentsDir: documents), http: http) { [weak self] status in self?.blockerStatus = status }
     refresh()
@@ -174,9 +174,6 @@ final class AppModel: ObservableObject {
   func undoTabEdit(_ edit: TabEdit) {
     guard store.undoTabEdit(edit: edit) else { return }
     refresh()
-    if tabs.first(where: { $0.id == activeTabId })?.private == false {
-      telemetry.browserAction(action: .editUndone, nowMs: Self.now())
-    }
   }
 
   func closeTabs(_ ids: [String], fallback: BrowserTab, archive: Bool) -> TabClose? {
@@ -216,7 +213,6 @@ final class AppModel: ObservableObject {
     let count = store.undoClose(close: close)
     guard count > 0 else { return }
     refresh()
-    telemetry.tabsReopened(count: count, nowMs: Self.now())
   }
 
   /// Follows a link's redirects without opening it, as the link menu will.

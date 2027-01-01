@@ -592,7 +592,7 @@ fn list(
     let ctx = rows::RowContext::new(view, theme, layout_rows, cx);
     let files_fill = ink(ctx.roles.selected);
     // Only the rows the list draws are built: the rest would be dropped unseen.
-    let shown = bay_widgets::visible_range(&list_layout, &view.sidebar.scroll);
+    let (shown, band) = bay_widgets::visible_rows(&list_layout, &view.sidebar.scroll);
     let first_frame = usize::from(top_gap > 0.);
     let shown_start = shown.start;
     let mut elements: Vec<Option<AnyElement>> = shown
@@ -601,7 +601,9 @@ fn list(
             let el = if i < first_frame {
                 div().h(px(top_gap)).into_any_element()
             } else if let Some(frame) = frames.get(i - first_frame) {
-                row_motion::render(frame, &ctx, window, cx)
+                let (top, _) = list_layout.band(i)?;
+                let local = f64::from(band.start - top)..f64::from(band.end - top);
+                row_motion::render(frame, local, &ctx, window, cx)
             } else {
                 div().h(px(24.)).into_any_element()
             };
@@ -656,11 +658,6 @@ fn list(
         ))
         .on_drop::<SidebarDrag>(cx.listener(move |this, drag: &SidebarDrag, _, cx| {
             if let Some(target) = this.sidebar.target.take() {
-                if !matches!(target.drop, bay_runtime::sidebar::Drop::None)
-                    && crate::feature_metrics::counted(&shell.read(cx).store, &window_id)
-                {
-                    crate::diagnostics::hit("sidebar_drops");
-                }
                 let (w, source) = (window_id.clone(), drag.source.clone());
                 update_store(&shell, cx, |b| apply_drop(b, &w, &source, &target.drop));
             }
@@ -1195,9 +1192,6 @@ impl BrowserWindow {
             self.sidebar.keyboard_pane = None;
             self.sidebar.keyboard_row = None;
         } else if came && here && window.last_input_was_keyboard() {
-            if crate::feature_metrics::counted(&self.shell.read(cx).store, &self.id) {
-                crate::diagnostics::hit("sidebar_rows_focus");
-            }
             self.sidebar.keyboard_row = self.keyboard_start(&self.stops(cx), cx);
             self.reveal_row(cx);
         }
@@ -1243,11 +1237,21 @@ impl BrowserWindow {
             inner_width(width) as f64,
             field_shown(b, &self.id),
         );
-        if let Some((block, y, height)) = crate::live::keyboard::bounds(b, &self.id, &key)
-            && let Some(row) = layout.rows.iter().find(|row| row.key == block)
-        {
+        // Nested rows have no scroll child index. Move to their layout coordinates before
+        // the list picks the next frame's visible band.
+        let bounds =
+            if let Some((block, y, height)) = crate::live::keyboard::bounds(b, &self.id, &key) {
+                layout.row(&block).map(|row| (row.y + y, height))
+            } else if let Some(row) = layout.row(&key) {
+                Some((row.y, row.height))
+            } else {
+                key.strip_prefix("t:")
+                    .and_then(|id| layout.tab_top(id))
+                    .map(|y| (y, bay_runtime::sidebar::PINNED_HEIGHT))
+            };
+        if let Some((y, height)) = bounds {
             let offset = self.sidebar.scroll.offset();
-            let top = row.y + y + f64::from(f32::from(offset.y));
+            let top = y + f64::from(f32::from(offset.y));
             let viewport = f64::from(f32::from(self.sidebar.scroll.bounds().size.height));
             let shift = if top < 0. {
                 -top
@@ -1259,12 +1263,6 @@ impl BrowserWindow {
             self.sidebar
                 .scroll
                 .set_offset(gpui::point(offset.x, offset.y + px(shift as f32)));
-            return;
-        }
-        if let Some(i) = layout.rows.iter().position(|r| r.key == key || matches!(&r.kind, RowKind::Tiles { ids, .. } if ids.iter().any(|id| format!("t:{id}") == key))) {
-            // The list's first item is the room over the rows, when there is some.
-            let gap = usize::from(layout.rows.first().is_some_and(|r| r.y > 0.));
-            self.sidebar.scroll.scroll_to_item(i + gap);
         }
     }
 
@@ -1343,9 +1341,6 @@ impl BrowserWindow {
             self.sidebar.keyboard_pane.as_deref(),
             step,
         );
-        if next != self.row_tab(key, cx) && crate::feature_metrics::counted(b, &self.id) {
-            crate::diagnostics::hit("split_pane_keys");
-        }
         self.sidebar.keyboard_pane = next;
         cx.notify();
         true

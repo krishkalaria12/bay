@@ -1,12 +1,12 @@
 //! Changing the Library's documents and writing them back. bay-runtime's `Kept` decides what a failed write leaves and
 //! when typing is written; here that meets the data folder, the engine and the person.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bay_host::{FeatureOutcome, Toast};
 use bay_runtime::library::LibraryData;
 use bay_runtime::library::boosts::BoostsDoc;
-use bay_runtime::library::kept::{Change, Document, Kept};
+use bay_runtime::library::kept::{Change, DRAWN_WAIT, Document, Kept, MAX_WAIT};
 use gpui::{App, Task};
 
 use super::{LibraryState, data_dir, start};
@@ -16,7 +16,7 @@ const REFUSED: &str =
 const KEPT: &str = "Your changes stay here while Bay is open, and Bay keeps trying to save them.";
 
 /// A document's place in LibraryState.
-trait Shelved: Document + 'static {
+trait Shelved: Document + Send + 'static {
     const ICON: &'static str;
     const COULDNT_SAVE: &'static str;
     fn kept(state: &mut LibraryState) -> &mut Kept<Self>;
@@ -82,18 +82,27 @@ pub fn sync_boosts(cx: &mut App, edit: bay_sync_engine::BoostsWork) -> bool {
     true
 }
 
-/// An edit on an Easel: written at once, and kept to be tried again when it can't be, so nothing drawn or typed goes.
+/// An edit on an Easel: shown at once, and written within a second, so little is lost should Bay stop.
 pub(crate) fn keep_easel_edit(cx: &mut App, edit: impl FnOnce(&mut LibraryData) -> bool) {
+    keep_library(cx, DRAWN_WAIT, edit);
+}
+
+/// A letter of an Easel's title: written when the typing rests.
+pub(crate) fn keep_easel_title(cx: &mut App, edit: impl FnOnce(&mut LibraryData) -> bool) {
+    keep_library(cx, MAX_WAIT, edit);
+}
+
+fn keep_library(cx: &mut App, within: Duration, edit: impl FnOnce(&mut LibraryData) -> bool) {
     start(cx);
-    if cx.global::<LibraryState>().error.is_none() && keep(cx, edit) {
-        write::<LibraryData>(cx);
+    if cx.global::<LibraryState>().error.is_none() && keep(cx, within, edit) {
+        write_when_due::<LibraryData>(cx);
     }
 }
 
 /// An edit in the Boost editor: on its pages at once, written when the typing or dragging rests.
 pub(crate) fn keep_boost_edit(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
     start(cx);
-    if cx.global::<LibraryState>().boosts_error.is_none() && keep(cx, edit) {
+    if cx.global::<LibraryState>().boosts_error.is_none() && keep(cx, MAX_WAIT, edit) {
         show_boosts(cx);
         write_when_due::<BoostsDoc>(cx);
     }
@@ -104,6 +113,13 @@ pub fn flush(cx: &mut App) {
     if cx.has_global::<LibraryState>() {
         write::<LibraryData>(cx);
         write::<BoostsDoc>(cx);
+    }
+}
+
+/// Closing an Easel also closes the last chance to display its save status.
+pub(crate) fn flush_easels(cx: &mut App) {
+    if cx.has_global::<LibraryState>() {
+        write::<LibraryData>(cx);
     }
 }
 
@@ -122,13 +138,9 @@ fn show_boosts(cx: &App) {
 fn commit<T: Shelved>(cx: &mut App, edit: impl FnOnce(&mut T) -> bool) -> bool {
     let dir = data_dir();
     let kept = T::kept(cx.global_mut());
-    let failing = kept.failing();
     match kept.change(dir.as_ref(), edit) {
         Change::Unchanged => false,
         Change::Saved => {
-            if failing {
-                count_save(true, cx);
-            }
             cx.refresh_windows();
             true
         }
@@ -139,8 +151,8 @@ fn commit<T: Shelved>(cx: &mut App, edit: impl FnOnce(&mut T) -> bool) -> bool {
     }
 }
 
-fn keep<T: Shelved>(cx: &mut App, edit: impl FnOnce(&mut T) -> bool) -> bool {
-    let kept = T::kept(cx.global_mut()).keep(Instant::now(), edit);
+fn keep<T: Shelved>(cx: &mut App, within: Duration, edit: impl FnOnce(&mut T) -> bool) -> bool {
+    let kept = T::kept(cx.global_mut()).keep(Instant::now(), within, edit);
     if kept {
         cx.refresh_windows();
     }
@@ -153,45 +165,61 @@ fn write<T: Shelved>(cx: &mut App) {
     if !T::kept(state).unsaved() {
         return;
     }
-    let failing = T::kept(state).failing();
-    match T::kept(state).write(data_dir().as_ref(), Instant::now()) {
-        Ok(()) => {
-            *T::next_write(state) = None;
-            if failing {
-                count_save(true, cx);
+    let result = T::kept(state).write(data_dir().as_ref(), Instant::now());
+    wrote::<T>(result, cx);
+}
+
+/// Writes what was kept away from the UI thread, and what's kept meanwhile once that's done.
+fn write_behind<T: Shelved>(cx: &mut App) {
+    let kept = T::kept(cx.global_mut());
+    let Some(next) = kept.start() else {
+        return;
+    };
+    let (dir, version) = (data_dir(), next.version);
+    let write = cx
+        .background_executor()
+        .spawn(async move { next.run(dir.as_ref()) });
+    cx.spawn(async move |cx| {
+        let result = write.await;
+        cx.update(|cx| {
+            let kept = T::kept(cx.global_mut());
+            if kept.finished(version, &result, Instant::now()) {
+                wrote::<T>(result, cx);
             }
-            cx.refresh_windows();
-        }
-        Err(error) => {
-            couldnt_save::<T>(&error, KEPT, cx);
-            write_when_due::<T>(cx);
-        }
+        });
+    })
+    .detach();
+}
+
+/// What came of a write: a failure is told and tried again, and what was kept meanwhile has its turn.
+fn wrote<T: Shelved>(result: Result<(), String>, cx: &mut App) {
+    if let Err(error) = result {
+        couldnt_save::<T>(&error, KEPT, cx);
     }
+    cx.refresh_windows();
+    write_when_due::<T>(cx);
 }
 
 /// Writes what was kept once it's due, in place of any earlier wait.
 fn write_when_due<T: Shelved>(cx: &mut App) {
     let Some(due) = T::kept(cx.global_mut()).due_at() else {
+        *T::next_write(cx.global_mut()) = None;
         return;
     };
     let wait = due.saturating_duration_since(Instant::now());
     let task = cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
-        cx.update(write::<T>);
+        cx.update(write_behind::<T>);
     });
     *T::next_write(cx.global_mut()) = Some(task);
-}
-
-fn count_save(saved: bool, cx: &App) {
-    let host = bay_host::host(cx);
-    host.finished(host.sharing_period(), FeatureOutcome::LibrarySave { saved });
 }
 
 /// Says once, over the frontmost window, that saving fails; not again until something is saved. It waits for the
 /// update under way, which may hold the store.
 fn couldnt_save<T: Shelved>(error: &str, message: &'static str, cx: &mut App) {
     eprintln!("bay: {} couldn’t be written: {error}", T::FILE);
-    count_save(false, cx);
+    let host = bay_host::host(cx);
+    host.finished(host.sharing_period(), FeatureOutcome::LibrarySaveFailed);
     cx.defer(move |cx| {
         let Some(window) = bay_host::host(cx).store(cx).resolve_window_id(None) else {
             return;

@@ -66,7 +66,7 @@ pub struct RowContext {
     line_before: Option<String>,
     line_after: Option<String>,
     into: Option<String>,
-    renaming: Option<String>,
+    pub(super) renaming: Option<String>,
     rename_field: Entity<bay_widgets::text_input::TextInput>,
     folds: std::collections::HashMap<String, f64>,
     highlights: std::collections::HashMap<String, bay_runtime::sidebar_rows::Highlight>,
@@ -1805,25 +1805,6 @@ pub fn click_tab(
         }
         anchors.insert(w.clone(), t.clone());
         b.set_selection(&w, &[]);
-        if b.tabs.get(&t).is_some_and(|tab| {
-            tab.pinned
-                && b.windows
-                    .get(&w)
-                    .is_some_and(|win| tab.space_id != win.space_id)
-        }) {
-            crate::diagnostics::hit("shared_favorites_opened");
-        }
-        if b.windows.get(&w).is_some_and(|win| !win.incognito)
-            && b.tabs
-                .get(&t)
-                .and_then(super::tab_icon::pull_request)
-                .is_some()
-        {
-            crate::telemetry::record(
-                "browser_action",
-                serde_json::json!({"action":"pr_status_selected"}),
-            );
-        }
         b.activate(&t, Some(&w));
         shell.changed(cx);
     });

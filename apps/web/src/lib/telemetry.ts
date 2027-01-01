@@ -24,15 +24,11 @@ export function downloadPlatform(path: string) {
   return undefined;
 }
 
-/** Which landing-page demo someone used. Counts only: no position, text or timing. */
-export type SiteInteraction = "space_switch" | "tour_slide" | "tour_inspect" | "bench_metric" | "cli_example" | "cli_copy" | "mcp_agent";
-
 type SiteEvent =
   | { event: "site_page_view"; page: ReturnType<typeof pageCategory> }
   | { event: "site_download"; platform: NonNullable<ReturnType<typeof downloadPlatform>> }
   | { event: "site_error"; kind: "script" | "promise" }
-  | { event: "site_interaction"; kind: SiteInteraction }
-  | { event: "site_vital"; metric: "LCP" | "CLS" | "INP" | "FCP" | "TTFB"; value: number };
+  | { event: "site_vital"; metric: "LCP"; value: number };
 
 export function siteRequest(record: SiteEvent) {
   const attributes = Object.entries({ ...record, uuid: crypto.randomUUID() }).map(([key, value]) => ({

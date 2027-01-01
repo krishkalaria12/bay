@@ -3,10 +3,8 @@ package bay.app.browser
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import bay.app.AppModel
 import bay.app.Strings
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.BrowserSpace
 import bay.core.BrowserTab
 import bay.core.PinKind
@@ -66,7 +64,7 @@ internal class TabOrganizer(private val browser: BrowserModel, private val strin
         return eligible.filter { it.id in wanted }
     }
 
-    private fun edit(ids: List<String>, action: Action, text: String, event: BrowserAction): Boolean {
+    private fun edit(ids: List<String>, action: Action, text: String): Boolean {
         if (ids.isEmpty() || current(ids).size != ids.size) return false
         if (!browser.editTabs(action, text)) {
             if (task != null) present(null)
@@ -74,7 +72,6 @@ internal class TabOrganizer(private val browser: BrowserModel, private val strin
         }
         cancel()
         browser.refreshMounted()
-        app.telemetry.browserAction(event, AppModel.now())
         return true
     }
 
@@ -82,7 +79,6 @@ internal class TabOrganizer(private val browser: BrowserModel, private val strin
         if (cards.isEmpty() || cards.any { !it.organizable }) return
         cancel()
         browser.archiveCards(cards)
-        app.telemetry.browserAction(BrowserAction.TAB_BATCH_EDIT, AppModel.now())
     }
 
     fun pin(
@@ -91,13 +87,11 @@ internal class TabOrganizer(private val browser: BrowserModel, private val strin
         folder: String? = null,
         beside: String? = null,
         after: Boolean = false,
-        drop: Boolean = false,
     ): Boolean {
         val count = current(ids).distinctBy { it.url }.size
         val pinned = edit(
             ids, Action.PinTabs(ids, ids.map { UUID.randomUUID().toString() }, kind, folder, beside, after),
             if (count == 1) strings.t("toast.pinned") else strings.t("tabGroup.pinned", mapOf("count" to "$count")),
-            if (drop) BrowserAction.PIN_DROP else BrowserAction.TAB_BATCH_EDIT,
         )
         if (pinned && folder != null) browser.pinFolderToggles[folder] = true
         return pinned
@@ -107,7 +101,7 @@ internal class TabOrganizer(private val browser: BrowserModel, private val strin
         val key = group?.id ?: UUID.randomUUID().toString()
         return edit(
             ids, Action.GroupTabs(ids, key, title, color, collapsed),
-            strings.t("tabGroup.updated"), BrowserAction.TAB_GROUP_EDIT,
+            strings.t("tabGroup.updated"),
         )
     }
 
@@ -120,13 +114,13 @@ internal class TabOrganizer(private val browser: BrowserModel, private val strin
     }
 
     fun ungroup(ids: List<String>) =
-        edit(ids, Action.UngroupTabs(ids), strings.t("tabGroup.removed"), BrowserAction.TAB_GROUP_EDIT)
+        edit(ids, Action.UngroupTabs(ids), strings.t("tabGroup.removed"))
 
     fun move(ids: List<String>, space: BrowserSpace) {
         if (space.id == app.activeSpaceId || app.spaces.none { it.id == space.id }) return
         edit(
             ids, Action.MoveTabs(ids, space.id),
-            strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings))), BrowserAction.TAB_BATCH_EDIT,
+            strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings))),
         )
     }
 }

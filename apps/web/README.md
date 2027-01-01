@@ -140,11 +140,11 @@ References: [R2 conditional operations](https://developers.cloudflare.com/r2/api
 
 ## Website telemetry
 
-The production site sends page categories, download clicks by platform, Web Vitals and script error
+The production site sends page categories, download clicks by platform, Largest Contentful Paint (LCP) and script error
 categories to the same-origin Worker at `/otel/v1/logs`. The public site key identifies the source.
 Each event gets a new UUID. Requests omit cookies and referrers, and the site keeps no visitor ID.
 Astro page swaps and back/forward cache restores count as views. A download click does not confirm
-an installation. Timings are in milliseconds and CLS is a unitless score. No event contains an
+an installation. LCP is measured in milliseconds. No event contains an
 exception message, DOM entry, link target, query, fragment or page title.
 
 Development and preview origins send nothing. The separate shared Easel renderer still has no scripts.

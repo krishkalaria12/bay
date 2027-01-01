@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub const SYNC_DOC: &str = "sync.json";
-pub const STATE_FILE: &str = "sync-state.nns";
+#[cfg(test)]
+pub use bay_core::sync::scope::local::STATE_FILE;
 pub const JOURNAL_FILE: &str = "sync-journal.nns";
 pub const APP_SCOPE: &str = "app";
 
@@ -99,6 +100,9 @@ pub struct SyncDoc {
     pub relay: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<MirrorState>,
+    /// Immutable folder files refused by the relay. Never infer deletion from their absence.
+    #[serde(default, skip_serializing_if = "MirrorState::is_empty")]
+    pub mirror_deferred: MirrorState,
     /// The last batch of each scope known to be in the folder, kept beside the sealed state so a crash can't reuse one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seqs: Option<IndexMap<String, i64>>,
@@ -121,6 +125,7 @@ impl Default for SyncDoc {
             joining: false,
             relay: None,
             mirror: None,
+            mirror_deferred: MirrorState::new(),
             seqs: None,
             extra: Map::new(),
         }

@@ -1,9 +1,7 @@
 package bay.app.browser
 
 import android.net.Uri
-import bay.app.AppModel
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.DownloadEvent
 import bay.core.DownloadEventState
 import bay.core.DownloadItem
@@ -46,7 +44,6 @@ internal fun BrowserModel.takeDownloadCue(item: DownloadItem): Boolean {
     if (downloadCue != item.id) return false
     downloadCue = null
     if (item.state != DownloadState.DOWNLOADING && item.state != DownloadState.FINISHED) return false
-    if (!item.private) app.telemetry.browserAction(BrowserAction.DOWNLOAD_CUE, AppModel.now())
     return true
 }
 
@@ -56,7 +53,6 @@ internal fun BrowserModel.checkDownload(url: String, profile: String, private: B
     if (matches.isNotEmpty() && !current()) return decide(false)
     val active = matches.firstOrNull { it.state == DownloadState.DOWNLOADING }
     if (active != null) {
-        if (!private) app.telemetry.browserAction(BrowserAction.DOWNLOAD_ACTIVE, AppModel.now())
         downloadToastTimer?.cancel()
         downloadCue = null
         downloadToastId = active.id
@@ -66,10 +62,9 @@ internal fun BrowserModel.checkDownload(url: String, profile: String, private: B
     if (matches.isEmpty()) return decide(true)
     val key = profile to url.substringBefore('#')
     if (!pendingDownloads.add(key)) return decide(false)
-    fun finish(action: BrowserAction?) {
+    fun finish(download: Boolean) {
         if (!pendingDownloads.remove(key)) return
-        if (action != null && !private) app.telemetry.browserAction(action, AppModel.now())
-        decide(action == null || action == BrowserAction.DOWNLOAD_AGAIN)
+        decide(download)
     }
     scope.launch {
         // MediaStore metadata can outlive the file, so verify the descriptor off the UI thread.
@@ -79,25 +74,25 @@ internal fun BrowserModel.checkDownload(url: String, profile: String, private: B
                 runCatching { context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } == true }.getOrDefault(false)
             }
         }
-        if (saved == null) return@launch finish(null)
+        if (saved == null) return@launch finish(true)
         val activity = context as? android.app.Activity
         if (activity == null || activity.isFinishing || activity.isDestroyed || !current()) {
-            return@launch finish(BrowserAction.DOWNLOAD_CANCEL)
+            return@launch finish(false)
         }
         android.app.AlertDialog.Builder(activity)
             .setTitle(strings.t("downloads.alreadySaved"))
             .setMessage(saved.filename)
             .setPositiveButton(strings.t("downloadToast.open")) { _, _ ->
                 if (current()) {
-                    finish(BrowserAction.DOWNLOAD_OPEN)
+                    finish(false)
                     openDownload(saved)
                 } else {
-                    finish(BrowserAction.DOWNLOAD_CANCEL)
+                    finish(false)
                 }
             }
-            .setNeutralButton(strings.t("downloads.again")) { _, _ -> finish(BrowserAction.DOWNLOAD_AGAIN) }
-            .setNegativeButton(strings.t("downloads.cancel")) { _, _ -> finish(BrowserAction.DOWNLOAD_CANCEL) }
-            .setOnDismissListener { finish(BrowserAction.DOWNLOAD_CANCEL) }
+            .setNeutralButton(strings.t("downloads.again")) { _, _ -> finish(true) }
+            .setNegativeButton(strings.t("downloads.cancel")) { _, _ -> finish(false) }
+            .setOnDismissListener { finish(false) }
             .show()
     }
 }

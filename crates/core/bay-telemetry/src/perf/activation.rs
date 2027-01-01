@@ -9,7 +9,6 @@ pub struct Activation {
     panel: String,
     sequence: u64,
     pending: Option<Journey>,
-    feedback: bool,
     probing: Option<(u64, u64)>,
 }
 
@@ -40,21 +39,11 @@ impl Activation {
         window.clone_into(&mut self.window);
         tab.clone_into(&mut self.tab);
         panel.clone_into(&mut self.panel);
-        if self.pending == Some(Journey::Switch)
-            && perf
-                .pending
-                .get(&Journey::Switch)
-                .is_some_and(|start| at.saturating_sub(*start) <= Journey::Switch.timeout())
-        {
-            perf.superseded += 1;
-        }
         self.sequence += 1;
-        self.feedback = false;
         self.probing = None;
         self.pending = if opened {
             Some(Journey::NewTab)
         } else if changed {
-            perf.begin(Journey::Selection, at);
             Some(Journey::Switch)
         } else {
             None
@@ -101,10 +90,6 @@ impl Activation {
             }
             return false;
         }
-        if !self.feedback {
-            perf.finish(Journey::Selection, at);
-            self.feedback = true;
-        }
         if document.is_some() && document != self.probing {
             self.probing = document;
             return true;
@@ -148,11 +133,8 @@ mod tests {
         a.drawn(new, (2, 2), 30, &mut p);
         a.drawn(new, (2, 2), 40, &mut p);
         let out = p.take();
-        assert_eq!(out["switch_superseded"], 1);
-        assert_eq!(out["journey_selection_n"], 2);
-        assert_eq!(out["journey_selection_max_ms"], 6);
         assert_eq!(out["journey_switch_n"], 1);
-        assert_eq!(out["journey_switch_max_ms"], 20);
+        assert_eq!(out["journey_switch_p95_ms"], 20);
         assert_eq!(p.take(), serde_json::json!({}));
     }
 
@@ -172,9 +154,7 @@ mod tests {
         a.select("work", "d", "", 15, &mut p);
         a.select("work", "e", "", 25_000, &mut p);
         let out = p.take();
-        assert_eq!(out["switch_superseded"], 1);
-        assert_eq!(out["journey_selection_max_ms"], 5);
-        assert_eq!(out["journey_switch_max_ms"], 7);
+        assert_eq!(out["journey_switch_p95_ms"], 7);
     }
 
     #[test]
@@ -212,7 +192,7 @@ mod tests {
         a.submitted(seq, false, None, 2, &mut p);
         assert_eq!(p.take(), serde_json::json!({}));
         a.submitted(seq, true, None, 10, &mut p);
-        assert_eq!(p.take()["journey_new_tab_max_ms"], 9);
+        assert_eq!(p.take()["journey_new_tab_p95_ms"], 9);
         a.select("w", "b", "", 11, &mut p);
         let old = a.rendering("w").unwrap();
         a.clear();

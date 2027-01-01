@@ -1,6 +1,6 @@
 //! Answer a transfer the engine held before creating a second file.
 use bay_runtime::downloads::duplicate;
-use bay_state::{Browser, store::is_incognito_space};
+use bay_state::Browser;
 use gpui::{Context, PromptLevel};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -57,7 +57,6 @@ pub fn check(
         return shell.engine.decide_download(id, manager, true);
     };
     let profile = incoming.profile.as_deref().unwrap_or_default();
-    let private = is_incognito_space(profile);
     let Some(window_id) = matching_window(&shell.store, profile) else {
         return shell.engine.decide_download(id, manager, false);
     };
@@ -66,9 +65,6 @@ pub fn check(
         let previous = existing.id.clone();
         shell.store.reveal_download(&window_id, &previous);
         cx.notify();
-        if !private {
-            crate::telemetry::record("browser_action", json!({"action":"download_active"}));
-        }
         return;
     }
     let Some(handle) = shell.window_handle(&window_id) else {
@@ -106,14 +102,6 @@ pub fn check(
                 && Path::new(&file.path).is_file()
             {
                 host::open_file(&file.path);
-            }
-            if !private {
-                let action = match choice {
-                    Some(0) => "download_open",
-                    Some(1) => "download_again",
-                    _ => "download_cancel",
-                };
-                crate::telemetry::record("browser_action", json!({"action":action}));
             }
         });
     })

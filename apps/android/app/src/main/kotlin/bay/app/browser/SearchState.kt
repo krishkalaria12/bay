@@ -15,7 +15,6 @@ import bay.core.AddressAction
 import bay.core.AddressCommand
 import bay.core.AddressScope
 import bay.core.AddressSearch
-import bay.core.BrowserAction
 import bay.core.BrowserSpace
 import bay.core.BrowserTab
 import bay.core.ScopeKind
@@ -364,7 +363,6 @@ internal class SearchState(
                 open(OpenTarget.Url(row.url))
             }
             else -> {
-                if (row is Suggestion.Search) countSiteSearch()
                 open(targetFor(row))
             }
         }
@@ -410,7 +408,6 @@ internal class SearchState(
         when {
             clearing != null -> Unit
             inside != null -> {
-                countSiteSearch()
                 open(OpenTarget.Url(scopedSearchUrl(inside, words, browser.engine.url)))
             }
             search.scope != AddressScope.WEB -> submitNarrowed(search, first)
@@ -429,7 +426,6 @@ internal class SearchState(
     }
 
     private fun run(command: AddressCommand) {
-        if (!privately) app.telemetry.browserAction(BrowserAction.COMMAND_RUN, AppModel.now())
         when (command.action) {
             AddressAction.SEARCH_TABS, AddressAction.SEARCH_HISTORY, AddressAction.SEARCH_SPACES -> fill(command.keyword + " ")
             AddressAction.COMMANDS -> fill(">")
@@ -450,12 +446,6 @@ internal class SearchState(
     fun leaveFor(next: () -> Unit) {
         browser.dismissSearch(used = true)
         next()
-    }
-
-    private fun countSiteSearch() {
-        if (!privately && site?.engineId == "opensearch" && text.isNotBlank()) {
-            app.telemetry.browserAction(BrowserAction.SITE_SEARCH_USED, AppModel.now())
-        }
     }
 
     private companion object {

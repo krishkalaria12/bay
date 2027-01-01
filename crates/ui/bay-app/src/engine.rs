@@ -262,12 +262,10 @@ impl EngineLink {
 
     pub fn write_bookmark_cache(&mut self, b: &Browser) {
         self.cache_scheduled = false;
-        if let Some(data) = &self.data {
-            match self.bookmarks.write_cache(b, data) {
-                Ok(true) => crate::diagnostics::hit("bookmark_cache_saves_queued"),
-                Ok(false) => {}
-                Err(error) => eprintln!("bay: couldn't save {CACHE_FILE}: {error}"),
-            }
+        if let Some(data) = &self.data
+            && let Err(error) = self.bookmarks.write_cache(b, data)
+        {
+            eprintln!("bay: couldn't save {CACHE_FILE}: {error}");
         }
     }
 
@@ -391,9 +389,6 @@ impl EngineLink {
                     if let Some(d) =
                         bay_runtime::downloads::parse_engine_download(d, &profile, b, pages)
                     {
-                        if b.download_removed(&d.id) {
-                            crate::diagnostics::hit("removed_downloads_reported");
-                        }
                         b.upsert_download(d);
                     }
                 }
@@ -450,7 +445,6 @@ impl EngineLink {
                 for (key, list) in [("pages", &pages), ("icons", &icons)] {
                     for url in list {
                         if !self.favicons.finish(&profile, url) {
-                            crate::diagnostics::hit("favicon_stale_replies");
                             continue;
                         }
                         let image = answer

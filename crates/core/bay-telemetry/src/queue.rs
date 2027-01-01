@@ -29,26 +29,15 @@ struct Queue {
     events: Vec<QueuedEvent>,
 }
 
-#[derive(Default, Debug, PartialEq)]
-pub struct PostStats {
-    pub posts: u64,
-    pub failed_posts: u64,
-    pub bytes_posted: u64,
-    pub local_lines: u64,
-    pub local_bytes: u64,
-}
-
 pub struct Delivery {
     pub generation: u64,
     pub body: Value,
     permit: Consent,
     count: usize,
-    bytes: u64,
 }
 
 pub struct Client {
     pub saved: Saved,
-    pub stats: PostStats,
     pub dropped_while_off: u64,
     scope: u64,
     queue: Vec<QueuedEvent>,
@@ -177,7 +166,6 @@ impl Client {
             next_at: 0.,
             failures: 0,
             batch: BATCH,
-            stats: PostStats::default(),
             dropped_while_off: 0,
             sealed: false,
             future,
@@ -236,7 +224,6 @@ impl Client {
         self.saved.settings_day = None;
         self.cancel();
         self.queue.clear();
-        self.stats = PostStats::default();
         self.failures = 0;
         self.next_at = now + DELAY;
         self.batch = BATCH;
@@ -314,9 +301,9 @@ impl Client {
         true
     }
 
-    pub fn expire_watch(&mut self, now: f64, elapsed_ms: f64) -> Option<&'static str> {
+    pub fn expire_watch(&mut self, now: f64, elapsed_ms: f64) -> bool {
         if self.sealed || (self.saved.watch_until.is_none() && self.saved.sharing_until.is_none()) {
-            return None;
+            return false;
         }
         let start = self.saved.watch_started_at.unwrap_or(f64::INFINITY);
         let elapsed = elapsed_ms
@@ -324,22 +311,19 @@ impl Client {
             .max(0.);
         self.saved.watch_counted_ms += elapsed;
         self.saved.watch_checked_at = Some(now);
-        let reason = if now < start {
-            "clock"
-        } else if now >= self.saved.watch_until.unwrap_or(0.)
+        let expired = now < start
+            || now >= self.saved.watch_until.unwrap_or(0.)
             || self.saved.sharing_until.is_some_and(|t| now >= t)
-            || self.saved.watch_counted_ms >= FORTNIGHT
-        {
-            "expired"
-        } else {
-            return None;
-        };
+            || self.saved.watch_counted_ms >= FORTNIGHT;
+        if !expired {
+            return false;
+        }
         if self.saved.sharing_until.is_some() {
             self.set_sharing(false, String::new(), now);
         }
         self.saved.watch_ended_notice = true;
         self.saved.clear_watch();
-        Some(reason)
+        true
     }
 
     pub fn record(&mut self, name: &str, props: Value, uuid: String, now: f64) -> bool {
@@ -380,10 +364,6 @@ impl Client {
             return false;
         }
         if self.local.len() < 2000 {
-            if sent {
-                self.stats.local_lines += 1;
-                self.stats.local_bytes += line.len() as u64 + 1;
-            }
             self.local.push(line);
         }
         if !sent {
@@ -437,7 +417,6 @@ impl Client {
                     permit,
                     body,
                     count,
-                    bytes,
                 });
             }
             count = count.div_ceil(2);
@@ -452,12 +431,7 @@ impl Client {
             return;
         }
         self.busy = false;
-        self.stats.posts += 1;
-        self.stats.bytes_posted += delivery.bytes;
         let success = (200..300).contains(&status);
-        if !success {
-            self.stats.failed_posts += 1;
-        }
         if success || status == 400 || (status == 413 && delivery.count == 1) {
             self.queue.drain(..delivery.count);
             self.failures = 0;
@@ -546,8 +520,8 @@ mod tests {
     }
     fn capture(c: &mut Client, n: u8) -> bool {
         c.record(
-            "settings_section_opened",
-            json!({"section":"privacy"}),
+            "app_launched",
+            json!({"previous_session":"clean"}),
             id(n),
             NOW,
         )
@@ -591,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn opt_out_discards_queue_and_ignores_old_reply_and_statistics() {
+    fn opt_out_discards_queue_and_ignores_old_reply() {
         let mut c = client();
         capture(&mut c, 10);
         let stale_queue = c.documents().1;
@@ -606,15 +580,9 @@ mod tests {
         c.completed(&old, 200, NOW);
         assert!(c.busy);
         assert_eq!(c.queued(), 1);
-        assert_eq!(c.stats.posts, 0);
-        assert_eq!(c.stats.failed_posts, 0);
-        assert_eq!(c.stats.bytes_posted, 0);
-        assert_eq!(c.stats.local_lines, 1); // only the new period's capture
         c.completed(&new, 200, NOW);
         assert_eq!(c.queued(), 0);
-        assert_eq!(c.stats.posts, 1);
         c.reset_id(id(5), id(6), NOW);
-        assert_eq!(c.stats, PostStats::default());
         assert!(c.take_local().is_empty());
     }
 
@@ -686,7 +654,7 @@ mod tests {
         let good = queue["events"][0].clone();
         let mut bad = good.clone();
         bad["uuid"] = json!(id(11));
-        bad["properties"]["section"] = json!("https://secret.example");
+        bad["properties"]["previous_session"] = json!("https://secret.example");
         let mut unknown = good.clone();
         unknown["uuid"] = json!(id(12));
         unknown["properties"]["__proto__"] = json!("private");
@@ -694,6 +662,23 @@ mod tests {
         let c = Client::read(Some(&state), Some(&queue.to_string()));
         assert_eq!(c.queued(), 1);
         assert!(!c.documents().1.contains("secret"));
+    }
+
+    #[test]
+    fn replay_skips_retired_events_between_valid_records() {
+        let mut c = client();
+        assert!(capture(&mut c, 10));
+        assert!(capture(&mut c, 12));
+        let (state, original) = c.documents();
+        let mut queue: Value = serde_json::from_str(&original).unwrap();
+        let events = queue["events"].as_array_mut().unwrap();
+        let mut retired = events[0].clone();
+        retired["uuid"] = json!(id(11));
+        retired["event"] = json!("app_updated");
+        retired["properties"] = json!({"from_version":"1.0"});
+        events.insert(1, retired);
+        let restored = Client::read(Some(&state), Some(&queue.to_string()));
+        assert_eq!(restored.documents().1, original);
     }
 
     #[test]
@@ -724,11 +709,7 @@ mod tests {
 
     #[test]
     fn temporary_watch_ends_before_launch_on_rollback_expiry_or_elapsed_time() {
-        for (when, elapsed, expected) in [
-            (NOW - 1., 0., "clock"),
-            (NOW + FORTNIGHT, 0., "expired"),
-            (NOW + 1., FORTNIGHT, "expired"),
-        ] {
+        for (when, elapsed) in [(NOW - 1., 0.), (NOW + FORTNIGHT, 0.), (NOW + 1., FORTNIGHT)] {
             let mut c = Client::read(None, None);
             c.start_session(id(1), NOW);
             assert!(c.start_watch("FB-012345678901ABCD", id(2), NOW));
@@ -741,7 +722,7 @@ mod tests {
             );
             let (state, queue) = c.documents();
             let mut c = Client::read(Some(&state), Some(&queue));
-            assert_eq!(c.expire_watch(when, elapsed), Some(expected));
+            assert!(c.expire_watch(when, elapsed));
             assert!(c.saved.watch_ended_notice);
             assert!(!c.saved.sharing);
             assert_eq!(c.queued(), 0);
@@ -792,7 +773,7 @@ mod tests {
         );
         let first = prepare(&mut c);
         assert_eq!(first.count, BATCH);
-        assert!(first.bytes <= 500_000);
+        assert!(first.body.to_string().len() <= 500_000);
         let head = c.queue[0].uuid.clone();
         assert!(!capture(&mut c, 76));
         assert_eq!(c.queue[0].uuid, head);

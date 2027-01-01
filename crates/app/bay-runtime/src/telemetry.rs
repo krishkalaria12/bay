@@ -165,8 +165,9 @@ impl Save {
             std::fs::remove_dir_all(&folder)?;
         }
         active()?;
-        local::append(&folder, &self.day, "", &self.lines, local::LIMIT)?;
-        Ok(())
+        // The CLI no longer writes or prunes its own copy, so let what it left expire.
+        local::append(&folder, &self.day, "cli-", &[], local::LIMIT)?;
+        local::append(&folder, &self.day, "", &self.lines, local::LIMIT)
     }
 }
 
@@ -186,6 +187,10 @@ impl Worker {
         std::thread::Builder::new()
             .name("bay-telemetry".into())
             .spawn(move || {
+                // Older CLI versions left a separate upload queue in the profile.
+                for name in ["cli-telemetry.jsonl", "cli-telemetry-test.jsonl"] {
+                    let _ = std::fs::remove_file(dir.root().join(name));
+                }
                 while let Ok(save) = receiver.recv() {
                     let result = save.write(&dir, &current);
                     if let Some(reply) = save.reply {
@@ -368,6 +373,28 @@ mod tests {
             .save(&mut client, &daily, 1., true, Some(deadline()))
             .unwrap();
         assert!(!daily::Daily::read(read_daily(&data).as_deref(), 0., 0).on());
+    }
+
+    #[test]
+    fn old_cli_queues_and_copies_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let files =
+            ["cli-telemetry.jsonl", "cli-telemetry-test.jsonl"].map(|name| dir.path().join(name));
+        for path in &files {
+            std::fs::write(path, b"pending").unwrap();
+        }
+        let local = dir.path().join("Telemetry/local");
+        std::fs::create_dir_all(&local).unwrap();
+        let copy = local.join("cli-1969-12-01.jsonl");
+        std::fs::write(&copy, b"{}").unwrap();
+        let worker = Worker::start(DataDir::new(dir.path())).unwrap();
+        let mut client = Client::read(None, None);
+        let daily = daily::Daily::read(None, 0., 0);
+        worker
+            .save(&mut client, &daily, 0., false, Some(deadline()))
+            .unwrap();
+        assert!(files.iter().all(|path| !path.exists()));
+        assert!(!copy.exists());
     }
 
     #[test]

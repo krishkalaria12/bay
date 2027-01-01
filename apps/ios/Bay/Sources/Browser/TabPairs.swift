@@ -61,7 +61,6 @@ extension BrowserModel {
     guard widePairs, canPair(left, right), app.dispatch(.pairTabs(leftId: left, rightId: right)) else { return }
     tabSelection = nil
     activate(app.activeTabId == right ? right : left)
-    app.telemetry.browserAction(action: .tabPaired, nowMs: AppModel.now())
   }
 
   func changePair(_ pair: TabPair, ratio: Double?) {

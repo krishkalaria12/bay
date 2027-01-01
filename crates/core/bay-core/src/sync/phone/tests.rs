@@ -228,7 +228,7 @@ fn deps(chain: &Arc<Chain>, store: &Arc<MemStore>, now: i64) -> CycleDeps {
         store: store.clone(),
         bar_title: "Bookmarks bar".into(),
         history_limit: HISTORY_LIMIT,
-        save: Arc::new(|_| Ok(())),
+        save: Arc::new(|_, _| Ok(())),
         new_sync_id: Arc::new(|| "phone-space".into()),
         now: Arc::new(move || now),
     }
@@ -446,7 +446,7 @@ fn phone_idle_cycles_skip_disk_saves_while_updating_last_synced_at_and_catching_
     let clock_now = Arc::new(AtomicI64::new(mac.now));
     let clock_now_c = clock_now.clone();
     let deps = CycleDeps {
-        save: Arc::new(move |_| {
+        save: Arc::new(move |_, _| {
             saves_c.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }),
@@ -710,4 +710,149 @@ fn device_activity_uses_the_latest_scope() {
             .last_seen,
         Some(300)
     );
+}
+
+#[test]
+fn a_phone_joins_sixty_thousand_records_and_keeps_syncing_the_next_space() {
+    use crate::sync::hlc::format_hlc;
+    use crate::sync::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
+    use crate::sync::scope::{LogFile, LogKind, Op};
+    use crate::sync::stand_in::StandInRelay;
+    use crate::sync::transport::RelayTransport;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    #[derive(Default)]
+    struct Counting {
+        inner: StandInRelay,
+        reads: AtomicUsize,
+        puts: AtomicUsize,
+        downloaded: AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl HttpClient for Counting {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            if request.method == "PUT" {
+                assert!(request.body.as_ref().unwrap().len() <= bay_sync_protocol::MAX_FILE);
+                self.puts.fetch_add(1, Relaxed);
+            }
+            let read = request.url.ends_with("/read");
+            let answer = self.inner.send(request).await?;
+            if read {
+                self.reads.fetch_add(1, Relaxed);
+                self.downloaded.fetch_add(answer.body.len(), Relaxed);
+            }
+            Ok(answer)
+        }
+    }
+    pollster::block_on(async {
+        let (_, mac, _, mut deps, mut doc) = synced_pair();
+        let net = Arc::new(Counting::default());
+        let relay = Arc::new(RelayTransport::new(
+            Arc::new(bay_sync::SyncKeys::new([37; 32])),
+            crate::sync::http::Relay::new("https://relay.test", net.clone()),
+        ));
+        deps.transport = relay.clone();
+        // Keep the two established space links, but join both data scopes from scratch.
+        doc.scopes.shift_remove("p:personal");
+        doc.scopes.shift_remove("p:work");
+        let batch = |seq: i64, count: i64| {
+            serde_json::to_string(&LogFile {
+                v: 1,
+                kind: LogKind::Log,
+                device: "writer".into(),
+                seq,
+                at: mac.now,
+                ops: (0..count)
+                    .map(|i| Op {
+                        k: format!("other:{seq:03}:{i:03}"),
+                        h: format_hlc(mac.now, i as u64, "writer"),
+                        v: Some(json!("v".repeat(128))),
+                    })
+                    .collect(),
+            })
+            .unwrap()
+        };
+        for seq in 1..=600 {
+            relay.write("p:personal", &batch(seq, 100)).await.unwrap();
+        }
+        relay.write("p:work", &batch(1, 1)).await.unwrap();
+        let size = relay.state().await.unwrap().unwrap().size;
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        let personal = &doc.scopes["p:personal"];
+        assert_eq!(personal.vv["writer"], 600);
+        assert_eq!(
+            personal
+                .records
+                .keys()
+                .filter(|key| key.starts_with("other:"))
+                .count(),
+            60_000
+        );
+        assert_eq!(personal.snapshot_deferred_at, Some(mac.now));
+        assert_eq!(personal.snapshot_at, 0);
+        assert_eq!(doc.scopes["p:work"].vv["writer"], 1);
+        assert_eq!(net.reads.load(Relaxed), 4);
+        eprintln!(
+            "first join: {size} sealed bytes, {} response bytes",
+            net.downloaded.load(Relaxed)
+        );
+
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        let puts = net.puts.load(Relaxed);
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        assert_eq!(net.puts.load(Relaxed), puts);
+        relay.write("p:work", &batch(2, 1)).await.unwrap();
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        assert_eq!(doc.scopes["p:work"].vv["writer"], 2);
+        assert_eq!(doc.scopes["p:personal"].vv["writer"], 600);
+    });
+}
+
+#[test]
+fn randomized_cycles_replay_like_a_full_document_at_every_save() {
+    use super::saved::SavedDoc;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let (mut saved, _) = SavedDoc::load(path.clone());
+    let mut doc = SyncDoc::new("phone");
+    saved.start(doc.clone()).unwrap();
+    let saved = Mutex::new(saved);
+    let chain = Arc::new(Chain::default());
+    let mut mac = Computer::new();
+    mac.sync(&chain);
+    let store = phone(mac.now);
+    let deps = CycleDeps {
+        save: Arc::new(move |doc, turn| {
+            let mut saved = saved.lock().unwrap();
+            saved.save(doc, turn, doc.types).unwrap();
+            let mut expected = doc.clone();
+            if let Some((name, scope)) = turn {
+                expected.scopes.insert(name.to_owned(), scope.clone());
+            }
+            let (reopened, actual) = SavedDoc::load(path.clone());
+            assert_eq!(
+                serde_json::to_vec(&actual.unwrap()).unwrap(),
+                serde_json::to_vec(&expected).unwrap()
+            );
+            *saved = reopened;
+            Ok(())
+        }),
+        ..deps(&chain, &store, mac.now)
+    };
+    let mut seed = 193u32;
+    for step in 0..48 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        store.dispatch(Action::Visit {
+            space_id: "personal".into(),
+            url: format!("https://example.test/{}", seed % 13),
+            title: seed.to_string(),
+            favicon: None,
+            now: mac.now + step,
+        });
+        doc.types.tabs = seed & 16 == 0;
+        if seed & 32 == 0 {
+            mac.sync(&chain);
+        }
+        pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    }
 }

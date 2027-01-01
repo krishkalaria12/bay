@@ -45,10 +45,7 @@ pub fn refresh(cx: &mut App) {
 pub fn action(action: Action, parent: services::ServiceParent, cx: &mut App) {
     let manual = matches!(action, Action::Check | Action::InstallPending);
     let args = match action {
-        Action::Check => {
-            crate::diagnostics::hit("updates_checked");
-            json!({"action": "check"})
-        }
+        Action::Check => json!({"action": "check"}),
         Action::InstallPending => json!({"action": "installPending"}),
         Action::AutomaticChecks(on) => json!({"action": "automaticChecks", "on": on}),
         Action::AutomaticDownloads(on) => json!({"action": "automaticDownloads", "on": on}),

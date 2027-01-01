@@ -454,7 +454,10 @@ fn pane(
                     }
                 });
             #[cfg(not(target_os = "macos"))]
-            let composited = false;
+            let composited = !cx.reduce_motion()
+                && view.shell.read(cx).live(tab_id).is_some_and(|live| {
+                    bay_platform::animate_loading_pill(&live.native, color, window)
+                });
             if !composited {
                 body = body.child(bay_widgets::loading_pill::drawn(color));
             }
@@ -1019,11 +1022,6 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
             &r,
             move |_, _, cx| {
                 update_store(&shell, cx, |b| {
-                    if cfg!(target_os = "linux")
-                        && b.windows.get(&window_id).is_some_and(|w| !w.incognito)
-                    {
-                        crate::diagnostics::hit("new_tab_search_activations");
-                    }
                     b.open_panel(&window_id, "");
                 });
             },

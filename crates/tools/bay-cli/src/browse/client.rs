@@ -203,7 +203,7 @@ fn spawn_detached_daemon(config: &DaemonConfig) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-mod win_spawn {
+pub mod win_spawn {
     use std::sync::{Mutex, MutexGuard, PoisonError};
     use windows_sys::Win32::Foundation::{
         GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
@@ -218,13 +218,13 @@ mod win_spawn {
     /// Temporarily clears `HANDLE_FLAG_INHERIT` on this process's own standard handles
     /// so a detached daemon cannot inherit a caller's stdout/stderr pipes and stall
     /// `Command::output()` or shell redirections until the daemon exits.
-    pub(super) struct UninheritedStdHandles {
+    pub struct UninheritedStdHandles {
         _guard: MutexGuard<'static, ()>,
         restored: Vec<HANDLE>,
     }
 
     impl UninheritedStdHandles {
-        pub(super) fn acquire() -> Self {
+        pub fn acquire() -> Self {
             let guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
             let mut restored = Vec::with_capacity(3);
             for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {

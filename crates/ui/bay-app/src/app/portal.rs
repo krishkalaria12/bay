@@ -28,7 +28,6 @@ impl Shell {
 
     pub(crate) fn open_network_sign_in(&self, id: &str) {
         if self.page_facts(id).network_sign_in == NetworkSignIn::Required {
-            self.tab_metric(id, "network_sign_in");
             crate::platform::portal::open_settings();
         }
     }

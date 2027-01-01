@@ -18,7 +18,6 @@ extension BrowserModel {
       page.view.parkPreview()
       parkedPreviews.append(page)
       if parkedPreviews.count > 2 { parkedPreviews.removeFirst().cancel() }
-      if !page.parent.private { app.telemetry.browserAction(action: .previewParked, nowMs: AppModel.now()) }
     }
     panel = nil
   }
@@ -38,7 +37,6 @@ extension BrowserModel {
     preview = page
     page.view.resumePreview()
     panel = .link
-    if !page.parent.private { app.telemetry.browserAction(action: .previewResumed, nowMs: AppModel.now()) }
   }
 
   func showLinkMenu(_ press: LinkPress) {
@@ -55,7 +53,6 @@ extension BrowserModel {
       configure(page.view, url: press.url)
       page.start(store: app.store)
       preview = page
-      if !parent.private { app.telemetry.browserAction(action: .previewOpened, nowMs: AppModel.now()) }
     }
     panel = .link
   }
@@ -81,9 +78,6 @@ extension BrowserModel {
     if background { refreshMounted() } else { didSelectTab() }
     if let state = page.state, !state.url.isEmpty { navigated(tab.id, state) }
     if let status = page.renderer { receive(tab.id, .renderer(status)) }
-    if !tab.private {
-      app.telemetry.browserAction(action: background ? .previewBackground : .previewPromoted, nowMs: AppModel.now())
-    }
   }
 
   /// Shares a page address (a link's, an image's) through the system's share sheet.
