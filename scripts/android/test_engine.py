@@ -50,6 +50,25 @@ class IdentityTests(unittest.TestCase):
                 (overlay / "bay/mobile/a.cc").write_text("two")
                 self.assertNotEqual(engine.engine_id(), before)
 
+    def test_network_patches_change_artifact_and_resume_independently(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory)
+            patches = []
+            for name in ("download", "headers"):
+                (src / name).write_text("old\n")
+                patch = src / (name + ".patch")
+                patch.write_text(f"--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-old\n+new\n")
+                patches.append(patch)
+            with mock.patch.object(engine, "NETWORK_PATCHES", patches[:1]):
+                before = engine.engine_id()
+                engine.apply_network_patches(src)
+            with mock.patch.object(engine, "NETWORK_PATCHES", patches):
+                self.assertNotEqual(before, engine.engine_id())
+                engine.apply_network_patches(src)
+                engine.apply_network_patches(src)
+            for name in ("download", "headers"):
+                self.assertEqual((src / name).read_text(), "new\n")
+
     def test_overlay_replaces_only_its_directories(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

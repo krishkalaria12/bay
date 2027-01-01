@@ -26,7 +26,7 @@ pub(super) struct TestHost {
 }
 
 impl TestHost {
-    fn new(name: &str) -> Arc<Self> {
+    pub(super) fn new(name: &str) -> Arc<Self> {
         let mut store = Browser::new(bay_state::store::resolve_typed, || {
             crate::host::now_ms() as f64
         });

@@ -92,6 +92,7 @@ impl Delta {
             snapshot_deferred_at: s.snapshot_deferred_at,
             pending: s.pending,
             base_cache: Default::default(),
+            last_read: None,
             changes: None,
         }
     }

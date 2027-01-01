@@ -32,9 +32,14 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "Bay counts tabs opened, Space switches, splits, Peeks, Little Bay windows, Easels and folders created during each period. It counts use of the command bar, Library, Live Folders, Boosts, plugins, mods, translation, Picture in Picture and screenshots, plus times you enable sync or confirm Bay as default. It counts failed reads, failed or refused saves, password import and edit failures, failed imports, extension installs and translations, and plugin or browser processes that fail. It counts protected video stalls and moves to WebKit without recording site or video details. It also counts commands sent to Bay by its command line tool and by coding agents.",
+      "line": "Bay counts tabs opened, Space switches, splits, Peeks, Little Bay windows, Easels and folders created during each period. It counts use of the command bar, Library, Live Folders, Boosts, plugins, mods, translation, Picture in Picture and screenshots, plus times you enable sync or confirm Bay as default. It counts failed reads, failed or refused saves, password import and edit failures, failed imports, extension installs and translations, and plugin or browser processes that fail. It counts protected video stalls and moves to WebKit without recording site or video details. It also counts commands sent to Bay by its command line tool and by coding agents. It counts how often the command bar reuses or rebuilds its suggestion source, without search terms or results. It counts extension action reads and requests to list sync relay changes, without extension IDs, addresses or sync contents. It counts background calendar reads taking at least 50 milliseconds, without calendar or event details.",
       "fields": {
         "period_minutes": "number",
+        "calendar_reads_over_50ms": "number",
+        "extension_action_reads": "number",
+        "sync_relay_scope_lists": "number",
+        "command_bar_source_reused": "number",
+        "command_bar_source_rebuilt": "number",
         "session_saves_failed": "number",
         "document_reads_failed": "number",
         "document_saves_refused": "number",
@@ -97,9 +102,12 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Bay reports stall counts by duration, the longest stall and frame, and counts of frames, late frames, dropped frames, scrolls and scroll delays of at least 250 ms. It reports counts and 95th percentile times for switching tabs, opening new tabs, loading pages and showing address bar suggestions. It also reports CPU and memory use and counts errors caught by the content blocker and plugins.",
+      "line": "Bay reports stall counts by duration, the longest stall and frame, and counts of frames, late frames, dropped frames, scrolls and scroll delays of at least 250 ms. It reports counts and 95th percentile times for switching tabs, opening new tabs, loading pages and showing address bar suggestions. It also reports CPU and memory use and counts errors caught by the content blocker and plugins. It reports history query counts and total query time in microseconds, and counts content blocker scriptlet lookups. No addresses or page contents.",
       "fields": {
         "stall_250_500": "number",
+        "history_queries": "number",
+        "history_query_us": "number",
+        "blocker_scriptlet_lookups": "number",
         "stall_500_1000": "number",
         "stall_1000_2000": "number",
         "stall_2000_5000": "number",

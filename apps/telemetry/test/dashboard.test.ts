@@ -67,7 +67,7 @@ test("all reports execute on D1, exclude test data and resolve named frames", as
     record("app_launched", "selftest", { previous_session: "unclean" }),
     record("app_launched", "production", { previous_session: "clean" }),
     record("perf_summary", "production", { memory_total_mb: 64, blocker_panics_caught: 1, plugin_panics_caught: 2 }),
-    record("perf_summary", "production", { memory_total_mb: 96 }, "2"),
+    record("perf_summary", "production", { memory_total_mb: 96, history_queries: 4, history_query_us: 2400, blocker_scriptlet_lookups: 0 }, "2"),
     record("$exception", "production", { signature: "test", frames: JSON.stringify([{ image_uuid: image, offset: 42 }]) }),
     record("app_freeze", "production", { signature: "slow" }),
     record("settings_snapshot", "production", { setting_sync: true }),
@@ -80,6 +80,9 @@ test("all reports execute on D1, exclude test data and resolve named frames", as
     if (name === "performance") {
       expect(results).toContainEqual(expect.objectContaining({ metric: "blocker_panics_caught", peak: 1 }));
       expect(results).toContainEqual(expect.objectContaining({ metric: "plugin_panics_caught", peak: 2 }));
+      expect(results).toContainEqual(expect.objectContaining({ metric: "history_queries", peak: 4 }));
+      expect(results).toContainEqual(expect.objectContaining({ metric: "history_query_us", peak: 2400 }));
+      expect(results).toContainEqual(expect.objectContaining({ metric: "blocker_scriptlet_lookups", peak: 0 }));
     }
     if (name === "regressions") expect(results[0]).toMatchObject({ trend: "Worse", change_pct: 50 });
     if (name === "timeline") expect(results).toHaveLength(6);

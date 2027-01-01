@@ -13,6 +13,7 @@ mod body;
 pub mod ffi;
 pub mod guard;
 mod html;
+pub mod metrics;
 mod modifiers;
 mod preprocess;
 mod removeparam;

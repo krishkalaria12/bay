@@ -191,7 +191,7 @@ fn prop_1_1_pinned_folder_acyclicity_containment_and_depth() {
                 .insert((*sp).to_owned(), make_space(sp, None, None));
             b.space_order.push((*sp).to_owned());
         }
-        b.pinned_folders = folders;
+        b.pinned_folders = folders.into();
 
         for id in &ids {
             assert!(

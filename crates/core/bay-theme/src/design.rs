@@ -394,30 +394,54 @@ impl Theme {
 
     /// The colours of controls on `ground`.
     pub fn roles(&self, ground: Ground) -> Roles {
-        let dark = self.dark;
-        let read = |text: &str| {
-            parse_color(text)
-                .map(|c| over(c, rgb(if dark { BLACK } else { WHITE })))
-                .unwrap_or(rgb(if dark { 0x1e1e1f } else { WHITE }))
-        };
-        let panel = read(&self.panel);
-        let ground = match ground {
-            Ground::Window => {
-                let shown = [read(&self.window_tint[0]), read(&self.window_tint[1])];
-                if !self.glass {
-                    let middle = read(&self.window_middle);
-                    return self.roles_over(&[shown[0], middle, shown[1]], panel);
+        if let Some(cache) = self.cached() {
+            match ground {
+                Ground::Window if cache.matches_window(self) => return cache.roles_window,
+                Ground::Page if cache.matches_base(self) => return cache.roles_page,
+                Ground::Panel if cache.matches_base(self) => return cache.roles_panel,
+                Ground::Color(color) if cache.matches_base(self) => {
+                    if cache.card.matches(color) {
+                        return cache.roles_card;
+                    }
+                    if color == self.page_color() {
+                        return cache.roles_page;
+                    }
+                    if color == self.panel {
+                        return cache.roles_panel;
+                    }
                 }
-                return Roles {
-                    ground: shown,
-                    ..self.roles_over(&self.frame_at_worst(), panel).on_glass()
-                };
+                _ => {}
             }
-            Ground::Page => [read(self.page_color()); 2],
+        }
+        let panel = read_ground(&self.panel, self.dark);
+        let ground = match ground {
+            Ground::Window => return self.compute_roles_window(panel, self.frame_glass()),
+            Ground::Page => [read_ground(self.page_color(), self.dark); 2],
             Ground::Panel => [panel; 2],
-            Ground::Color(color) => [read(color); 2],
+            Ground::Color(color) => [read_ground(color, self.dark); 2],
         };
         self.roles_over(&ground, panel)
+    }
+
+    pub(crate) fn compute_roles_window(
+        &self,
+        panel: Rgba,
+        frame_glass: crate::frame::FrameGlass,
+    ) -> Roles {
+        let shown = [
+            read_ground(&self.window_tint[0], self.dark),
+            read_ground(&self.window_tint[1], self.dark),
+        ];
+        if !self.glass {
+            let middle = read_ground(&self.window_middle, self.dark);
+            return self.roles_over(&[shown[0], middle, shown[1]], panel);
+        }
+        Roles {
+            ground: shown,
+            ..self
+                .roles_over(&self.frame_at_worst_with(frame_glass), panel)
+                .on_glass()
+        }
     }
 
     /// Glass frame colors already account for the desktop. Only add a panel when needed for contrast.
@@ -518,4 +542,10 @@ impl Theme {
 
 const fn pick_f(dark: bool, in_dark: f32, in_light: f32) -> f32 {
     if dark { in_dark } else { in_light }
+}
+
+pub(crate) fn read_ground(text: &str, dark: bool) -> Rgba {
+    parse_color(text)
+        .map(|c| over(c, rgb(if dark { BLACK } else { WHITE })))
+        .unwrap_or(rgb(if dark { 0x1e1e1f } else { WHITE }))
 }

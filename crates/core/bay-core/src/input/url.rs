@@ -1,9 +1,9 @@
 //! What typed text means as an address: parsing, the host, fixing up what's typed into a full address, search URLs,
 //! pasted text, and how an address shows.
 
-use super::app_urls::{app_url_origin, to_app_url};
+use super::app_urls::{is_app_url, to_app_url, to_app_url_cow};
 use super::clean::clean_url;
-use super::idn::display_host;
+use super::idn::display_host_cow;
 use super::{Pattern, fancy, pattern};
 use crate::js;
 
@@ -444,25 +444,30 @@ pub fn classify_paste(text: &str) -> Option<PasteAction> {
 
 /// An address as the field shows it: no scheme, no "www.", the host in Unicode where that's safe.
 pub fn url_for_display(url: &str) -> String {
-    if app_url_origin(url).is_some() {
-        let app = to_app_url(url);
-        if let Some(after_scheme) = app.find("//").map(|i| i + 2) {
-            let auth_end = after_scheme
-                + app[after_scheme..]
-                    .find(['/', '?', '#'])
-                    .unwrap_or(app.len() - after_scheme);
-            if app.as_bytes().get(auth_end) == Some(&b'/') {
-                let tail = &app[auth_end + 1..];
-                if tail.is_empty() || tail.starts_with(['?', '#']) {
-                    return format!("{}{tail}", &app[..auth_end]);
+    if matches!(
+        url.as_bytes().first(),
+        Some(b'b' | b'B' | b'c' | b'C' | b'a' | b'A')
+    ) {
+        let app = to_app_url_cow(url);
+        if is_app_url(&app) {
+            if let Some(after_scheme) = app.find("//").map(|i| i + 2) {
+                let auth_end = after_scheme
+                    + app[after_scheme..]
+                        .find(['/', '?', '#'])
+                        .unwrap_or(app.len() - after_scheme);
+                if app.as_bytes().get(auth_end) == Some(&b'/') {
+                    let tail = &app[auth_end + 1..];
+                    if tail.is_empty() || tail.starts_with(['?', '#']) {
+                        return format!("{}{tail}", &app[..auth_end]);
+                    }
                 }
             }
+            return app.into_owned();
         }
-        return app;
     }
     let rest = split_scheme(url).map_or(url, |(_, after)| after);
     let host_end = rest.find(['/', '?', '#', ':']).unwrap_or(rest.len());
-    let host_shown = display_host(&rest[..host_end]);
+    let host_shown = display_host_cow(&rest[..host_end]);
     let host_slice = if host_shown
         .get(..4)
         .is_some_and(|start| start.eq_ignore_ascii_case("www."))

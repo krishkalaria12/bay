@@ -2,18 +2,18 @@
 //! Its file can be dragged out.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use bay_platform::files::file_icon;
+use bay_runtime::downloads::icons::Cache;
 use bay_runtime::downloads::{download_detail, is_finished, progress, show_file_title};
 use bay_state::model::Download;
 use bay_theme::design::Roles;
 use bay_widgets::Icon;
 use bay_widgets::ui::{IconButton, IconButtonSize, ListRow, Progress, ink};
 use gpui::{
-    AnyElement, App, Div, Image, ImageFormat, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, Styled, div, img, prelude::FluentBuilder, px,
+    AnyElement, App, AvailableSpace, Div, Image, ImageFormat, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, SharedString, Stateful, Styled, div, img, prelude::FluentBuilder,
+    px,
 };
 
 use super::actions::{Place, run_in_list, show_menu, shown_there};
@@ -26,44 +26,79 @@ const DRAG: f64 = 4.;
 
 /// Every icon is asked for at the largest size one is shown at, and scaled from there.
 const ICON_DRAWN: f64 = 44.;
-/// More than any list shows at once.
-const ICONS_KEPT: usize = 256;
-
-/// The system's icons by file (or kind), drawn once.
-type IconCache = HashMap<String, Arc<Image>>;
 
 thread_local! {
-    static ICONS: RefCell<IconCache> = RefCell::new(HashMap::new());
+    static ICONS: RefCell<Cache<Arc<Image>>> = RefCell::default();
     static PRESSED_FILE: RefCell<Option<(String, gpui::Point<gpui::Pixels>)>> = const { RefCell::new(None) };
     static DRAGGED_FILE: Cell<Option<String>> = const { Cell::new(None) };
 }
 
 /// The system's icon for the file or app; None where it has none to give.
-pub fn file_icon_image(path: &str) -> Option<Arc<Image>> {
+pub fn file_icon_image(path: &str, cx: &App) -> Option<Arc<Image>> {
     let path = if path.is_empty() { "file.bin" } else { path };
-    ICONS.with_borrow_mut(|icons| {
-        if let Some(image) = icons.get(path) {
-            return Some(image.clone());
-        }
-        let png = file_icon(path, ICON_DRAWN)?;
-        let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
-        if icons.len() >= ICONS_KEPT {
-            icons.clear();
-        }
-        icons.insert(path.to_owned(), image.clone());
-        Some(image)
-    })
+    let (image, start) = ICONS.with_borrow_mut(|icons| {
+        let (image, start) = icons.ask(path);
+        (image.cloned(), start)
+    });
+    if start {
+        cx.spawn(async move |cx| {
+            loop {
+                let paths = ICONS.with_borrow_mut(Cache::next_batch);
+                if paths.is_empty() {
+                    break;
+                }
+                let resolved = bay_platform::files::icon_keys(paths, cx).await;
+                let keys = ICONS.with_borrow_mut(|icons| icons.resolve(resolved));
+                let images = bay_platform::files::load_icons(keys, ICON_DRAWN, cx).await;
+                cx.update(|cx| {
+                    for (key, png) in images {
+                        let image =
+                            png.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+                        if let Some(old) = ICONS.with_borrow_mut(|icons| icons.insert(key, image)) {
+                            old.remove_asset(cx);
+                        }
+                    }
+                    cx.refresh_windows();
+                });
+            }
+        })
+        .detach();
+    }
+    image
 }
 
 /// The file's icon as the system draws it, else a document.
 pub fn file_icon_element(path: &str, size: f32, color: gpui::Rgba) -> AnyElement {
-    match file_icon_image(path) {
-        Some(image) => img(image).size(px(size)).into_any_element(),
-        None => Icon::new("doc")
-            .size(size * 0.62)
-            .color(color)
-            .into_any_element(),
-    }
+    // The quick panel lays out even its clipped rows. Request only visible
+    // icons so a long list cannot keep evicting its own images on every redraw.
+    let path = path.to_owned();
+    gpui::canvas(
+        move |bounds, window, cx| {
+            if !window.content_mask().bounds.intersects(&bounds) {
+                return None;
+            }
+            let mut element = match file_icon_image(&path, cx) {
+                Some(image) => img(image).size(px(size)).into_any_element(),
+                None => div()
+                    .size(px(size))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new("doc").size(size * 0.62).color(color))
+                    .into_any_element(),
+            };
+            element.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
+            element.prepaint_at(bounds.origin, window, cx);
+            Some(element)
+        },
+        |_, element, window, cx| {
+            if let Some(mut element) = element {
+                element.paint(window, cx);
+            }
+        },
+    )
+    .size(px(size))
+    .into_any_element()
 }
 
 /// Lets the row's file be dragged out of the window.

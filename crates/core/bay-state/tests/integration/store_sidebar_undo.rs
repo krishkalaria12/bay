@@ -379,3 +379,235 @@ fn tidy_is_one_undo() {
     assert!(undo(&mut b, &w));
     assert!(b.group_of(&a).is_none());
 }
+
+#[test]
+fn nested_record_sidebar_edit_combines_into_one_undo_entry() {
+    let Setup {
+        mut b, w, a, tb, c, ..
+    } = setup();
+    let original_order = b.view_tab_ids(&w, None);
+    let wid = w.clone();
+    b.record_sidebar_edit(Some(&wid), |b| {
+        b.record_sidebar_edit(Some(&wid), |b| {
+            b.update_tab(
+                &a,
+                TabPatch {
+                    custom_title: Some(Some("Outer+Inner".into())),
+                    ..Default::default()
+                },
+                None,
+            );
+        });
+        b.record_sidebar_edit(Some(&wid), |b| {
+            b.move_tab(&c, 0);
+            b.close_tab(&tb);
+        });
+    });
+    assert_eq!(b.sidebar_undo[&w].len(), 1);
+    assert_eq!(b.tabs[&a].custom_title.as_deref(), Some("Outer+Inner"));
+    assert!(!b.tabs.contains_key(&tb));
+    assert!(undo(&mut b, &w));
+    assert_eq!(b.tabs[&a].custom_title, None);
+    assert!(b.tabs.contains_key(&tb));
+    assert_eq!(b.view_tab_ids(&w, None), original_order);
+}
+
+#[test]
+fn closing_window_during_recorded_edit_clears_tracking_for_surviving_windows() {
+    let Setup { mut b, w, a, .. } = setup();
+    let popup = b.create_window(CreateWindow {
+        url: Some("https://popup.test".into()),
+        incognito: true,
+        ..Default::default()
+    });
+    let popup_tab = b.view_tab_ids(&popup, None)[0].clone();
+    b.record_sidebar_edit(Some(&popup), |b| b.close_tab(&popup_tab));
+    assert!(!b.windows.contains_key(&popup));
+
+    // Subsequent edits on the surviving window must still record and undo cleanly.
+    patch_title(&mut b, &a, Some("After Popup Closed"), None);
+    assert_eq!(b.sidebar_undo[&w].len(), 1);
+    assert!(undo(&mut b, &w));
+    assert_eq!(b.tabs[&a].custom_title, None);
+}
+
+#[test]
+fn undo_stack_caps_at_50_entries_and_restores_all_50_in_lifo_order() {
+    let Setup { mut b, w, a, .. } = setup();
+    for i in 1..=60usize {
+        patch_title(&mut b, &a, Some(&format!("Title {i}")), None);
+    }
+    assert_eq!(b.sidebar_undo[&w].len(), 50);
+    assert_eq!(b.tabs[&a].custom_title.as_deref(), Some("Title 60"));
+
+    // Undo all 50 retained entries: steps back from Title 60 down to Title 10.
+    for expected in (10..60usize).rev() {
+        assert!(undo(&mut b, &w));
+        assert_eq!(
+            b.tabs[&a].custom_title.as_deref(),
+            Some(format!("Title {expected}").as_str())
+        );
+    }
+    assert!(!undo(&mut b, &w));
+}
+
+#[test]
+fn stress_1500_tabs_50_interleaved_edits_restore_exact_state() {
+    let mut b = browser();
+    b.update_settings([("newTabPosition".to_owned(), json!("bottom"))]);
+    let w = b.create_window(CreateWindow {
+        url: Some("https://start.example.com".into()),
+        ..Default::default()
+    });
+    let favicon = format!("data:image/png;base64,{}", "F".repeat(4096));
+    let mut ids = b.view_tab_ids(&w, None);
+    b.tabs.get_mut(&ids[0]).unwrap().favicon = Some(favicon.clone());
+    for i in 1..1500usize {
+        let id = b
+            .new_tab(
+                &w,
+                NewTab {
+                    url: Some(format!("https://site{}.example.com/p/{i}", i % 50)),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let t = b.tabs.get_mut(&id).unwrap();
+        t.title = format!("Tab {i}");
+        t.favicon = Some(favicon.clone());
+        ids.push(id);
+    }
+
+    // Snapshot key state invariants before each of 50 diverse edits.
+    struct Checkpoint {
+        order: Vec<String>,
+        tab_count: usize,
+        group_count: usize,
+        folder_count: usize,
+        split_count: usize,
+        renamed_id: Option<String>,
+        renamed_title: Option<String>,
+        pinned_id: Option<String>,
+        was_pinned: bool,
+    }
+    let mut checkpoints = Vec::with_capacity(50);
+
+    for step in 0..50usize {
+        let target = ids[200 + step * 5].clone();
+        let cp = Checkpoint {
+            order: b.view_tab_ids(&w, None),
+            tab_count: b.tabs.len(),
+            group_count: b.groups.len(),
+            folder_count: b.pinned_folders.len(),
+            split_count: b.splits.len(),
+            renamed_id: Some(target.clone()),
+            renamed_title: b.tabs.get(&target).and_then(|t| t.custom_title.clone()),
+            pinned_id: Some(target.clone()),
+            was_pinned: b.tabs.get(&target).is_some_and(|t| t.pinned),
+        };
+        checkpoints.push(cp);
+
+        let wid = w.clone();
+        match step % 7 {
+            0 => {
+                // Rename metadata only
+                b.record_sidebar_edit(Some(&wid), |b| {
+                    b.update_tab(
+                        &target,
+                        TabPatch {
+                            custom_title: Some(Some(format!("Custom {step}"))),
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                });
+            }
+            1 => {
+                // Single tab close
+                b.record_sidebar_edit(Some(&wid), |b| b.close_tab(&target));
+            }
+            2 => {
+                // Single tab move backward
+                b.record_sidebar_edit(Some(&wid), |b| b.move_tab(&target, 50 + step));
+            }
+            3 => {
+                // Single tab move forward
+                b.record_sidebar_edit(Some(&wid), |b| b.move_tab(&target, 1200));
+            }
+            4 => {
+                // Bulk close 3 tabs
+                let batch = vec![
+                    ids[200 + step * 5].clone(),
+                    ids[200 + step * 5 + 1].clone(),
+                    ids[200 + step * 5 + 2].clone(),
+                ];
+                b.record_sidebar_edit(Some(&wid), |b| b.close_tabs(&batch));
+            }
+            5 => {
+                // Create group of 2 tabs
+                let pair = vec![ids[200 + step * 5].clone(), ids[200 + step * 5 + 1].clone()];
+                b.record_sidebar_edit(Some(&wid), |b| {
+                    b.create_group(&pair, Some(&format!("Grp {step}")), None, None)
+                });
+            }
+            _ => {
+                // Pin / fold / split mix
+                if step % 14 == 6 {
+                    b.record_sidebar_edit(Some(&wid), |b| {
+                        b.pin_tabs(std::slice::from_ref(&target), true)
+                    });
+                } else {
+                    let pair = vec![ids[200 + step * 5].clone(), ids[200 + step * 5 + 1].clone()];
+                    b.record_sidebar_edit(Some(&wid), |b| b.create_split(&pair, "horizontal"));
+                }
+            }
+        }
+    }
+
+    assert_eq!(b.sidebar_undo[&w].len(), 50);
+
+    // Undo all 50 edits in reverse order and assert exact state restoration at EVERY step!
+    for (rev_idx, cp) in checkpoints.into_iter().rev().enumerate() {
+        assert!(undo(&mut b, &w), "undo failed at reverse step {rev_idx}");
+        assert_eq!(
+            b.tabs.len(),
+            cp.tab_count,
+            "tab count mismatch at reverse step {rev_idx}"
+        );
+        assert_eq!(
+            b.groups.len(),
+            cp.group_count,
+            "group count mismatch at reverse step {rev_idx}"
+        );
+        assert_eq!(
+            b.pinned_folders.len(),
+            cp.folder_count,
+            "folder count mismatch at reverse step {rev_idx}"
+        );
+        assert_eq!(
+            b.splits.len(),
+            cp.split_count,
+            "split count mismatch at reverse step {rev_idx}"
+        );
+        assert_eq!(
+            b.view_tab_ids(&w, None),
+            cp.order,
+            "tab order mismatch at reverse step {rev_idx}"
+        );
+        if let Some(id) = cp.renamed_id {
+            assert_eq!(b.tabs[&id].custom_title, cp.renamed_title);
+        }
+        if let Some(id) = cp.pinned_id {
+            assert_eq!(b.tabs[&id].pinned, cp.was_pinned);
+        }
+    }
+
+    // All 1,500 favicons remain completely intact after 50 edits + 50 undos.
+    assert_eq!(b.tabs.len(), 1500);
+    assert!(
+        b.tabs
+            .values()
+            .all(|t| t.favicon.as_deref() == Some(favicon.as_str()))
+    );
+}

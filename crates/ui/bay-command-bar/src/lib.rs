@@ -14,9 +14,10 @@ use bay_platform::net;
 use bay_runtime::bar_actions::{BarAction, addons, bar_actions, shown_actions};
 use bay_runtime::command_bar::{
     ACTION, Asked, CommandBarSource, Disposition, Message, Place, ROW_LIMIT, SearchGroup,
-    SuggestionRequests, action_row, fill_text, forgettable, keep_selected, kept_row,
-    offers_web_search, page_address, row_markdown_link, row_url, scoped_rows, strip_scheme,
-    suggestion_source, switch_to_tab, title_of, top_result_url, typed_row, web_search_title,
+    SourceFreshness, SuggestionRequests, action_row, fill_text, forgettable, keep_selected,
+    kept_row, offers_web_search, page_address, row_markdown_link, row_url, scoped_rows,
+    strip_scheme, suggestion_source, switch_to_tab, title_of, top_result_url, typed_row,
+    web_search_title,
 };
 use bay_state::store::{CreateWindow, NewTab};
 use bay_widgets::Icon;
@@ -51,6 +52,7 @@ pub trait CommandBarHost: AppHost {
         prefix: bool,
         cx: &App,
     ) -> Option<SearchScope>;
+    fn source_reused(&self, reused: bool);
     fn revision(&self, cx: &App) -> u64;
     fn runs(&self, command: &str) -> bool;
     fn plugin_provider(&self, window: &str, query: &str, cx: &App)
@@ -176,6 +178,7 @@ pub struct CommandBar {
     /// Reuse the page's contributions while typing.
     addons: Option<addons::Revision>,
     available_actions: Vec<BarAction>,
+    actions_revision: Option<u64>,
     completion: String,
     /// The selected row; None while the field holds the page's own address unedited.
     selected: Option<usize>,
@@ -200,15 +203,15 @@ pub struct CommandBar {
     page_context: bool,
     scroll: gpui::ScrollHandle,
     drawn: draw::Drawn,
-    /// The tabs, history and bookmarks suggestions are drawn from, and the store revision they were read at.
-    source: Option<(u64, Rc<CommandBarSource>)>,
+    /// The tabs, history and bookmarks suggestions are drawn from, invalidated by its own space/history/bookmark stamp.
+    source: Option<Rc<CommandBarSource>>,
 }
 
 impl CommandBar {
     /// A closed palette stays attached to its window. Keep the index through
     /// the fade, then release it without dropping thousands of strings on the UI thread.
     fn release_source(&mut self, cx: &App) {
-        if let Some((_, source)) = self.source.take()
+        if let Some(source) = self.source.take()
             && source.row_count() >= 1_000
             && let Some(source) = Rc::into_inner(source)
         {
@@ -223,7 +226,7 @@ impl CommandBar {
         let (open, shown) = (self.is_open(cx), self.drawn.shown);
         serde_json::json!({
             "typed": self.typed, "completion": self.completion, "selected": self.selected,
-            "sourceRows": self.source.as_ref().map(|(_, source)| source.row_count()),
+            "sourceRows": self.source.as_ref().map(|source| source.row_count()),
             "scope": self.scope, "rows": self.items, "sections": self.sections,
             "pageContext": self.page_context, "newTab": self.new_tab,
             "open": open, "progress": shown, "moving": if open { shown < 1. } else { shown > 0. },
@@ -269,6 +272,7 @@ impl CommandBar {
             actions: Vec::new(),
             addons: None,
             available_actions: Vec::new(),
+            actions_revision: None,
             completion: String::new(),
             selected: None,
             keyboard_selection: false,
@@ -310,6 +314,7 @@ impl CommandBar {
                 self.release_source(cx);
             }
             self.addons = None;
+            self.actions_revision = None;
             self.sync_requests(cx);
             if closing {
                 cx.notify();
@@ -330,6 +335,7 @@ impl CommandBar {
         }
         self.previous_search = None;
         self.available_actions.clear();
+        self.actions_revision = None;
         self.tab_limit = TAB_BATCH;
         self.addons = None;
         self.height = BarHeight::default();
@@ -338,8 +344,11 @@ impl CommandBar {
         self.new_tab = panel.mode.as_deref() == Some("newTab");
         self.search_tabs = panel.mode.as_deref() == Some("searchTabs");
         self.initial.clone_from(&panel.initial_text);
+        // Never carry a private window's search index across sessions.
+        if !self.regular_window(cx) {
+            self.release_source(cx);
+        }
         // The palette shows an address without its scheme (CommandBar.tsx initial).
-        self.release_source(cx);
         self.typed = strip_scheme(&panel.initial_text).to_owned();
         self.edited = false;
         self.suppress_completion = false;
@@ -377,7 +386,12 @@ impl CommandBar {
     /// Before anything is typed (usePaletteStart, currentPageActions): the page's actions for ⌘L on a page, else the
     /// window's recent tabs and the space's frequent sites.
     fn show_start(&mut self, cx: &mut Context<Self>) {
-        self.release_source(cx);
+        if self.source.as_ref().is_some_and(|source| {
+            !self.regular_window(cx)
+                || source.freshness(self.host.store(cx), &self.window_id) == SourceFreshness::Stale
+        }) {
+            self.release_source(cx);
+        }
         use bay_core::input::search_history::SearchTemplates;
         use bay_runtime::palette_start::{PaletteRow, current_page_actions, palette_start_for};
         let b = self.host.store(cx);
@@ -585,7 +599,7 @@ impl CommandBar {
     fn history_cleared(&self, cx: &App) -> bool {
         self.source
             .as_ref()
-            .is_some_and(|(_, source)| source.history_shrank(self.host.store(cx), &self.window_id))
+            .is_some_and(|source| source.history_shrank(self.host.store(cx), &self.window_id))
     }
 
     fn refresh_rows(&mut self, late: bool, cx: &mut Context<Self>) {
@@ -682,30 +696,58 @@ impl CommandBar {
         }
         let engine = self.engine(cx);
         let current_revision = self.host.revision(cx);
-        if self
-            .source
-            .as_ref()
-            .is_some_and(|(rev, _)| *rev != current_revision)
-        {
-            self.release_source(cx);
+        let regular = self.regular_window(cx);
+        if self.actions_revision != Some(current_revision) {
+            let b = self.host.store(cx);
+            let url = b
+                .active_tab_id(&self.window_id, None)
+                .and_then(|id| b.tabs.get(&id))
+                .map_or("", |tab| tab.url.as_str());
+            self.available_actions = bar_actions(
+                b,
+                &self.window_id,
+                bay_platform::boosts::available(url),
+                |id| self.host.runs(id),
+            );
+            self.addons = None;
+            self.actions_revision = Some(current_revision);
         }
         let b = self.host.store(cx);
-        let source = match &self.source {
-            Some((_, source)) => source.clone(),
-            None => {
-                let url = b
-                    .active_tab_id(&self.window_id, None)
-                    .and_then(|id| b.tabs.get(&id))
-                    .map_or("", |tab| tab.url.as_str());
-                self.available_actions = bar_actions(
-                    b,
-                    &self.window_id,
-                    bay_platform::boosts::available(url),
-                    |id| self.host.runs(id),
-                );
-                self.addons = None;
-                let source = std::rc::Rc::new(suggestion_source(b, &self.window_id));
-                self.source = Some((current_revision, source.clone()));
+        let freshness = self
+            .source
+            .as_ref()
+            .map(|source| source.freshness(b, &self.window_id));
+        let source = match freshness {
+            Some(SourceFreshness::Fresh) => {
+                if regular {
+                    self.host.source_reused(true);
+                }
+                self.source.as_ref().unwrap().clone()
+            }
+            Some(SourceFreshness::TabsChanged) => {
+                if let Some(source) = self.source.as_mut().and_then(Rc::get_mut) {
+                    source.refresh_tabs(b, &self.window_id);
+                    if regular {
+                        self.host.source_reused(true);
+                    }
+                    self.source.as_ref().unwrap().clone()
+                } else {
+                    self.release_source(cx);
+                    if regular {
+                        self.host.source_reused(false);
+                    }
+                    let source = Rc::new(suggestion_source(self.host.store(cx), &self.window_id));
+                    self.source = Some(source.clone());
+                    source
+                }
+            }
+            Some(SourceFreshness::Stale) | None => {
+                self.release_source(cx);
+                if regular {
+                    self.host.source_reused(false);
+                }
+                let source = Rc::new(suggestion_source(self.host.store(cx), &self.window_id));
+                self.source = Some(source.clone());
                 source
             }
         };
@@ -812,7 +854,7 @@ impl CommandBar {
     }
 
     fn history_search(&self, row: &Suggestion) -> Option<&SearchGroup> {
-        self.source.as_ref()?.1.search(row)
+        self.source.as_ref()?.search(row)
     }
 
     /// The field shows what was typed, then the completion selected.
@@ -827,11 +869,7 @@ impl CommandBar {
 
     /// Where a row is among the rows now.
     fn index_of(&self, row: Option<&Suggestion>) -> Option<usize> {
-        kept_row(
-            &self.items,
-            row,
-            self.source.as_ref().map(|(_, source)| source.as_ref()),
-        )
+        kept_row(&self.items, row, self.source.as_deref())
     }
 
     fn restore_selection(&mut self, selected: Option<Suggestion>, cx: &mut Context<Self>) {
@@ -1170,7 +1208,7 @@ impl CommandBar {
         find_scope_with_host(&self.typed, &b.settings.search_engines(), |host| {
             self.source
                 .as_ref()
-                .is_some_and(|(_, source)| source.knows_host(host))
+                .is_some_and(|source| source.knows_host(host))
         })
     }
 

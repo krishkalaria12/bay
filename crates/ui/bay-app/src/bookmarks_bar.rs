@@ -5,7 +5,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use bay_runtime::bookmarks_bar::{FolderEntry, folder_entries, roots, set_mode};
+use bay_runtime::bookmarks_bar::{
+    FitKey, FolderEntry, folder_children_prefix, folder_entries, folder_has_children,
+    overflow_child_ids, plan_bar, reconcile_fit, roots, set_mode, sync_stop_map,
+};
 use bay_runtime::open::{FOLDER_CONFIRM_OVER, FolderMode, OpenMode, folder_urls, open_folder};
 use bay_runtime::open::{open_mode_for, open_url};
 use bay_state::store::BookmarkNode;
@@ -47,7 +50,10 @@ struct Keyboard {
 
 /// The bar's buttons that show, in order, with their focus. Tab stops at one: where the arrows were last, else the
 /// first.
-struct Stops(Vec<(String, FocusHandle)>);
+struct Stops {
+    order: Vec<(String, FocusHandle)>,
+    index: HashMap<String, usize>,
+}
 
 impl Stops {
     fn new(shell: &Entity<Shell>, tab_id: &str, shown: Vec<String>, cx: &App) -> Self {
@@ -55,31 +61,30 @@ impl Stops {
         KEYBOARDS.with_borrow_mut(|bars| {
             bars.retain(|id, _| tabs.contains_key(id));
             let bar = bars.entry(tab_id.to_owned()).or_default();
-            bar.buttons.retain(|id, _| shown.contains(id));
-            let stop = shown
-                .iter()
-                .position(|id| bar.stop.as_ref() == Some(id))
-                .unwrap_or(0);
-            let stops = shown.into_iter().enumerate().map(|(at, id)| {
-                let focus = bar
-                    .buttons
-                    .entry(id.clone())
-                    .or_insert_with(|| cx.focus_handle())
-                    .clone();
-                (id, focus.tab_stop(at == stop))
-            });
-            Self(stops.collect())
+            let (stop, index) =
+                sync_stop_map(&mut bar.buttons, bar.stop.as_deref(), &shown, || {
+                    cx.focus_handle()
+                });
+            let order = shown
+                .into_iter()
+                .enumerate()
+                .map(|(at, id)| {
+                    let focus = bar.buttons[&id].clone();
+                    (id, focus.tab_stop(at == stop))
+                })
+                .collect();
+            Self { order, index }
         })
     }
 
     fn of(&self, id: &str) -> Option<&FocusHandle> {
-        self.0.iter().find(|(i, _)| i == id).map(|(_, focus)| focus)
+        self.index.get(id).map(|&at| &self.order[at].1)
     }
 
     /// Moves along the bar with the arrows, Home and End.
     fn key(&self, tab_id: &str, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
-        let last = self.0.len().saturating_sub(1);
-        let at = self.0.iter().position(|(_, f)| f.is_focused(window));
+        let last = self.order.len().saturating_sub(1);
+        let at = self.order.iter().position(|(_, f)| f.is_focused(window));
         let m = event.keystroke.modifiers;
         let Some(at) = at.filter(|_| !(m.platform || m.control || m.alt || m.shift)) else {
             return;
@@ -92,7 +97,7 @@ impl Stops {
             _ => return,
         };
         cx.stop_propagation();
-        let (id, focus) = &self.0[to];
+        let (id, focus) = &self.order[to];
         KEYBOARDS.with_borrow_mut(|bars| {
             if let Some(bar) = bars.get_mut(tab_id) {
                 bar.stop = Some(id.clone());
@@ -102,52 +107,86 @@ impl Stops {
     }
 }
 
-/// The bar over `tab_id`'s page. Items that don't fit stay laid out but unseen, so their widths stay known.
+/// The bar over `tab_id`'s page. Builds only the bounded prefix that can fit in `pane_width`, and
+/// only the visible prefix once settled, keeping off-screen bookmarks out of layout and icon caches.
 pub fn bar(
     view: &BrowserWindow,
     theme: &Theme,
     tab_id: &str,
+    pane_width: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let shell = view.shell.clone();
     let window_id = view.id.clone();
-    let (space_id, children, other, hide_import, url) = {
+    let fit_state = view.bookmarks_fit.get(tab_id);
+    let (
+        space_id,
+        bar_id,
+        bookmarks_rev,
+        font,
+        plan,
+        children,
+        has_more_beyond_built,
+        other,
+        hide_import,
+        url,
+    ) = {
         let b = &shell.read(cx).store;
         let r = roots(b, &window_id);
-        let children = r
-            .bar
+        let other = r.other.filter(|o| folder_has_children(&b.bookmarks, o));
+        let bookmarks_rev = b.bookmarks.rev();
+        let style = bay_theme::window_style(b, Some(&window_id));
+        let font = style
+            .font
             .as_deref()
-            .map(|bar| {
-                b.bookmarks
-                    .folder_children(bar)
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let other = r
-            .other
-            .filter(|o| !b.bookmarks.folder_children(o).is_empty());
+            .or_else(|| b.settings.str("interfaceFont").filter(|f| !f.is_empty()));
+        let bar_ref = r.bar.as_deref().unwrap_or("");
+        let plan = plan_bar(
+            fit_state,
+            bar_ref,
+            bookmarks_rev,
+            other.is_some(),
+            pane_width,
+            font,
+        );
+        let (children, has_more_beyond_built) = match r.bar.as_deref() {
+            Some(bar) => {
+                let (prefix, more) = folder_children_prefix(&b.bookmarks, bar, plan.build_limit);
+                (prefix.into_iter().cloned().collect::<Vec<_>>(), more)
+            }
+            None => (Vec::new(), false),
+        };
         let hide_import = b
             .settings
             .value("hideBookmarksBarImport")
             .and_then(serde_json::Value::as_bool)
             == Some(true);
         let url = b.tabs.get(tab_id).map(|t| t.url.clone());
-        (r.space_id, children, other, hide_import, url)
+        let font_owned = font.map(str::to_owned);
+        (
+            r.space_id,
+            r.bar.unwrap_or_default(),
+            bookmarks_rev,
+            font_owned,
+            plan,
+            children,
+            has_more_beyond_built,
+            other,
+            hide_import,
+            url,
+        )
     };
     let r = &crate::site::toolbar_roles(theme, url.as_deref().unwrap_or_default());
-    let first_hidden = view.bookmarks_fit.get(tab_id).copied();
-    let hidden: Vec<String> = first_hidden
-        .map(|i| children.iter().skip(i).map(|n| n.id().to_owned()).collect())
-        .unwrap_or_default();
+    let first_hidden = plan.first_hidden;
+    let has_hidden = first_hidden.is_some_and(|i| i < children.len() || has_more_beyond_built);
+    let visible_count = first_hidden.map_or(children.len(), |i| i.min(children.len()));
     let importing = children.is_empty() && !hide_import;
     let shown = children
         .iter()
-        .take(children.len() - hidden.len())
+        .take(visible_count)
         .map(|node| node.id().to_owned())
         .chain(importing.then(|| IMPORT.to_owned()))
-        .chain((!hidden.is_empty()).then(|| MORE.to_owned()))
+        .chain(has_hidden.then(|| MORE.to_owned()))
         .chain(other.is_some().then(|| OTHER.to_owned()))
         .collect();
     let stops = Stops::new(&shell, tab_id, shown, cx);
@@ -175,8 +214,9 @@ pub fn bar(
             .into_any_element()
         });
     } else {
+        let built_count = children.len();
         let row = children.iter().enumerate().map(|(i, node)| {
-            let shown = first_hidden.is_none_or(|first| i < first);
+            let shown = i < visible_count;
             item(
                 &shell,
                 &window_id,
@@ -190,21 +230,37 @@ pub fn bar(
             .into_any_element()
         });
         items = items.children(row.collect::<Vec<_>>());
-        let (weak, tab) = (cx.entity().downgrade(), tab_id.to_owned());
+        let (weak, tab, bar_key) = (cx.entity().downgrade(), tab_id.to_owned(), bar_id.clone());
+        let has_other = other.is_some();
         items = items.on_children_prepainted(move |bounds, _, cx| {
             let Some((row, rest)) = bounds.split_first() else {
                 return;
             };
-            let first = rest.iter().position(|b| b.right() > row.right() + px(0.5));
+            let overflow = rest.iter().position(|b| b.right() > row.right() + px(0.5));
+            let Some(update) = reconcile_fit(
+                plan,
+                || {
+                    FitKey::new(
+                        &bar_key,
+                        bookmarks_rev,
+                        has_other,
+                        pane_width,
+                        font.as_deref(),
+                    )
+                },
+                built_count,
+                has_more_beyond_built,
+                overflow,
+            ) else {
+                return;
+            };
             let (weak, tab) = (weak.clone(), tab.clone());
             cx.defer(move |cx| {
                 weak.update(cx, |view, cx| {
-                    let fit = &mut view.bookmarks_fit;
-                    if fit.get(&tab).copied() != first {
-                        match first {
-                            Some(i) => fit.insert(tab, i),
-                            None => fit.remove(&tab),
-                        };
+                    let tabs = &view.shell.read(cx).store.tabs;
+                    view.bookmarks_fit.retain(|id, _| tabs.contains_key(id));
+                    view.bookmarks_fit.insert(tab, update.next);
+                    if update.notify {
                         cx.notify();
                     }
                 })
@@ -228,14 +284,19 @@ pub fn bar(
             bar_menu(&menu_shell, &menu_window, &menu_space, None, cx);
         })
         .child(items)
-        .when(!hidden.is_empty(), |d| {
+        .when(has_hidden, |d| {
             let focus = stops.of(MORE);
-            let (shell, w) = (shell.clone(), window_id.clone());
+            let skip = first_hidden.unwrap_or(0);
+            let (shell, w, bar_folder) = (shell.clone(), window_id.clone(), bar_id.clone());
             d.child(
                 button(MORE, "More Bookmarks", focus, r)
                     .tooltip(bay_widgets::tooltip("More Bookmarks"))
                     .child(symbol("chevron.right.2", r))
-                    .on_click(move |_, _, cx| folder_menu(&shell, &w, &hidden, None, cx)),
+                    .on_click(move |_, _, cx| {
+                        let ids =
+                            overflow_child_ids(&shell.read(cx).store.bookmarks, &bar_folder, skip);
+                        folder_menu(&shell, &w, &ids, None, cx);
+                    }),
             )
         })
         .when_some(other, |d, other| {

@@ -26,6 +26,8 @@ struct TabCard: View {
   let count: Int
   let layout: TabGridLayout
   let active: Bool
+  /// How much of its page has been read, 0 for no mark.
+  let percent: Int32
   @ObservedObject var browser: BrowserModel
   @ObservedObject var lift: TabLift
   let groupColor: Color?
@@ -49,12 +51,12 @@ struct TabCard: View {
   /// Keep the lifted card under the finger even as edge scrolling moves its slot.
   @State private var carried: CGSize?
   @State private var liftOrigin: CGPoint = .zero
-  /// Where the card sits on screen, so the page can grow out of it.
-  @State private var frame: CGRect = .zero
+  /// Where its slot is by now, followed only while it's carried: scrolling moves every card's each frame.
+  @State private var slotOrigin: CGPoint = .zero
 
   private var offset: CGSize {
     guard let carried else { return CGSize(width: slide, height: 0) }
-    return CGSize(width: carried.width + liftOrigin.x - frame.minX, height: carried.height + liftOrigin.y - frame.minY)
+    return CGSize(width: carried.width + liftOrigin.x - slotOrigin.x, height: carried.height + liftOrigin.y - slotOrigin.y)
   }
 
   private var carryingOverTarget: Bool {
@@ -64,7 +66,6 @@ struct TabCard: View {
   var body: some View {
     let title = named(name?.title)
     let spoken = named(name?.spoken)
-    let percent = browser.readingPercent(tab)
     let position = strings.t(tab.private ? "tabs.privatePosition" : "tabs.position", ["index": "\(index + 1)", "count": "\(count)"])
     ZStack(alignment: .topTrailing) {
       Button {
@@ -187,13 +188,10 @@ struct TabCard: View {
       let slot = CGRect(origin: geometry.frame(in: .global).origin, size: CGSize(width: width, height: height))
       Color.clear
         .preference(key: TabTargetFrames.self, value: tab.organizable ? [.card(tab.id): slot] : [:])
-        .onAppear {
-          frame = slot
-          browser.cardFrames[tab.id] = slot
-        }
+        .onAppear { browser.cardFrames[tab.id] = slot }
         .onChange(of: slot) {
-          frame = $0
           browser.cardFrames[tab.id] = $0
+          if carried != nil { slotOrigin = $0.origin }
         }
         .onDisappear { browser.cardFrames[tab.id] = nil }
     })
@@ -281,7 +279,8 @@ struct TabCard: View {
     guard let finger else { return }
     if carried == nil {
       guard hypot(finger.translation.width, finger.translation.height) >= 10 else { return }
-      liftOrigin = frame.origin
+      liftOrigin = browser.cardFrames[tab.id]?.origin ?? .zero
+      slotOrigin = liftOrigin
     }
     carried = finger.translation
     browser.cardDragged(to: finger.location)

@@ -42,6 +42,8 @@ struct Diagnostics {
     memory: Value,
     next_probe: u64,
     next_engine: u64,
+    history_queries: u64,
+    history_query_us: u64,
     reports: Option<mpsc::Receiver<Report>>,
     sender: Option<mpsc::SyncSender<Report>>,
     navigation: Option<u64>,
@@ -307,6 +309,15 @@ pub fn counts() -> Value {
 pub fn performance() -> Value {
     STATE.with_borrow_mut(|s| {
         let mut out = s.performance.take();
+        if let Some(lookups) = bay_adblock::metrics::take()
+            && s.epoch.is_some()
+        {
+            out["blocker_scriptlet_lookups"] = json!(lookups);
+        }
+        if s.history_queries > 0 {
+            out["history_queries"] = json!(std::mem::take(&mut s.history_queries));
+            out["history_query_us"] = json!(std::mem::take(&mut s.history_query_us));
+        }
         for (key, panics) in [
             ("blocker_panics_caught", bay_adblock::guard::take_caught()),
             (
@@ -403,6 +414,7 @@ pub fn period_changed(epoch: Option<u64>, cursor: f64) {
             ..Default::default()
         };
     });
+    bay_adblock::metrics::set_period(epoch);
     watchdog::period(epoch);
     if let Ok(mut hook) = HOOK.lock() {
         *hook = None;
@@ -542,6 +554,14 @@ fn take_engine(force: bool) {
                 if s.epoch != Some(epoch) {
                     return;
                 }
+                let counter = |key: &str| {
+                    values[key]
+                        .as_f64()
+                        .filter(|n| *n > 0. && *n <= u32::MAX as f64)
+                        .unwrap_or_default() as u64
+                };
+                s.history_queries += counter("history_queries");
+                s.history_query_us += counter("history_query_us");
                 let field = "engine_process_gone";
                 if let Some(n) = values[field]
                     .as_f64()

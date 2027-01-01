@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use bay_runtime::motion::{SWIPE_EASE, Tween};
-use bay_runtime::tab_strip::{Layout, NEW_TAB, Target, reveal};
+use bay_runtime::tab_strip::{NEW_TAB, OwnedLayout, reveal};
 use bay_theme::design::motion;
 use gpui::{
     AnyElement, App, AvailableSpace, FadeEdge, FadeMask, IntoElement, ParentElement, ScrollHandle,
@@ -49,8 +49,7 @@ pub(super) fn let_go(window_id: &str) {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn follow(
     window_id: &str,
-    row: &Layout,
-    active: &str,
+    row: &OwnedLayout,
     paint: &Paint,
     page_width: f32,
     flare: f32,
@@ -64,10 +63,7 @@ pub(super) fn follow(
     let view = f64::from(page_width - NEW_TAB_ROOM) + flare;
     let stop = match &paint.cursor {
         Some(key) => row.stop(key),
-        None => row
-            .stops
-            .iter()
-            .find(|stop| stop.target == Target::Tab(active)),
+        None => row.active_stop(),
     };
     STRIPS.with_borrow_mut(|strips| {
         if strips.len() >= KEPT && !strips.contains_key(window_id) {

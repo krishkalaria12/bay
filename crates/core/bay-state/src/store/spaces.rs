@@ -458,7 +458,7 @@ impl Browser {
         if !shared {
             self.history.remove(&engine);
         }
-        self.groups.retain(|_, g| g.space_id != id);
+        self.groups.retain_keys(|_, g| g.space_id != id);
         self.closed_tabs.retain(|c| c.tab.space_id != id);
         self.cleaned_tabs.forget(|c| c.tab.space_id != id);
         self.closed_groups
@@ -469,8 +469,8 @@ impl Browser {
         for c in &mut self.closed_windows {
             c.tabs.retain(|t| t.tab.space_id != id);
         }
-        self.pinned_folders.retain(|_, f| f.space_id != id);
-        self.local_files.retain(|_, f| f.space_id != id);
+        self.pinned_folders.retain_keys(|_, f| f.space_id != id);
+        self.local_files.retain_keys(|_, f| f.space_id != id);
         let windows: Vec<String> = self.windows.keys().cloned().collect();
         for w in windows {
             if self.view_tab_ids(&w, None).is_empty() {

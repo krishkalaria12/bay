@@ -7,7 +7,7 @@ const measured = `
   WHERE e.event IN ('app_launched','perf_summary') AND ${recent}
     AND p.type IN ('integer','real')
     AND (p.key GLOB '*_ms' OR p.key GLOB '*_mb' OR p.key GLOB '*_pct'
-      OR p.key IN ('blocker_panics_caught','plugin_panics_caught')
+      OR p.key IN ('blocker_panics_caught','plugin_panics_caught','blocker_scriptlet_lookups','history_queries','history_query_us')
       OR p.key GLOB 'frame_*' OR p.key GLOB 'journey_*' OR p.key GLOB 'stall_*')`;
 const incidents = (event: "$exception" | "app_freeze") => `
   WITH grouped AS (

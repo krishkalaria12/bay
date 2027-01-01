@@ -4,11 +4,15 @@ pub mod view;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use bay_host::{AppHost, HostExt, Toast};
 use bay_platform::services;
-use bay_runtime::translate::{self as model, Batch, Outcome, Sample, Status, Translations};
+use bay_runtime::translate::{
+    self as model, ApplyReply, FollowSchedule, FollowWait, NextReply, Outcome, Sample, Status,
+    Translations,
+};
 use gpui::{App, AsyncApp};
 use serde_json::{Value, json};
 
@@ -28,6 +32,12 @@ struct Request {
     private: bool,
 }
 
+struct FollowWaker {
+    generation: u64,
+    paused: bool,
+    tx: futures::channel::oneshot::Sender<()>,
+}
+
 #[derive(Default)]
 struct State {
     tabs: Translations,
@@ -37,19 +47,33 @@ struct State {
     decided: HashSet<String>,
     seq: u64,
     progress: model::ProgressToasts,
+    // One-shot wakers for active follow loops; fired on visibility changes, scroll, or cancel.
+    wakers: HashMap<String, FollowWaker>,
+    // Pending wakes received while a tab's follow loop was busy in drain().
+    woken: HashSet<String>,
+    // Bounded cache of localized language display names (immutable for process locale).
+    language_names: HashMap<String, String>,
     #[cfg(debug_assertions)]
     batches: u64,
 }
 
 thread_local! { static STATE: RefCell<State> = RefCell::default(); }
 
+static FAKE: OnceLock<bool> = OnceLock::new();
+static AVAILABLE: OnceLock<bool> = OnceLock::new();
+
 fn fake() -> bool {
-    std::env::var_os("BAY_FAKE_TRANSLATOR").is_some() && std::env::var_os("BAY_DATA_DIR").is_some()
+    *FAKE.get_or_init(|| {
+        std::env::var_os("BAY_FAKE_TRANSLATOR").is_some()
+            && std::env::var_os("BAY_DATA_DIR").is_some()
+    })
 }
 
 pub fn available() -> bool {
-    bay_platform::capabilities::CURRENT.on_device_translation
-        && (fake() || services::ask("translate.available", &json!({})).as_bool() == Some(true))
+    *AVAILABLE.get_or_init(|| {
+        bay_platform::capabilities::CURRENT.on_device_translation
+            && (fake() || services::ask("translate.available", &json!({})).as_bool() == Some(true))
+    })
 }
 
 pub fn state(tab: &str) -> model::TranslateState {
@@ -57,10 +81,20 @@ pub fn state(tab: &str) -> model::TranslateState {
 }
 
 pub fn language_name(language: &str) -> String {
-    services::ask("translate.languageName", &json!({ "language": language }))
+    if let Some(cached) = STATE.with_borrow(|s| s.language_names.get(language).cloned()) {
+        return cached;
+    }
+    let name = services::ask("translate.languageName", &json!({ "language": language }))
         .as_str()
         .unwrap_or(language)
-        .to_owned()
+        .to_owned();
+    STATE.with_borrow_mut(|s| {
+        if s.language_names.len() >= 64 {
+            s.language_names.clear();
+        }
+        s.language_names.insert(language.to_owned(), name.clone());
+    });
+    name
 }
 
 fn user_languages() -> Vec<String> {
@@ -82,18 +116,12 @@ pub fn default_target() -> String {
 }
 
 /// A page read has a deadline: closing a view can leave its callback unanswered.
-async fn page(
-    host: &Host,
-    tab: &str,
-    op: &str,
-    args: &[Value],
-    cx: &mut AsyncApp,
-) -> Option<Value> {
+async fn page_script(host: &Host, tab: &str, script: &str, cx: &mut AsyncApp) -> Option<Value> {
     let (tx, rx) = futures::channel::oneshot::channel();
     cx.update(|cx| {
         host.evaluate(
             tab,
-            &model::translator_call(op, args),
+            script,
             cx,
             Box::new(move |a| {
                 let _ = tx.send(a);
@@ -108,6 +136,77 @@ async fn page(
     serde_json::from_str(&answer).ok()
 }
 
+/// Installs the page translator if absent and runs `op`.
+async fn page_install(
+    host: &Host,
+    tab: &str,
+    op: &str,
+    args: &[Value],
+    cx: &mut AsyncApp,
+) -> Option<Value> {
+    page_script(host, tab, &model::translator_call(op, args), cx).await
+}
+
+/// Invokes `op` on an already-installed page translator without resending `INSTALL`.
+async fn page_invoke(
+    host: &Host,
+    tab: &str,
+    op: &str,
+    args: &[Value],
+    cx: &mut AsyncApp,
+) -> Option<Value> {
+    page_script(host, tab, &model::translator_invoke(op, args), cx).await
+}
+
+/// Tries the lightweight invoke path first, falling back to a single install + call if missing.
+async fn page_invoke_or_install(
+    host: &Host,
+    tab: &str,
+    op: &str,
+    args: &[Value],
+    cx: &mut AsyncApp,
+) -> Option<Value> {
+    let reply = page_invoke(host, tab, op, args, cx).await?;
+    if model::is_missing(&reply) {
+        page_install(host, tab, op, args, cx).await
+    } else {
+        Some(reply)
+    }
+}
+
+/// Zero-allocation check matching `Browser::shown_tab_ids`: active tab, its split panes, or peek.
+fn is_tab_visible(browser: &bay_state::Browser, tab: &str) -> bool {
+    browser.windows.keys().any(|window| {
+        let Some(active) = browser.active_tab_id_ref(window, None) else {
+            return false;
+        };
+        active == tab
+            || browser
+                .split_of(active)
+                .is_some_and(|split| split.tab_ids.iter().any(|id| id == tab))
+            || browser
+                .shown_peek(window)
+                .is_some_and(|peek| peek.tab_id == tab)
+    })
+}
+
+/// Nudge an active translation's follow loop (e.g. on scroll) so newly visible text translates promptly.
+pub fn wake(tab: &str) {
+    let waker = STATE.with_borrow_mut(|s| {
+        if !s.tabs.is_active(tab) {
+            return None;
+        }
+        let waker = s.wakers.remove(tab);
+        if waker.is_none() {
+            s.woken.insert(tab.to_owned());
+        }
+        waker
+    });
+    if let Some(waker) = waker {
+        let _ = waker.tx.send(());
+    }
+}
+
 async fn language(sample: &Sample) -> Option<String> {
     let detected = if let Some(text) = sample.detectable() {
         bay_platform::services::answer("translate.detect", json!({ "text": text })).await
@@ -120,8 +219,10 @@ async fn language(sample: &Sample) -> Option<String> {
 fn request(host: &Host, tab: &str, cx: &mut App) -> u64 {
     hide_progress(STATE.with_borrow_mut(|s| s.progress.cancel(tab)), cx);
     let browser = host.store(cx);
-    STATE.with_borrow_mut(|s| {
+    let (seq, old_waker) = STATE.with_borrow_mut(|s| {
         s.seq += 1;
+        s.woken.remove(tab);
+        let old_waker = s.wakers.remove(tab);
         if let Some(t) = browser.tabs.get(tab) {
             s.requests.insert(
                 tab.to_owned(),
@@ -132,8 +233,10 @@ fn request(host: &Host, tab: &str, cx: &mut App) -> u64 {
                 },
             );
         }
-        s.seq
-    })
+        (s.seq, old_waker)
+    });
+    drop(old_waker);
+    seq
 }
 
 fn generation(tab: &str) -> Option<u64> {
@@ -279,7 +382,9 @@ pub fn detect(host: &Host, tab: &str, cx: &mut App) {
             return;
         }
         let probe = generation.to_string();
-        let Some(value) = page(&host, &tab, "sample", &[json!(probe), json!(url)], cx).await else {
+        let Some(value) =
+            page_install(&host, &tab, "sample", &[json!(probe), json!(url)], cx).await
+        else {
             return;
         };
         let Some(sample) = Sample::parse(&value) else {
@@ -341,17 +446,19 @@ pub fn detect(host: &Host, tab: &str, cx: &mut App) {
 
 /// A navigation cancels work even on a reload to the same URL.
 pub fn loading(tab: &str, cx: &mut App) {
-    let progress = STATE.with_borrow_mut(|s| {
+    let (progress, waker) = STATE.with_borrow_mut(|s| {
         s.tabs.clear(tab);
         s.requests.remove(tab);
         s.decided.remove(tab);
-        s.progress.cancel(tab)
+        s.woken.remove(tab);
+        (s.progress.cancel(tab), s.wakers.remove(tab))
     });
+    drop(waker);
     hide_progress(progress, cx);
 }
 
 pub fn follow(browser: &bay_state::Browser, cx: &mut App) {
-    let closed = STATE.with_borrow_mut(|s| {
+    let (closed, wake) = STATE.with_borrow_mut(|s| {
         // Moving a tab can replace its profile without changing its ID or URL.
         s.requests.retain(|id, request| {
             browser.tabs.get(id).is_some_and(|t| {
@@ -361,10 +468,29 @@ pub fn follow(browser: &bay_state::Browser, cx: &mut App) {
         let requests = &s.requests;
         s.tabs.retain(|id| requests.contains_key(id));
         s.decided.retain(|id| requests.contains_key(id));
+        s.wakers.retain(|id, _| requests.contains_key(id));
+        s.woken.retain(|id| requests.contains_key(id));
         s.private_rules
             .retain(|id, _| browser.tabs.contains_key(id) && private(browser, id));
-        s.progress.closed(|id| requests.contains_key(id))
+        let mut wake = Vec::new();
+        if !s.wakers.is_empty() {
+            let mut changed = Vec::new();
+            for (id, waker) in &s.wakers {
+                if waker.paused == is_tab_visible(browser, id) {
+                    changed.push(id.clone());
+                }
+            }
+            for id in changed {
+                if let Some(waker) = s.wakers.remove(&id) {
+                    wake.push(waker.tx);
+                }
+            }
+        }
+        (s.progress.closed(|id| requests.contains_key(id)), wake)
     });
+    for tx in wake {
+        let _ = tx.send(());
+    }
     for toast in closed {
         hide_progress(Some(toast), cx);
     }
@@ -408,7 +534,7 @@ fn revert(host: &Host, tab: &str, quiet: bool, cx: &mut App) {
     let (host, tab) = (host.clone(), tab.to_owned());
     cx.spawn(async move |cx| {
         if current(&tab, generation) {
-            page(&host, &tab, "revert", &[], cx).await;
+            page_invoke(&host, &tab, "revert", &[], cx).await;
         }
     })
     .detach();
@@ -477,27 +603,33 @@ struct Job {
     applied: bool,
 }
 
+fn ours_local(job: &Job) -> bool {
+    current(&job.tab, job.generation) && STATE.with_borrow(|s| s.tabs.ours(&job.tab, &job.token))
+}
+
 async fn ours(host: &Host, job: &Job, cx: &mut AsyncApp) -> bool {
-    current(&job.tab, job.generation)
-        && STATE.with_borrow(|s| s.tabs.ours(&job.tab, &job.token))
-        && page(host, &job.tab, "identity", &[], cx)
+    ours_local(job)
+        && page_invoke(host, &job.tab, "identity", &[], cx)
             .await
             .as_ref()
             .and_then(Value::as_str)
             == Some(&job.token)
 }
 
-async fn drain(
-    host: &Host,
-    job: &mut Job,
-    progress: bool,
-    cx: &mut AsyncApp,
-) -> Result<bool, String> {
+enum Drain {
+    Done { worked: bool },
+    Gone,
+    Transient,
+    Failed(String),
+}
+
+async fn drain(host: &Host, job: &mut Job, progress: bool, cx: &mut AsyncApp) -> Drain {
+    let mut worked = false;
     loop {
-        if !ours(host, job, cx).await {
-            return Ok(false);
+        if !ours_local(job) {
+            return Drain::Gone;
         }
-        let value = page(
+        let value = page_invoke(
             host,
             &job.tab,
             "next",
@@ -509,13 +641,22 @@ async fn drain(
             cx,
         )
         .await;
-        let Some(batch) = value.as_ref().and_then(Batch::parse) else {
-            return Ok(false);
+        let batch = match value.as_ref().and_then(NextReply::parse) {
+            Some(NextReply::Batch(batch)) => batch,
+            Some(NextReply::Stale | NextReply::Missing) => return Drain::Gone,
+            None => {
+                return if ours_local(job) {
+                    Drain::Transient
+                } else {
+                    Drain::Gone
+                };
+            }
         };
-        if batch.gone || !ours(host, job, cx).await {
-            return Ok(false);
+        if !ours_local(job) {
+            return Drain::Gone;
         }
         if !batch.passages.is_empty() {
+            worked = true;
             #[cfg(debug_assertions)]
             STATE.with_borrow_mut(|s| s.batches += 1);
             let translated = if fake() {
@@ -547,11 +688,11 @@ async fn drain(
                 )
                 .await;
                 if let Some(error) = answer.get("error").and_then(Value::as_str) {
-                    return Err(error.to_owned());
+                    return Drain::Failed(error.to_owned());
                 }
                 let texts = strings(answer.get("value").unwrap_or(&Value::Null));
                 if texts.len() != loose.len() {
-                    return Err("the translation didn’t answer".to_owned());
+                    return Drain::Failed("the translation didn’t answer".to_owned());
                 }
                 results.extend(
                     loose
@@ -560,11 +701,11 @@ async fn drain(
                         .map(|((id, _), text)| (id, text)),
                 );
             }
-            if !ours(host, job, cx).await {
-                return Ok(false);
+            if !ours_local(job) {
+                return Drain::Gone;
             }
             if !results.is_empty() {
-                let applied = page(
+                let applied = page_invoke(
                     host,
                     &job.tab,
                     "apply",
@@ -572,10 +713,17 @@ async fn drain(
                     cx,
                 )
                 .await;
-                match applied {
-                    Some(Value::Bool(true)) => job.applied = true,
-                    Some(Value::Null) => {} // The site replaced every node in this batch.
-                    _ => return Ok(false),
+                match applied.as_ref().and_then(ApplyReply::parse) {
+                    Some(ApplyReply::Applied) => job.applied = true,
+                    Some(ApplyReply::Unchanged) => {} // The site replaced every node in this batch.
+                    Some(ApplyReply::Stale | ApplyReply::Missing) => return Drain::Gone,
+                    None => {
+                        return if ours_local(job) {
+                            Drain::Transient
+                        } else {
+                            Drain::Gone
+                        };
+                    }
                 }
             }
         }
@@ -606,7 +754,88 @@ async fn drain(
             });
         }
         if !batch.more {
-            return Ok(true);
+            return Drain::Done { worked };
+        }
+    }
+}
+
+/// Waits until the next follow poll is due, pausing completely while the tab is hidden and waking
+/// immediately when it becomes visible, scrolls, or is cancelled.
+async fn wait_for_follow(
+    host: &Host,
+    tab: &str,
+    generation: u64,
+    schedule: &mut FollowSchedule,
+    cx: &mut AsyncApp,
+) -> bool {
+    loop {
+        let (wait, rx) = cx.update(|cx| {
+            if !current(tab, generation) {
+                return (None, None);
+            }
+            let visible = is_tab_visible(host.store(cx), tab);
+            let woken = STATE.with_borrow_mut(|s| s.woken.remove(tab));
+            if visible && woken {
+                schedule.wake();
+                return (Some(None), None);
+            }
+            let wait = schedule.next_wait(visible);
+            let (tx, rx) = futures::channel::oneshot::channel();
+            STATE.with_borrow_mut(|s| {
+                s.wakers.insert(
+                    tab.to_owned(),
+                    FollowWaker {
+                        generation,
+                        paused: matches!(wait, FollowWait::Paused),
+                        tx,
+                    },
+                );
+            });
+            (Some(Some(wait)), Some(rx))
+        });
+        let Some(wait) = wait else {
+            return false;
+        };
+        let Some(wait) = wait else {
+            return true;
+        };
+        let rx = rx.expect("follow waker receiver");
+        match wait {
+            FollowWait::Paused => {
+                let _ = rx.await;
+                if !current(tab, generation) {
+                    return false;
+                }
+                if cx.update(|cx| is_tab_visible(host.store(cx), tab)) {
+                    schedule.wake();
+                    return true;
+                }
+            }
+            FollowWait::AfterMs(ms) => {
+                let timer = Box::pin(cx.background_executor().timer(Duration::from_millis(ms)));
+                match futures::future::select(rx, timer).await {
+                    futures::future::Either::Left(_) => {
+                        if !current(tab, generation) {
+                            return false;
+                        }
+                        if cx.update(|cx| is_tab_visible(host.store(cx), tab)) {
+                            schedule.wake();
+                            return true;
+                        }
+                    }
+                    futures::future::Either::Right(_) => {
+                        STATE.with_borrow_mut(|s| {
+                            if s.wakers
+                                .get(tab)
+                                .is_some_and(|w| w.generation == generation)
+                            {
+                                s.wakers.remove(tab);
+                            }
+                        });
+                        return current(tab, generation);
+                    }
+                }
+            }
         }
     }
 }
@@ -672,12 +901,12 @@ async fn run(
     let (source, probe) = if let Some(saved) = automatic {
         saved
     } else {
-        page(host, tab, "revert", &[], cx).await;
+        page_invoke(host, tab, "revert", &[], cx).await;
         if !current(tab, generation) {
             return Outcome::Stopped;
         }
         let probe = generation.to_string();
-        let Some(sample) = page(host, tab, "sample", &[json!(probe)], cx)
+        let Some(sample) = page_invoke_or_install(host, tab, "sample", &[json!(probe)], cx)
             .await
             .and_then(|v| Sample::parse(&v))
         else {
@@ -743,32 +972,46 @@ async fn run(
         applied: false,
     };
     cx.update(|cx| cx.refresh_windows());
-    if page(host, tab, "start", &[json!(job.token), json!(probe)], cx).await != Some(json!(true)) {
+    if page_invoke(host, tab, "start", &[json!(job.token), json!(probe)], cx).await
+        != Some(json!(true))
+    {
         STATE.with_borrow_mut(|s| s.tabs.ended(tab, &job.token));
         return Outcome::Failed {
             reason: "the page isn’t ready".to_owned(),
         };
     }
+    let mut schedule = FollowSchedule::new();
     loop {
-        let result = drain(host, &mut job, true, cx).await;
-        if result == Ok(true) {
-            if job.applied {
-                break;
+        match drain(host, &mut job, true, cx).await {
+            Drain::Done { worked } => {
+                if job.applied {
+                    break;
+                }
+                if worked {
+                    schedule.note_work();
+                } else {
+                    schedule.note_idle();
+                }
+                // A page can start with no visible passages. Keep watching until
+                // one was actually written before offering a rule or reporting it.
+                if !wait_for_follow(host, tab, generation, &mut schedule, cx).await {
+                    return Outcome::Stopped;
+                }
             }
-            // A page can start with no visible passages. Keep watching until
-            // one was actually written before offering a rule.
-            cx.background_executor()
-                .timer(Duration::from_millis(model::FOLLOW_MS))
-                .await;
-        } else {
-            if current(tab, generation) {
-                page(host, tab, "revert", &[], cx).await;
-                STATE.with_borrow_mut(|s| s.tabs.ended(tab, &job.token));
+            Drain::Gone | Drain::Transient => {
+                if current(tab, generation) {
+                    page_invoke(host, tab, "revert", &[], cx).await;
+                    STATE.with_borrow_mut(|s| s.tabs.ended(tab, &job.token));
+                }
+                return Outcome::Stopped;
             }
-            return match result {
-                Err(reason) => Outcome::Failed { reason },
-                _ => Outcome::Stopped,
-            };
+            Drain::Failed(reason) => {
+                if current(tab, generation) {
+                    page_invoke(host, tab, "revert", &[], cx).await;
+                    STATE.with_borrow_mut(|s| s.tabs.ended(tab, &job.token));
+                }
+                return Outcome::Failed { reason };
+            }
         }
     }
     if !current(tab, generation) {
@@ -790,18 +1033,27 @@ async fn run(
         );
         cx.refresh_windows();
     });
+    let mut schedule = FollowSchedule::new();
     loop {
-        cx.background_executor()
-            .timer(Duration::from_millis(model::FOLLOW_MS))
-            .await;
-        if !current(tab, generation) {
+        if !wait_for_follow(host, tab, generation, &mut schedule, cx).await {
             return Outcome::Stopped;
         }
-        if drain(host, &mut job, false, cx).await == Ok(true) {
-            continue;
-        }
-        if ours(host, &job, cx).await {
-            continue;
+        match drain(host, &mut job, false, cx).await {
+            Drain::Done { worked } => {
+                if worked {
+                    schedule.note_work();
+                } else {
+                    schedule.note_idle();
+                }
+                continue;
+            }
+            Drain::Gone => {}
+            Drain::Transient | Drain::Failed(_) => {
+                if ours(host, &job, cx).await {
+                    schedule.note_idle();
+                    continue;
+                }
+            }
         }
         STATE.with_borrow_mut(|s| s.tabs.ended(tab, &job.token));
         cx.update(|cx| cx.refresh_windows());
@@ -834,7 +1086,7 @@ pub fn dev(command: &Value, host: &Host, cx: &mut App) {
             cx.spawn(async move |cx| {
                 eprintln!(
                     "bay-dev translate page: {}",
-                    page(&host, &tab, "sample", &[], cx)
+                    page_invoke_or_install(&host, &tab, "sample", &[], cx)
                         .await
                         .unwrap_or_default()
                 );

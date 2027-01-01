@@ -171,15 +171,8 @@ impl SettingsHost for ShellHost {
         (sync.status != bay_sync_engine::SyncStatus::Unavailable).then_some(sync.enabled)
     }
 
-    fn calendar_fixture(&self) -> Option<Vec<Value>> {
-        crate::calendar::with(|c| {
-            (c.access == crate::calendar::Access::Fixture).then(|| {
-                c.calendars
-                    .iter()
-                    .filter_map(|c| serde_json::to_value(c).ok())
-                    .collect()
-            })
-        })
+    fn calendars(&self, cx: &App) -> (bool, Vec<Value>) {
+        crate::calendar::settings_calendars(cx)
     }
 
     fn pane_shown(&self, pane: &str) {

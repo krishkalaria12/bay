@@ -31,6 +31,10 @@ impl ExtensionsHost for ShellHost {
         });
     }
 
+    fn action_requests(&self, count: usize) {
+        crate::diagnostics::add("extension_action_reads", count as u64);
+    }
+
     fn plugin_count(&self) -> usize {
         bay_plugins_ui::toolbar::count()
     }

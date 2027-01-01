@@ -101,14 +101,20 @@ impl Browser {
 
     /// The list the tab is in.
     pub fn tab_list_key(&self, t: &Tab) -> String {
+        self.tab_list_key_ref(t).to_owned()
+    }
+
+    /// Borrowed list key for `t` without allocating a `String`.
+    #[inline]
+    pub(crate) fn tab_list_key_ref<'a>(&self, t: &'a Tab) -> &'a str {
         if self
             .windows
             .get(&t.window_id)
             .is_some_and(BrowserWindow::is_small)
         {
-            t.window_id.clone()
+            t.window_id.as_str()
         } else {
-            self.space_list_key(&t.space_id)
+            t.space_id.as_str()
         }
     }
 
@@ -126,9 +132,9 @@ impl Browser {
     /// The list's ids; an empty list goes.
     pub(crate) fn set_list(&mut self, list: TabList) {
         if list.tab_ids.is_empty() {
-            self.tab_lists.shift_remove(&list.key);
+            self.tab_lists.remove_discard(&list.key);
         } else {
-            self.tab_lists.insert(list.key, list.tab_ids);
+            self.tab_lists.set(list.key, list.tab_ids);
         }
     }
 
@@ -147,6 +153,31 @@ impl Browser {
     /// How many tabs `view_tab_ids` holds, without collecting them.
     pub fn view_tab_count(&self, window_id: &str, space_id: Option<&str>) -> usize {
         self.view_tabs(window_id, space_id).count()
+    }
+
+    /// The tabs the window lists for a space (its shown one by default), as `(id, &Tab)` without cloning.
+    pub fn view_tab_records<'a>(
+        &'a self,
+        window_id: &str,
+        space_id: Option<&'a str>,
+    ) -> impl Iterator<Item = (&'a str, &'a Tab)> {
+        let w = self.windows.get(window_id);
+        let space = w.map_or("", |w| {
+            if w.is_small() {
+                w.space_id.as_str()
+            } else {
+                space_id.unwrap_or(&w.space_id)
+            }
+        });
+        let ids: &'a [String] = match w {
+            Some(w) if w.is_small() => self.list_ids(&w.id),
+            Some(_) => self.list_ids(space),
+            None => &[],
+        };
+        ids.iter().filter_map(move |id| {
+            let tab = self.tabs.get(id)?;
+            (tab.space_id == space).then_some((id.as_str(), tab))
+        })
     }
 
     fn view_tabs<'a>(

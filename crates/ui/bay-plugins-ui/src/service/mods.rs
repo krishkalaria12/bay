@@ -2,7 +2,7 @@
 //! window and its sidebar read. A mod has no process, page or bridge; everything here works on its checked manifest.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use bay_plugins::manifest::Manifest;
@@ -38,6 +38,9 @@ struct State {
     halted: bool,
     /// Each installed mod's digest; None when its files don't match what was approved.
     installed: BTreeMap<String, Option<String>>,
+    /// Bundled mod ids whose installed entry currently carries a bundled approval source,
+    /// refreshed on `mods::refresh()` so Settings render frames do not touch disk.
+    bundled_owned: BTreeSet<String>,
     resolved: Resolved,
     undo: Option<Undo>,
     draft: Option<Draft>,
@@ -183,7 +186,21 @@ pub(super) fn refresh() {
                 .filter(|_| !super::removing(id)),
         );
     }
-    STATE.with_borrow_mut(|s| s.installed = installed);
+    let mut bundled_owned = BTreeSet::new();
+    if let Some((_, approvals)) = paths.as_ref() {
+        for bundled in rules::BUNDLED {
+            if super::manifest_of(bundled.id).is_ok()
+                && plugin_install::active_source(approvals, bundled.id)
+                    .is_ok_and(|s| s.as_deref().is_some_and(rules::is_bundled))
+            {
+                bundled_owned.insert(bundled.id.to_owned());
+            }
+        }
+    }
+    STATE.with_borrow_mut(|s| {
+        s.installed = installed;
+        s.bundled_owned = bundled_owned;
+    });
     if paused().is_some() {
         // A preview must not outlive the way out of it.
         cancel_quietly();
@@ -347,30 +364,25 @@ pub fn offered() -> Vec<Offered> {
             .map(rules::Bundled::manifest)
             .collect()
     });
-    let approvals = approvals();
-    bundled
-        .iter()
-        .map(|manifest| {
-            let current = super::manifest_of(&manifest.id).ok();
-            let ours = || {
-                approvals.as_deref().is_some_and(|dir| {
-                    plugin_install::active_source(dir, &manifest.id)
-                        .is_ok_and(|s| s.as_deref().is_some_and(rules::is_bundled))
-                })
-            };
-            let state = match current {
-                None => Offer::New,
-                Some(_) if !ours() => Offer::Taken,
-                Some(old)
-                    if bay_runtime::plugin_catalog::newer(&manifest.version, &old.version) =>
-                {
-                    Offer::Update
-                }
-                Some(_) => Offer::Installed,
-            };
-            Offered { manifest, state }
-        })
-        .collect()
+    STATE.with_borrow(|s| {
+        bundled
+            .iter()
+            .map(|manifest| {
+                let current = super::manifest_of(&manifest.id).ok();
+                let state = match current {
+                    None => Offer::New,
+                    Some(_) if !s.bundled_owned.contains(&manifest.id) => Offer::Taken,
+                    Some(old)
+                        if bay_runtime::plugin_catalog::newer(&manifest.version, &old.version) =>
+                    {
+                        Offer::Update
+                    }
+                    Some(_) => Offer::Installed,
+                };
+                Offered { manifest, state }
+            })
+            .collect()
+    })
 }
 
 // MARK: Previewing

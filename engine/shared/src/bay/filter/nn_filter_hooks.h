@@ -1,4 +1,4 @@
-// Optional desktop loader hooks. The host owns this immutable table for the life of
+// Optional loader hooks. The host owns this immutable table for the life of
 // the process. Each request owns its opaque hop until a redirect, completion, or
 // transfer to the body worker. Returned strings and buffers use free().
 #ifndef BAY_FILTER_NN_FILTER_HOOKS_H_

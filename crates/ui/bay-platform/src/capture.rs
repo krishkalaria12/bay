@@ -93,7 +93,7 @@ mod chromium {
     pub struct MarkupPreview;
 
     impl MarkupPreview {
-        pub fn new(_prepared: PreparedMarkupPreview) -> Option<Self> {
+        pub fn new(_prepared: PreparedMarkupPreview, _profile: &[u8]) -> Option<Self> {
             None
         }
 

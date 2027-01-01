@@ -137,6 +137,11 @@ internal fun BrowserModel.closeAllPages() {
 }
 
 internal fun BrowserModel.navigate(tabId: String, url: String) {
+    // The sleeping tab must open the requested URL instead of its last saved page.
+    if (views[tabId] == null) {
+        privateHistory.remove(tabId)
+        Engine.discardTabState(context, tabId)
+    }
     app.dispatch(Action.UpdateTab(tabId, TabUpdate(url, null, null, null, null)))
     views[tabId]?.let { runCatching { it.load(url) } }
     refreshMounted()

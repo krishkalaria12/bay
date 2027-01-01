@@ -39,7 +39,7 @@ struct TabSwitcher: View {
   @State private var revealedCards: [String: UUID]?
   @State var viewportHeight: CGFloat = 0
   @State var previewAnchor: CGFloat = 0
-  @State var folderFrames: [String: CGRect] = [:]
+  @State var folderFrames = RowFrames()
   /// A folder name being typed: a new folder, or one being renamed where it sits.
   @State var naming: FolderNaming?
   /// A pin or a folder held without moving, whose actions are offered.
@@ -52,7 +52,7 @@ struct TabSwitcher: View {
   @State var draggingPin: String?
   @State var pinLift: CGFloat = 0
   @State var pinTarget: String?
-  @State var pinFrames: [String: CGRect] = [:]
+  @State var pinFrames = RowFrames()
   /// The folder being dragged among the others, how far it has come, and the folder it would land beside.
   @State var draggingFolder: String?
   @State var folderLift: CGFloat = 0
@@ -85,7 +85,7 @@ struct TabSwitcher: View {
           .padding(.vertical, Space.sm)
           cards(width: geometry.size.width - 2 * Space.gutter)
         }
-        .onPreferenceChange(PinFrames.self) { pinFrames = $0 }
+        .onPreferenceChange(PinFrames.self) { pinFrames.rects = $0 }
         .onPreferenceChange(TabTargetFrames.self) { cardDrag.frames = $0 }
         .offset(x: shift)
         if shift != 0, let index {
@@ -211,7 +211,7 @@ struct TabSwitcher: View {
         .onAppear { viewportHeight = height }
         .onChange(of: height) { viewportHeight = $0 }
         .overlay { PairDropEdges(drag: cardDrag, browser: browser) }
-        .onPreferenceChange(FolderFrames.self) { folderFrames = $0 }
+        .onPreferenceChange(FolderFrames.self) { folderFrames.rects = $0 }
         .onChange(of: app.activeSpaceId) { _ in
           // Once the space's own cards are laid out.
           DispatchQueue.main.async { reader.scrollTo(gridAnchor(app.activeTabId), anchor: .center) }
@@ -322,6 +322,7 @@ struct TabSwitcher: View {
     let items = TabGridItem.items(tabs, groups: app.tabGroups, pairs: browser.tabSelection == nil ? app.tabPairs : [])
     let leading = layout.leading(cards: items.count, above: pinnedHeight, room: room)
     let (width, height) = (layout.card.width, layout.card.height)
+    let read = browser.readingShares.percents
     return LazyVGrid(columns: layout.items, alignment: .leading, spacing: Space.lg) {
       ForEach(0..<leading, id: \.self) { _ in Color.clear.frame(width: width, height: 1).accessibilityHidden(true) }
       ForEach(items) { item in
@@ -332,7 +333,7 @@ struct TabSwitcher: View {
           let revealLast = !reduceMotion && tab.id == tabs.last?.id && restored != nil
           let waiting = revealLast && revealedCards != nil && revealedCards?[tab.id] != restored
           TabCard(tab: tab, name: names[tab.id], index: item.index, count: tabs.count, layout: layout,
-                  active: tab.id == app.activeTabId, browser: browser, lift: browser.lift,
+                  active: tab.id == app.activeTabId, percent: read[tab.id] ?? 0, browser: browser, lift: browser.lift,
                   groupColor: item.group.map { spaceColor($0.color) }, cardDrag: cardDrag)
             .id(browser.restoredCards[tab.id]?.uuidString ?? tab.id)
             .transition(revealLast ? .asymmetric(insertion: .identity, removal: .opacity) : .opacity)

@@ -25,10 +25,9 @@
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
-#include "mojo/public/cpp/bindings/remote.h"
 #include "bay/core/mojom/nncore.mojom.h"
 #include "bay/core/nn_boost_host.h"
-#include "bay/filter/mojom/scriptlets.mojom.h"
+#include "bay/filter/nn_scriptlet_client.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
@@ -92,15 +91,8 @@ void RunScriptlets(blink::WebLocalFrame* frame, const std::string& repair_origin
   if (!repair_origin.empty() && top.Serialize() == repair_origin) {
     return;
   }
-  static base::NoDestructor<mojo::Remote<mojom::NNScriptlets>> scriptlets;
-  if (!scriptlets->is_bound()) {
-    content::RenderThread::Get()->BindHostReceiver(
-        scriptlets->BindNewPipeAndPassReceiver());
-  }
-  std::string script;
-  if (!(*scriptlets)->Get(url.spec(), top.opaque() ? std::string() : top.GetURL().spec(),
-                          &script) ||
-      script.empty()) {
+  const std::string script = nncore::ScriptletClient::Get().Lookup(url, top);
+  if (script.empty()) {
     return;
   }
   frame->ExecuteScript(Source(script, "bay://scriptlets"));
@@ -562,6 +554,8 @@ class NNPageObserver : public content::RenderFrameObserver,
 class NNRenderThreadObserver : public content::RenderThreadObserver,
                                public mojom::NNRendererConfig {
  public:
+  NNRenderThreadObserver() { ScriptletClient::Get(); }
+
   // content::RenderThreadObserver:
   void RegisterMojoInterfaces(
       blink::AssociatedInterfaceRegistry* associated_interfaces) override {

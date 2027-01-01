@@ -13,6 +13,8 @@ struct EngineTotals {
   uint32_t rejected = 0;
   uint32_t process_gone = 0;
   uint32_t pip_skips = 0;
+  uint32_t history_queries = 0;
+  uint32_t history_query_us = 0;
   uint32_t suggest_ok = 0;
   uint32_t suggest_failed = 0;
   uint32_t suggest_blocked = 0;
@@ -31,9 +33,10 @@ class EngineTelemetry {
     return at_ms >= since_ms_ ? epoch_ : 0;
   }
 
-  void Count(uint64_t ticket, uint32_t EngineTotals::*field) {
-    if (ticket && ticket == epoch_ && totals_.*field < UINT32_MAX) {
-      ++(totals_.*field);
+  void Count(uint64_t ticket, uint32_t EngineTotals::*field, uint32_t amount = 1) {
+    if (ticket && ticket == epoch_) {
+      auto& total = totals_.*field;
+      total = amount > UINT32_MAX - total ? UINT32_MAX : total + amount;
     }
   }
 

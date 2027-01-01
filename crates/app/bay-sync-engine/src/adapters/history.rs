@@ -38,7 +38,7 @@ struct Record {
 
 impl Record {
     fn of(value: &Value) -> Option<Self> {
-        serde_json::from_value(value.clone()).ok()
+        Self::deserialize(value).ok()
     }
 
     fn last_visit(&self) -> f64 {
@@ -393,12 +393,41 @@ impl Adapter for HistoryAdapter {
         changed: &IndexSet<String>,
         _base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
-        let Some((view, _, profile)) = self.view() else {
+        let mut wanted_upserts: HashSet<String> = HashSet::new();
+        let mut wanted_removals: HashSet<String> = HashSet::new();
+        for key in changed {
+            let url = &key[PREFIX.len()..];
+            if !shown_in_history(url) {
+                continue;
+            }
+            if visible.contains_key(key) {
+                wanted_upserts.insert(url.to_owned());
+            } else {
+                wanted_removals.insert(url.to_owned());
+            }
+        }
+        let space = self.space.clone();
+        let Some(Some((by_url, removal_last_visit, profile))) = on_store(&self.host, move |b| {
+            b.history_is_ready(&space).then(|| {
+                let mut by_url: HashMap<String, HistoryEntry> =
+                    HashMap::with_capacity(wanted_upserts.len());
+                let mut removal_last_visit: HashMap<String, f64> =
+                    HashMap::with_capacity(wanted_removals.len());
+                if !wanted_upserts.is_empty() || !wanted_removals.is_empty() {
+                    for entry in b.history_of(&space) {
+                        if wanted_upserts.contains(&entry.url) {
+                            by_url.insert(entry.url.clone(), entry.clone());
+                        } else if wanted_removals.contains(&entry.url) {
+                            removal_last_visit.insert(entry.url.clone(), entry.last_visit.0);
+                        }
+                    }
+                }
+                (by_url, removal_last_visit, b.engine_profile(&space))
+            })
+        }) else {
             return false;
         };
         let since = self.since();
-        let by_url: HashMap<&str, &HistoryEntry> =
-            view.iter().map(|e| (e.url.as_str(), e)).collect();
         let (mut add, mut remove) = (Vec::new(), Vec::new());
         let mut updates: IndexMap<String, Option<HistoryEntry>> = IndexMap::new();
         for key in changed {
@@ -406,12 +435,12 @@ impl Adapter for HistoryAdapter {
             if !shown_in_history(url) {
                 continue;
             }
-            let old = by_url.get(url);
             match visible.get(key) {
                 Some(value) => {
                     let Some(record) = Record::of(value) else {
                         continue;
                     };
+                    let old = by_url.get(url);
                     let have = old.and_then(|e| e.visit_times.clone()).unwrap_or_default();
                     let fresh: Vec<JsNumber> = record
                         .vt
@@ -439,7 +468,10 @@ impl Adapter for HistoryAdapter {
                     };
                     updates.insert(url.to_owned(), Some(entry));
                 }
-                None if old.is_some_and(|e| e.last_visit.0 >= since) => {
+                None if removal_last_visit
+                    .get(url)
+                    .is_some_and(|&last_visit| last_visit >= since) =>
+                {
                     remove.push(url.to_owned());
                     updates.insert(url.to_owned(), None);
                 }
@@ -483,40 +515,48 @@ impl Adapter for HistoryAdapter {
 }
 
 fn merge(
-    list: Vec<HistoryEntry>,
-    updates: IndexMap<String, Option<HistoryEntry>>,
+    mut list: Vec<HistoryEntry>,
+    mut updates: IndexMap<String, Option<HistoryEntry>>,
 ) -> Vec<HistoryEntry> {
-    let mut current: IndexMap<String, HistoryEntry> =
-        list.into_iter().map(|e| (e.url.clone(), e)).collect();
-    for (url, update) in updates {
-        let Some(update) = update else {
-            current.shift_remove(&url);
-            continue;
-        };
-        let merged = match current.get(&url) {
-            None => update,
-            Some(now) => {
-                let mut times: Vec<JsNumber> = now
-                    .visit_times
-                    .iter()
-                    .chain(&update.visit_times)
-                    .flatten()
-                    .copied()
-                    .collect();
-                times.sort_by(|a, b| a.0.total_cmp(&b.0));
-                times.dedup();
-                let times = newest(times);
-                HistoryEntry {
-                    visits: JsNumber(now.visits.0.max(update.visits.0)),
-                    last_visit: times.last().copied().unwrap_or(update.last_visit),
-                    visit_times: Some(times),
-                    ..update
+    if !updates.is_empty() {
+        // Walk backwards so O(1) swap_remove never skips an unvisited entry, and any duplicate URL
+        // keeps the last occurrence before sorting by last_visit.
+        let mut i = list.len();
+        while i > 0 {
+            i -= 1;
+            if let Some(slot) = updates.get_mut(&list[i].url) {
+                match slot.take() {
+                    Some(update) => {
+                        let now = &mut list[i];
+                        let mut times: Vec<JsNumber> = now
+                            .visit_times
+                            .iter()
+                            .chain(&update.visit_times)
+                            .flatten()
+                            .copied()
+                            .collect();
+                        times.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        times.dedup();
+                        let times = times.split_off(times.len().saturating_sub(MAX_VISIT_TIMES));
+                        *now = HistoryEntry {
+                            visits: JsNumber(now.visits.0.max(update.visits.0)),
+                            last_visit: times.last().copied().unwrap_or(update.last_visit),
+                            visit_times: Some(times),
+                            ..update
+                        };
+                    }
+                    None => {
+                        list.swap_remove(i);
+                    }
                 }
             }
-        };
-        current.insert(url, merged);
+        }
+        for (_, update) in updates {
+            if let Some(update) = update {
+                list.push(update);
+            }
+        }
     }
-    let mut list: Vec<HistoryEntry> = current.into_values().collect();
     list.sort_by(|a, b| b.last_visit.0.total_cmp(&a.last_visit.0));
     list.truncate(MAX_HISTORY);
     list

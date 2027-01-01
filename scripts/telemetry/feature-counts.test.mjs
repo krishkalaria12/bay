@@ -26,11 +26,11 @@ test("every disclosed usage counter has a desktop emitter and every counter is d
   // The plugin service counts through its host.
   const plugins = rustSource(join(crates, "ui/bay-plugins-ui/src/service"));
   const counters = new Set();
-  for (const [, field] of source.matchAll(/\bhit\(\s*"([a-z_]+)"/g)) counters.add(field);
-  for (const [, field] of source.matchAll(/\bdiagnostics::add\(\s*"([a-z_]+)"/g)) counters.add(field);
-  for (const [, field] of plugins.matchAll(/\bcount\(\s*"([a-z_]+)"/g)) counters.add(field);
-  for (const [, field] of commands.matchAll(/=>\s*"([a-z_]+)"/g)) counters.add(field);
-  for (const [, field] of observed.matchAll(/counts\["([a-z_]+)"\]/g)) counters.add(field);
-  for (const [, field] of engine.matchAll(/"(engine_[a-z_]+)"/g)) counters.add(field);
+  for (const [, field] of source.matchAll(/\bhit\(\s*"([a-z0-9_]+)"/g)) counters.add(field);
+  for (const [, field] of source.matchAll(/\bdiagnostics::add\(\s*"([a-z0-9_]+)"/g)) counters.add(field);
+  for (const [, field] of plugins.matchAll(/\bcount\(\s*"([a-z0-9_]+)"/g)) counters.add(field);
+  for (const [, field] of commands.matchAll(/=>\s*"([a-z0-9_]+)"/g)) counters.add(field);
+  for (const [, field] of observed.matchAll(/counts\["([a-z0-9_]+)"\]/g)) counters.add(field);
+  for (const [, field] of engine.matchAll(/"(engine_[a-z0-9_]+)"/g)) counters.add(field);
   assert.deepEqual([...counters].sort(), Object.keys(schema.usage_counts.fields).sort());
 });

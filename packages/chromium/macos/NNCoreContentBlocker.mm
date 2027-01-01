@@ -142,7 +142,15 @@ void PublishLive() {
   }
   if ([NNCoreEngine respondsToSelector:@selector(setCnameFilter:)])
     [NNCoreEngine setCnameFilter:filtering ? CnameBlocked : nullptr];
+  const bool refresh = [NNCoreEngine respondsToSelector:@selector(setScriptletFilter:)] &&
+                       bay_blocker::Current()->engine != gEngine;
+  if (refresh) [NNCoreEngine setScriptletFilter:nil];
   Publish(std::move(live));
+  if (refresh && gEngine) {
+    NSMutableData *bits = [NSMutableData dataWithLength:32768];
+    if (bay_blocker_add_scriptlet_hosts(gEngine->blocker(), static_cast<uint8_t *>(bits.mutableBytes), bits.length))
+      [NNCoreEngine setScriptletFilter:bits];
+  }
   // WebKit pages' rules follow (WebKitContentRules.swift).
   [NSNotificationCenter.defaultCenter postNotificationName:NNCoreContentBlockerChangedNotification object:nil];
 }

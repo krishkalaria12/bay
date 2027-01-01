@@ -55,6 +55,7 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         return;
     }
     match outcome {
+        SlowCalendarRead => hit("calendar_reads_over_50ms"),
         DefaultBrowserConfirmed => hit("default_browser_confirmed"),
         ExtensionInstallFailed => hit("extension_install_failed"),
         TranslationFailed => hit("translations_failed"),
