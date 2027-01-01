@@ -1,3 +1,38 @@
+diff --git a/chrome/app/chrome_exe_main_win.cc b/chrome/app/chrome_exe_main_win.cc
+--- a/chrome/app/chrome_exe_main_win.cc
++++ b/chrome/app/chrome_exe_main_win.cc
+@@ -40,10 +40,8 @@
+ #include "chrome/app/delay_load_failure_hook_win.h"
+ #include "chrome/app/exit_code_watcher_win.h"
+ #include "chrome/app/main_dll_loader_win.h"
+-#include "chrome/browser/policy/policy_path_parser.h"
+ #include "chrome/browser/win/chrome_process_finder.h"
+ #include "chrome/chrome_elf/chrome_elf_main.h"
+-#include "chrome/common/chrome_paths_internal.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/install_static/initialize_from_primary_module.h"
+ #include "chrome/install_static/install_util.h"
+@@ -132,12 +130,15 @@
+   if (ContainsNonFastStartFlag(command_line))
+     return false;
+
+-  base::FilePath user_data_dir;
+-  if (!chrome::GetDefaultUserDataDirectory(&user_data_dir))
++  // Use the profile chrome_elf selected. Looking up the installer's default
++  // here can hand a Store launch to an unrelated running copy of Bay.
++  wchar_t data[MAX_PATH], invalid[MAX_PATH];
++  if (!GetUserDataDirectoryThunk(data, std::size(data), invalid,
++                                 std::size(invalid)) || !data[0]) {
+     return false;
+-  policy::path_parser::CheckUserDataDirPolicy(&user_data_dir);
+-
+-  HWND chrome = FindRunningChromeWindow(user_data_dir);
++  }
++
++  HWND chrome = FindRunningChromeWindow(base::FilePath(data));
+   if (!chrome)
+     return false;
+   return AttemptToNotifyRunningChrome(chrome) == NotifyChromeResult::kSuccess;
 diff --git a/chrome/install_static/user_data_dir.cc b/chrome/install_static/user_data_dir.cc
 --- a/chrome/install_static/user_data_dir.cc
 +++ b/chrome/install_static/user_data_dir.cc
@@ -32,6 +67,17 @@ diff --git a/chrome/install_static/user_data_dir.cc b/chrome/install_static/user
    return true;
  }
  
+@@ -117,6 +132,10 @@
+   std::wstring user_data_dir =
+       GetCommandLineSwitchValue(command_line, kUserDataDirSwitch);
++  // Resolve Bay's scratch profile here, before chrome_elf caches the path.
++  // An explicit switch and enterprise policy still take precedence.
++  if (user_data_dir.empty())
++    user_data_dir = GetEnvironmentString(L"BAY_DATA_DIR");
+
+   GetUserDataDirFromRegistryPolicyIfSet(mode, &user_data_dir);
+
+   // Headless Chrome instances are expected to run in parallel with the headful
 diff --git a/chrome/installer/util/install_util.h b/chrome/installer/util/install_util.h
 --- a/chrome/installer/util/install_util.h
 +++ b/chrome/installer/util/install_util.h

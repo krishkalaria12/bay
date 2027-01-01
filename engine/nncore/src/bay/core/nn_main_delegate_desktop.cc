@@ -43,7 +43,6 @@
 #if BUILDFLAG(IS_WIN)
 #include <iterator>
 
-#include "base/base_paths_win.h"
 #include "chrome/chrome_elf/chrome_elf_main.h"  // nogncheck
 #include "chrome/browser/bay/desktop/frame_win.h"
 #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
@@ -145,6 +144,7 @@ std::optional<int> NNMainDelegate::BasicStartupComplete() {
     // (spaces' profiles are Chrome profiles too).
     if (!command->HasSwitch(switches::kProfileDirectory))
       command->AppendSwitchASCII(switches::kProfileDirectory, "Default");
+#if BUILDFLAG(IS_LINUX)
     if (!command->HasSwitch(switches::kUserDataDir)) {
       auto environment = base::Environment::Create();
       auto custom = environment->GetVar("BAY_DATA_DIR");
@@ -158,10 +158,6 @@ std::optional<int> NNMainDelegate::BasicStartupComplete() {
         }
       }
       if (directory.empty()) {
-#if BUILDFLAG(IS_WIN)
-        CHECK(base::PathService::Get(base::DIR_LOCAL_APP_DATA, &directory));
-        directory = directory.AppendASCII("Bay");
-#else
         auto xdg = environment->GetVar("XDG_CONFIG_HOME");
         if (xdg)
           directory = base::FilePath::FromUTF8Unsafe(*xdg);
@@ -170,10 +166,10 @@ std::optional<int> NNMainDelegate::BasicStartupComplete() {
           directory = directory.AppendASCII(".config");
         }
         directory = directory.AppendASCII("Bay");
-#endif
       }
       command->AppendSwitchPath(switches::kUserDataDir, directory);
     }
+#endif
   }
   return ChromeMainDelegate::BasicStartupComplete();
 }
@@ -182,18 +178,22 @@ void NNMainDelegate::PreSandboxStartup() {
   if (!command->HasSwitch(switches::kProcessType)) {
     InstallExtensionInstalledHook();
 #if BUILDFLAG(IS_WIN)
-    // Every launch writes Bay.log in the data folder and keeps the launch
-    // before it as Bay.previous.log, so a start-up failure or a crash can be
-    // read afterwards. Warnings and errors only: websites' console messages
-    // (always INFO) stay out. An --enable-logging on the command line replaces
-    // all of this. chrome_elf picks Windows' data folder from the launch's own
-    // command line (...\Bay\User Data or ...\Bay\Store User Data), not the
-    // switch above: the log goes in it.
+    // chrome_elf has already selected the browser's directory from the OS
+    // command line, package identity and policy. Chromium copies this switch
+    // to child processes, which must use that same directory.
+    base::FilePath directory;
     wchar_t data[MAX_PATH], invalid[MAX_PATH];
-    if (!command->HasSwitch(switches::kEnableLogging) &&
-        GetUserDataDirectoryThunk(data, std::size(data), invalid,
-                                  std::size(invalid))) {
-      const base::FilePath directory(data);
+    if (GetUserDataDirectoryThunk(data, std::size(data), invalid,
+                                  std::size(invalid)) && data[0]) {
+      directory = base::FilePath(data);
+      if (command->GetSwitchValuePath(switches::kUserDataDir) != directory) {
+        command->RemoveSwitch(switches::kUserDataDir);
+        command->AppendSwitchPath(switches::kUserDataDir, directory);
+      }
+    }
+    // Keep only the last two launches, without websites' console messages.
+    // An explicit --enable-logging takes over logging only.
+    if (!directory.empty() && !command->HasSwitch(switches::kEnableLogging)) {
       const auto log = directory.AppendASCII("Bay.log");
       // A running Bay holds its log open, so this fails for a launch that only
       // hands its arguments to it, and that launch appends instead.
