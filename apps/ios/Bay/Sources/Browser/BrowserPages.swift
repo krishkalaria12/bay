@@ -143,6 +143,7 @@ extension BrowserModel {
   func release(_ id: String, _ view: EngineView) {
     view.onEvent = nil
     view.saveState()
+    view.stateKey = nil
     view.stop()
     view.removeFromSuperview()
     forgetReports(id)
@@ -223,6 +224,8 @@ extension BrowserModel {
     rendererStopped = []
     for view in views.values {
       view.onEvent = nil
+      view.stateKey = nil
+      view.stop()
       view.removeFromSuperview()
     }
     translations.removeAll()

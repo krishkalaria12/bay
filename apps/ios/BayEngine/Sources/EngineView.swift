@@ -61,6 +61,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   var snapshotURL: URL?
   var startedLoading = false
   var pendingInitialURL: String?
+  private var pendingRestore: UUID?
   public var isLinkPreview = false
   /// The sheet owns this press until it closes. WebKit can also deliver a link tap on finger-up.
   public var presentedLink: String?
@@ -99,7 +100,9 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   /// Private pages use the shared non-persistent store. Set before the first load (React sets props on creation).
   public var isPrivate = false {
     didSet {
-      if isPrivate != oldValue && !startedLoading { replaceWebView() }
+      guard isPrivate != oldValue, !startedLoading else { return }
+      replaceWebView()
+      loadInitial(pendingInitialURL)
     }
   }
 
@@ -109,7 +112,6 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     didSet {
       guard profile != oldValue else { return }
       let address = webView.url?.absoluteString ?? pendingInitialURL
-      restoredState = false
       pendingInitialURL = nil
       startedLoading = false
       replaceWebView()
@@ -323,6 +325,8 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   func replaceWebView() {
+    pendingRestore = nil
+    restoredState = false
     cancelRecovery()
     upgrade = nil
     frames.removeAll()
@@ -367,6 +371,8 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   /// Opens an HTTP(S) address; completion and failures arrive as events.
   public func load(_ address: String) throws {
     guard let url = URL(string: address), isWebURL(url) else { throw EngineError.invalidAddress }
+    pendingRestore = nil
+    pendingInitialURL = nil
     cancelRecovery()
     cancelPageRequests()
     startedLoading = true
@@ -378,29 +384,40 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   public func loadInitial(_ address: String?) {
     guard !startedLoading, let address, !address.isEmpty else { return }
     pendingInitialURL = address
-    DispatchQueue.main.async { [weak self] in
-      guard let self, !self.startedLoading else { return }
-      // A restored page supplies its own address and history; only fall back if WebKit drops it.
-      if self.restoredState {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-          guard let self, !self.startedLoading, self.webView.url == nil, self.webView.backForwardList.currentItem == nil,
-                let address = self.pendingInitialURL else { return }
-          self.pendingInitialURL = nil
-          try? self.load(address)
-        }
-        return
+    if pendingRestore == nil {
+      DispatchQueue.main.async { [weak self] in self?.openInitialURL() }
+    }
+  }
+
+  private func openInitialURL() {
+    guard pendingRestore == nil, !startedLoading, let address = pendingInitialURL else { return }
+    // A restored page supplies its own address and history. Only fall back if WebKit drops it.
+    if restoredState {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak page = webView] in
+        guard let self, self.webView === page, !self.startedLoading, self.pendingInitialURL == address,
+              self.webView.url == nil, self.webView.backForwardList.currentItem == nil else { return }
+        try? self.load(address)
       }
-      guard let address = self.pendingInitialURL else { return }
-      self.pendingInitialURL = nil
-      try? self.load(address)
+    } else {
+      try? load(address)
     }
   }
 
   /// Restores the tab's back/forward history, scroll position and form text saved by a previous view (B6).
   func restoreState() {
-    guard let key = stateKey, let state = BayEngineTabStates.load(key: key, profile: profile), !startedLoading else { return }
-    webView.interactionState = state
-    restoredState = true
+    pendingRestore = nil
+    guard !isPrivate, !startedLoading, let key = stateKey else { return }
+    let request = UUID()
+    pendingRestore = request
+    BayEngineTabStates.shared.load(key: key, profile: profile) { [weak self] state in
+      guard let self, self.pendingRestore == request else { return }
+      self.pendingRestore = nil
+      if let state {
+        self.webView.interactionState = state
+        self.restoredState = true
+      }
+      self.openInitialURL()
+    }
   }
 
   /// An in-memory handoff from a sleeping private tab in this same session.
@@ -412,8 +429,9 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   /// Saves the page state for `stateKey` now (B6); private tabs leave nothing behind.
   public func saveState() {
-    guard !isPrivate, recoveryToken == nil, !needsReload, !deferredLoss, let key = stateKey, let state = webView.interactionState else { return }
-    BayEngineTabStates.save(state, key: key, profile: profile)
+    guard pendingRestore == nil, startedLoading || restoredState, !isPrivate, recoveryToken == nil, !needsReload, !deferredLoss,
+          let key = stateKey, let state = webView.interactionState else { return }
+    BayEngineTabStates.shared.save(state, key: key, profile: profile)
   }
 
   /// Runs a page script (the body of an async function) in Bay's isolated world and answers with its result as JSON
@@ -462,6 +480,8 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   public func stop() {
+    pendingRestore = nil
+    pendingInitialURL = nil
     if recoveryToken != nil || deferredLoss {
       deferredLoss = false
       applyRecovery(recovery.lost(safe: false, now: uptime))
@@ -898,6 +918,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   /// A finished load is worth keeping: history, scroll position and form text go to the tab's state file (B6).
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard webView === self.webView else { return }
     saveState()
   }
 
