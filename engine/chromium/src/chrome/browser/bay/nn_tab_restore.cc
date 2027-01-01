@@ -25,7 +25,10 @@
 // The last session's entries load on the first take (and on
 // nn_tab_restore_load).
 
+#include "chrome/browser/bay/nn_tab_restore.h"
+
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -178,41 +181,15 @@ void Collect(const Entry& entry, std::vector<Candidate>* out) {
   }
 }
 
-std::string NavigationState(const Tab& tab) {
+std::string NavigationState(const ClosedTab& tab) {
   base::Pickle pickle;
   pickle.WriteInt(kNavigationStateVersion);
-  pickle.WriteInt(tab.normalized_navigation_index());
+  pickle.WriteInt(tab.selected);
   pickle.WriteInt(static_cast<int>(tab.navigations.size()));
   for (const auto& navigation : tab.navigations) {
     navigation.WriteToPickle(kMaxNavigationEntryBytes, &pickle);
   }
   return base::Base64Encode(pickle.AsBytes());
-}
-
-void Take(sessions::TabRestoreService* service,
-          const std::string& key,
-          ReplyOf<calls::ClosedTabState> reply) {
-  std::vector<Candidate> candidates;
-  for (const auto& entry : service->entries()) {
-    Collect(*entry, &candidates);
-  }
-  const Candidate* best = nullptr;
-  for (const auto& candidate : candidates) {
-    const Tab& tab = *candidate.tab;
-    if (!tab.navigations.empty() && HasKey(tab, key) &&
-        (!best || tab.timestamp > best->tab->timestamp)) {
-      best = &candidate;
-    }
-  }
-  calls::ClosedTabState answer;
-  if (!best) {
-    return reply.Send(std::move(answer));
-  }
-  answer.state = NavigationState(*best->tab);
-  if (best->top_level) {
-    service->RemoveEntryById(best->tab->id);
-  }
-  reply.Send(std::move(answer));
 }
 
 // Runs |then| once the service has the last session's entries.
@@ -262,30 +239,80 @@ sessions::TabRestoreService* ServiceFor(Profile* profile) {
 
 }  // namespace
 
+ClosedTab::ClosedTab() = default;
+ClosedTab::ClosedTab(ClosedTab&&) = default;
+ClosedTab& ClosedTab::operator=(ClosedTab&&) = default;
+ClosedTab::~ClosedTab() = default;
+
+void NameTab(content::WebContents* contents, const std::string& key) {
+  RegisterTabKey();
+  TabKeyBinding::CreateForWebContents(contents);
+  TabKeyBinding::FromWebContents(contents)->Bind(key);
+}
+
+void WhenClosedTabsLoaded(Profile* profile, base::OnceClosure then) {
+  sessions::TabRestoreService* service = ServiceFor(profile);
+  if (!service) {
+    return std::move(then).Run();
+  }
+  WhenLoaded::Run(service, std::move(then));
+}
+
+std::optional<ClosedTab> TakeClosedTab(Profile* profile,
+                                       const std::string& key) {
+  sessions::TabRestoreService* service = ServiceFor(profile);
+  if (!service || key.empty()) {
+    return std::nullopt;
+  }
+  std::vector<Candidate> candidates;
+  for (const auto& entry : service->entries()) {
+    Collect(*entry, &candidates);
+  }
+  const Candidate* best = nullptr;
+  for (const auto& candidate : candidates) {
+    const Tab& tab = *candidate.tab;
+    if (!tab.navigations.empty() && HasKey(tab, key) &&
+        (!best || tab.timestamp > best->tab->timestamp)) {
+      best = &candidate;
+    }
+  }
+  if (!best) {
+    return std::nullopt;
+  }
+  ClosedTab closed;
+  closed.navigations = best->tab->navigations;
+  closed.selected = best->tab->normalized_navigation_index();
+  if (best->top_level) {
+    service->RemoveEntryById(best->tab->id);
+  }
+  return closed;
+}
+
 }  // namespace bay
 
 NN_ENGINE_SERVICE(nn_tab_restore_take, TabRestoreTake) {
-  sessions::TabRestoreService* service =
-      bay::ServiceFor(call.profile());
-  if (!service) {
+  if (!bay::ServiceFor(call.profile())) {
     return call.TakeReply().Error("no tab restore service");
   }
   if (call->key.empty()) {
     return call.TakeReply().Error("no key");
   }
-  base::WeakPtr<Profile> profile = call.profile()->GetWeakPtr();
-  bay::WhenLoaded::Run(
-      service, base::BindOnce(
-                   [](base::WeakPtr<Profile> profile, std::string key,
-                      bay::ReplyOf<bay::calls::ClosedTabState> reply) {
-                     auto* service =
-                         profile ? bay::ServiceFor(profile.get()) : nullptr;
-                     if (!service) {
-                       return reply.Error("profile went away");
-                     }
-                     bay::Take(service, key, std::move(reply));
-                   },
-                   profile, std::move(call->key), call.TakeReply()));
+  bay::WhenClosedTabsLoaded(
+      call.profile(),
+      base::BindOnce(
+          [](base::WeakPtr<Profile> profile, const std::string& key,
+             bay::ReplyOf<bay::calls::ClosedTabState> reply) {
+            if (!profile) {
+              return reply.Error("profile went away");
+            }
+            bay::calls::ClosedTabState answer;
+            if (const auto closed = bay::TakeClosedTab(profile.get(), key)) {
+              answer.state = bay::NavigationState(*closed);
+            }
+            reply.Send(std::move(answer));
+          },
+          call.profile()->GetWeakPtr(), std::move(call->key),
+          call.TakeReply()));
 }
 
 NN_ENGINE_SERVICE(nn_tab_restore_load, TabRestoreLoad) {
@@ -309,8 +336,6 @@ NN_ENGINE_SERVICE(nn_tab_restore_tag, TabRestoreTag) {
       !contents) {
     return call.TakeReply().Error("no such tab");
   }
-  bay::RegisterTabKey();
-  bay::TabKeyBinding::CreateForWebContents(contents);
-  bay::TabKeyBinding::FromWebContents(contents)->Bind(call->key);
+  bay::NameTab(contents, call->key);
   call.TakeReply().Ok();
 }
