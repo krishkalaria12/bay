@@ -56,6 +56,8 @@ namespace {
 constexpr size_t kMaximumParkedTabs = 1024;
 // What a reopened tab adopts: the closed tab with this key.
 constexpr std::string_view kReopenPrefix = "restore:";
+// What a duplicated tab adopts: a copy of the open tab with this key.
+constexpr std::string_view kDuplicatePrefix = "clone:";
 BrowserWindowInterface* BrowserFor(content::WebContents* contents) {
   return GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
 }
@@ -101,6 +103,23 @@ content::WebContents* ReopenClosedTab(BrowserWindowInterface* browser,
     return nullptr;
   if (visible)
     strip->ActivateTabAt(strip->GetIndexOfWebContents(contents));
+  // A hidden page loads too, as one mounted from its address does.
+  contents->GetController().LoadIfNecessary();
+  return contents;
+}
+// A copy of `source` in a tab of its own, with its back and forward list, or
+// null when `source` has no page of this profile to copy.
+content::WebContents* DuplicateOpenTab(BrowserWindowInterface* browser,
+                                       content::WebContents* source,
+                                       bool visible) {
+  if (source->GetBrowserContext() != browser->GetProfile() ||
+      source->GetController().GetLastCommittedEntry()->IsInitialEntry())
+    return nullptr;
+  auto* strip = browser->GetTabStripModel();
+  auto copy = source->Clone();
+  auto* contents = copy.get();
+  strip->InsertWebContentsAt(strip->count(), std::move(copy),
+                             visible ? ADD_ACTIVE : ADD_NONE);
   // A hidden page loads too, as one mounted from its address does.
   contents->GetController().LoadIfNecessary();
   return contents;
@@ -434,15 +453,17 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
       return {.error =
                   "The tab key does not belong to this window and profile"};
   }
-  // A tab to reopen may still be open, or no longer in Chrome's list: then the
-  // page is mounted as any other.
+  // A tab to reopen may still be open, or no longer in Chrome's list, and a tab
+  // to copy may be asleep or closed: then the page is mounted as any other.
   const bool reopens = ReopensClosedTab(props);
+  const bool duplicates = adopt_id.starts_with(kDuplicatePrefix);
+  const bool adopts = !adopt_id.empty() && !reopens && !duplicates;
   Entry* entry = ByKey(key);
-  if (entry && !reopens && !adopt_id.empty() &&
-      adopt_id != entry->adopted_from && adopt_id != entry->offer) {
+  if (entry && adopts && adopt_id != entry->adopted_from &&
+      adopt_id != entry->offer) {
     return {.error = "The transfer key belongs to a different adopted page"};
   }
-  if (!entry && !reopens && !adopt_id.empty()) {
+  if (!entry && adopts) {
     entry = ByOffer(adopt_id);
     if (!entry && adopt_id.starts_with("tab:")) {
       int id = 0;
@@ -473,9 +494,13 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
       return {.error = "Navigation URL is not allowed"};
     const bool visible = props.FindBool("visible").value_or(true);
     content::WebContents* contents = nullptr;
-    if (reopens)
+    if (reopens) {
       contents = ReopenClosedTab(browser, adopt_id.substr(kReopenPrefix.size()),
                                  visible);
+    } else if (duplicates) {
+      if (const auto* source = ByKey(adopt_id.substr(kDuplicatePrefix.size())))
+        contents = DuplicateOpenTab(browser, source->contents, visible);
+    }
     if (!contents)
       contents = chrome::AddAndReturnTabAt(browser, target, -1, visible);
     if (!contents)

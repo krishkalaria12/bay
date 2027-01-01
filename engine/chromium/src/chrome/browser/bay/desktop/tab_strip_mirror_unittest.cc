@@ -311,6 +311,58 @@ TEST_F(ReopenedTabTest, TakesTheTabThatIsStillOpen) {
   EXPECT_EQ(open.contents, again.contents);
 }
 
+class DuplicatedTabTest : public TabStripMirrorTest {
+ protected:
+  TabBroker::Result Duplicate(const std::string& source,
+                              const std::string& key) {
+    return TabBroker::Get().Mount(
+        browser(), base::DictValue()
+                       .Set("transferKey", key)
+                       .Set("adoptId", "clone:" + source)
+                       .Set("url", "https://example.test/address")
+                       .Set("visible", false));
+  }
+};
+
+TEST_F(DuplicatedTabTest, CopiesTheBackAndForwardList) {
+  Mount("a");
+  auto* source = browser()->tab_strip_model()->GetWebContentsAt(0);
+  NavigateAndCommit(source, GURL("https://example.test/first"));
+  NavigateAndCommit(source, GURL("https://example.test/second"));
+  const int pages = source->GetController().GetEntryCount();
+  ASSERT_GE(pages, 2);
+
+  const auto copy = Duplicate("a", "b");
+  ASSERT_TRUE(copy.error.empty()) << copy.error;
+  EXPECT_FALSE(copy.reused);
+  EXPECT_NE(source, copy.contents);
+  auto& controller = copy.contents->GetController();
+  ASSERT_EQ(pages, controller.GetEntryCount());
+  EXPECT_EQ(pages - 1, controller.GetCurrentEntryIndex());
+  EXPECT_EQ(GURL("https://example.test/second"),
+            controller.GetEntryAtIndex(pages - 1)->GetURL());
+  EXPECT_EQ(GURL("https://example.test/first"),
+            controller.GetEntryAtIndex(pages - 2)->GetURL());
+  EXPECT_EQ((std::vector<std::string>{"a", "b"}), Order());
+}
+
+TEST_F(DuplicatedTabTest, KeepsItsPageWhenMountedAgain) {
+  Mount("a");
+  const auto copy = Duplicate("a", "b");
+  ASSERT_TRUE(copy.error.empty()) << copy.error;
+  const auto again = Duplicate("a", "b");
+  ASSERT_TRUE(again.error.empty()) << again.error;
+  EXPECT_TRUE(again.reused);
+  EXPECT_EQ(copy.contents, again.contents);
+}
+
+TEST_F(DuplicatedTabTest, LoadsItsAddressWhenTheOtherTabHasNoPage) {
+  const auto copy = Duplicate("asleep", "b");
+  ASSERT_TRUE(copy.error.empty()) << copy.error;
+  EXPECT_EQ(GURL("https://example.test/address"),
+            copy.contents->GetVisibleURL());
+}
+
 class HostSessionPageTest : public TabStripMirrorTest {
  protected:
   void SetUp() override {
