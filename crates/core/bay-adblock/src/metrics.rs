@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static PERIOD: AtomicU64 = AtomicU64::new(0);
 static COUNTS: Mutex<ResponseCounts> = Mutex::new(ResponseCounts {
     checked: 0,
+    scriptlet_lookups: 0,
     headers: 0,
     scripts_rewritten: 0,
     cosmetic_frames: 0,
@@ -14,6 +15,7 @@ static COUNTS: Mutex<ResponseCounts> = Mutex::new(ResponseCounts {
 #[derive(Default)]
 pub struct ResponseCounts {
     pub checked: u64,
+    pub scriptlet_lookups: u64,
     pub headers: u64,
     pub scripts_rewritten: u64,
     pub cosmetic_frames: u64,
@@ -49,6 +51,10 @@ pub(crate) fn response(ticket: u64, headers: bool) {
         counts.checked += 1;
         counts.headers += u64::from(headers);
     });
+}
+
+pub(crate) fn scriptlet_lookup(ticket: u64) {
+    record(ticket, |counts| counts.scriptlet_lookups += 1);
 }
 
 pub(crate) fn script_rewritten(ticket: u64) {

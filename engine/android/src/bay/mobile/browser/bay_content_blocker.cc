@@ -69,8 +69,29 @@ std::shared_ptr<const Live> CurrentLive() {
 }
 
 void Publish(std::shared_ptr<const Live> live) {
-  std::lock_guard<std::mutex> lock(LiveLock());
-  LiveSlot() = std::move(live);
+  const auto previous = CurrentLive();
+  const bool refresh = previous->engine != live->engine || previous->groups != live->groups;
+  if (refresh) {
+    nncore::SetScriptletFilter({});
+  }
+  {
+    std::lock_guard<std::mutex> lock(LiveLock());
+    LiveSlot() = live;
+  }
+  if (refresh && live->engine) {
+    // A site may select any subset of the group engines. Never narrow the
+    // renderer filter based on the current site's exceptions or pauses.
+    std::vector<uint8_t> bits(32768);
+    if (!bay_blocker_add_scriptlet_hosts(live->engine->blocker, bits.data(), bits.size())) {
+      return;
+    }
+    for (const auto& [group, engine] : live->groups) {
+      if (!bay_blocker_add_scriptlet_hosts(engine->blocker, bits.data(), bits.size())) {
+        return;
+      }
+    }
+    nncore::SetScriptletFilter(bits);
+  }
 }
 
 // What the lists were last loaded from, so the group engines can follow when a site first turns a group off. UI

@@ -264,7 +264,16 @@ void ContentBlocker::PublishLive() {
   nncore::SetRequestHeaderFilter(headers ? RequestHeaderNames : nullptr,
                                  headers ? RequestHeadersBlocked : nullptr);
   nncore::SetCnameFilter(filtering ? CnameBlocked : nullptr);
+  const bool refresh = bay_blocker::Current()->engine != live->engine;
+  if (refresh)
+    nncore::SetScriptletFilter({});
+  auto engine = live->engine;
   Publish(std::move(live));
+  if (refresh && engine) {
+    std::vector<uint8_t> bits(32768);
+    if (bay_blocker_add_scriptlet_hosts(engine->blocker(), bits.data(), bits.size()))
+      nncore::SetScriptletFilter(bits);
+  }
 }
 void ContentBlocker::Changed() {
   SaveSettings();

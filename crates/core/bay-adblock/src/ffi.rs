@@ -638,6 +638,28 @@ pub unsafe extern "C" fn bay_blocker_content_security_policy(
     }
 }
 
+/// Union the current injection index into a zero-initialized filter. On any
+/// failure discard the whole filter and keep using the exact lookup.
+///
+/// # Safety
+/// The blocker must be null or live and bits null or writable for length bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_blocker_add_scriptlet_hosts(
+    blocker: *const Blocker,
+    bits: *mut u8,
+    length: usize,
+) -> bool {
+    if bits.is_null() || length != 32768 {
+        return false;
+    }
+    unsafe {
+        with_blocker(blocker, false, |blocker| {
+            blocker.add_scriptlet_hosts(std::slice::from_raw_parts_mut(bits, length));
+            true
+        })
+    }
+}
+
 /// The page's scriptlet code, or null when it has none. Free with `bay_string_free`.
 ///
 /// # Safety
@@ -649,7 +671,9 @@ pub unsafe extern "C" fn bay_blocker_scriptlets(
 ) -> *mut c_char {
     unsafe {
         with_blocker(blocker, std::ptr::null_mut(), |blocker| {
+            let ticket = crate::metrics::period();
             let script = blocker.scriptlets(borrow(url));
+            crate::metrics::scriptlet_lookup(ticket);
             if script.is_empty() {
                 std::ptr::null_mut()
             } else {
@@ -1122,6 +1146,52 @@ mod tests {
             .into_owned();
         unsafe { bay_string_free(text) };
         value
+    }
+
+    #[test]
+    fn scriptlet_filter_unions_groups_and_survives_cache_reload() {
+        let site = Blocker::new("site.example##+js(noop.js)\n");
+        let entity = Blocker::new("video.*##+js(noop.js)\n");
+        let mut bits = vec![0; 32768];
+        let mut one = bits.clone();
+        let mut two = bits.clone();
+        unsafe {
+            assert!(!bay_blocker_add_scriptlet_hosts(
+                &site,
+                bits.as_mut_ptr(),
+                0
+            ));
+            assert!(!bay_blocker_add_scriptlet_hosts(
+                std::ptr::null(),
+                bits.as_mut_ptr(),
+                bits.len()
+            ));
+            assert!(bay_blocker_add_scriptlet_hosts(
+                &site,
+                one.as_mut_ptr(),
+                one.len()
+            ));
+            assert!(bay_blocker_add_scriptlet_hosts(
+                &entity,
+                two.as_mut_ptr(),
+                two.len()
+            ));
+            assert_eq!(one.iter().map(|b| b.count_ones()).sum::<u32>(), 4);
+            assert_eq!(two.iter().map(|b| b.count_ones()).sum::<u32>(), 4);
+            assert_ne!(one, two);
+            let cached = Blocker::deserialize(Arc::new(site.serialize())).unwrap();
+            for blocker in [&cached, &entity] {
+                assert!(bay_blocker_add_scriptlet_hosts(
+                    blocker,
+                    bits.as_mut_ptr(),
+                    bits.len()
+                ));
+            }
+        }
+        assert_eq!(
+            bits,
+            one.iter().zip(two).map(|(a, b)| a | b).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -1598,6 +1668,10 @@ mod tests {
             }),
             ("content_security_policy", |b, _| {
                 no_text(bay_blocker_content_security_policy(b, SITE, SITE, DOCUMENT))
+            }),
+            ("add_scriptlet_hosts", |b, _| {
+                let mut bits = vec![0; 32768];
+                !bay_blocker_add_scriptlet_hosts(b, bits.as_mut_ptr(), bits.len())
             }),
             ("scriptlets", |b, _| {
                 no_text(bay_blocker_scriptlets(b, SITE))

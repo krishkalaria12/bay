@@ -114,6 +114,9 @@ bool bay_blocker_request_headers_blocked(const BayBlocker *blocker, const char *
 // Whether a response is blocked by alias, a CNAME of its URL's hostname (uBO's uncloaking).
 bool bay_blocker_cname_blocked(const BayBlocker *blocker, const char *url, const char *alias, const char *source_url,
                                const char *type, const char *method);
+// OR the engine's scriptlet Bloom filter into 32768 zero-initialized bytes, once per engine.
+// If any call returns false discard the entire filter and keep using bay_blocker_scriptlets.
+bool bay_blocker_add_scriptlet_hosts(const BayBlocker *blocker, uint8_t *bits, size_t length);
 // The page's scriptlet code for its main world, or NULL for none. Free with bay_string_free.
 char *bay_blocker_scriptlets(const BayBlocker *blocker, const char *url);
 // Desktop frames use shared_css followed by css. Only shared_css is borrowed: copy it while the blocker is live,

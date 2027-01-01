@@ -1,6 +1,7 @@
 #include "bay/filter/nn_request_filter.h"
 
 #include "bay/filter/nn_blocking_repair.h"
+#include "bay/filter/nn_scriptlet_filter.h"
 
 #include <algorithm>
 #include <atomic>
@@ -20,6 +21,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/memory/structured_shared_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
@@ -50,6 +52,7 @@
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "mojo/public/cpp/bindings/remote_set.h"
 #include "mojo/public/cpp/system/data_pipe.h"
 #include "mojo/public/cpp/system/data_pipe_producer.h"
 #include "mojo/public/cpp/system/simple_watcher.h"
@@ -1580,9 +1583,27 @@ scoped_refptr<base::SequencedTaskRunner> ScriptletTaskRunner() {
 // mojom::NNScriptlets for every renderer, on ScriptletTaskRunner().
 class ScriptletsHost : public mojom::NNScriptlets {
  public:
-  static void Bind(mojo::PendingReceiver<mojom::NNScriptlets> receiver) {
+  static ScriptletsHost& Instance() {
     static base::NoDestructor<ScriptletsHost> host;
-    host->receivers_.Add(host.get(), std::move(receiver));
+    return *host;
+  }
+
+  static void Bind(mojo::PendingReceiver<mojom::NNScriptlets> receiver) {
+    Instance().receivers_.Add(&Instance(), std::move(receiver));
+  }
+
+  void Subscribe(mojo::PendingRemote<mojom::NNScriptletObserver> observer) override {
+    mojo::Remote<mojom::NNScriptletObserver> remote(std::move(observer));
+    SendFilter(remote.get());
+    observers_.Add(std::move(remote));
+  }
+
+  static void Publish(base::ReadOnlySharedMemoryRegion region) {
+    auto& host = Instance();
+    host.region_ = std::move(region);
+    for (auto& observer : host.observers_) {
+      host.SendFilter(observer.get());
+    }
   }
 
   void Get(const std::string& frame_url,
@@ -1598,6 +1619,17 @@ class ScriptletsHost : public mojom::NNScriptlets {
   }
 
  private:
+  void SendFilter(mojom::NNScriptletObserver* observer) {
+    if (region_.IsValid()) {
+      auto copy = region_.Duplicate();
+      if (copy.IsValid()) {
+        observer->SetFilter(std::move(copy));
+      }
+    }
+  }
+
+  base::ReadOnlySharedMemoryRegion region_;
+  mojo::RemoteSet<mojom::NNScriptletObserver> observers_;
   mojo::ReceiverSet<mojom::NNScriptlets> receivers_;
 };
 
@@ -1609,6 +1641,29 @@ void SetContentSecurityPolicySource(ContentSecurityPolicySource source) {
 
 void SetScriptletSource(ScriptletSource source) {
   g_scriptlet_source.store(source, std::memory_order_release);
+}
+
+void SetScriptletFilter(base::span<const uint8_t> bits) {
+  // The owner always stays on the publishing sequence. A queued notification
+  // can only carry a read-only handle, never resurrect a revoked snapshot.
+  using Memory = base::StructuredSharedMemory<ScriptletFilter>;
+  static base::NoDestructor<std::optional<Memory>> current;
+  if (*current) {
+    (*current)->WritableRef().valid.store(0, std::memory_order_release);
+    current->reset();
+  }
+  if (bits.empty()) {
+    return;
+  }
+  *current = Memory::Create();
+  if (!*current || bits.size() != (*current)->WritableRef().bits.size()) {
+    return;
+  }
+  auto& filter = (*current)->WritableRef();
+  base::span(filter.bits).copy_from(bits);
+  filter.valid.store(1, std::memory_order_release);
+  ScriptletTaskRunner()->PostTask(
+      FROM_HERE, base::BindOnce(&ScriptletsHost::Publish, (*current)->TakeReadOnlyRegion()));
 }
 
 void SetResponseCookieGate(ResponseCookieGate gate) {
