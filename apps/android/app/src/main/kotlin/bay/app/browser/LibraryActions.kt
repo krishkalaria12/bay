@@ -1,10 +1,8 @@
 package bay.app.browser
 
-import bay.app.AppModel
 import bay.core.ArchivedTab
 import bay.core.BookmarkNode
 import bay.core.BookmarkTreeRow
-import bay.core.BrowserAction
 import bay.core.DownloadItem
 import bay.core.DownloadState
 import bay.design.BayIcon
@@ -99,7 +97,6 @@ private fun BrowserModel.openHistory(urls: List<String>) {
     if (opened.isEmpty()) return
     lifecycle.requestMany(opened)
     refreshMounted()
-    if (!inPrivate && opened.size > 1) app.telemetry.browserAction(BrowserAction.TAB_BATCH_EDIT, AppModel.now())
     showToast(strings.t("toast.openedTabs", mapOf("count" to "${opened.size}")))
 }
 

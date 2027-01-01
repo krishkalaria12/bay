@@ -216,10 +216,5 @@ struct FolderPreviewSheet<Actions: View>: View {
         .accessibilityIdentifier("folder-preview-item-\(index)")
       }
     }
-    .onAppear {
-      if browser.activeTab?.private != true {
-        app.telemetry.browserAction(action: .folderPreview, nowMs: AppModel.now())
-      }
-    }
   }
 }

@@ -77,6 +77,9 @@ struct State {
     // serialized, exposed to Continue Reading or included in sync.
     #[serde(skip)]
     session: Vec<Mark>,
+    /// Counts the changes to `disabled` and `marks`.
+    #[serde(skip)]
+    revision: u64,
 }
 
 #[derive(uniffi::Object)]
@@ -115,7 +118,9 @@ impl ReadingProgress {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn save(&self, state: &State) {
+    /// Counts a change to what is kept, and writes it.
+    fn save(&self, state: &mut State) {
+        state.revision += 1;
         if let Some((writer, _)) = &self.writer {
             let _ = writer.send(state.clone());
         }
@@ -171,6 +176,11 @@ impl ReadingProgress {
         !self.state().disabled
     }
 
+    /// Moves on with every change `percent` and `percents` can answer differently for.
+    pub fn revision(&self) -> u64 {
+        self.state().revision
+    }
+
     pub fn set_enabled(&self, enabled: bool) {
         let mut state = self.state();
         state.disabled = !enabled;
@@ -178,7 +188,7 @@ impl ReadingProgress {
         if !enabled {
             state.marks.clear();
         }
-        self.save(&state);
+        self.save(&mut state);
     }
 
     pub fn clear_space(&self, space: Option<String>) {
@@ -186,7 +196,7 @@ impl ReadingProgress {
         let keep = |m: &Mark| space.as_ref().is_some_and(|id| m.space != *id);
         state.marks.retain(keep);
         state.session.retain(keep);
-        self.save(&state);
+        self.save(&mut state);
     }
 
     /// Serialized arguments for the phone apps’ shared page script and the desktop observer.
@@ -248,7 +258,7 @@ impl ReadingProgress {
                 article: true,
             },
         });
-        self.save(&state);
+        self.save(&mut state);
     }
 
     /// The engine supplies the tab and current URL. Reject reports from a previous document.
@@ -326,7 +336,7 @@ impl ReadingProgress {
             marks.retain(|m| m.page != page);
         }
         if !session_only {
-            self.save(&state);
+            self.save(&mut state);
         }
         !session_only
     }
@@ -398,7 +408,9 @@ mod tests {
             |key, value| progress.observe("space", "tab", URL, false, &report(key, value, true));
         assert!(record("a", 0.34));
         assert!(record("b", 0.72));
+        let seen = progress.revision();
         assert!(!record("b", 0.72));
+        assert_eq!(progress.revision(), seen);
         assert_eq!(progress.percent("tab", URL, false, true), 72);
         assert_eq!(progress.percent("other", URL, false, false), 0);
         assert!(record("a", 0.0));
@@ -411,8 +423,10 @@ mod tests {
         let json = serde_json::to_string(&*progress.state()).unwrap();
         assert!(!json.contains("example.test"));
         assert!(!json.contains("private=query"));
+        let seen = progress.revision();
         progress.clear_space(Some("space".into()));
         assert!(progress.state().marks.is_empty());
+        assert!(progress.revision() > seen);
     }
 
     #[test]

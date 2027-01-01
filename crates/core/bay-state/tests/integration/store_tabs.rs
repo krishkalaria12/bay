@@ -354,7 +354,6 @@ fn a_batch_loads_five_and_the_rest_wait_through_a_restart() {
     let (w, opened) = batch(&mut b, 8);
     let expected = [false, false, false, false, false, true, true, true];
     assert_eq!(waiting(&b, &opened), expected);
-    assert_eq!(b.tabs_held_back, 3);
     assert_eq!(b.tabs[&opened[7]].label(), "t7.com");
 
     let session = b.to_session();
@@ -397,5 +396,4 @@ fn restoring_many_tabs_at_once_is_a_batch() {
 
     assert_eq!(b.clean_up_tabs(&w, Some(0.0), None), 2);
     b.restore_cleaned(None, Some(&w));
-    assert_eq!(b.tabs_held_back, 3, "two tabs are no batch to hold back");
 }

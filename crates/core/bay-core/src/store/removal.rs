@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use super::bookmarks::{BOOKMARK_LIMIT, BOOKMARKS_ROOT, children_mut, folder_children};
 use super::handle::BrowserStore;
 use super::model::{ARCHIVE_LIMIT, DOWNLOAD_LIMIT, cap_history};
+use super::revisions::Parts;
 use super::types::*;
 
 /// The Library's lists.
@@ -74,7 +75,7 @@ impl BrowserStore {
         ids: Vec<String>,
     ) -> Option<Arc<ListedRemoval>> {
         let mut removal = None;
-        self.edit_in_era(|data, era, pending| {
+        self.edit_in_era(Parts::ALL, |data, era, pending| {
             let Some(taken) = Taken::take(data, kind, &space_id, &ids) else {
                 return false;
             };
@@ -99,7 +100,7 @@ impl BrowserStore {
     /// Puts the rows back in one change, each in its old place. False when nothing came back: it was undone before, its
     /// space is gone, or the list was cleared since.
     pub fn undo_removal(&self, removal: Arc<ListedRemoval>) -> bool {
-        self.edit_in_era(|data, era, _| {
+        self.edit_in_era(Parts::ALL, |data, era, _| {
             era == removal.era
                 && removal
                     .taken

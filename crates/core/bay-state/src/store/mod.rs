@@ -90,7 +90,7 @@ pub use settings::{
     EngineInput, SYNCED_SETTINGS, SettingDescriptor, normalize_awake_site, site_from_input,
 };
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
-pub use sidebar::{Entry, SidebarEntries, StripEntry};
+pub use sidebar::{Entry, FolderLayoutIndex, SidebarEntries, StripEntry};
 pub use sidebar_undo::{
     ActiveChange, Change, ListDelta, RemovedRun, SidebarEdit, TabDelta, TabFieldChange,
 };
@@ -455,8 +455,6 @@ pub struct Browser {
     undo_depth: u32,
     /// Each window's selected tabs.
     pub selection: HashMap<String, Vec<String>>,
-    /// Regular tabs left waiting because one action opened many (`opening_together`), since launch. Not saved.
-    pub tabs_held_back: u64,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
     /// Live peeks by parent tab ID. Reopen history stays per window.
@@ -475,7 +473,7 @@ pub struct Browser {
     /// The session's fields this build doesn't model.
     pub extra: Extra,
     /// Opened by use since launch; only grows. Never saved.
-    opened: Tally,
+    opened: usize,
     env: Env,
 }
 
@@ -528,7 +526,6 @@ impl Browser {
             sidebar_undo: HashMap::new(),
             undo_depth: 0,
             selection: HashMap::new(),
-            tabs_held_back: 0,
             ui: Ui::default(),
             window_ui: HashMap::new(),
             peeks: HashMap::new(),
@@ -539,7 +536,7 @@ impl Browser {
             removed_downloads: Vec::new(),
             app_dark: true,
             extra: Extra::new(),
-            opened: Tally::default(),
+            opened: 0,
             env: Env {
                 clock,
                 launch,
@@ -553,9 +550,9 @@ impl Browser {
         browser
     }
 
-    /// The tabs, windows and spaces opened by use since launch. A restored session, synced and imported tabs, moves
+    /// The regular tabs opened by use since launch. A restored session, synced and imported tabs, moves
     /// and the blank tab Bay puts in an emptied window aren't in it.
-    pub fn opened(&self) -> Tally {
+    pub fn opened_tabs(&self) -> usize {
         self.opened
     }
 
@@ -572,7 +569,7 @@ impl Browser {
         }
     }
 
-    /// Makes a change whose new tabs, windows and spaces aren't in `opened`.
+    /// Makes a change whose new tabs aren't in `opened`.
     pub fn uncounted<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
         let opened = self.opened;
         let result = change(self);

@@ -211,6 +211,16 @@ pub enum AtLaunch {
 /// `returning`: a session was saved before this launch. `asked`: a development build runs it only when asked
 /// (BAY_ONBOARDING=1).
 pub fn at_launch(saved: Option<&str>, returning: bool, development: bool, asked: bool) -> AtLaunch {
+    at_launch_with(saved, || returning, development, asked)
+}
+
+/// Like [`at_launch`], but evaluates `returning` only when `saved` hasn't already settled the decision.
+pub fn at_launch_with(
+    saved: Option<&str>,
+    returning: impl FnOnce() -> bool,
+    development: bool,
+    asked: bool,
+) -> AtLaunch {
     let saved: Option<Value> = saved.and_then(|t| serde_json::from_str(t).ok());
     if saved
         .as_ref()
@@ -233,7 +243,7 @@ pub fn at_launch(saved: Option<&str>, returning: bool, development: bool, asked:
             fresh: false,
         };
     }
-    if returning {
+    if returning() {
         return AtLaunch::MarkCompleted;
     }
     if development && !asked {
@@ -244,6 +254,21 @@ pub fn at_launch(saved: Option<&str>, returning: bool, development: bool, asked:
         picked: Vec::new(),
         fresh: true,
     }
+}
+
+/// Reads `onboarding.json` first and checks `session.json` metadata only when onboarding isn't already settled.
+pub fn launch_decision(
+    dir: Option<&bay_state::DataDir>,
+    development: bool,
+    asked: bool,
+) -> AtLaunch {
+    let saved = dir.and_then(|d| d.read(DOC).ok().flatten());
+    at_launch_with(
+        saved.as_deref(),
+        || dir.is_some_and(|d| d.exists(bay_state::session::SESSION)),
+        development,
+        asked,
+    )
 }
 
 // MARK: Personalize (steps.tsx PersonalizeStep, personalize.tsx)
@@ -690,5 +715,62 @@ mod tests {
             pinned_titles(1),
             ("Pin 1 Tab".to_owned(), vec!["1 app pinned".to_owned()])
         );
+    }
+
+    #[test]
+    fn launch_decision_skips_session_when_settled_and_uses_metadata_when_needed() {
+        // Completed or in-progress onboarding must never invoke the session check closure.
+        let done = r#"{"version":1,"completedAt":9}"#;
+        assert_eq!(
+            at_launch_with(
+                Some(done),
+                || panic!("must not check session.json"),
+                false,
+                false
+            ),
+            AtLaunch::Nothing
+        );
+        let in_progress = r#"{"version":1,"startedAt":5,"completedAt":null,"step":"search"}"#;
+        assert!(matches!(
+            at_launch_with(
+                Some(in_progress),
+                || panic!("must not check session.json"),
+                false,
+                false
+            ),
+            AtLaunch::Start {
+                step: Step::Search,
+                fresh: false,
+                ..
+            }
+        ));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = bay_state::DataDir::new(tmp.path());
+
+        // Non-UTF-8 bytes in session.json would fail DataDir::read(), proving launch_decision
+        // uses file metadata rather than reading session.json contents.
+        std::fs::write(dir.path(bay_state::session::SESSION).unwrap(), [0xff, 0xfe]).unwrap();
+        dir.write(DOC, done).unwrap();
+        assert_eq!(launch_decision(Some(&dir), false, false), AtLaunch::Nothing);
+
+        std::fs::remove_file(dir.path(DOC).unwrap()).unwrap();
+        assert_eq!(
+            launch_decision(Some(&dir), false, false),
+            AtLaunch::MarkCompleted
+        );
+
+        // A directory at session.json is not a session file.
+        std::fs::remove_file(dir.path(bay_state::session::SESSION).unwrap()).unwrap();
+        std::fs::create_dir(dir.path(bay_state::session::SESSION).unwrap()).unwrap();
+        assert_eq!(
+            launch_decision(Some(&dir), false, false),
+            AtLaunch::Start {
+                step: FIRST_STEP,
+                picked: Vec::new(),
+                fresh: true,
+            }
+        );
+        assert_eq!(launch_decision(Some(&dir), true, false), AtLaunch::Nothing);
     }
 }

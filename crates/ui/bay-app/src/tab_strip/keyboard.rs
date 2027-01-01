@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use bay_runtime::tab_strip::{Layout, Step, Target, after_closing, lay_out, step};
+use bay_runtime::tab_strip::{OwnedLayout, Step, Target, after_closing, lay_out, step};
 use gpui::{
     Bounds, Context, IntoElement, KeyDownEvent, Keystroke, Modifiers, Pixels, Styled, Window,
     canvas,
@@ -68,15 +68,13 @@ fn act(stroke: &Keystroke, secondary: Modifiers) -> Option<Act> {
 }
 
 /// Keeps the keyboard on something the strip has while it's in the strip: the active tab, to start with.
-pub(super) fn settle(view: &mut BrowserWindow, row: &Layout, active: &str, window: &Window) {
+pub(super) fn settle(view: &mut BrowserWindow, row: &OwnedLayout, window: &Window) {
     let at = &mut view.sidebar.keyboard_row;
     if !view.strip_focus.is_focused(window) {
         *at = None;
     } else if !at.as_deref().is_some_and(|key| row.stop(key).is_some()) {
         *at = row
-            .stops
-            .iter()
-            .find(|stop| stop.target == Target::Tab(active))
+            .active_stop()
             .or(row.stops.first())
             .map(|stop| stop.target.key());
     }
@@ -108,9 +106,6 @@ pub(super) fn key(
     let Some(target) = row.stop(&at).map(|stop| stop.target) else {
         return;
     };
-    if crate::feature_metrics::counted(&view.shell.read(cx).store, &view.id) {
-        crate::diagnostics::hit("strip_keyboard_actions");
-    }
     let (shell, w) = (view.shell.clone(), view.id.clone());
     match (act, target) {
         (Act::Open, Target::Group(id)) => update_store(&shell, cx, |b| super::fold(b, id)),

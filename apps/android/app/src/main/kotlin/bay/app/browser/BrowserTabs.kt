@@ -6,7 +6,6 @@ import bay.app.AppModel
 import bay.app.publishWidgetTabs
 import bay.core.Action
 import bay.core.BayCommand
-import bay.core.BrowserAction
 import bay.core.BrowserSpace
 import bay.core.BrowserTab
 import bay.core.ChosenExport
@@ -22,20 +21,13 @@ import bay.engine.PageScript
 import bay.engine.runScript
 import kotlinx.coroutines.launch
 
-/** Counts what's done with the bar, never from a private tab. */
-internal fun BrowserModel.countBar(action: BrowserAction, privately: Boolean = inPrivate) {
-    if (!privately) app.telemetry.browserAction(action, AppModel.now())
-}
-
 internal fun BrowserModel.tapTabs() {
-    countBar(BrowserAction.TABS_TAP)
     showTabs()
 }
 
 /** The bar was dragged up into the tab view. */
 internal fun BrowserModel.lifted() {
     app.dispatch(Action.TipSeen(TipId.BAR))
-    countBar(BrowserAction.TABS_LIFT)
 }
 
 private val BrowserModel.lastClosed get() = closed?.takeIf { it.spaceId == app.activeSpaceId }
@@ -97,9 +89,6 @@ internal fun BrowserModel.pickRecent(id: String) {
     if (overlay == Overlay.NONE) capture(app.activeTabId)
     if (tab.snapshot != null) tabSwipe.cover(tab)
     activate(id)
-    if (activeTab?.private == false) {
-        app.telemetry.browserAction(bay.core.BrowserAction.RECENT_TAB_PICKED, AppModel.now())
-    }
 }
 
 internal fun BrowserModel.jumpTab(forward: Boolean) {
@@ -109,9 +98,6 @@ internal fun BrowserModel.jumpTab(forward: Boolean) {
     if (!app.jumpTab(forward)) return
     activeTab?.takeIf { it.snapshot != null }?.let { tabSwipe.cover(it) }
     didSelectTab()
-    if (activeTab?.private == false) {
-        app.telemetry.browserAction(bay.core.BrowserAction.TAB_JUMP, AppModel.now())
-    }
 }
 
 internal fun BrowserModel.leaveCurrentTab() {
@@ -146,7 +132,6 @@ internal fun BrowserModel.openPageLink(
     if (!app.dispatch(Action.NewTab(tab, background))) return
     if (background) lifecycle.request(tab.id)
     if (background) refreshMounted() else didSelectTab()
-    if (!privately && target != source) app.telemetry.browserAction(BrowserAction.SPACE_ROUTE, AppModel.now())
 }
 
 internal fun BrowserModel.openTab(url: String, privately: Boolean = false, background: Boolean = false) {
@@ -194,7 +179,6 @@ private fun BrowserModel.closeCards(ids: List<String>, archive: Boolean, text: S
     ids.forEach { visited.remove(it) }
     refreshMounted()
     if (close != null) showToast(text, strings.t("toast.undo")) {
-        if (kept.isNotEmpty()) app.telemetry.browserAction(BrowserAction.CARD_UNDO, AppModel.now())
         undoClose(close)
     }
 }
@@ -214,7 +198,6 @@ internal fun BrowserModel.closePrivate(ids: List<String>): Int {
 internal fun BrowserModel.editTabs(action: Action, message: String): Boolean {
     val edit = app.editTabs(action) ?: return false
     val notice = if (edit.pinFolderMissing()) {
-        if (!app.showingPrivate) app.telemetry.browserAction(BrowserAction.PIN_FOLDER_MISSING, AppModel.now())
         strings.t("toast.pinFolderMissing")
     } else message
     show(ToastMessage(System.nanoTime(), notice, strings.t("toast.undo"), action = {
@@ -345,12 +328,10 @@ internal fun BrowserModel.restoreArchived(id: String) = restoreArchived(listOf(i
 
 internal fun BrowserModel.restoreArchived(ids: List<String>) {
     if (ids.isEmpty()) return
-    val privately = inPrivate
     panel = null
     overlay = Overlay.NONE
     val restored = app.restoreTabs(ids)
     if (restored > 0) refreshMounted()
-    if (restored > 1 && !privately) app.telemetry.browserAction(BrowserAction.TAB_BATCH_EDIT, AppModel.now())
 }
 
 /** Opens pasted links as background tabs, or files them in the archive, and says how many came in. */
@@ -393,6 +374,5 @@ internal fun BrowserModel.observeReading(tab: BrowserTab) {
 
 internal fun BrowserModel.continueReading(tab: BrowserTab) {
     if (tab.private || inPrivate || readingPercent(tab, unfinishedOnly = true) == 0) return
-    app.telemetry.browserAction(BrowserAction.READING_RESUMED, AppModel.now())
     activate(tab.id)
 }

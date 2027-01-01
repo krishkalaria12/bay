@@ -7,7 +7,6 @@ use crate::{
 use bay_runtime::telemetry::{
     self as runtime, Client, Delivery, QUEUE_DOC, STATE_DOC, Worker, daily::Daily, ids, keys,
 };
-use bay_state::store::Tally;
 use bay_widgets::ui::GlassState;
 use gpui::App;
 use serde_json::{Value, json};
@@ -22,7 +21,6 @@ struct Launch {
     previous: &'static str,
     link_only_startup: Option<bool>,
     previous_at: Option<f64>,
-    previous_version: Option<String>,
     engine_match: Option<bool>,
 }
 
@@ -35,14 +33,9 @@ struct Telemetry {
     launched_at: Instant,
     watch_clock: Instant,
     summary_at: Instant,
-    last_pane: Option<String>,
-    /// The browser's opened counts when last read; what opened since is in `opened`.
-    observed: Option<Tally>,
-    /// The browser's `tabs_held_back` when last read.
-    held_back: u64,
-    /// Whether to ask the content blocker how soon it was ready: once a launch, after `app_launched`.
-    blocker_due: bool,
-    opened: [usize; 3],
+    /// The browser's opened tab count when last read; what opened since is in `opened`.
+    observed: Option<usize>,
+    opened: usize,
     request: Option<(u64, net::RequestToken)>,
     daily_request: Option<net::RequestToken>,
     dirty_since: Option<Instant>,
@@ -183,24 +176,16 @@ impl Telemetry {
         self.dirty_since = None;
     }
     fn clear_period(&mut self) {
-        self.last_pane = None;
         self.observed = None;
-        self.blocker_due = false;
-        self.opened = [0; 3];
+        self.opened = 0;
         self.summary_at = Instant::now();
         self.launched_at = Instant::now();
         self.launch = None;
     }
     fn observe(&mut self, b: &bay_state::Browser) {
-        let now_opened = b.opened();
+        let now_opened = b.opened_tabs();
         if let Some(previous) = self.observed.replace(now_opened) {
-            self.opened[0] += now_opened.tabs.saturating_sub(previous.tabs);
-            self.opened[1] += now_opened.windows.saturating_sub(previous.windows);
-            self.opened[2] += now_opened.spaces.saturating_sub(previous.spaces);
-        }
-        let held_back = b.tabs_held_back - std::mem::replace(&mut self.held_back, b.tabs_held_back);
-        if held_back > 0 {
-            diagnostics::add("tabs_held_back", held_back);
+            self.opened += now_opened.saturating_sub(previous);
         }
         let today = ids::day(now());
         let glass = GLASS.get();
@@ -223,33 +208,16 @@ impl Telemetry {
     }
     fn summarize(&mut self, force: bool) {
         let mut counts = diagnostics::counts();
-        for (key, n) in ["tabs_opened", "windows_opened", "spaces_opened"]
-            .into_iter()
-            .zip(std::mem::take(&mut self.opened))
-        {
-            if n > 0 {
-                counts[key] = json!(n);
-            }
+        let opened = std::mem::take(&mut self.opened);
+        if opened > 0 {
+            counts["tabs_opened"] = json!(opened);
         }
         if force || counts.as_object().is_some_and(|m| !m.is_empty()) {
             counts["period_minutes"] = json!(self.summary_at.elapsed().as_secs() / 60);
             self.record("usage_counts", counts);
         }
         self.summary_at = Instant::now();
-        let mut perf = diagnostics::performance();
-        let stats = std::mem::take(&mut self.client.stats);
-        for (field, n) in [
-            ("pipe_posts", stats.posts),
-            ("pipe_failed_posts", stats.failed_posts),
-            ("pipe_bytes_posted", stats.bytes_posted),
-            ("pipe_queue_bytes", self.client.documents().1.len() as u64),
-            ("pipe_lines", stats.local_lines),
-            ("pipe_bytes", stats.local_bytes),
-        ] {
-            if n > 0 {
-                perf[field] = json!(n);
-            }
-        }
+        let perf = diagnostics::performance();
         if perf.as_object().is_some_and(|m| !m.is_empty()) {
             self.record("perf_summary", perf);
         }
@@ -286,10 +254,8 @@ fn ensure_started() {
         previous,
         link_only_startup: None,
         previous_at,
-        previous_version: client.saved.last_version.clone(),
         engine_match: None,
     });
-    client.saved.last_version = resource["$app_version"].as_str().map(str::to_owned);
     client.saved.last_build = resource["$app_build"].as_str().map(str::to_owned);
     let daily = Daily::read(runtime::read_daily(&dir).as_deref(), now, random_jitter());
     let Ok(worker) = Worker::start(dir) else {
@@ -305,11 +271,8 @@ fn ensure_started() {
         launched_at: at,
         summary_at: at,
         watch_clock: at,
-        last_pane: None,
         observed: None,
-        held_back: 0,
-        blocker_due: false,
-        opened: [0; 3],
+        opened: 0,
         request: None,
         daily_request: None,
         dirty_since: Some(at),
@@ -407,28 +370,15 @@ pub fn dismiss_ask(cx: &mut App) {
     });
     cx.refresh_windows();
 }
-pub fn set_sharing_from(on: bool, source: &str, cx: &mut App) {
+pub fn set_sharing(on: bool, cx: &mut App) {
     ensure_started();
     cancel_request();
     change(|c| {
         let changed = on != c.client.saved.sharing;
         c.client.set_sharing(on, identity(), now());
         if changed {
-            let mut fields = json!({"source":source});
-            if source == "ask" {
-                fields["ask_place"] = json!("new_tab");
-                fields["ask_shown_tabs"] = json!(crate::new_tab::ask_shown_tabs(cx));
-            }
             c.clear_period();
             c.client.saved.session_id = Some(identity());
-            c.record(
-                if on {
-                    "sharing_turned_on"
-                } else {
-                    "sharing_turned_off"
-                },
-                fields,
-            );
         }
         c.save(true, false);
     });
@@ -462,12 +412,8 @@ fn choose_daily(on: bool) {
 pub fn reset_id(cx: &mut App) {
     cancel_request();
     change(|c| {
-        let shared = c.client.saved.sharing;
         c.client.reset_id(identity(), identity(), now());
         c.clear_period();
-        if shared && c.client.saved.sharing {
-            c.record("anonymous_id_reset", json!({}));
-        }
         c.save(true, true);
     });
     notify_period();
@@ -485,9 +431,7 @@ pub fn start_watch(report: &str, cx: &mut App) {
         if previous.is_none() {
             c.clear_period();
             c.client.saved.session_id = Some(identity());
-            c.record("sharing_turned_on", json!({"source":"watch"}));
         }
-        c.record("watch_started", json!({"days":14}));
         c.save(true, false);
     });
     if previous != epoch() {
@@ -513,10 +457,9 @@ fn expire_watch() {
     change(|c| {
         let elapsed = c.watch_clock.elapsed().as_secs_f64() * 1000.;
         c.watch_clock = Instant::now();
-        if let Some(reason) = c.client.expire_watch(now(), elapsed) {
+        if c.client.expire_watch(now(), elapsed) {
             ended = true;
             c.clear_period();
-            c.record("watch_ended", json!({"reason":reason}));
             c.save(true, false);
         }
     });
@@ -540,26 +483,6 @@ pub fn emit(event: &'static str, props: Value) {
     if event == "$exception" {
         change(|c| c.save(true, false));
     }
-}
-
-pub fn settings(section: &str) {
-    change(|c| {
-        if c.last_pane.as_deref() != Some(section) {
-            c.last_pane = Some(section.to_owned());
-            c.record("settings_section_opened", json!({"section":section}));
-        }
-    });
-}
-
-/// How a search in Settings ended, never what was searched for.
-pub fn settings_search(end: bay_settings::SearchEnd) {
-    use bay_settings::SearchEnd;
-    let result = match end {
-        SearchEnd::Opened => "opened",
-        SearchEnd::NeedsAnother => "needs_another",
-        SearchEnd::NotFound => "not_found",
-    };
-    record("settings_search_ended", json!({ "result": result }));
 }
 
 fn cancel_request() {
@@ -684,23 +607,11 @@ pub fn tick(b: &bay_state::Browser) {
             // Chromium-hosted builds supply version facts asynchronously.
             if let Some(version) = about::version() {
                 c.resource["$app_version"] = json!(version);
-                c.client.saved.last_version = Some(version);
             }
             if props["memory_gb"] == 0 {
                 props["memory_gb"] = json!(crate::platform::diagnostics::physical_memory_gb());
             }
             c.record("app_launched", props);
-            c.blocker_due = true;
-            if let Some(version) = launch.previous_version
-                && version != "0"
-                && c.client
-                    .saved
-                    .last_version
-                    .as_deref()
-                    .is_some_and(|v| v != "0" && version != v)
-            {
-                c.record("app_updated", json!({"from_version":version}));
-            }
         }
         c.observe(b);
         if c.summary_at.elapsed().as_secs() >= 21_600 {
@@ -716,54 +627,7 @@ pub fn tick(b: &bay_state::Browser) {
         cancel_request();
         notify_period();
     }
-    blocker_ready();
     deliver();
-}
-
-fn active_security_list(state: &Value, id: &str) -> bool {
-    state["lists"].as_array().is_some_and(|lists| {
-        lists.iter().any(|list| {
-            list["id"] == id
-                && list["enabled"] == true
-                && list["filters"].as_f64().is_some_and(|n| n > 0.0)
-        })
-    })
-}
-
-/// How soon the content blocker's first engine was live, asked once the launch has settled.
-fn blocker_ready() {
-    let due = CLIENT.with_borrow_mut(|c| {
-        c.as_mut().is_some_and(|c| {
-            let due = c.blocker_due && c.launched_at.elapsed().as_secs() >= 20;
-            c.blocker_due &= !due;
-            due
-        })
-    });
-    if !due {
-        return;
-    }
-    let period = epoch();
-    crate::platform::privacy::content_blocker("state", json!({}), move |state| {
-        let from = match state["stats"]["readyFrom"].as_str() {
-            Some("cache") => "cache",
-            Some("standIn") => "stand_in",
-            Some("lists") => "lists",
-            _ => return,
-        };
-        // Sharing may have been turned off meanwhile.
-        if period == epoch() {
-            record(
-                "blocker_ready",
-                json!({
-                    "ready_ms": state["stats"]["readyMs"],
-                    "ready_from": from,
-                    "blocker_enabled": state["enabled"] == true,
-                    "phishing_list_active": active_security_list(&state, "curben-phishing"),
-                    "malware_list_active": active_security_list(&state, "urlhaus-1"),
-                }),
-            );
-        }
-    });
 }
 
 pub fn prepare_quit(terminated: bool) {
@@ -818,7 +682,7 @@ pub fn dev(request: &Value, cx: &mut App) {
         return;
     }
     match request.get("do").and_then(Value::as_str) {
-        Some("share") => set_sharing_from(request["on"].as_bool().unwrap_or(false), "settings", cx),
+        Some("share") => set_sharing(request["on"].as_bool().unwrap_or(false), cx),
         Some("daily") => set_daily_count(request["on"].as_bool().unwrap_or(false), cx),
         Some("dismiss") => dismiss_ask(cx),
         Some("freeze") => diagnostics::force_freeze(),
@@ -841,23 +705,6 @@ mod tests {
         Browser, DataDir,
         store::{CreateWindow, NewTab},
     };
-
-    #[test]
-    fn security_lists_require_loaded_rules_but_not_ad_blocking() {
-        let mut state = json!({"enabled":true,"lists":[
-            {"id":"curben-phishing","enabled":true,"filters":42.0},
-            {"id":"urlhaus-1","enabled":true,"filters":0},
-            {"id":"other","enabled":false,"filters":20}
-        ]});
-        assert!(active_security_list(&state, "curben-phishing"));
-        assert!(!active_security_list(&state, "urlhaus-1"));
-        assert!(!active_security_list(&state, "other"));
-        assert!(!active_security_list(&state, "missing"));
-        state["enabled"] = json!(false);
-        assert!(active_security_list(&state, "curben-phishing"));
-        state["lists"][0]["enabled"] = json!(false);
-        assert!(!active_security_list(&state, "curben-phishing"));
-    }
 
     struct Folder(PathBuf);
     impl Folder {
@@ -888,11 +735,8 @@ mod tests {
             launched_at: at,
             watch_clock: at,
             summary_at: at,
-            last_pane: None,
             observed: None,
-            held_back: 0,
-            blocker_due: false,
-            opened: [0; 3],
+            opened: 0,
             request: None,
             daily_request: None,
             dirty_since: None,
@@ -947,7 +791,7 @@ mod tests {
         let w = b.create_window(CreateWindow::default());
         let tab = b.new_tab(&w, page("https://a.com")).unwrap();
         c.observe(&b);
-        assert_eq!(c.opened, [0; 3]);
+        assert_eq!(c.opened, 0);
 
         let private = b.create_window(CreateWindow {
             incognito: true,
@@ -957,11 +801,11 @@ mod tests {
         b.open_peek(&tab, "https://a.com/story", None, None)
             .unwrap();
         c.observe(&b);
-        assert_eq!(c.opened, [0; 3]);
+        assert_eq!(c.opened, 0);
 
         let quick = b.new_tab(&w, page("https://c.com")).unwrap();
         b.close_tab(&quick);
         c.observe(&b);
-        assert_eq!(c.opened, [1, 0, 0]);
+        assert_eq!(c.opened, 1);
     }
 }

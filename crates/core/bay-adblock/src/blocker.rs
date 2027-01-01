@@ -342,6 +342,17 @@ impl Blocker {
         }
     }
 
+    /// Add this engine to a 32 KiB Bloom filter shared by all renderers. Each
+    /// 16-bit part of a SeaHash selects one bit in its own 8 KiB partition.
+    pub(crate) fn add_scriptlet_hosts(&self, bits: &mut [u8]) {
+        for hash in self.engine().scriptlet_hashes() {
+            for i in 0..4 {
+                let bit = ((hash >> (16 * i)) & 0xffff) as usize;
+                bits[i * 8192 + bit / 8] |= 1 << (bit % 8);
+            }
+        }
+    }
+
     /// Only the page's scriptlet code ([`Blocker::page_resources`]'s `script`), for a document about to start.
     pub fn scriptlets(&self, url: &str) -> String {
         let script = self.engine().url_scriptlets(url);

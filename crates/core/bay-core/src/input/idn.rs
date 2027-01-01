@@ -536,86 +536,96 @@ trello.com asana.com canva.com docusign.com okta.com cloudflare.com godaddy.com 
 mozilla.org duckduckgo.com proton.me protonmail.com gmail.com googledrive.com fedex.com ups.com usps.com dhl.com \
 irs.gov gov.uk";
 
-const CONFUSABLES: &[(&str, &str)] = &[
-    ("ø", "o"),
-    ("đ", "d"),
-    ("ħ", "h"),
-    ("ı", "i"),
-    ("ł", "l"),
-    ("ŧ", "t"),
-    ("ð", "d"),
-    ("þ", "p"),
-    ("ə", "e"),
-    ("ß", "ss"),
-    ("œ", "oe"),
-    ("æ", "ae"),
-    ("а", "a"),
-    ("в", "b"),
-    ("е", "e"),
-    ("з", "3"),
-    ("и", "u"),
-    ("к", "k"),
-    ("м", "m"),
-    ("н", "h"),
-    ("о", "o"),
-    ("п", "n"),
-    ("р", "p"),
-    ("с", "c"),
-    ("т", "t"),
-    ("у", "y"),
-    ("х", "x"),
-    ("ь", "b"),
-    ("ѕ", "s"),
-    ("і", "i"),
-    ("ј", "j"),
-    ("ԁ", "d"),
-    ("һ", "h"),
-    ("ӏ", "l"),
-    ("ԛ", "q"),
-    ("ԝ", "w"),
-    ("ҽ", "e"),
-    ("ѵ", "v"),
-    ("ѡ", "w"),
-    ("г", "r"),
-    ("α", "a"),
-    ("ι", "i"),
-    ("κ", "k"),
-    ("ν", "v"),
-    ("ο", "o"),
-    ("ρ", "p"),
-    ("τ", "t"),
-    ("υ", "u"),
-    ("χ", "x"),
-    ("ω", "w"),
-    ("ϲ", "c"),
-    ("օ", "o"),
-    ("ս", "u"),
-    ("հ", "h"),
-    ("ց", "g"),
-    ("ք", "p"),
-    ("զ", "q"),
-    ("ո", "n"),
-    ("0", "o"),
-    ("1", "l"),
-    ("m", "rn"),
-    ("w", "vv"),
-];
+#[inline]
+fn confusable(c: char) -> Option<&'static str> {
+    Some(match c {
+        'ø' => "o",
+        'đ' => "d",
+        'ħ' => "h",
+        'ı' => "i",
+        'ł' => "l",
+        'ŧ' => "t",
+        'ð' => "d",
+        'þ' => "p",
+        'ə' => "e",
+        'ß' => "ss",
+        'œ' => "oe",
+        'æ' => "ae",
+        'а' => "a",
+        'в' => "b",
+        'е' => "e",
+        'з' => "3",
+        'и' => "u",
+        'к' => "k",
+        'м' => "m",
+        'н' => "h",
+        'о' => "o",
+        'п' => "n",
+        'р' => "p",
+        'с' => "c",
+        'т' => "t",
+        'у' => "y",
+        'х' => "x",
+        'ь' => "b",
+        'ѕ' => "s",
+        'і' => "i",
+        'ј' => "j",
+        'ԁ' => "d",
+        'һ' => "h",
+        'ӏ' => "l",
+        'ԛ' => "q",
+        'ԝ' => "w",
+        'ҽ' => "e",
+        'ѵ' => "v",
+        'ѡ' => "w",
+        'г' => "r",
+        'α' => "a",
+        'ι' => "i",
+        'κ' => "k",
+        'ν' => "v",
+        'ο' => "o",
+        'ρ' => "p",
+        'τ' => "t",
+        'υ' => "u",
+        'χ' => "x",
+        'ω' => "w",
+        'ϲ' => "c",
+        'օ' => "o",
+        'ս' => "u",
+        'հ' => "h",
+        'ց' => "g",
+        'ք' => "p",
+        'զ' => "q",
+        'ո' => "n",
+        '0' => "o",
+        '1' => "l",
+        'm' => "rn",
+        'w' => "vv",
+        _ => return None,
+    })
+}
 
 fn skeleton(text: &str) -> String {
-    let stripped = MARKS
-        .replace_all(&text.nfd().collect::<String>(), "")
-        .to_lowercase();
-    let map: HashMap<char, &str> = CONFUSABLES
-        .iter()
-        .filter_map(|(from, to)| from.chars().next().map(|c| (c, *to)))
-        .collect();
-    stripped
-        .chars()
-        .map(|c| {
-            map.get(&c)
-                .map_or_else(|| c.to_string(), |to| (*to).to_owned())
-        })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    if text.is_ascii() {
+        for c in text.chars() {
+            let lc = c.to_ascii_lowercase();
+            match confusable(lc) {
+                Some(to) => out.push_str(to),
+                None => out.push(lc),
+            }
+        }
+        return out;
+    }
+    let nfd: String = text.nfd().collect();
+    let stripped = MARKS.replace_all(&nfd, "").to_lowercase();
+    for c in stripped.chars() {
+        match confusable(c) {
+            Some(to) => out.push_str(to),
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 static TOP_SKELETONS: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
@@ -644,12 +654,16 @@ pub fn similar_top_domain(host: &str) -> Option<String> {
 
 // MARK: Display
 
-static PUNY_LABEL: Pattern = Pattern::new(|| pattern(r"(?i)(^|\.)xn--"));
+#[inline]
+fn has_puny_label(host: &str) -> bool {
+    host.split('.')
+        .any(|label| label.len() >= 4 && label.as_bytes()[..4].eq_ignore_ascii_case(b"xn--"))
+}
 
 /// A host as Bay shows it: Unicode labels where they can't pass for another site, `xn--…` where they could.
-pub fn display_host(host: &str) -> String {
-    if !PUNY_LABEL.is_match(host) {
-        return host.to_owned();
+pub(crate) fn display_host_cow(host: &str) -> std::borrow::Cow<'_, str> {
+    if !has_puny_label(host) {
+        return std::borrow::Cow::Borrowed(host);
     }
     let lower = host.to_lowercase();
     let labels: Vec<&str> = lower.split('.').collect();
@@ -675,13 +689,18 @@ pub fn display_host(host: &str) -> String {
     let result = if changed {
         shown.join(".")
     } else {
-        host.to_owned()
+        return std::borrow::Cow::Borrowed(host);
     };
-    if changed && similar_top_domain(&result).is_some() {
-        host.to_owned()
+    if similar_top_domain(&result).is_some() {
+        std::borrow::Cow::Borrowed(host)
     } else {
-        result
+        std::borrow::Cow::Owned(result)
     }
+}
+
+/// A host as Bay shows it: Unicode labels where they can't pass for another site, `xn--…` where they could.
+pub fn display_host(host: &str) -> String {
+    display_host_cow(host).into_owned()
 }
 
 pub fn host_spoof_reason(host: &str) -> Option<SpoofReason> {

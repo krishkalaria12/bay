@@ -50,20 +50,6 @@ pub struct SyncedPins {
     pub gone_groups: Vec<String>,
 }
 
-impl SyncedPins {
-    /// The pins a filter takes, by their places.
-    fn ordered(&self, take: impl Fn(&SyncedPin) -> bool) -> Vec<String> {
-        let mut ids: Vec<&String> = self
-            .pins
-            .iter()
-            .filter(|(_, pin)| take(pin))
-            .map(|(id, _)| id)
-            .collect();
-        ids.sort_by(|a, b| by_place(a, &self.pins[*a].position, b, &self.pins[*b].position));
-        ids.into_iter().cloned().collect()
-    }
-}
-
 fn by_place(a: &str, a_at: &str, b: &str, b_at: &str) -> Ordering {
     a_at.cmp(b_at).then_with(|| a.cmp(b))
 }
@@ -74,23 +60,37 @@ impl Browser {
         if !self.spaces.contains_key(space_id) {
             return false;
         }
-        let mut group_order: Vec<&String> = synced.groups.keys().collect();
-        group_order.sort_by(|a, b| {
-            by_place(
-                a,
-                &synced.groups[*a].position,
-                b,
-                &synced.groups[*b].position,
-            )
-        });
-        let tile_order = synced.ordered(|pin| {
-            pin.group
-                .as_ref()
-                .is_none_or(|g| !synced.groups.contains_key(g))
-        });
-        let members: HashMap<&String, Vec<String>> = group_order
+        let mut group_order: Vec<(&String, &str)> = synced
+            .groups
             .iter()
-            .map(|g| (*g, synced.ordered(|pin| pin.group.as_ref() == Some(*g))))
+            .map(|(id, g)| (id, g.position.as_str()))
+            .collect();
+        group_order.sort_by(|(a, a_at), (b, b_at)| by_place(a, a_at, b, b_at));
+        let group_order: Vec<&String> = group_order.into_iter().map(|(id, _)| id).collect();
+        // Partition synced pins into loose tiles and per-group buckets in one O(P) pass.
+        let mut tile_ids: Vec<(&String, &str)> = Vec::new();
+        let mut grouped_ids: HashMap<&String, Vec<(&String, &str)>> =
+            HashMap::with_capacity(group_order.len());
+        for g in &group_order {
+            grouped_ids.insert(*g, Vec::new());
+        }
+        for (id, pin) in &synced.pins {
+            if let Some(group_id) = pin.group.as_ref()
+                && let Some(bucket) = grouped_ids.get_mut(group_id)
+            {
+                bucket.push((id, pin.position.as_str()));
+            } else {
+                tile_ids.push((id, pin.position.as_str()));
+            }
+        }
+        tile_ids.sort_by(|(a, a_at), (b, b_at)| by_place(a, a_at, b, b_at));
+        let tile_order: Vec<String> = tile_ids.into_iter().map(|(id, _)| id.clone()).collect();
+        let members: HashMap<&String, Vec<String>> = grouped_ids
+            .into_iter()
+            .map(|(g, mut ids)| {
+                ids.sort_by(|(a, a_at), (b, b_at)| by_place(a, a_at, b, b_at));
+                (g, ids.into_iter().map(|(id, _)| id.clone()).collect())
+            })
             .collect();
 
         self.drop_synced_pins(space_id, &synced.gone_pins);
@@ -155,8 +155,11 @@ impl Browser {
         let is =
             |id: &String, take: fn(&crate::model::Tab) -> bool| self.tabs.get(id).is_some_and(take);
         let mut rows: Vec<&String> = flat.iter().filter(|id| is(id, |t| t.is_row())).collect();
-        let row_place = |id: &String| synced.pins[id].row_position.clone().unwrap_or_default();
-        rows.sort_by_key(|id| row_place(id));
+        rows.sort_by(|a, b| {
+            let a_pos = synced.pins[*a].row_position.as_deref().unwrap_or("");
+            let b_pos = synced.pins[*b].row_position.as_deref().unwrap_or("");
+            a_pos.cmp(b_pos)
+        });
         let rank: HashMap<&String, usize> = flat
             .iter()
             .filter(|id| is(id, |t| t.pinned))
@@ -294,19 +297,19 @@ impl Browser {
                     .is_some_and(|f| f.space_id == space_id)
             });
             let row = folder.is_some() || (pin.row && !in_group);
-            let mut tab = match self.tabs.get(id) {
-                Some(old) if old.space_id == space_id => old.clone(),
-                Some(_) => continue,
-                None => {
-                    let mut tab = self.make_tab("", space_id, &pin.url, None, false);
-                    tab.id.clone_from(id);
-                    tab.title.clone_from(&pin.title);
-                    tab.navigation = None;
-                    tab.unloaded = Some(true);
-                    added.push(id.clone());
-                    tab
-                }
-            };
+            if !self.tabs.contains_key(id) {
+                let mut tab = self.make_tab("", space_id, &pin.url, None, false);
+                tab.id.clone_from(id);
+                tab.title.clone_from(&pin.title);
+                tab.navigation = None;
+                tab.unloaded = Some(true);
+                added.push(id.clone());
+                self.tabs.insert(id.clone(), tab);
+            }
+            let tab = self.tabs.get_mut(id).expect("tab exists");
+            if tab.space_id != space_id {
+                continue;
+            }
             if tab.is_unloaded() {
                 tab.url.clone_from(&pin.url);
                 tab.title.clone_from(&pin.title);
@@ -318,8 +321,9 @@ impl Browser {
             tab.custom_icon.clone_from(&pin.custom_icon);
             tab.pinned_row = row.then_some(true);
             tab.folder_id = folder;
-            self.tabs.insert(id.clone(), tab);
-            self.live.entry(id.clone()).or_default();
+            if !self.live.contains_key(id) {
+                self.live.insert(id.clone(), Default::default());
+            }
         }
         added
     }

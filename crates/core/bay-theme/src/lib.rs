@@ -15,12 +15,14 @@ mod window_style;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bay_state::Browser;
 use bay_state::model::Space;
 
 pub use color::{Rgba, parse_color};
-use frame::FrameLayer;
+use design::Roles;
+use frame::{FrameGlass, FrameLayer};
 pub use tint::{BackdropTint, from_hsl, hsl, is_light_color, smooth_stops};
 use tint::{
     PRESET_ALPHA, backdrop_tint, between, glass_page_tint, opaque_tint, page_tint, tint_for_hue,
@@ -31,6 +33,128 @@ pub use window_style::{WindowStyle, set_window_styles, window_fonts, window_styl
 #[derive(Clone, Debug, PartialEq)]
 pub enum LightPalette {
     Colors(Vec<String>),
+}
+
+/// Fixed-capacity inline ASCII/UTF-8 snapshot used to verify cached `Theme` outputs
+/// without heap allocation or hash collisions.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TinyStr<const N: usize> {
+    len: u8,
+    buf: [u8; N],
+}
+
+impl<const N: usize> TinyStr<N> {
+    const INVALID: Self = Self {
+        len: u8::MAX,
+        buf: [0; N],
+    };
+
+    pub(crate) fn from_str(s: &str) -> Self {
+        let bytes = s.as_bytes();
+        if bytes.len() > N || bytes.len() >= usize::from(u8::MAX) {
+            return Self::INVALID;
+        }
+        let mut buf = [0; N];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Self {
+            len: bytes.len() as u8,
+            buf,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn matches(&self, s: &str) -> bool {
+        let bytes = s.as_bytes();
+        let len = usize::from(self.len);
+        len == bytes.len() && len <= N && &self.buf[..len] == bytes
+    }
+}
+
+/// Precomputed `FrameGlass`, `Roles`, and glass `SurfaceLook` values for a `Theme`,
+/// paired with exact snapshots of the public input fields they depend on so direct
+/// mutation of any `pub` field automatically invalidates the affected cache entry.
+#[derive(Clone, Debug)]
+pub(crate) struct ThemeCache {
+    dark: bool,
+    glass: bool,
+    contrast: bool,
+    own_accent: Option<Rgba>,
+    panel: TinyStr<32>,
+    pub(crate) card: TinyStr<32>,
+    window_tint: [TinyStr<16>; 2],
+    window_middle: TinyStr<16>,
+    backdrop_color: TinyStr<16>,
+    backdrop_middle: TinyStr<16>,
+    backdrop_end: TinyStr<16>,
+    backdrop_alpha_bits: u64,
+    frame_layer: FrameLayer,
+    pub(crate) frame_glass: FrameGlass,
+    pub(crate) frame_over_page: FrameGlass,
+    pub(crate) roles_window: Roles,
+    pub(crate) roles_page: Roles,
+    pub(crate) roles_panel: Roles,
+    pub(crate) roles_card: Roles,
+    pub(crate) surface_glass_tint: Rgba,
+    pub(crate) surface_glass_roles: Roles,
+}
+
+impl ThemeCache {
+    #[inline]
+    pub(crate) fn matches_base(&self, theme: &Theme) -> bool {
+        self.dark == theme.dark
+            && self.contrast == theme.contrast
+            && self.own_accent == theme.own_accent
+            && self.panel.matches(&theme.panel)
+    }
+
+    #[inline]
+    fn matches_backdrop(&self, backdrop: &BackdropTint) -> bool {
+        self.backdrop_alpha_bits == backdrop.tint_alpha.to_bits()
+            && self.backdrop_color.matches(&backdrop.tint_color)
+            && self.backdrop_middle.matches(&backdrop.tint_middle)
+            && self.backdrop_end.matches(&backdrop.tint_end)
+    }
+
+    #[inline]
+    pub(crate) fn matches_frame_glass(&self, theme: &Theme) -> bool {
+        self.dark == theme.dark
+            && self.frame_layer.share.to_bits() == theme.frame_layer.share.to_bits()
+            && self.matches_backdrop(&theme.backdrop)
+    }
+
+    #[inline]
+    pub(crate) fn matches_frame_over_page(&self, theme: &Theme) -> bool {
+        self.dark == theme.dark
+            && self.frame_layer == theme.frame_layer
+            && self.matches_backdrop(&theme.backdrop)
+    }
+
+    #[inline]
+    pub(crate) fn matches_window(&self, theme: &Theme) -> bool {
+        if !self.matches_base(theme)
+            || self.glass != theme.glass
+            || !self.window_tint[0].matches(&theme.window_tint[0])
+            || !self.window_tint[1].matches(&theme.window_tint[1])
+        {
+            return false;
+        }
+        if theme.glass {
+            self.frame_layer == theme.frame_layer && self.matches_backdrop(&theme.backdrop)
+        } else {
+            self.window_middle.matches(&theme.window_middle)
+        }
+    }
+}
+
+/// Wrapper keeping `Theme: PartialEq` independent of cached derived data while sharing
+/// the cache via `Arc` so `Theme::clone()` remains cheap and `Theme` stays `Send + Sync`.
+#[derive(Clone, Debug, Default)]
+struct CachedTheme(Option<Arc<ThemeCache>>);
+
+impl PartialEq for CachedTheme {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +187,7 @@ pub struct Theme {
     pub contrast: bool,
     /// The accent a mod asks for instead of the system's blue.
     own_accent: Option<Rgba>,
+    cache: CachedTheme,
 }
 
 impl Theme {
@@ -100,6 +225,101 @@ impl Theme {
         self.backdrop.tint_alpha += (other.backdrop.tint_alpha - self.backdrop.tint_alpha) * weight;
         self.frame_layer.blend(&other.frame_layer, weight as f32);
         self.grain += (other.grain - self.grain) * weight;
+        self.refresh_cache();
+    }
+
+    #[inline]
+    pub(crate) fn cached(&self) -> Option<&ThemeCache> {
+        self.cache.0.as_deref()
+    }
+
+    /// Recomputes precomputed roles, frame glass, and glass surface roles for this theme's current
+    /// fields, reusing unchanged base entries when possible.
+    pub fn refresh_cache(&mut self) {
+        let prev = self.cache.0.as_deref();
+        let base_ok = prev.is_some_and(|c| c.matches_base(self));
+        let frame_ok = prev.is_some_and(|c| c.matches_frame_over_page(self));
+        let window_ok = prev.is_some_and(|c| c.matches_window(self));
+
+        let panel_rgba = if base_ok {
+            prev.expect("checked").roles_panel.panel
+        } else {
+            design::read_ground(&self.panel, self.dark)
+        };
+        let (roles_panel, roles_page, surface_glass_tint, surface_glass_roles) = if base_ok {
+            let c = prev.expect("checked");
+            (
+                c.roles_panel,
+                c.roles_page,
+                c.surface_glass_tint,
+                c.surface_glass_roles,
+            )
+        } else {
+            let roles_panel = self.roles_over(&[panel_rgba; 2], panel_rgba);
+            let roles_page = if self.panel == self.page_color() {
+                roles_panel
+            } else {
+                let page_rgba = design::read_ground(self.page_color(), self.dark);
+                self.roles_over(&[page_rgba; 2], panel_rgba)
+            };
+            let (surface_glass_tint, surface_glass_roles) = self.compute_glass_surface(panel_rgba);
+            (
+                roles_panel,
+                roles_page,
+                surface_glass_tint,
+                surface_glass_roles,
+            )
+        };
+        let roles_card = if base_ok && prev.is_some_and(|c| c.card.matches(&self.card)) {
+            prev.expect("checked").roles_card
+        } else if self.card == self.page_color() {
+            roles_page
+        } else if self.card == self.panel {
+            roles_panel
+        } else {
+            let card_rgba = design::read_ground(&self.card, self.dark);
+            self.roles_over(&[card_rgba; 2], panel_rgba)
+        };
+        let (frame_glass, frame_over_page) = if frame_ok {
+            let c = prev.expect("checked");
+            (c.frame_glass, c.frame_over_page)
+        } else {
+            let fg = self.compute_frame_glass();
+            let fop = self.compute_frame_over_page_with(fg);
+            (fg, fop)
+        };
+        let roles_window = if window_ok {
+            prev.expect("checked").roles_window
+        } else {
+            self.compute_roles_window(panel_rgba, frame_glass)
+        };
+
+        self.cache = CachedTheme(Some(Arc::new(ThemeCache {
+            dark: self.dark,
+            glass: self.glass,
+            contrast: self.contrast,
+            own_accent: self.own_accent,
+            panel: TinyStr::from_str(&self.panel),
+            card: TinyStr::from_str(&self.card),
+            window_tint: [
+                TinyStr::from_str(&self.window_tint[0]),
+                TinyStr::from_str(&self.window_tint[1]),
+            ],
+            window_middle: TinyStr::from_str(&self.window_middle),
+            backdrop_color: TinyStr::from_str(&self.backdrop.tint_color),
+            backdrop_middle: TinyStr::from_str(&self.backdrop.tint_middle),
+            backdrop_end: TinyStr::from_str(&self.backdrop.tint_end),
+            backdrop_alpha_bits: self.backdrop.tint_alpha.to_bits(),
+            frame_layer: self.frame_layer,
+            frame_glass,
+            frame_over_page,
+            roles_window,
+            roles_page,
+            roles_panel,
+            roles_card,
+            surface_glass_tint,
+            surface_glass_roles,
+        })));
     }
 
     /// The same look with `backdrop` as its window's colours, over the light or dark material where it's glass.
@@ -171,6 +391,7 @@ fn base(dark: bool) -> Theme {
             glass: false,
             contrast: false,
             own_accent: None,
+            cache: CachedTheme::default(),
         }
     } else {
         Theme {
@@ -195,6 +416,7 @@ fn base(dark: bool) -> Theme {
             glass: false,
             contrast: false,
             own_accent: None,
+            cache: CachedTheme::default(),
         }
     }
 }
@@ -420,6 +642,7 @@ pub fn theme_for_rc(key: &str) -> std::rc::Rc<Theme> {
                     light < 0.24
                 }
         });
+    theme.refresh_cache();
     let rc = std::rc::Rc::new(theme);
     CACHE.with(|c| {
         let mut cache = c.borrow_mut();
@@ -536,5 +759,103 @@ pub fn theme_key(
     match &style.accent {
         Some(accent) => format!("{own}{contrast}{ACCENT}{accent}"),
         None => format!("{own}{contrast}"),
+    }
+}
+
+#[cfg(test)]
+mod cache_parity_tests {
+    use super::*;
+    use crate::design::Ground;
+    use crate::surface::{GlassState, SurfaceRole};
+
+    #[test]
+    fn cached_and_uncached_outputs_are_bit_identical() {
+        let keys = [
+            "blue:dark:glass",
+            "blue:light:glass",
+            "blue:dark",
+            "blue:light",
+            "blue:dark!contrast",
+            "blue:light!contrast",
+            "blue:dark:glass!contrast",
+            "blue:light:glass!contrast",
+            "plum:dark:glass@#1D9BF0",
+            "plum:light:glass@#E0245E",
+            "plum:dark@#202124",
+            "plum:light@#FAFAFA",
+            "incognito:dark",
+            "incognito:dark:glass",
+            "neutral:dark:glass",
+            "neutral:light:glass",
+            "custom|#3A6073,#733A43,#736A3A|0.50|0.30:dark:glass",
+            "custom|#3A6073,#733A43,#736A3A|0.50|0.30:light:glass",
+            "custom|#3A6073,#733A43,#736A3A|0.50|0.30:dark",
+            "custom|#FFFFFF,#000000|1.00|0.30:dark:glass",
+            "blue:dark:glass~#88C0D0",
+            "blue:light~#88C0D0",
+        ];
+        for key in keys {
+            let cached = theme_for(key);
+            assert!(cached.cached().is_some(), "{key}");
+            let mut uncached = cached.clone();
+            uncached.cache = CachedTheme::default();
+
+            assert_eq!(cached.frame_glass(), uncached.frame_glass(), "{key}");
+            assert_eq!(
+                cached.frame_over_page(),
+                uncached.frame_over_page(),
+                "{key}"
+            );
+            for ground in [
+                Ground::Window,
+                Ground::Page,
+                Ground::Panel,
+                Ground::Color(&cached.card),
+                Ground::Color(cached.page_color()),
+                Ground::Color(&cached.panel),
+                Ground::Color("#336699"),
+            ] {
+                assert_eq!(
+                    cached.roles(ground),
+                    uncached.roles(ground),
+                    "{key} {ground:?}"
+                );
+            }
+            for role in SurfaceRole::ALL {
+                for state in [
+                    GlassState::Off,
+                    GlassState::On,
+                    GlassState::Unsupported,
+                    GlassState::Accessibility,
+                ] {
+                    assert_eq!(
+                        cached.surface(role, state),
+                        uncached.surface(role, state),
+                        "{key} {role:?} {state:?}"
+                    );
+                }
+            }
+            // Also verify blended theme parity
+            let mut blended_cached = cached.clone();
+            let other = theme_for("green:dark:glass");
+            blended_cached.blend_backdrop(&other, 0.37);
+            let mut blended_uncached = blended_cached.clone();
+            blended_uncached.cache = CachedTheme::default();
+            assert_eq!(
+                blended_cached.frame_glass(),
+                blended_uncached.frame_glass(),
+                "{key} blended"
+            );
+            assert_eq!(
+                blended_cached.frame_over_page(),
+                blended_uncached.frame_over_page(),
+                "{key} blended"
+            );
+            assert_eq!(
+                blended_cached.roles(Ground::Window),
+                blended_uncached.roles(Ground::Window),
+                "{key} blended"
+            );
+        }
     }
 }

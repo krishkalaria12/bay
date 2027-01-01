@@ -53,7 +53,6 @@ extension BrowserModel {
     case .preservePrivate:
       return false
     case .blocked:
-      app.telemetry.featureOutcome("lookup_intent_result", "blocked")
       return false
     case .draft(let phrase):
       panel = nil
@@ -61,7 +60,6 @@ extension BrowserModel {
       link = nil
       searchDraft = nil
       search(inNewTab: true, draft: phrase, fromShortcut: true)
-      app.telemetry.featureOutcome("lookup_intent_result", phrase.isEmpty ? "empty" : "presented")
       return true
     }
   }

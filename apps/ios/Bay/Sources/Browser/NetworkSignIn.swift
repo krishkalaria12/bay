@@ -9,14 +9,12 @@ import SwiftUI
 struct NetworkSignIn: View {
   @EnvironmentObject private var strings: Strings
   @State private var presented = false
-  let opened: () -> Void
   let closed: () -> Void
 
   var body: some View {
     SheetButton(strings.t("pageError.portal.open")) {
       guard !presented else { return }
       presented = true
-      opened()
     }
     .accessibilityIdentifier("page-error-sign-in")
     .sheet(isPresented: $presented, onDismiss: closed) { SignInSheet().ignoresSafeArea() }

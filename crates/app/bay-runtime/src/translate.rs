@@ -12,6 +12,8 @@ pub const BATCH: usize = 8;
 pub const BATCH_CHARS: usize = 2000;
 /// How often a translated page is read again for text that showed up since.
 pub const FOLLOW_MS: u64 = 600;
+/// Upper bound for adaptive idle follow polling on a visible, quiet translated tab.
+pub const FOLLOW_MAX_MS: u64 = 30_000;
 /// A translation that takes longer than this shows its progress.
 pub const PROGRESS_AFTER_MS: u64 = 1200;
 pub const PROGRESS_TOAST: &str = "translate-progress";
@@ -266,12 +268,81 @@ if (!window[KEY]) {
   });
 }"##;
 
-/// One of the translator's operations, with its arguments; the page answers with `post("result", json)`.
+/// One of the translator's operations, with its arguments; installs the translator if absent and
+/// answers with `post("result", json)`.
 pub fn translator_call(op: &str, args: &[Value]) -> String {
     format!(
         "{INSTALL}\npost(\"result\", JSON.stringify(window[Symbol.for(\"bay.translator\")].{op}(...{})));",
         Value::Array(args.to_vec())
     )
+}
+
+/// Lightweight call to an already-installed page translator without resending `INSTALL`.
+/// Answers `{"missing":true}` if the document navigated or never installed the translator.
+pub fn translator_invoke(op: &str, args: &[Value]) -> String {
+    format!(
+        r#"const t=window[Symbol.for("bay.translator")];post("result",t?JSON.stringify(t.{op}(...{})):'{{"missing":true}}');"#,
+        Value::Array(args.to_vec())
+    )
+}
+
+/// Whether a `translator_invoke` reply reported that no translator is installed in the document.
+pub fn is_missing(value: &Value) -> bool {
+    value.get("missing").and_then(Value::as_bool) == Some(true)
+}
+
+/// Adaptive polling schedule for a translated tab following dynamic DOM additions or scrolling.
+///
+/// Active work resets the wait to [`FOLLOW_MS`]. Consecutive idle polls back off exponentially up
+/// to [`FOLLOW_MAX_MS`]. Hidden (background) tabs pause completely until they become visible again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FollowSchedule {
+    idle_streak: u32,
+}
+
+/// Next sleep strategy for a translated tab's follow loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowWait {
+    /// Poll again after this many milliseconds (or earlier if woken by scroll, focus, or cancel).
+    AfterMs(u64),
+    /// Tab is hidden in the background: stay asleep until visibility changes or the job ends.
+    Paused,
+}
+
+impl FollowSchedule {
+    pub const fn new() -> Self {
+        Self { idle_streak: 0 }
+    }
+
+    /// Record a poll that found and translated passages: return to the responsive base cadence.
+    pub fn note_work(&mut self) {
+        self.idle_streak = 0;
+    }
+
+    /// Record an empty poll: back off exponentially up to [`FOLLOW_MAX_MS`].
+    pub fn note_idle(&mut self) {
+        self.idle_streak = self.idle_streak.saturating_add(1);
+    }
+
+    /// Reset backoff when the user returns to or scrolls the tab.
+    pub fn wake(&mut self) {
+        self.idle_streak = 0;
+    }
+
+    /// Current poll delay in milliseconds for a visible tab.
+    pub fn delay_ms(&self) -> u64 {
+        let shift = self.idle_streak.min(10);
+        FOLLOW_MS.saturating_mul(1u64 << shift).min(FOLLOW_MAX_MS)
+    }
+
+    /// Next wait action given whether the tab is currently visible in any window.
+    pub fn next_wait(&self, visible: bool) -> FollowWait {
+        if visible {
+            FollowWait::AfterMs(self.delay_ms())
+        } else {
+            FollowWait::Paused
+        }
+    }
 }
 
 // MARK: Languages and sites
@@ -533,6 +604,58 @@ impl Batch {
     }
 }
 
+/// Atomic outcome of `next(token, max, maxChars)` on the page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NextReply {
+    /// Active document with matching token; `passages` may be empty when idle.
+    Batch(Batch),
+    /// Document navigated or another translation took over.
+    Stale,
+    /// `window[Symbol.for("bay.translator")]` is absent on the current document.
+    Missing,
+}
+
+impl NextReply {
+    pub fn parse(value: &Value) -> Option<Self> {
+        if is_missing(value) {
+            return Some(Self::Missing);
+        }
+        let batch = Batch::parse(value)?;
+        if batch.gone {
+            Some(Self::Stale)
+        } else {
+            Some(Self::Batch(batch))
+        }
+    }
+}
+
+/// Atomic outcome of `apply(results, token)` on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyReply {
+    /// At least one text node was updated.
+    Applied,
+    /// Token matched, but the site replaced every node in this batch before apply ran.
+    Unchanged,
+    /// Token mismatched or translator became inactive.
+    Stale,
+    /// `window[Symbol.for("bay.translator")]` is absent on the current document.
+    Missing,
+}
+
+impl ApplyReply {
+    pub fn parse(value: &Value) -> Option<Self> {
+        if is_missing(value) {
+            return Some(Self::Missing);
+        }
+        match value {
+            Value::Bool(true) => Some(Self::Applied),
+            Value::Null => Some(Self::Unchanged),
+            Value::Bool(false) => Some(Self::Stale),
+            _ => None,
+        }
+    }
+}
+
 /// The Mac's per-passage answer (translate.blocks): an array of string arrays, null where a passage came apart.
 pub fn parse_blocks(value: &Value) -> Vec<Option<Vec<String>>> {
     value
@@ -669,6 +792,13 @@ impl Translations {
     /// The state still carries the job's token: a new translation, a revert or a closed tab ends the old one.
     pub fn ours(&self, tab_id: &str, token: &str) -> bool {
         self.states.get(tab_id).and_then(|s| s.token.as_deref()) == Some(token)
+    }
+
+    /// Whether the tab currently has an active (translating or translated) job.
+    pub fn is_active(&self, tab_id: &str) -> bool {
+        self.states
+            .get(tab_id)
+            .is_some_and(|s| s.status != Status::Idle)
     }
 
     /// A translation starts on the tab's document: its token, which the page keeps too.

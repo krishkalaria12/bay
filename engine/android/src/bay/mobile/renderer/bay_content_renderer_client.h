@@ -18,6 +18,7 @@ class BayContentRendererClient : public content::ContentRendererClient {
   ~BayContentRendererClient() override;
 
   // content::ContentRendererClient:
+  void RenderThreadStarted() override;
   void RenderFrameCreated(content::RenderFrame* render_frame) override;
   void RunScriptsAtDocumentStart(content::RenderFrame* render_frame) override;
   void RunScriptsAtDocumentEnd(content::RenderFrame* render_frame) override;

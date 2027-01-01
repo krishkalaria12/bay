@@ -1,6 +1,7 @@
 //! A space's pinned tabs, folders and groups (adapters.ts pinnedAdapter). A folder's record reads as a flat pinned group
 //! on older devices; what makes it a folder is optional beside that.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::order::assign_positions;
@@ -66,11 +67,11 @@ struct GroupRecord {
 }
 
 fn pin_of(value: &Value) -> Option<PinRecord> {
-    serde_json::from_value(value.clone()).ok()
+    PinRecord::deserialize(value).ok()
 }
 
 fn group_of(value: &Value) -> Option<GroupRecord> {
-    serde_json::from_value(value.clone()).ok()
+    GroupRecord::deserialize(value).ok()
 }
 
 /// A pinned tab as the store has it, its place left to work out.
@@ -103,6 +104,15 @@ fn read(b: &Browser, space: &str) -> Pins {
             a: Some(f.created_at),
         })
     };
+    // Map each tab id to the last pinned group in this space holding it (matches `groups.values().rfind`).
+    let mut tab_group: HashMap<&str, &bay_state::model::TabGroup> = HashMap::new();
+    for g in b.groups.values() {
+        if g.pinned && g.space_id == space {
+            for tab_id in &g.tab_ids {
+                tab_group.insert(tab_id.as_str(), g);
+            }
+        }
+    }
     for id in b.list_ids(&b.space_list_key(space)) {
         let Some(t) = b.tabs.get(id).filter(|t| t.space_id == space) else {
             continue;
@@ -111,36 +121,22 @@ fn read(b: &Browser, space: &str) -> Pins {
             .folder_id
             .as_ref()
             .filter(|f| t.is_row() && b.pinned_folders.contains_key(*f));
-        // The last group holding the tab.
-        let group = b
-            .groups
-            .values()
-            .rfind(|g| g.pinned && g.space_id == space && g.tab_ids.contains(id));
-        let holder = if t.pinned || (t.is_row() && folder.is_none()) {
-            None
-        } else if let Some(folder) = folder {
-            Some((folder.clone(), folder_record(folder)))
-        } else if let Some(g) = group {
-            let record = GroupRecord {
-                n: g.name.clone(),
-                i: g.icon.clone(),
-                c: g.color.clone(),
-                pos: String::new(),
-                f: None,
-                p: None,
-                b: None,
-                a: None,
+        let (holder_id, holder_folder, holder_group) =
+            if t.pinned || (t.is_row() && folder.is_none()) {
+                (None, None, None)
+            } else if let Some(folder) = folder {
+                (Some(folder), Some(folder), None)
+            } else if let Some(g) = tab_group.get(id.as_str()).copied() {
+                (Some(&g.id), None, Some(g))
+            } else {
+                continue;
             };
-            Some((g.id.clone(), Some(record)))
-        } else {
-            continue;
-        };
         let pinned_url = t.pinned_url.as_ref().filter(|url| !url.is_empty());
-        let in_group = holder.is_some() && !t.is_row();
+        let in_group = holder_id.is_some() && !t.is_row();
         let pin = Pin {
             id: id.clone(),
             record: PinRecord {
-                g: holder.as_ref().map(|(id, _)| id.clone()),
+                g: holder_id.cloned(),
                 u: pinned_url.filter(|_| !in_group).unwrap_or(&t.url).clone(),
                 t: t.custom_title.clone(),
                 i: t.custom_icon.clone(),
@@ -154,21 +150,39 @@ fn read(b: &Browser, space: &str) -> Pins {
         if t.is_row() {
             pins.rows.push(id.clone());
         }
-        match holder {
-            Some((id, Some(record))) => pins
-                .groups
-                .entry(id)
-                .or_insert_with(|| (record, Vec::new()))
-                .1
-                .push(pin),
-            _ => pins.loose.push(pin),
+        if let Some(folder) = holder_folder {
+            if let Some(entry) = pins.groups.get_mut(folder) {
+                entry.1.push(pin);
+            } else if let Some(record) = folder_record(folder) {
+                pins.groups.insert(folder.clone(), (record, vec![pin]));
+            } else {
+                pins.loose.push(pin);
+            }
+        } else if let Some(g) = holder_group {
+            if let Some(entry) = pins.groups.get_mut(&g.id) {
+                entry.1.push(pin);
+            } else {
+                let record = GroupRecord {
+                    n: g.name.clone(),
+                    i: g.icon.clone(),
+                    c: g.color.clone(),
+                    pos: String::new(),
+                    f: None,
+                    p: None,
+                    b: None,
+                    a: None,
+                };
+                pins.groups.insert(g.id.clone(), (record, vec![pin]));
+            }
+        } else {
+            pins.loose.push(pin);
         }
     }
     for folder in b.pinned_folders.values().filter(|f| f.space_id == space) {
-        if let Some(record) = folder_record(&folder.id) {
-            pins.groups
-                .entry(folder.id.clone())
-                .or_insert_with(|| (record, Vec::new()));
+        if !pins.groups.contains_key(&folder.id)
+            && let Some(record) = folder_record(&folder.id)
+        {
+            pins.groups.insert(folder.id.clone(), (record, Vec::new()));
         }
     }
     pins

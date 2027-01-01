@@ -28,6 +28,7 @@
 #include <optional>
 #include <string>
 
+#include "base/containers/span.h"
 #include "content/public/browser/content_browser_client.h"
 #include "bay/filter/nn_cookie_filter.h"
 #include "bay/filter/nn_filter_hooks.h"
@@ -168,6 +169,9 @@ void SetCnameFilter(CnameFilter filter);
 // background sequence while the document's renderer waits, so it must be thread-safe and quick.
 using ScriptletSource = char* (*)(const char* frame_url, const char* top_origin);
 void SetScriptletSource(ScriptletSource source);
+// UI thread. Invalidate with an empty span BEFORE replacing the live blocker,
+// then publish its Bloom bits. Failure leaves the exact lookup enabled.
+void SetScriptletFilter(base::span<const uint8_t> bits);
 // From NNContentBrowserClient::ExposeInterfacesToRenderer: mojom::NNScriptlets for a renderer.
 void ExposeScriptlets(service_manager::BinderRegistry* registry);
 bool ShouldBlockWebSocket(content::RenderFrameHost* frame,

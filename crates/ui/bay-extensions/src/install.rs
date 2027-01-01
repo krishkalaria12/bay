@@ -24,7 +24,6 @@ pub fn add_from_web_store(window_id: &str, link: &str, profile: &str, cx: &mut A
             warnings: Vec::new(),
             error: Some("That isn’t a link to an extension in the Chrome Web Store.".to_owned()),
             prompt: None,
-            store_id: None,
         };
         begin_install(cx);
         with(cx, |s| s.install = Some(request));
@@ -124,7 +123,6 @@ fn offer_unpacked(window_id: &str, profile: &str, path: String, pkg: Value, cx: 
         warnings: model::permission_warnings(&texts("permissions"), &texts("hostPermissions")),
         error,
         prompt: None,
-        store_id: None,
     };
     with(cx, |s| s.install = Some(request));
     cx.refresh_windows();
@@ -183,7 +181,6 @@ pub(super) fn install_prompt(payload: &Value, cx: &mut App) {
         warnings: permissions,
         error: None,
         prompt: Some((request_id, text("type"))),
-        store_id: Some(text("id")),
     };
     with(cx, |s| s.install = Some(request));
     cx.refresh_windows();
@@ -205,7 +202,7 @@ pub fn confirm_install(cx: &mut App) {
     if request.status != InstallStatus::Ready {
         return;
     }
-    if let Some((id, kind)) = &request.prompt {
+    if let Some((id, _)) = &request.prompt {
         with(cx, |s| {
             s.install = None;
             s.service.begin_install();
@@ -213,17 +210,6 @@ pub fn confirm_install(cx: &mut App) {
         answer(id, true, cx);
         let now = now(cx);
         with(cx, |s| {
-            if kind == "install"
-                && let Some(period) = s.host.sharing_period()
-                && let Some(id) = request.store_id
-            {
-                s.store_pending.push(PendingInstall {
-                    profile: request.profile.clone(),
-                    id,
-                    period,
-                    deadline: now + 60_000.,
-                });
-            }
             s.service.after_install(&request.profile, now);
         });
         wake(cx);
@@ -295,14 +281,11 @@ pub(super) fn installed(
         refresh(profile, true, cx);
     }
     if current == Some(true) {
-        if let Some(s) = state(cx) {
-            s.host.finished(
-                period,
-                bay_host::FeatureOutcome::ExtensionInstalled {
-                    unpacked: true,
-                    success: error.is_none(),
-                },
-            );
+        if error.is_some()
+            && let Some(s) = state(cx)
+        {
+            s.host
+                .finished(period, bay_host::FeatureOutcome::ExtensionInstallFailed);
         }
         cx.refresh_windows();
     }

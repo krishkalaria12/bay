@@ -1,13 +1,47 @@
 //! An explicit report sends only the supplied text and named files. Files are
 //! read once, with a hard cap, so their contents cannot change during upload.
-use std::{fs::File, io::Read, path::PathBuf, time::Duration};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use bay_cli::output::{fail, say};
 use bay_telemetry::{
+    MAX_DOC, STATE_DOC,
     feedback::{Attachment, Created, Report},
     keys,
 };
 use reqwest::{Client, Response, redirect::Policy};
+use url::Url;
+
+fn install_id(dir: &Path) -> Option<String> {
+    let path = dir.join(STATE_DOC);
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut state = String::new();
+    file.take(MAX_DOC as u64 + 1)
+        .read_to_string(&mut state)
+        .ok()?;
+    if state.len() > MAX_DOC {
+        return None;
+    }
+    let mut client = bay_telemetry::Client::read(Some(&state), None);
+    client.expire_watch(chrono::Utc::now().timestamp_millis() as f64, 0.);
+    client.saved.install_id
+}
+
+fn endpoint(isolated: bool) -> Option<Url> {
+    let value = bay_telemetry::collector(
+        cfg!(debug_assertions),
+        isolated,
+        std::env::var("BAY_TEST_TELEMETRY_ENDPOINT").ok().as_deref(),
+    )?;
+    Url::parse(&value).ok()
+}
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -77,12 +111,10 @@ async fn submit(args: Args) -> Result<String, String> {
     let (mut report, contents) = prepare(args)?;
     let root = bay_cli::endpoint::data_root(None);
     let isolated = bay_cli::endpoint::explicit_data_root(None).is_some();
-    let mut url = super::telemetry::endpoint(isolated)
+    let mut url = endpoint(isolated)
         .ok_or("Debug and isolated copies require a loopback BAY_TEST_TELEMETRY_ENDPOINT.")?;
     url.set_path("/api/feedback");
-    if let Some(client) = super::telemetry::read(&bay_cli::browsing::documents_root(&root)) {
-        report.install_id = client.saved.install_id;
-    }
+    report.install_id = install_id(&bay_cli::browsing::documents_root(&root));
     let mut builder = Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(60));
