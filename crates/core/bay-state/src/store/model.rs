@@ -101,14 +101,20 @@ impl Browser {
 
     /// The list the tab is in.
     pub fn tab_list_key(&self, t: &Tab) -> String {
+        self.tab_list_key_ref(t).to_owned()
+    }
+
+    /// Borrowed list key for `t` without allocating a `String`.
+    #[inline]
+    pub(crate) fn tab_list_key_ref<'a>(&self, t: &'a Tab) -> &'a str {
         if self
             .windows
             .get(&t.window_id)
             .is_some_and(BrowserWindow::is_small)
         {
-            t.window_id.clone()
+            t.window_id.as_str()
         } else {
-            self.space_list_key(&t.space_id)
+            t.space_id.as_str()
         }
     }
 
@@ -126,9 +132,9 @@ impl Browser {
     /// The list's ids; an empty list goes.
     pub(crate) fn set_list(&mut self, list: TabList) {
         if list.tab_ids.is_empty() {
-            self.tab_lists.shift_remove(&list.key);
+            self.tab_lists.remove_discard(&list.key);
         } else {
-            self.tab_lists.insert(list.key, list.tab_ids);
+            self.tab_lists.set(list.key, list.tab_ids);
         }
     }
 

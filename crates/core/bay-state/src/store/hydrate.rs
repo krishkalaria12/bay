@@ -436,18 +436,19 @@ impl Browser {
             .keys()
             .map(|id| (id.clone(), TabLive::default()))
             .collect();
-        self.spaces = spaces;
+        self.spaces.replace_all(spaces);
         self.space_order = space_order;
         self.orphaned_profile_data = orphaned;
         self.settings = settings;
         self.windows = windows;
         self.window_order = window_order;
-        self.tabs = tabs;
-        self.tab_lists = tab_lists;
-        self.groups = groups;
-        self.pinned_folders = pinned_folders;
-        self.local_files = super::normalize_local_files(&data.local_files, Some(&self.spaces));
-        self.splits = splits;
+        self.tabs.replace_all(tabs);
+        self.tab_lists.replace_all(tab_lists);
+        self.groups.replace_all(groups);
+        self.pinned_folders.replace_all(pinned_folders);
+        let normalized_files = super::normalize_local_files(&data.local_files, Some(&self.spaces));
+        self.local_files.replace_all(normalized_files);
+        self.splits.replace_all(splits);
         self.closed_tabs = data.closed_tabs;
         self.closed_windows = data.closed_windows;
         self.closed_groups = data.closed_groups;

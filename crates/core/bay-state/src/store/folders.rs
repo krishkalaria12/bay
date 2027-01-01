@@ -70,6 +70,42 @@ pub fn folder_depth(folders: &IndexMap<String, PinnedFolder>, id: &str) -> usize
     depth
 }
 
+fn can_move_folder_in(
+    folders: &IndexMap<String, PinnedFolder>,
+    id: &str,
+    parent_id: Option<&str>,
+) -> bool {
+    let Some(f) = folders.get(id) else {
+        return false;
+    };
+    let parent = parent_id.and_then(|p| folders.get(p));
+    if parent_id.is_some() && parent.is_none_or(|p| p.space_id != f.space_id) {
+        return false;
+    }
+    let mut subtree = HashSet::new();
+    let mut stack = vec![id.to_owned()];
+    while let Some(at) = stack.pop() {
+        if !folders.contains_key(&at) || !subtree.insert(at.clone()) {
+            continue;
+        }
+        for child in folders.values() {
+            if child.parent_id.as_deref() == Some(at.as_str()) {
+                stack.push(child.id.clone());
+            }
+        }
+    }
+    if parent_id.is_some_and(|p| subtree.contains(p)) {
+        return false;
+    }
+    let base = folder_depth(folders, id);
+    let height = subtree
+        .iter()
+        .map(|child| folder_depth(folders, child).saturating_sub(base) + 1)
+        .max()
+        .unwrap_or(1);
+    parent.map_or(0, |p| folder_depth(folders, &p.id)) + height <= MAX_FOLDER_DEPTH
+}
+
 impl Browser {
     /// The folders directly in `parent_id` (the root for None), of a space if given, in the map's order.
     pub fn child_folder_ids(&self, parent_id: Option<&str>, space_id: Option<&str>) -> Vec<String> {
@@ -120,24 +156,7 @@ impl Browser {
     /// Whether the folder can move into `parent_id` (the root for None): same space, not into itself, and no deeper
     /// than five.
     pub fn can_move_folder(&self, id: &str, parent_id: Option<&str>) -> bool {
-        let Some(f) = self.pinned_folders.get(id) else {
-            return false;
-        };
-        let parent = parent_id.and_then(|p| self.pinned_folders.get(p));
-        if parent_id.is_some() && parent.is_none_or(|p| p.space_id != f.space_id) {
-            return false;
-        }
-        let subtree = self.subtree_ids(id);
-        if parent_id.is_some_and(|p| subtree.contains(p)) {
-            return false;
-        }
-        let base = folder_depth(&self.pinned_folders, id);
-        let height = subtree
-            .iter()
-            .map(|child| folder_depth(&self.pinned_folders, child).saturating_sub(base) + 1)
-            .max()
-            .unwrap_or(1);
-        parent.map_or(0, |p| folder_depth(&self.pinned_folders, &p.id)) + height <= MAX_FOLDER_DEPTH
+        can_move_folder_in(&self.pinned_folders, id, parent_id)
     }
 
     /// The folder's rows in list order, its descendants' too unless `recursive` is false.
@@ -265,15 +284,26 @@ impl Browser {
     pub(crate) fn prune_pinned_folders(&mut self) {
         let spaces = &self.spaces;
         self.pinned_folders
-            .retain(|_, f| spaces.contains_key(&f.space_id));
-        normalize_pinned_folders(&mut self.pinned_folders);
-        let folders = &self.pinned_folders;
-        for t in self.tabs.values_mut() {
-            let kept = t.folder_id.as_ref().is_some_and(|f| {
-                t.pinned_row == Some(true)
-                    && folders.get(f).is_some_and(|x| x.space_id == t.space_id)
-            });
-            if !kept {
+            .retain_keys(|_, f| spaces.contains_key(&f.space_id));
+        if !self.pinned_folders.is_empty() {
+            self.pinned_folders.mutate_all(normalize_pinned_folders);
+        }
+        let clear_folder: Vec<String> = self
+            .tabs
+            .values()
+            .filter(|t| {
+                t.folder_id.as_ref().is_some_and(|f| {
+                    !(t.pinned_row == Some(true)
+                        && self
+                            .pinned_folders
+                            .get(f)
+                            .is_some_and(|x| x.space_id == t.space_id))
+                })
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        for id in clear_folder {
+            if let Some(t) = self.tabs.get_mut(&id) {
                 t.folder_id = None;
             }
         }
@@ -524,7 +554,8 @@ impl Browser {
             .unwrap_or(others.len());
         others.insert(at, moved);
         let previous_folders: Vec<String> = self.pinned_folders.keys().cloned().collect();
-        self.pinned_folders = others.into_iter().map(|x| (x.id.clone(), x)).collect();
+        self.pinned_folders
+            .replace_all(others.into_iter().map(|x| (x.id.clone(), x)).collect());
         let key = self.space_list_key(&f.space_id);
         let previous_list = self.list_ids(&key).to_vec();
         let mut rest: Vec<String> = previous_list
@@ -599,7 +630,7 @@ impl Browser {
         let Some(m) = found else {
             return false;
         };
-        let mut folders = self.pinned_folders.clone();
+        let mut folders: IndexMap<String, PinnedFolder> = (*self.pinned_folders).clone();
         if let Some(id) = &m.id {
             let space = folders[id].space_id.clone();
             let parent = m
@@ -609,9 +640,7 @@ impl Browser {
             let f = folders.get_mut(id).expect("kept above");
             f.parent_id = parent.clone();
             f.before_id = m.before_id.clone();
-            let previous = std::mem::replace(&mut self.pinned_folders, folders.clone());
-            let ok = self.can_move_folder(id, parent.as_deref());
-            self.pinned_folders = previous;
+            let ok = can_move_folder_in(&folders, id, parent.as_deref());
             if !ok {
                 self.folder_move_undo = history;
                 self.folder_move_undo.push(m);
@@ -679,10 +708,12 @@ impl Browser {
                     .cloned(),
             )
             .collect();
-        self.pinned_folders = order
-            .into_iter()
-            .filter_map(|id| folders.shift_remove(&id).map(|f| (id, f)))
-            .collect();
+        self.pinned_folders.replace_all(
+            order
+                .into_iter()
+                .filter_map(|id| folders.shift_remove(&id).map(|f| (id, f)))
+                .collect(),
+        );
         let key = self.space_list_key(&m.space_id);
         let current = self.list_ids(&key).to_vec();
         let prior: Vec<&String> = m.tab_ids.iter().filter(|id| current.contains(id)).collect();
@@ -714,13 +745,19 @@ impl Browser {
         let Some(f) = self.pinned_folders.get(id).cloned() else {
             return;
         };
-        for t in self.tabs.values_mut() {
-            if t.folder_id.as_deref() == Some(id) {
+        let promoted: Vec<String> = self
+            .tabs
+            .values()
+            .filter(|t| t.folder_id.as_deref() == Some(id))
+            .map(|t| t.id.clone())
+            .collect();
+        for tid in promoted {
+            if let Some(t) = self.tabs.get_mut(&tid) {
                 t.folder_id.clone_from(&f.parent_id);
             }
         }
         let children = self.child_folder_ids(Some(id), None);
-        self.pinned_folders.shift_remove(id);
+        self.pinned_folders.remove_discard(id);
         for child in children {
             if let Some(c) = self.pinned_folders.get_mut(&child) {
                 c.parent_id.clone_from(&f.parent_id);

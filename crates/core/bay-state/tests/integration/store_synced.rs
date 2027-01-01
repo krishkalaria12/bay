@@ -316,3 +316,45 @@ fn apply_synced_pins_orders_groups_loose_tiles_orphan_groups_and_rows_determinis
     assert_eq!(b.tabs["t-2"].title, "Updated Tile 2");
     assert_eq!(b.list_ids(&space).len(), 9);
 }
+
+#[test]
+fn undoing_a_pin_rename_keeps_later_synced_folder_changes() {
+    let mut b = browser();
+    let window = b.create_window(CreateWindow::default());
+    let space = b.windows[&window].space_id.clone();
+    let mut synced = pins(Some(true));
+    assert!(b.apply_synced_pins(&space, &synced));
+
+    b.record_sidebar_edit(Some(&window), |b| {
+        b.update_tab(
+            "moving-pin",
+            bay_state::store::TabPatch {
+                custom_title: Some(Some("Local".into())),
+                ..Default::default()
+            },
+            None,
+        );
+    });
+    assert_eq!(b.tabs["moving-pin"].custom_title.as_deref(), Some("Local"));
+
+    synced.pins["moving-pin"].custom_title = Some("Local".into());
+    synced.groups["moving-group"].name = "Renamed elsewhere".into();
+    synced.pins.insert(
+        "other-pin".into(),
+        SyncedPin {
+            position: "a2".into(),
+            url: "https://another.example/".into(),
+            group: Some("moving-group".into()),
+            ..Default::default()
+        },
+    );
+    assert!(b.apply_synced_pins(&space, &synced));
+    assert!(b.undo_sidebar_edit(&window).is_some());
+    assert_eq!(b.tabs["moving-pin"].custom_title, None);
+    assert_eq!(b.pinned_folders["moving-group"].name, "Renamed elsewhere");
+    let (_, layout) = b.sidebar_layout_index(&window, None);
+    assert_eq!(
+        layout.folder_tab_ids("moving-group"),
+        ["moving-pin", "other-pin"]
+    );
+}
