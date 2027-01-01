@@ -90,7 +90,12 @@ pub fn layer(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElem
     let badge = div()
         .id("cli-control-pill-caller")
         .tooltip(bay_widgets::tooltip(display.label.clone()))
-        .child(super::marks::badge(display.caller.as_ref(), BADGE, theme));
+        .child(super::marks::badge(
+            display.caller.as_ref(),
+            BADGE,
+            theme,
+            cx,
+        ));
     let s = state(cx)?;
     let sh = s.shell.read(cx);
     let public = sh

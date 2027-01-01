@@ -1,5 +1,5 @@
 //! The app's windows and page views (src/macos/shell.mm): Chrome-hosted windows GPUI draws in, and NNCoreWebView
-//! pages it places. Main thread only. Their events come to one handler each; a handler mustn't call back into the
+//! pages it places. Main thread except file icons. Their events come to one handler each; a handler mustn't call back into the
 //! window or page that reported (an engine call can report synchronously), so the app queues what it hears.
 
 use std::cell::RefCell;
@@ -47,7 +47,13 @@ unsafe extern "C" {
         context: *mut c_void,
         done: Done,
     );
-    fn bay_shell_file_icon(path: *const c_char, size: f64, length: *mut usize) -> *mut u8;
+    fn bay_shell_ordinary_file(path: *const c_char) -> bool;
+    fn bay_shell_file_icon(
+        path: *const c_char,
+        size: f64,
+        by_type: bool,
+        length: *mut usize,
+    ) -> *mut u8;
     fn bay_shell_about_panel();
     fn bay_shell_info_string(key: *const c_char) -> *mut c_char;
     fn bay_shell_confirm(
@@ -253,7 +259,15 @@ mod stub {
         // SAFETY: the context is the reply the caller boxed; answering takes it back.
         unsafe { done(context, ptr::null()) }
     }
-    pub(super) unsafe fn bay_shell_file_icon(_: *const c_char, _: f64, _: *mut usize) -> *mut u8 {
+    pub(super) unsafe fn bay_shell_ordinary_file(_: *const c_char) -> bool {
+        false
+    }
+    pub(super) unsafe fn bay_shell_file_icon(
+        _: *const c_char,
+        _: f64,
+        _: bool,
+        _: *mut usize,
+    ) -> *mut u8 {
         ptr::null_mut()
     }
     pub(super) unsafe fn bay_shell_confirm(
@@ -749,13 +763,23 @@ pub fn file_action(action: FileAction, path: &str) -> bool {
     unsafe { bay_shell_file_action(name.as_ptr(), path.as_ptr()) }
 }
 
+/// Whether Finder's icon can be shared by extension. May block on filesystem metadata.
+pub fn ordinary_file(path: &str) -> bool {
+    // SAFETY: reads the path only during the call.
+    unsafe { bay_shell_ordinary_file(c(path).as_ptr()) }
+}
+
 /// The Finder's icon for the file (or its kind) as PNG bytes, drawn for `size` points.
 pub fn file_icon(path: &str, size: f64) -> Option<Vec<u8>> {
+    finder_icon(path, size, false)
+}
+
+pub fn finder_icon(path: &str, size: f64, by_type: bool) -> Option<Vec<u8>> {
     let path = c(path);
     let mut length = 0usize;
-    // SAFETY: main thread; a malloc'd buffer of `length` bytes or null comes back, copied and freed here.
+    // SAFETY: drawing uses a thread-local context. Copy and free the returned malloc buffer here.
     unsafe {
-        let raw = bay_shell_file_icon(path.as_ptr(), size, &mut length);
+        let raw = bay_shell_file_icon(path.as_ptr(), size, by_type, &mut length);
         if raw.is_null() {
             return None;
         }

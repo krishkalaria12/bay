@@ -10,6 +10,8 @@
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
+#include <sys/stat.h>
+#include <sys/xattr.h>
 
 #import "NNChromeWindow.h"
 #import "NNCoreHost.h"
@@ -293,34 +295,53 @@ extern "C" bool bay_shell_file_action(const char *action, const char *path) {
   return false;
 }
 
+// NSURLCustomIconKey is unimplemented. Finder stores the custom-icon and alias
+// flags in the big-endian FinderInfo attribute. Keep bundles, links and files
+// with unknown metadata path-specific. Both probes run on the icon worker.
+extern "C" bool bay_shell_ordinary_file(const char *path) {
+  struct stat info;
+  if (lstat(path, &info) != 0) return errno == ENOENT;
+  if (!S_ISREG(info.st_mode)) return false;
+  uint8_t finder[32];
+  ssize_t size = getxattr(path, "com.apple.FinderInfo", finder, sizeof(finder), 0, XATTR_NOFOLLOW);
+  if (size < 0) return errno == ENOATTR;
+  if (size != ssize_t(sizeof(finder))) return false;
+  const unsigned flags = (unsigned(finder[8]) << 8) | finder[9];
+  return !(flags & (kHasCustomIcon | kIsAlias));
+}
+
 // The Finder's icon for a file (or for its kind, when it isn't there yet) as PNG bytes at `size` points, drawn at 2x;
 // malloc'd, its length in `length`.
-extern "C" uint8_t *bay_shell_file_icon(const char *path, double size, size_t *length) {
-  NSString *file = Text(path);
-  NSImage *icon = [NSFileManager.defaultManager fileExistsAtPath:file]
-                      ? [NSWorkspace.sharedWorkspace iconForFile:file]
-                      : [NSWorkspace.sharedWorkspace iconForContentType:
-                                                    [UTType typeWithFilenameExtension:file.pathExtension] ?: UTTypeData];
-  NSInteger pixels = (NSInteger)(size * 2);
-  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
-                                                                  pixelsWide:pixels
-                                                                  pixelsHigh:pixels
-                                                               bitsPerSample:8
-                                                             samplesPerPixel:4
-                                                                    hasAlpha:YES
-                                                                    isPlanar:NO
-                                                              colorSpaceName:NSCalibratedRGBColorSpace
-                                                                 bytesPerRow:0
-                                                                bitsPerPixel:0];
-  [NSGraphicsContext saveGraphicsState];
-  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-  [icon drawInRect:NSMakeRect(0, 0, pixels, pixels)];
-  [NSGraphicsContext restoreGraphicsState];
-  NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  *length = png.length;
-  uint8_t *bytes = (uint8_t *)malloc(png.length);
-  memcpy(bytes, png.bytes, png.length);
-  return bytes;
+extern "C" uint8_t *bay_shell_file_icon(const char *path, double size, bool by_type, size_t *length) {
+  @autoreleasepool {
+    NSString *file = Text(path);
+    NSImage *icon = !by_type && [NSFileManager.defaultManager fileExistsAtPath:file]
+                        ? [NSWorkspace.sharedWorkspace iconForFile:file]
+                        : [NSWorkspace.sharedWorkspace iconForContentType:
+                                                      [UTType typeWithFilenameExtension:by_type ? file : file.pathExtension] ?: UTTypeData];
+    if (!icon) return nullptr;
+    NSInteger pixels = (NSInteger)(size * 2);
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:pixels
+                                                                    pixelsHigh:pixels
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSCalibratedRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [icon drawInRect:NSMakeRect(0, 0, pixels, pixels)];
+    [NSGraphicsContext restoreGraphicsState];
+    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (!png.length) return nullptr;
+    *length = png.length;
+    uint8_t *bytes = (uint8_t *)malloc(png.length);
+    if (bytes) memcpy(bytes, png.bytes, png.length);
+    return bytes;
+  }
 }
 
 // The engine's facts (NNCoreHost.engineInfo: its Chromium version and the rest) as JSON; malloc'd.
