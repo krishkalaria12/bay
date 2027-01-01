@@ -259,12 +259,11 @@ fn long_folds_build_only_intersecting_rows_and_the_editor() {
     let count = check_band(&fold, band.clone());
     assert!((33..=35).contains(&count));
     let mut rendered = Vec::new();
-    let skipped = fold.for_each_visible_child(band, Some("t:2999"), |child, _, _| {
+    fold.for_each_visible_child(band, Some("t:2999"), |child, _, _| {
         rendered.push(&child.key)
     });
     assert_eq!(rendered.len(), count + 1);
     assert_eq!(rendered.last().unwrap().as_str(), "t:2999");
-    assert_eq!(skipped, 3000 - rendered.len());
     fold.body = 0.;
     fold.height = fold.header;
     assert_eq!(check_band(&fold, 0.0..1040.0), 1);

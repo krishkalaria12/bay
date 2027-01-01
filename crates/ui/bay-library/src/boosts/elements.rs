@@ -111,9 +111,7 @@ impl Editor {
         if !edits.save(&b.host, data, layout) {
             return;
         }
-        if self.commit_elements(vec![(b.id.clone(), edits)], true, cx) {
-            host.record_element_edit(layout);
-        }
+        self.commit_elements(vec![(b.id.clone(), edits)], true, cx);
         if layout {
             self.picking = None;
         }

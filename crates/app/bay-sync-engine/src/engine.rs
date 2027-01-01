@@ -479,9 +479,6 @@ impl Engine {
         existed: bool,
         result: &Result<CycleResult, String>,
     ) {
-        if result.as_ref().is_ok_and(|cycle| cycle.snapshot_deferred) {
-            self.host.snapshot_deferred();
-        }
         // A failed cycle can have made partial progress. Compare that scope alone with the
         // cached serialization before resealing every scope on each unchanged offline retry.
         if existed
@@ -638,8 +635,7 @@ impl Engine {
             &mut self.scopes,
             self.host.now(),
         ) {
-            Ok(bytes) => {
-                self.host.state_written(bytes);
+            Ok(()) => {
                 self.scopes_dirty = false;
                 // Keep pending file names until the state covering the batch is committed.
                 let seqs = self
@@ -705,11 +701,9 @@ impl Engine {
                 .map_err(|e| format!("Couldn’t save {name}: {e}"))
         };
         // The state must be on disk before the journal entries it covers can go.
-        let bytes = self
-            .local
+        self.local
             .finish(self.setup.dir.root(), state)
             .map_err(|e| format!("Couldn’t save sync state: {e}"))?;
-        self.host.state_written(bytes);
         write(JOURNAL_FILE, &sealed_journal)?;
         write(SYNC_DOC, &metadata)?;
         self.saved_json = metadata;

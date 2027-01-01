@@ -1,8 +1,6 @@
 package bay.app.browser
 
-import bay.app.AppModel
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.BrowserFolder
 import bay.core.BrowserTab
 import bay.core.PinKind
@@ -119,7 +117,6 @@ internal fun BrowserModel.returnPinHome(site: PinnedSite) {
                 // navigation on that same view so the restored page cannot replace Home.
                 activeTab?.takeIf { it.id == id }?.let(::view)
                 navigate(id, site.url)
-                app.telemetry.browserAction(BrowserAction.PIN_HOME, AppModel.now())
             }
         }.show()
 }

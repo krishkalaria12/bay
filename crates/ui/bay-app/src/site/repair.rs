@@ -41,12 +41,6 @@ impl Target {
         Self::capture(shell, &self.id).as_ref() == Some(self)
     }
 
-    pub(super) fn record(&self, action: &'static str) {
-        if !self.private {
-            crate::telemetry::record("browser_action", json!({"action": action}));
-        }
-    }
-
     pub(super) fn blocking(&self, shell: &Entity<Shell>, pause: Option<bool>, cx: &mut App) {
         let Some(live) = shell.read(cx).live(&self.id) else {
             return;
@@ -79,7 +73,6 @@ impl Target {
                 );
                 return;
             }
-            target.record("repair_blocker");
             shell
                 .read(cx)
                 .tab_command(&target.id, "reloadIgnoringCache");
@@ -189,16 +182,13 @@ impl Action {
             }
             Self::Clear => return super::clear_data(shell, id, false, cx),
             Self::Reload => {
-                target.record("repair_reload");
                 shell.read(cx).tab_command(id, "reloadIgnoringCache");
             }
             Self::Temporary(pause) => target.blocking(shell, Some(pause), cx),
             Self::Blocking(on) => {
-                target.record("repair_blocker");
                 super::set_blocking(shell, id, on, cx);
             }
             Self::Boosts(pause) => {
-                target.record("repair_boost");
                 if let Some(live) = shell.read(cx).live(id) {
                     // A per-WebContents override. The saved Boosts and other tabs stay untouched.
                     let command = json!({"pauseForRepair": pause});
@@ -209,11 +199,9 @@ impl Action {
                 }
             }
             Self::Display => {
-                target.record("repair_display");
                 super::zoom::step(shell, id, 0, cx);
             }
             Self::Permissions => {
-                target.record("repair_permissions");
                 target.permissions(shell, cx);
             }
         }

@@ -73,6 +73,7 @@ pub struct HtmlRules {
     regexes: Vec<(usize, LazyPattern)>,
     /// Rules without a plain host or entity to index by: wildcards, and exceptions that apply everywhere.
     others: Vec<usize>,
+    has_blocks: bool,
 }
 
 pub struct CompiledHtmlRule {
@@ -99,8 +100,10 @@ impl HtmlRules {
             entities: HashMap::new(),
             regexes: Vec::new(),
             others: Vec::new(),
+            has_blocks: false,
         };
         for (at, rule) in rules.iter().enumerate() {
+            index.has_blocks |= !rule.exception;
             let mut indexed = false;
             for domain in rule
                 .domains
@@ -144,34 +147,89 @@ impl HtmlRules {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rules.iter().all(|rule| rule.spec.exception)
+        !self.has_blocks
     }
 
     /// The rules that apply on `host`, exceptions included.
     pub fn for_host(&self, host: &str) -> Vec<&CompiledHtmlRule> {
         let mut found: Vec<usize> = Vec::new();
-        for label in labels(host) {
-            found.extend(self.hosts.get(label).into_iter().flatten());
+        if !self.hosts.is_empty() {
+            for label in labels(host) {
+                if let Some(indices) = self.hosts.get(label) {
+                    found.extend_from_slice(indices);
+                }
+            }
         }
-        for label in entity_stem(host).into_iter().flat_map(labels) {
-            found.extend(self.entities.get(label).into_iter().flatten());
+        if !self.entities.is_empty()
+            && let Some(stem) = entity_stem(host)
+        {
+            for label in labels(stem) {
+                if let Some(indices) = self.entities.get(label) {
+                    found.extend_from_slice(indices);
+                }
+            }
         }
-        found.extend(self.others.iter());
-        found.retain(|&at| domain_list_matches(&self.rules[at].spec.domains, host));
-        found.extend(
-            self.regexes
-                .iter()
-                .filter(|(_, pattern)| pattern.is_match(host))
-                .map(|(at, _)| *at),
-        );
-        found.sort_unstable();
-        found.dedup();
+        if !self.others.is_empty() {
+            found.extend_from_slice(&self.others);
+        }
+        if !found.is_empty() {
+            found.retain(|&at| domain_list_matches(&self.rules[at].spec.domains, host));
+        }
+        for (at, pattern) in &self.regexes {
+            if pattern.is_match(host) {
+                found.push(*at);
+            }
+        }
+        if found.is_empty() {
+            return Vec::new();
+        }
+        if found.len() > 1 {
+            found.sort_unstable();
+            found.dedup();
+        }
         found.into_iter().map(|at| &self.rules[at]).collect()
     }
 
-    /// Whether a block rule applies on `host`.
+    /// Whether a block rule applies on `host` (zero-allocation fast path).
     pub fn applies(&self, host: &str) -> bool {
-        self.for_host(host).iter().any(|rule| !rule.spec.exception)
+        if !self.has_blocks {
+            return false;
+        }
+        if !self.hosts.is_empty() {
+            for label in labels(host) {
+                if let Some(indices) = self.hosts.get(label)
+                    && indices.iter().any(|&at| {
+                        let rule = &self.rules[at];
+                        !rule.spec.exception && domain_list_matches(&rule.spec.domains, host)
+                    })
+                {
+                    return true;
+                }
+            }
+        }
+        if !self.entities.is_empty()
+            && let Some(stem) = entity_stem(host)
+        {
+            for label in labels(stem) {
+                if let Some(indices) = self.entities.get(label)
+                    && indices.iter().any(|&at| {
+                        let rule = &self.rules[at];
+                        !rule.spec.exception && domain_list_matches(&rule.spec.domains, host)
+                    })
+                {
+                    return true;
+                }
+            }
+        }
+        if self.others.iter().any(|&at| {
+            let rule = &self.rules[at];
+            !rule.spec.exception && domain_list_matches(&rule.spec.domains, host)
+        }) {
+            return true;
+        }
+        self.regexes
+            .iter()
+            .any(|(at, pattern)| !self.rules[*at].spec.exception && pattern.is_match(host))
     }
 }
 
@@ -867,5 +925,44 @@ mod tests {
     fn text_literals_are_case_sensitive_as_in_ubo() {
         assert!(TextMatcher::parse("AdBlock").unwrap().matches("AdBlock"));
         assert!(!TextMatcher::parse("AdBlock").unwrap().matches("adblock"));
+    }
+
+    #[test]
+    fn applies_matches_for_host_across_all_rule_buckets() {
+        let empty = HtmlRules::new(Vec::new());
+        assert!(empty.is_empty());
+        assert!(!empty.applies("example.com"));
+        assert!(empty.for_host("example.com").is_empty());
+
+        let exc_only = HtmlRules::new(vec![HtmlSpec::parse("example.com#@#^script").unwrap()]);
+        assert!(exc_only.is_empty());
+        assert!(!exc_only.applies("example.com"));
+
+        let rules = HtmlRules::new(vec![
+            HtmlSpec::parse("a.example,~skip.a.example##^script:has-text(x)").unwrap(),
+            HtmlSpec::parse("shop.*##^script:has-text(y)").unwrap(),
+            HtmlSpec::parse("wild*card.example##^div.ad").unwrap(),
+            HtmlSpec::parse(r"/^promo\d+\.example$/##^div.promo").unwrap(),
+            HtmlSpec::parse("a.example#@#^script:has-text(x)").unwrap(),
+            HtmlSpec::parse("#@#^div.global").unwrap(),
+        ]);
+        assert!(!rules.is_empty());
+        for host in [
+            "a.example",
+            "sub.a.example",
+            "skip.a.example",
+            "sub.skip.a.example",
+            "shop.co.uk",
+            "www.shop.de",
+            "myshop.com",
+            "wild123card.example",
+            "promo42.example",
+            "promo.example",
+            "unrelated.org",
+            "",
+        ] {
+            let expected = rules.for_host(host).iter().any(|rule| !rule.spec.exception);
+            assert_eq!(rules.applies(host), expected, "host={host}");
+        }
     }
 }

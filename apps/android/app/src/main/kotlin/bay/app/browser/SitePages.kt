@@ -17,9 +17,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import bay.app.AppModel
 import bay.app.Strings
-import bay.core.BrowserAction
 import bay.core.BrowserTab
 import bay.core.isWebUrl
 import bay.core.linkDomain
@@ -185,7 +183,7 @@ private fun Permissions(browser: BrowserModel, strings: Strings) {
         ActionRow(
             strings.t("site.repair.permissions"), "site-repair-permissions", icon = BayIcon.TUNE,
             detail = strings.t("site.repair.permissions.note"),
-        ) { repairs.run(BrowserAction.REPAIR_PERMISSIONS) { browser.resetPagePermissions() } }
+        ) { repairs.run { browser.resetPagePermissions() } }
     }
 }
 
@@ -243,15 +241,15 @@ internal fun repairPage(browser: BrowserModel, strings: Strings, back: (() -> Un
         BayText(repairs.host, Modifier.padding(horizontal = Space.lg).padding(bottom = Space.sm), variant = TextVariant.HEADLINE)
         RowGroup {
             ActionRow(strings.t("site.repair.reload"), "site-repair-reload", icon = BayIcon.RELOAD) {
-                repairs.run(BrowserAction.REPAIR_RELOAD) { browser.repairReload() }
+                repairs.run { browser.repairReload() }
             }
             if (browser.blocking == PageBlocking.ON) {
                 ActionRow(strings.t("site.repair.blocking"), "site-repair-blocking", icon = BayIcon.SHIELD) {
-                    repairs.run(BrowserAction.REPAIR_BLOCKER) { browser.restoreOriginal() }
+                    repairs.run { browser.restoreOriginal() }
                 }
             }
             ActionRow(strings.t("site.repair.display"), "site-repair-display", icon = BayIcon.FONT) {
-                repairs.run(BrowserAction.REPAIR_DISPLAY) {
+                repairs.run {
                     browser.changeSiteSetting {
                         it.copy(textSize = null, reader = false, desktopMode = false, font = null, fullscreen = false, forceDark = false)
                     }
@@ -273,7 +271,7 @@ internal fun clearSitePage(browser: BrowserModel, strings: Strings, back: (() ->
         }
         RowGroup {
             ActionRow(title, "site-repair-confirm", icon = BayIcon.DELETE, destructive = true) {
-                repairs.run(BrowserAction.REPAIR_CLEAR) { browser.clearSiteData(repairs.url, repairs.tab.id, repairs.tab.spaceId) }
+                repairs.run { browser.clearSiteData(repairs.url, repairs.tab.id, repairs.tab.spaceId) }
             }
             ActionRow(strings.t("pageRequest.cancel"), "site-repair-cancel", icon = BayIcon.CLOSE) { back?.invoke() }
         }
@@ -282,10 +280,9 @@ internal fun clearSitePage(browser: BrowserModel, strings: Strings, back: (() ->
 
 /** Repairs meant for one page of one tab: once another is showing there, they do nothing. */
 private class SiteRepairs(private val browser: BrowserModel, val tab: BrowserTab, val url: String, val host: String) {
-    fun run(action: BrowserAction, perform: () -> Unit) {
+    fun run(perform: () -> Unit) {
         val now = browser.activeTab
         if (now?.id != tab.id || now.spaceId != tab.spaceId || browser.activeUrl != url) return
-        if (!tab.private) browser.app.telemetry.browserAction(action, AppModel.now())
         browser.panel = null
         perform()
     }
