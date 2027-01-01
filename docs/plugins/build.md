@@ -34,8 +34,9 @@ The JSON report includes logs, result, error, elapsed time and heap usage. A sec
 results and detailed errors. The CLI uses the adjacent source map for error locations when available.
 Failures exit with status 1. Ctrl-C cancels the child.
 
-The runner allows 1 MiB of source, a 16 MiB heap, a 512 KiB stack, 250 ms of execution and two seconds for
-the exchange. Reports are limited to 128 KiB. Logs truncate after 32 lines and skip messages over 512 bytes.
+The runner allows 1 MiB of source, a 16 MiB heap and a 512 KiB stack. Each turn gets 250 ms of JavaScript
+execution. Waiting for the CLI to handle a request counts toward the two-second limit for the entire
+exchange. Reports are limited to 128 KiB. Logs truncate after 32 lines and skip messages over 512 bytes.
 
 ## Manage plugins on the desktop
 

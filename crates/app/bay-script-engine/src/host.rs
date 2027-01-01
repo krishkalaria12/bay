@@ -84,7 +84,8 @@ struct Bridge<R, W> {
     failed: bool,
     logs: Vec<String>,
     truncated: bool,
-    deadline: Instant,
+    deadline: Rc<Cell<Instant>>,
+    scratch: bool,
 }
 
 impl<R: BufRead, W: Write> Bridge<R, W> {
@@ -92,7 +93,7 @@ impl<R: BufRead, W: Write> Bridge<R, W> {
         if self.failed {
             return Err(io::Error::other("plugin turn is closed"));
         }
-        if Instant::now() >= self.deadline {
+        if Instant::now() >= self.deadline.get() {
             return Ok(r#"{"error":"execution deadline exceeded"}"#.into());
         }
         if self.calls >= MAX_CALLS {
@@ -109,9 +110,15 @@ impl<R: BufRead, W: Write> Bridge<R, W> {
         if request.len() > MAX_OUTPUT {
             return Ok(r#"{"error":"plugin request too large"}"#.into());
         }
+        let waiting = self.scratch.then(Instant::now);
         write_frame(&mut self.output, &request)?;
         let frame = read_frame(&mut self.input, MAX_INPUT)?
             .ok_or_else(|| io::Error::other("missing plugin reply"))?;
+        // Scratch file operations can block on the parent for longer than TURN.
+        // The CLI still caps the entire exchange, including these waits, at two seconds.
+        if let Some(waiting) = waiting {
+            self.deadline.set(self.deadline.get() + waiting.elapsed());
+        }
         if !frame.as_object().is_some_and(|o| {
             o.len() == 1 && (o.contains_key("ok") || o.get("error").is_some_and(Value::is_string))
         }) {
@@ -153,6 +160,7 @@ fn run(
     output: impl Write + 'static,
     scratch: bool,
 ) -> io::Result<()> {
+    let deadline = Rc::new(Cell::new(Instant::now()));
     let bridge = Rc::new(RefCell::new(Bridge {
         input,
         output,
@@ -160,7 +168,8 @@ fn run(
         failed: false,
         logs: Vec::new(),
         truncated: false,
-        deadline: Instant::now(),
+        deadline: deadline.clone(),
+        scratch,
     }));
     let setup_error = |error: rquickjs::Error| io::Error::other(error.to_string());
     let runtime = Runtime::new().map_err(setup_error)?;
@@ -209,13 +218,10 @@ fn run(
             return Err(io::Error::other("invalid plugin turn"));
         }
         let started = Instant::now();
-        let deadline = started + TURN;
-        {
-            let mut channel = bridge.borrow_mut();
-            channel.calls = 0;
-            channel.deadline = deadline;
-        }
-        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+        deadline.set(started + TURN);
+        bridge.borrow_mut().calls = 0;
+        let interrupt = deadline.clone();
+        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= interrupt.get())));
         // A dormant continuation could otherwise be resumed under a later user gesture.
         // Retain a bounded set until the job queue drains, including promises detached
         // from the return value. Never carry a pending promise into another invocation.
@@ -299,7 +305,7 @@ fn run(
         if channel.failed {
             return Err(io::Error::other("plugin transport closed"));
         }
-        let (value, error) = if Instant::now() >= deadline {
+        let (value, error) = if Instant::now() >= deadline.get() {
             fatal = true;
             (Value::Null, Some("execution deadline exceeded".to_owned()))
         } else if let Err(error) = result {
@@ -563,6 +569,32 @@ mod tests {
             assert_eq!(replies.len(), 1);
             assert!(replies[0]["error"].is_string());
         }
+    }
+
+    #[test]
+    fn scratch_allows_a_slow_host_reply_without_timing_out_javascript() {
+        struct SlowReply(Cursor<&'static [u8]>);
+
+        impl Read for SlowReply {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.0.position() == 0 {
+                    std::thread::sleep(TURN);
+                }
+                self.0.read(buf)
+            }
+        }
+
+        let start =
+            json!({"kind":"start","source":"console.log(await bay.storage.get({key:'count'}))"});
+        let input =
+            Cursor::new(format!("{start}\n")).chain(SlowReply(Cursor::new(b"{\"ok\":42}\n")));
+        let sink = Sink::default();
+        run(BufReader::new(input), sink.clone(), true).unwrap();
+        let output = sink.0.borrow();
+        let report: crate::scratch::Report =
+            serde_json::from_slice(output.split(|byte| *byte == b'\n').nth(1).unwrap()).unwrap();
+        assert_eq!(report.error, None);
+        assert_eq!(report.logs, ["42"]);
     }
 
     #[test]
