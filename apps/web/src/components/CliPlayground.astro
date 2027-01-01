@@ -127,7 +127,6 @@ const copyOf = (lines: Line[]) =>
             <button
               type="button"
               data-copy={copyOf(tabs[0]!.lines)}
-              data-track="cli_copy"
               data-cli-copy
               class="ml-auto inline-flex h-8 shrink-0 items-center rounded-full border border-white/12 px-3 font-mono text-[11.5px] text-night-ink/85 transition hover:border-white/30 hover:text-white sm:ml-0"
             >
@@ -233,7 +232,7 @@ const copyOf = (lines: Line[]) =>
 </style>
 
 <script>
-  import { reducedMotion, track } from "../scripts/site-motion";
+  import { reducedMotion } from "../scripts/site-motion";
 
   function initCli() {
     const root = document.querySelector<HTMLElement>("[data-cli]");
@@ -348,7 +347,6 @@ const copyOf = (lines: Line[]) =>
       t.addEventListener("click", () => {
         if (i === current) return;
         select(i);
-        track("cli_example");
       }),
     );
     root.querySelector('[role="tablist"]')?.addEventListener("keydown", (e) => {
@@ -364,7 +362,6 @@ const copyOf = (lines: Line[]) =>
         agentPinned = true;
         window.clearInterval(agentTimer);
         setAgent(i);
-        track("mcp_agent");
       }),
     );
 

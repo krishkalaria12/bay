@@ -862,10 +862,10 @@
     },
     "site_vital": {
       "group": "Even with sharing off",
-      "line": "The website records page speed and layout stability.",
+      "line": "The website measures how long the largest visible image or text block takes to appear.",
       "fields": {
         "value": "number",
-        "metric": ["LCP", "CLS", "INP", "FCP", "TTFB"]
+        "metric": ["LCP"]
       }
     },
     "site_error": {
@@ -873,13 +873,6 @@
       "line": "The website counts script errors by category.",
       "fields": {
         "kind": ["script", "promise"]
-      }
-    },
-    "site_interaction": {
-      "group": "Even with sharing off",
-      "line": "The website counts which of its demos you use, such as switching a space or copying a command.",
-      "fields": {
-        "kind": ["space_switch", "tour_slide", "tour_inspect", "bench_metric", "cli_example", "cli_copy", "mcp_agent"]
       }
     },
     "split_view_opened": {
