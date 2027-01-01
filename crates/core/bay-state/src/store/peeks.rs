@@ -215,7 +215,7 @@ impl Browser {
         self.remember_peek_actions(window_id, &peek.tab_id);
         self.tabs[&peek.tab_id].peek_of = None;
         let tab = &self.tabs[&peek.tab_id];
-        self.opened.tabs += usize::from(!is_incognito_space(&tab.space_id));
+        self.opened += usize::from(!is_incognito_space(&tab.space_id));
         let key = self.space_list_key(&tab.space_id);
         let at = self.insertion_index(self.list_ids(&key), tab, background);
         let opener = tab.opener_id.clone();

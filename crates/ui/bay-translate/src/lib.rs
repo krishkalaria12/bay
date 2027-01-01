@@ -3,7 +3,7 @@
 pub mod view;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use bay_host::{AppHost, HostExt, Toast};
@@ -22,13 +22,6 @@ pub trait TranslateHost: AppHost {
 
 pub type Host = std::rc::Rc<dyn TranslateHost>;
 
-#[derive(PartialEq)]
-enum RuleDecision {
-    // Automatic matching has finished or the person took over.
-    Done,
-    Applied,
-}
-
 struct Request {
     generation: u64,
     space: String,
@@ -41,7 +34,7 @@ struct State {
     requests: HashMap<String, Request>,
     private_rules: HashMap<String, model::TranslationRules>,
     // Repeated navigation reports must not undo Show Original.
-    decided: HashMap<String, RuleDecision>,
+    decided: HashSet<String>,
     seq: u64,
     progress: model::ProgressToasts,
     #[cfg(debug_assertions)]
@@ -260,7 +253,7 @@ pub fn detect(host: &Host, tab: &str, cx: &mut App) {
             .live
             .get(tab)
             .is_some_and(|live| live.is_loading)
-        || STATE.with_borrow(|s| s.decided.contains_key(tab))
+        || STATE.with_borrow(|s| s.decided.contains(tab))
     {
         return;
     }
@@ -268,7 +261,6 @@ pub fn detect(host: &Host, tab: &str, cx: &mut App) {
         return;
     };
     let generation = request(host, tab, cx);
-    let period = period(host, tab, cx);
     if model::site_of(&url).is_empty() {
         STATE.with_borrow_mut(|s| s.tabs.clear(tab));
         return;
@@ -276,12 +268,8 @@ pub fn detect(host: &Host, tab: &str, cx: &mut App) {
     if plan(host.store(cx), tab, "", None).excluded {
         STATE.with_borrow_mut(|s| {
             s.tabs.clear(tab);
-            s.decided.insert(tab.to_owned(), RuleDecision::Done);
+            s.decided.insert(tab.to_owned());
         });
-        host.finished(
-            period,
-            bay_host::FeatureOutcome::TranslationRule("excluded"),
-        );
         cx.refresh_windows();
         return;
     }
@@ -339,23 +327,11 @@ pub fn detect(host: &Host, tab: &str, cx: &mut App) {
                 s.tabs.detected(&tab, sample.active, source);
                 s.tabs.needs_download(&tab, status == "supported");
                 if saved.is_some() {
-                    s.decided.insert(tab.clone(), RuleDecision::Done);
+                    s.decided.insert(tab.clone());
                 }
             });
-            if saved.is_some() && !sample.active {
-                if choice.apply {
-                    start(&host, &tab, &target, Some((from.to_owned(), probe)), cx);
-                } else if choice.excluded {
-                    host.finished(
-                        period,
-                        bay_host::FeatureOutcome::TranslationRule("excluded"),
-                    );
-                } else if choice.target == saved {
-                    host.finished(
-                        period,
-                        bay_host::FeatureOutcome::TranslationRule("unsupported"),
-                    );
-                }
+            if saved.is_some() && !sample.active && choice.apply {
+                start(&host, &tab, &target, Some((from.to_owned(), probe)), cx);
             }
             cx.refresh_windows();
         });
@@ -384,7 +360,7 @@ pub fn follow(browser: &bay_state::Browser, cx: &mut App) {
         });
         let requests = &s.requests;
         s.tabs.retain(|id| requests.contains_key(id));
-        s.decided.retain(|id, _| requests.contains_key(id));
+        s.decided.retain(|id| requests.contains_key(id));
         s.private_rules
             .retain(|id, _| browser.tabs.contains_key(id) && private(browser, id));
         s.progress.closed(|id| requests.contains_key(id))
@@ -417,14 +393,7 @@ fn toast(host: &Host, tab: &str, title: String, cx: &mut App) {
 /// Show Original cancels pending work before it puts the original text back.
 fn revert(host: &Host, tab: &str, quiet: bool, cx: &mut App) {
     let generation = request(host, tab, cx);
-    let automatic = STATE.with_borrow(|s| s.decided.get(tab) == Some(&RuleDecision::Applied));
     let before = STATE.with_borrow_mut(|s| s.tabs.revert(tab));
-    if !quiet && before.translated && automatic {
-        host.finished(
-            period(host, tab, cx),
-            bay_host::FeatureOutcome::TranslationRule("reverted"),
-        );
-    }
     if !quiet
         && before.translated
         && let Some(source) = before.source
@@ -661,13 +630,13 @@ fn start(host: &Host, tab: &str, target: &str, automatic: Option<(String, String
     let window = host.store(cx).tabs[tab].window_id.clone();
     STATE.with_borrow_mut(|s| {
         s.tabs.revert(tab);
-        s.decided.insert(tab.to_owned(), RuleDecision::Done);
+        s.decided.insert(tab.to_owned());
         s.progress.start(tab, &window, generation);
     });
     let period = period(host, tab, cx);
     let (host, tab, target) = (host.clone(), tab.to_owned(), target.to_owned());
     cx.spawn(async move |cx| {
-        let outcome = run(&host, &tab, &target, generation, period, automatic, cx).await;
+        let outcome = run(&host, &tab, &target, generation, automatic, cx).await;
         cx.update(|cx| {
             hide_progress(
                 STATE.with_borrow_mut(|s| s.progress.finish(&tab, generation)),
@@ -677,7 +646,7 @@ fn start(host: &Host, tab: &str, target: &str, automatic: Option<(String, String
                 return;
             }
             if !matches!(outcome, Outcome::Stopped) {
-                host.finished(period, bay_host::FeatureOutcome::Translated(false));
+                host.finished(period, bay_host::FeatureOutcome::TranslationFailed);
             }
             if let Some(title) = model::outcome_text(&outcome, language_name) {
                 toast(&host, &tab, title, cx);
@@ -693,7 +662,6 @@ async fn run(
     tab: &str,
     target: &str,
     generation: u64,
-    period: Option<u64>,
     automatic: Option<(String, String)>,
     cx: &mut AsyncApp,
 ) -> Outcome {
@@ -739,12 +707,6 @@ async fn run(
             )
         });
         if !choice.apply {
-            let outcome = if choice.excluded {
-                "excluded"
-            } else {
-                "unsupported"
-            };
-            host.finished(period, bay_host::FeatureOutcome::TranslationRule(outcome));
             return Outcome::Stopped;
         }
     }
@@ -794,7 +756,7 @@ async fn run(
                 break;
             }
             // A page can start with no visible passages. Keep watching until
-            // one was actually written before offering a rule or reporting it.
+            // one was actually written before offering a rule.
             cx.background_executor()
                 .timer(Duration::from_millis(model::FOLLOW_MS))
                 .await;
@@ -814,14 +776,7 @@ async fn run(
     }
     STATE.with_borrow_mut(|s| {
         s.tabs.translated(tab, &job.token);
-        if auto {
-            s.decided.insert(tab.to_owned(), RuleDecision::Applied);
-        }
     });
-    if auto {
-        host.finished(period, bay_host::FeatureOutcome::TranslationRule("applied"));
-    }
-    host.finished(period, bay_host::FeatureOutcome::Translated(true));
     cx.update(|cx| {
         hide_progress(
             STATE.with_borrow_mut(|s| s.progress.finish(tab, generation)),

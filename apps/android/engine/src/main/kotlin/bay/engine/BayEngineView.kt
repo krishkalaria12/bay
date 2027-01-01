@@ -46,8 +46,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   private var tabIsPrivate = false
   private var disposed = false
   private var startedLoading = false
-  /** A saved page came back, so `initialUrl` must not load over it. */
-  private var restoredState = false
+  private var pendingRestore: Any? = null
   /** What to open once the tab exists: an address `load` was given, or else the initial one. */
   private var pendingLoad: String? = null
   private var pendingInitial: String? = null
@@ -126,7 +125,6 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       cancelPageRequests()
       destroyTab()
       startedLoading = false
-      restoredState = false
       wasLoading = false
       // A saved session from the previous profile must not start a second navigation here.
       createTab(restore = false)
@@ -310,7 +308,10 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     set(value) {
       if (field == value) return
       field = value
-      if (tab != null && !startedLoading) restoreState()
+      if (tab != null && !startedLoading) {
+        restoreState()
+        openInitialUrl()
+      }
     }
 
   init {
@@ -363,14 +364,15 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       lastActive = this
       created.showPage()
     }
-    if (restore) restoreState()
-    val address = pendingLoad ?: pendingInitial?.takeUnless { restoredState }
+    val address = pendingLoad
     pendingLoad = null
-    pendingInitial = null
-    if (address != null) load(address)
+    if (address != null) return load(address)
+    if (restore) restoreState()
+    openInitialUrl()
   }
 
   private fun destroyTab() {
+    pendingRestore = null
     val closing = tab ?: return
     gestures.cancel()
     // Sleeping another tab must not dismiss the visible page's system file picker.
@@ -390,6 +392,8 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   fun load(address: String) {
     check(!disposed) { "This page view has been disposed." }
     require(isWebUrl(Uri.parse(address))) { "Only HTTP and HTTPS addresses can be opened." }
+    pendingRestore = null
+    pendingInitial = null
     startedLoading = true
     val current = tab
     if (current == null) {
@@ -410,19 +414,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   /** Loads once, when the view is created, unless a navigation already started. Invalid addresses are ignored. */
   fun loadInitial(address: String?) {
     if (startedLoading || disposed || address.isNullOrEmpty() || !isWebUrl(Uri.parse(address))) return
-    if (tab == null) {
-      pendingInitial = address
-      return
-    }
-    post {
-      if (startedLoading || disposed) return@post
-      // A restored page supplies its own address and history; only fall back if the engine drops it.
-      if (restoredState) {
-        postDelayed({ if (!startedLoading && !disposed && tab?.url.isNullOrEmpty()) load(address) }, 1_000)
-        return@post
-      }
-      load(address)
-    }
+    pendingInitial = address
+    if (tab != null) post { openInitialUrl() }
+  }
+
+  private fun openInitialUrl() {
+    if (!disposed && !startedLoading && pendingRestore == null && tab != null) pendingInitial?.let(::load)
   }
 
   fun goBack() {
@@ -458,6 +455,8 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   }
 
   fun stop() {
+    pendingRestore = null
+    pendingInitial = null
     gestures.abortRefresh()
     tab?.stop()
     emitState()
@@ -478,25 +477,38 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
   /** Restores the tab's back/forward history before its first load. */
   private fun restoreState() {
-    val current = tab ?: return
-    val state = if (isPrivate) {
-      privateHistory.also { privateHistory = null } ?: return
-    } else {
-      val bytes = BayEngineTabStates.load(context, stateKey ?: return, profile) ?: return
-      String(bytes, Charsets.UTF_8)
+    pendingRestore = null
+    if (isPrivate) {
+      val history = privateHistory
+      privateHistory = null
+      if (history != null) restoreHistory(history)
+      return
     }
-    if (!current.restoreState(state)) return
+    val key = stateKey ?: return
+    val request = Any()
+    pendingRestore = request
+    BayEngineTabStates.load(context, key, profile) { state ->
+      // A navigation, profile change or disposal retires the request, even if the tab ID is reused.
+      if (pendingRestore !== request) return@load
+      pendingRestore = null
+      if (state != null) restoreHistory(state)
+      openInitialUrl()
+    }
+  }
+
+  private fun restoreHistory(state: String) {
+    if (tab?.restoreState(state) != true) return
     startedLoading = true
-    restoredState = true
+    pendingInitial = null
     emitState()
   }
 
   /** Saves the page state for `stateKey` now; private tabs leave nothing behind. */
   fun saveState() {
-    if (disposed || isPrivate || interrupted) return
+    if (disposed || isPrivate || interrupted || pendingRestore != null) return
     val key = stateKey ?: return
     val state = tab?.saveState() ?: return
-    BayEngineTabStates.save(context, key, profile, state.toByteArray(Charsets.UTF_8))
+    BayEngineTabStates.save(context, key, profile, state)
   }
 
   /** The compositor is about to move to a preview. Keep this frame in memory, including in private tabs. */

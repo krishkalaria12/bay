@@ -45,7 +45,6 @@ pub trait StoreAccess: Send + Sync {
     /// Whether the browsing state has been read: before, it's empty, which would read as everything deleted.
     fn ready(&self) -> bool;
     fn dispatch(&self, action: Action);
-    fn skipped(&self, _kind: &'static str, _count: usize) {}
     fn reading_percent(&self, _tab: &str, _url: &str) -> i32 {
         0
     }
@@ -348,31 +347,15 @@ impl<'a> RawBookmarkRef<'a> {
     }
 }
 
-fn skipped(
-    store: &dyn StoreAccess,
-    kind: &'static str,
-    view: &IndexMap<String, Value>,
-    changed: &IndexSet<String>,
-    kept: HashSet<String>,
-) -> HashSet<String> {
-    let missing: HashSet<_> = view
-        .keys()
+fn missing_keys(view: &IndexMap<String, Value>, kept: HashSet<String>) -> HashSet<String> {
+    view.keys()
         .filter(|key| !kept.contains(*key))
         .cloned()
-        .collect();
-    let count = missing.iter().filter(|key| changed.contains(*key)).count();
-    if count > 0 {
-        store.skipped(kind, count);
-    }
-    missing
+        .collect()
 }
 
 impl Adapter for BookmarksAdapter {
-    fn not_stored(
-        &self,
-        view: &IndexMap<String, Value>,
-        changed: &IndexSet<String>,
-    ) -> HashSet<String> {
+    fn not_stored(&self, view: &IndexMap<String, Value>) -> HashSet<String> {
         let data = self.store.shared_data();
         let kept = data
             .bookmarks
@@ -382,7 +365,7 @@ impl Adapter for BookmarksAdapter {
             .filter(|id| *id != BOOKMARKS_ROOT && *id != SYNC_BAR)
             .map(|id| format!("bm:{id}"))
             .collect();
-        skipped(self.store.as_ref(), "bookmarks", view, changed, kept)
+        missing_keys(view, kept)
     }
 
     fn prefix(&self) -> &str {
@@ -849,11 +832,7 @@ fn history_record(entry: &crate::store::HistoryEntry, known: Option<&HistoryValu
 }
 
 impl Adapter for HistoryAdapter {
-    fn not_stored(
-        &self,
-        view: &IndexMap<String, Value>,
-        changed: &IndexSet<String>,
-    ) -> HashSet<String> {
+    fn not_stored(&self, view: &IndexMap<String, Value>) -> HashSet<String> {
         let data = self.store.shared_data();
         let kept = data
             .history
@@ -861,7 +840,7 @@ impl Adapter for HistoryAdapter {
             .filter(|entry| entry.space_id == self.space_id)
             .map(|entry| format!("h:{}", entry.url))
             .collect();
-        skipped(self.store.as_ref(), "history", view, changed, kept)
+        missing_keys(view, kept)
     }
 
     fn prefix(&self) -> &str {
@@ -1278,11 +1257,7 @@ impl PinsAdapter {
 }
 
 impl Adapter for PinsAdapter {
-    fn not_stored(
-        &self,
-        view: &IndexMap<String, Value>,
-        changed: &IndexSet<String>,
-    ) -> HashSet<String> {
+    fn not_stored(&self, view: &IndexMap<String, Value>) -> HashSet<String> {
         let data = self.store.shared_data();
         let kept = data
             .pinned_sites
@@ -1296,7 +1271,7 @@ impl Adapter for PinsAdapter {
                     .map(|folder| format!("pin:g:{}", folder.id)),
             )
             .collect();
-        skipped(self.store.as_ref(), "pins", view, changed, kept)
+        missing_keys(view, kept)
     }
 
     fn prefix(&self) -> &str {

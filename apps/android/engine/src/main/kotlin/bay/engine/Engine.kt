@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.net.Uri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import bay.core.DownloadEvent
 import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
@@ -17,12 +20,17 @@ import org.chromium.base.ApkInfo
  */
 object Engine {
   private var hostRef: WeakReference<EngineHost>? = null
+  private val flushSessions = LifecycleEventObserver { _, event ->
+    if (event == Lifecycle.Event.ON_STOP) BayEngineTabStates.flush()
+  }
 
   /** The activity the engine starts pickers, intents and permission requests from. The activity sets it in onCreate. */
   var host: EngineHost?
     get() = hostRef?.get()
     set(value) {
+      (hostRef?.get()?.currentActivity as? LifecycleOwner)?.lifecycle?.removeObserver(flushSessions)
       hostRef = value?.let(::WeakReference)
+      (value?.currentActivity as? LifecycleOwner)?.lifecycle?.addObserver(flushSessions)
     }
 
   /**
@@ -92,8 +100,7 @@ object Engine {
         }
         try {
           BayEngineSnapshots.clear(context)
-          BayEngineTabStates.clear(context)
-          continuation.resume(Unit)
+          BayEngineTabStates.clear(context, continuation::resumeWith)
         } catch (failure: Exception) {
           continuation.resumeWithException(failure)
         }

@@ -53,23 +53,22 @@ pub fn actions(b: &Browser, window: &str) -> Vec<BarAction> {
     })
 }
 
-pub fn press(window: &str, id: &str, cx: &mut App) -> bool {
+pub fn press(window: &str, id: &str, cx: &mut App) {
     let Some(desktop) = MODEL.with_borrow(|m| m.desktop.clone()) else {
-        return false;
+        return;
     };
     if !actions(desktop.store(cx), window)
         .iter()
         .any(|row| row.id == id)
     {
-        return false;
+        return;
     }
     if let Some((plugin, button)) = id
         .strip_prefix(addons::BUTTON)
         .and_then(|s| s.split_once(':'))
     {
         toolbar::press(window, plugin, button, cx);
-        true
     } else {
-        run_choice(window, id, Source::CommandBar, None, cx)
+        run_choice(window, id, Source::CommandBar, None, cx);
     }
 }

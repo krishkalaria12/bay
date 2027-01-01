@@ -51,13 +51,12 @@ pub fn actions(window: &str, cx: &App) -> Vec<BarAction> {
         .collect()
 }
 
-pub fn press(window: &str, id: &str, cx: &mut App) -> bool {
+pub fn press(window: &str, id: &str, cx: &mut App) {
     let Some((_, tab_state)) = available(window, Some(id), cx)
         .into_iter()
         .find(|(row, _)| row.id.strip_prefix(addons::EXTENSION) == Some(id))
     else {
-        return false;
+        return;
     };
     activate(window, id, anchor(window, id), Some(tab_state), cx);
-    true
 }

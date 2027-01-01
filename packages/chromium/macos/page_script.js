@@ -1343,15 +1343,99 @@
       return node.matches(selector) ? [node] : [];
     };
 
+    const analyzeSelector = (selector) => {
+      const attrs = new Set();
+      let anyAttr = false;
+      let hasEmpty = false;
+      let simpleCompound = true;
+      let hasSibling = false;
+      let inBracket = false;
+      let quote = "";
+      let bracketStart = -1;
+      const trimmed = selector.trim();
+
+      if (!trimmed) return { attrs, anyAttr: true, hasEmpty: true, simpleCompound: false, hasSibling: true, hasScope: false };
+      const hasScope = /:scope\b/i.test(trimmed);
+
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i];
+
+        if (quote) {
+          if (ch === "\\") i++;
+          else if (ch === quote) quote = "";
+          continue;
+        }
+
+        if (inBracket) {
+          if (ch === '"' || ch === "'") quote = ch;
+          else if (ch === "]") {
+            const inner = trimmed.slice(bracketStart, i).trim();
+            const nameMatch = /^([a-zA-Z_][a-zA-Z0-9_:-]*)/.exec(inner);
+
+            if (nameMatch) attrs.add(nameMatch[1].toLowerCase());
+            else anyAttr = true;
+            inBracket = false;
+          }
+          continue;
+        }
+
+        if (ch === "\\") {
+          anyAttr = true;
+          simpleCompound = false;
+          i++;
+        } else if (ch === "[") {
+          inBracket = true;
+          bracketStart = i + 1;
+        } else if (ch === ".") {
+          attrs.add("class");
+        } else if (ch === "#") {
+          attrs.add("id");
+        } else if (ch === ":") {
+          anyAttr = true;
+          simpleCompound = false;
+
+          if (/^:empty\b/i.test(trimmed.slice(i))) hasEmpty = true;
+        } else if (ch === "+" || ch === "~") {
+          hasSibling = true;
+          simpleCompound = false;
+        } else if (ch === ">") {
+          simpleCompound = false;
+        } else if (/\s/.test(ch)) {
+          let prev = i - 1;
+
+          while (prev >= 0 && /\s/.test(trimmed[prev])) prev--;
+          let next = i + 1;
+
+          while (next < trimmed.length && /\s/.test(trimmed[next])) next++;
+
+          if (trimmed[prev] !== "," && trimmed[next] !== ",") simpleCompound = false;
+          i = next - 1;
+        }
+      }
+
+      if (inBracket || quote) {
+        anyAttr = true;
+        simpleCompound = false;
+      }
+
+      return { attrs, anyAttr, hasEmpty, simpleCompound, hasSibling, hasScope };
+    };
+
     const operator = ({ type, arg }, index) => {
       if (!isStr(arg)) throw new Error("no procedural argument");
 
-      if (type === "css-selector") return (nodes) => nodes.flatMap((node) => select(node, arg, index === 0));
+      if (type === "css-selector") {
+        return (nodes, ctx) => {
+          if (nodes.length === 1 && nodes[0] === document) return ctx.qsa(arg);
+
+          return nodes.flatMap((node) => select(node, arg, index === 0));
+        };
+      }
 
       if (type === "has-text") {
         const regex = pattern(arg);
 
-        return (nodes) => nodes.filter((node) => regex.test(node.textContent));
+        return (nodes, ctx) => nodes.filter((node) => regex.test(ctx.text(node)));
       }
 
       if (type === "min-text-length") {
@@ -1359,13 +1443,7 @@
 
         if (!Number.isInteger(min) || min < 0) throw new Error("invalid text length");
 
-        return (nodes) => nodes.filter((node) => node.textContent.length >= min);
-      }
-
-      if (type === "matches-path") {
-        const regex = pattern(arg.replace(/\P{ASCII}/gu, (c) => encodeURIComponent(c)));
-
-        return (nodes) => (regex.test(location.pathname + location.search) ? nodes : []);
+        return (nodes, ctx) => nodes.filter((node) => ctx.text(node).length >= min);
       }
 
       if (type === "matches-attr") {
@@ -1373,8 +1451,11 @@
         const equal = attribute.indexOf("=");
         const name = pattern(equal < 0 ? attribute : attribute.slice(0, equal), true);
         const value = equal < 0 ? null : pattern(attribute.slice(equal + 1), true);
+        const fn = (nodes) =>
+          nodes.filter((node) => node.getAttributeNames?.().some((key) => name.test(key) && (!value || value.test(node.getAttribute(key)))));
+        fn.attrPattern = name;
 
-        return (nodes) => nodes.filter((node) => node.getAttributeNames?.().some((key) => name.test(key) && (!value || value.test(node.getAttribute(key)))));
+        return fn;
       }
 
       if (["matches-css", "matches-css-before", "matches-css-after"].includes(type)) {
@@ -1388,7 +1469,7 @@
         const pseudoFor = { "matches-css": null, "matches-css-before": "::before", "matches-css-after": "::after" };
         const pseudo = before ? `::${before[1]}` : pseudoFor[type];
 
-        return (nodes) => nodes.filter((node) => node.nodeType === 1 && regex.test(getComputedStyle(node, pseudo).getPropertyValue(property)));
+        return (nodes, ctx) => nodes.filter((node) => node.nodeType === 1 && regex.test(ctx.style(node, pseudo).getPropertyValue(property)));
       }
 
       if (type === "upward") {
@@ -1435,6 +1516,7 @@
     };
 
     const rules = [];
+    const probe = document.createElement("span");
 
     for (const entry of encoded) {
       try {
@@ -1446,7 +1528,6 @@
         if (!["style", "remove", "remove-attr", "remove-class"].includes(action.type)) continue;
 
         if (action.type !== "remove" && !isStr(action.arg)) continue;
-        const probe = document.createElement("span");
         const styles = [];
 
         if (action.type === "style") {
@@ -1458,7 +1539,106 @@
           }
         }
 
-        rules.push({ operators: rule.selector.map(operator), action, styles, applied: new Map() });
+        const pathPredicates = [];
+        const nonPathSteps = [];
+
+        for (const step of rule.selector) {
+          if (step?.type === "matches-path") {
+            if (!isStr(step.arg)) throw new Error("no procedural argument");
+            pathPredicates.push(pattern(step.arg.replace(/\P{ASCII}/gu, (c) => encodeURIComponent(c))));
+          } else {
+            nonPathSteps.push(step);
+          }
+        }
+
+        const operators = nonPathSteps.map(operator);
+        const attrNames = new Set();
+        const attrPatterns = [];
+        let anyAttr = false;
+        let hasText = false;
+        let hasCss = false;
+        let hasXpath = false;
+        let hasEmpty = false;
+        let hasPostFirstSelector = false;
+        let hasSiblingAfterFirst = false;
+        let sawUpwardOrSibling = false;
+        let textAfterUpwardOrSibling = false;
+        let firstSelector = null;
+        let firstSelectorInfo = null;
+
+        for (let i = 0; i < nonPathSteps.length; i++) {
+          const { type, arg } = nonPathSteps[i];
+
+          if (type === "css-selector") {
+            const info = analyzeSelector(arg);
+
+            if (i === 0) {
+              firstSelector = arg;
+              firstSelectorInfo = info;
+            } else {
+              hasPostFirstSelector = true;
+              if (info.hasSibling) hasSiblingAfterFirst = true;
+
+              if (/^\s*[+~]/.test(arg)) sawUpwardOrSibling = true;
+            }
+            for (const name of info.attrs) attrNames.add(name);
+            if (info.anyAttr) anyAttr = true;
+            if (info.hasEmpty) hasEmpty = true;
+          } else if (type === "upward") {
+            hasPostFirstSelector = true;
+            sawUpwardOrSibling = true;
+
+            if (!/^\d+$/.test(arg.trim())) {
+              const info = analyzeSelector(arg);
+              for (const name of info.attrs) attrNames.add(name);
+              if (info.anyAttr) anyAttr = true;
+              if (info.hasEmpty) hasEmpty = true;
+            }
+          } else if (type === "has-text" || type === "min-text-length") {
+            hasText = true;
+            if (sawUpwardOrSibling) textAfterUpwardOrSibling = true;
+          } else if (type === "matches-attr") {
+            attrPatterns.push(operators[i].attrPattern);
+          } else if (type === "matches-css" || type === "matches-css-before" || type === "matches-css-after") {
+            hasCss = true;
+            anyAttr = true;
+          } else if (type === "xpath") {
+            hasXpath = true;
+            anyAttr = true;
+          }
+        }
+
+        if (action.type === "remove-attr") attrNames.add(action.arg.toLowerCase());
+        else if (action.type === "remove-class") attrNames.add("class");
+
+        const watchesAppliedStyle = action.type === "style";
+        const needsCharacterData = hasText || hasXpath || hasEmpty;
+        const needsAttributes = anyAttr || attrNames.size > 0 || attrPatterns.length > 0 || watchesAppliedStyle;
+        const canTextGate = !!firstSelector && !firstSelectorInfo.hasScope && !firstSelectorInfo.hasEmpty && !hasXpath && !textAfterUpwardOrSibling;
+        const canAttrScope = !!firstSelector && !firstSelectorInfo.hasScope && !firstSelectorInfo.hasSibling && !hasXpath && !hasSiblingAfterFirst;
+        const canIncrementalInsert =
+          !!firstSelector && firstSelectorInfo.simpleCompound && !hasXpath && !hasSiblingAfterFirst && (!hasCss || !hasPostFirstSelector);
+
+        rules.push({
+          operators,
+          pathPredicates,
+          action,
+          styles,
+          applied: new Map(),
+          attrNames,
+          attrPatterns,
+          anyAttr,
+          hasText,
+          hasCss,
+          hasXpath,
+          watchesAppliedStyle,
+          needsCharacterData,
+          needsAttributes,
+          firstSelector,
+          canTextGate,
+          canAttrScope,
+          canIncrementalInsert,
+        });
       } catch {}
     }
 
@@ -1466,17 +1646,146 @@
     proceduralOn = true;
     let queued = false;
     let runOnVisible = false;
-    const options = { childList: true, subtree: true, attributes: true, characterData: true };
+    let observing = false;
+    let firstRun = true;
+    let lastPath = location.pathname + location.search;
 
-    const observer = new MutationObserver(() => {
-      if (document.hidden) {
-        runOnVisible = true;
-        return;
+    const anyNeedsCharacterData = rules.some((r) => r.needsCharacterData);
+    const anyNeedsAttributes = rules.some((r) => r.needsAttributes);
+    const anyRuleHasAnyAttr = rules.some((r) => r.anyAttr);
+    const anyRuleWatchesStyle = rules.some((r) => r.watchesAppliedStyle);
+    const allExactAttrNames = new Set();
+    const allAttrPatterns = [];
+
+    for (const r of rules) {
+      for (const name of r.attrNames) allExactAttrNames.add(name);
+      for (const pat of r.attrPatterns) allAttrPatterns.push(pat);
+    }
+
+    const options = { childList: true, subtree: true };
+    if (anyNeedsCharacterData) options.characterData = true;
+    if (anyNeedsAttributes) {
+      options.attributes = true;
+
+      if (!anyRuleHasAnyAttr && !allAttrPatterns.length) {
+        const filter = new Set(allExactAttrNames);
+
+        if (anyRuleWatchesStyle) filter.add("style");
+        if (filter.size) options.attributeFilter = [...filter];
       }
-      if (queued) return;
-      queued = true;
-      setTimeout(guard(run), 100);
-    });
+    }
+
+    let dirtyChildList = false;
+    let dirtyChildListFull = false;
+    let dirtyAttributes = false;
+    let dirtyAttrAll = false;
+    let dirtyCharacterData = false;
+    let dirtyTextAll = false;
+    let dirtyPath = false;
+    const dirtyAddedNodes = new Set();
+    const dirtyAttrNames = new Set();
+    const dirtyAttrTargets = new Set();
+    const dirtyTextTargets = new Set();
+    const MAX_TRACKED_NODES = 128;
+    const MAX_TRACKED_MUTATIONS = 64;
+
+    const recordMutations = (records) => {
+      let relevant = false;
+
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i];
+
+        if (record.type === "childList") {
+          if (record.removedNodes?.length) {
+            dirtyChildList = true;
+            dirtyChildListFull = true;
+            relevant = true;
+          }
+
+          if (record.addedNodes?.length) {
+            for (let j = 0; j < record.addedNodes.length; j++) {
+              const node = record.addedNodes[j];
+
+              if (node.nodeType === 1) {
+                dirtyChildList = true;
+                relevant = true;
+
+                if (!dirtyChildListFull) {
+                  dirtyAddedNodes.add(node);
+                  if (dirtyAddedNodes.size > MAX_TRACKED_NODES) dirtyChildListFull = true;
+                }
+              } else if (node.nodeType !== 8) {
+                if (anyNeedsCharacterData) {
+                  dirtyCharacterData = true;
+                  relevant = true;
+
+                  if (!dirtyTextAll) {
+                    const target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
+
+                    if (!target || dirtyTextTargets.size >= MAX_TRACKED_MUTATIONS) dirtyTextAll = true;
+                    else dirtyTextTargets.add(target);
+                  }
+                }
+              }
+            }
+          }
+        } else if (record.type === "characterData") {
+          if (!anyNeedsCharacterData) continue;
+          dirtyCharacterData = true;
+          relevant = true;
+
+          if (!dirtyTextAll) {
+            const target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
+
+            if (!target || dirtyTextTargets.size >= MAX_TRACKED_MUTATIONS) dirtyTextAll = true;
+            else dirtyTextTargets.add(target);
+          }
+        } else if (record.type === "attributes") {
+          if (!anyNeedsAttributes) continue;
+          const name = record.attributeName ? record.attributeName.toLowerCase() : "";
+
+          if (!name) {
+            dirtyAttributes = true;
+            dirtyAttrAll = true;
+            relevant = true;
+            continue;
+          }
+
+          if (
+            !anyRuleHasAnyAttr &&
+            !allExactAttrNames.has(name) &&
+            !allAttrPatterns.some((pat) => pat.test(name)) &&
+            !(anyRuleWatchesStyle && name === "style" && rules.some((r) => r.watchesAppliedStyle && r.applied.has(record.target)))
+          ) {
+            continue;
+          }
+
+          dirtyAttributes = true;
+          relevant = true;
+
+          if (!dirtyAttrAll) {
+            dirtyAttrNames.add(name);
+            if (record.target) dirtyAttrTargets.add(record.target);
+            if (dirtyAttrNames.size >= MAX_TRACKED_MUTATIONS || dirtyAttrTargets.size >= MAX_TRACKED_MUTATIONS) dirtyAttrAll = true;
+          }
+        }
+      }
+
+      return relevant;
+    };
+
+    const observer = new MutationObserver(
+      guard((records) => {
+        if (!recordMutations(records)) return;
+        if (document.hidden) {
+          runOnVisible = true;
+          return;
+        }
+        if (queued) return;
+        queued = true;
+        setTimeout(guard(run), 100);
+      }),
+    );
 
     document.addEventListener(
       "visibilitychange",
@@ -1489,41 +1798,439 @@
       }),
     );
 
+    const EMPTY_TARGETS = new Set();
+
     const run = () => {
       queued = false;
-      // Actions mutate the observed DOM too. Disconnect while applying them to avoid scheduling ourselves forever.
-      observer.disconnect();
 
-      try {
-        for (const rule of rules) {
-          try {
+      if (observing && observer.takeRecords) {
+        const pending = observer.takeRecords();
+        if (pending.length) recordMutations(pending);
+      }
+
+      const currentPath = location.pathname + location.search;
+      if (currentPath !== lastPath) {
+        dirtyPath = true;
+        lastPath = currentPath;
+      }
+
+      const isFirst = firstRun;
+      const hasChildList = dirtyChildList;
+      const childListFull = dirtyChildListFull;
+      const hasAttrs = dirtyAttributes;
+      const attrAll = dirtyAttrAll;
+      const hasCharData = dirtyCharacterData;
+      const textAll = dirtyTextAll;
+      const hasPathChange = dirtyPath;
+
+      const addedSnapshot = !childListFull && dirtyAddedNodes.size ? [...dirtyAddedNodes] : null;
+      const attrNamesSnapshot = !attrAll && dirtyAttrNames.size ? new Set(dirtyAttrNames) : null;
+      const attrTargetsSnapshot = !attrAll && dirtyAttrTargets.size ? new Set(dirtyAttrTargets) : null;
+      const textTargetsSnapshot = !textAll && dirtyTextTargets.size ? [...dirtyTextTargets] : null;
+
+      firstRun = false;
+      dirtyChildList = false;
+      dirtyChildListFull = false;
+      dirtyAttributes = false;
+      dirtyAttrAll = false;
+      dirtyCharacterData = false;
+      dirtyTextAll = false;
+      dirtyPath = false;
+      dirtyAddedNodes.clear();
+      dirtyAttrNames.clear();
+      dirtyAttrTargets.clear();
+      dirtyTextTargets.clear();
+
+      if (!isFirst && !hasChildList && !hasAttrs && !hasCharData && !hasPathChange) {
+        if (!observing) {
+          observer.observe(document, options);
+          observing = true;
+        }
+        return;
+      }
+
+      // Compute minimal added roots for pure childList insertions (skip disconnected or covered descendants).
+      let addedRoots = null;
+      let addedAncestors = null;
+      const pureInsertOnly = !isFirst && hasChildList && !childListFull && !hasAttrs && !hasCharData && !hasPathChange && !!addedSnapshot;
+
+      if (pureInsertOnly) {
+        const set = new Set(addedSnapshot);
+        const roots = [];
+
+        for (let i = 0; i < addedSnapshot.length; i++) {
+          const node = addedSnapshot[i];
+
+          if (!node.isConnected) continue;
+          let p = node.parentElement;
+          let covered = false;
+
+          while (p) {
+            if (set.has(p)) {
+              covered = true;
+              break;
+            }
+            p = p.parentElement;
+          }
+          if (!covered) roots.push(node);
+        }
+
+        if (roots.length) addedRoots = roots;
+      }
+
+      const getAddedAncestors = () => {
+        if (addedAncestors) return addedAncestors;
+        addedAncestors = new Set();
+
+        for (let i = 0; i < addedRoots.length; i++) {
+          let p = addedRoots[i].parentElement;
+
+          while (p && !addedAncestors.has(p)) {
+            addedAncestors.add(p);
+            p = p.parentElement;
+          }
+        }
+
+        return addedAncestors;
+      };
+
+      let textAncestors = null;
+      const getTextAncestors = () => {
+        if (textAncestors) return textAncestors;
+        textAncestors = new Set();
+
+        if (textTargetsSnapshot) {
+          for (let i = 0; i < textTargetsSnapshot.length; i++) {
+            let cur = textTargetsSnapshot[i];
+
+            while (cur && !textAncestors.has(cur)) {
+              textAncestors.add(cur);
+              cur = cur.parentElement;
+            }
+          }
+        }
+
+        return textAncestors;
+      };
+
+      // Per-run READ caches (safe because Phase 1 performs zero DOM writes).
+      const qsaCache = new Map();
+      const qsaAddedCache = new Map();
+      const textCache = new Map();
+      const styleCacheNull = new Map();
+      const styleCacheBefore = new Map();
+      const styleCacheAfter = new Map();
+
+      const ctx = {
+        qsa: (selector) => {
+          let cached = qsaCache.get(selector);
+
+          if (!cached) {
+            cached = [...document.querySelectorAll(selector)];
+            qsaCache.set(selector, cached);
+          }
+
+          return cached;
+        },
+        qsaAdded: (selector) => {
+          let cached = qsaAddedCache.get(selector);
+
+          if (!cached) {
+            cached = [];
+
+            for (let i = 0; i < addedRoots.length; i++) {
+              const root = addedRoots[i];
+
+              if (root.matches(selector)) cached.push(root);
+              if (root.firstElementChild !== null && (root.firstElementChild || root.children?.length)) {
+                const found = root.querySelectorAll(selector);
+
+                for (let j = 0; j < found.length; j++) cached.push(found[j]);
+              }
+            }
+
+            qsaAddedCache.set(selector, cached);
+          }
+
+          return cached;
+        },
+        text: (node) => {
+          let cached = textCache.get(node);
+
+          if (cached === undefined) {
+            cached = node.textContent;
+            textCache.set(node, cached);
+          }
+
+          return cached;
+        },
+        style: (node, pseudo) => {
+          const map = pseudo === "::before" ? styleCacheBefore : pseudo === "::after" ? styleCacheAfter : styleCacheNull;
+          let cached = map.get(node);
+
+          if (!cached) {
+            cached = getComputedStyle(node, pseudo);
+            map.set(node, cached);
+          }
+
+          return cached;
+        },
+      };
+
+      const hasChildElement = (el) => (el.firstElementChild !== undefined ? !!el.firstElementChild : !!el.children?.length);
+
+      const containsNode = (root, node) => {
+        if (root.contains) return root.contains(node);
+        let cur = node;
+
+        while (cur) {
+          if (cur === root) return true;
+          cur = cur.parentElement;
+        }
+
+        return false;
+      };
+
+      const nextSiblingElement = (el) => {
+        if (el.nextElementSibling !== undefined) return el.nextElementSibling;
+        const siblings = el.parentElement?.children;
+
+        if (!siblings) return null;
+        const idx = [...siblings].indexOf(el);
+
+        return idx >= 0 && idx + 1 < siblings.length ? siblings[idx + 1] : null;
+      };
+
+      const queryFirst = (el, selector) => (el.querySelector ? el.querySelector(selector) : el.querySelectorAll(selector)[0]);
+
+      const matchesRuleAttrs = (rule) => {
+        if (!rule.needsAttributes) return false;
+        if (attrAll) return true;
+
+        let nameHit = rule.anyAttr;
+
+        if (!nameHit && attrNamesSnapshot) {
+          for (const name of attrNamesSnapshot) {
+            if (rule.attrNames.has(name)) {
+              nameHit = true;
+              break;
+            }
+
+            for (let i = 0; i < rule.attrPatterns.length; i++) {
+              if (rule.attrPatterns[i].test(name)) {
+                nameHit = true;
+                break;
+              }
+            }
+            if (nameHit) break;
+          }
+
+          if (!nameHit && rule.watchesAppliedStyle && attrNamesSnapshot.has("style") && attrTargetsSnapshot) {
+            for (const target of attrTargetsSnapshot) {
+              if (rule.applied.has(target)) return true;
+            }
+          }
+        }
+
+        if (!nameHit) return false;
+        if (!rule.canAttrScope || !attrTargetsSnapshot) return true;
+
+        const selector = rule.firstSelector;
+
+        for (const el of attrTargetsSnapshot) {
+          if (!el || el.nodeType !== 1 || !el.isConnected) return true;
+          if (rule.applied.has(el) || el.matches(selector)) return true;
+          if (hasChildElement(el)) {
+            if (queryFirst(el, selector)) return true;
+
+            for (const applied of rule.applied.keys()) {
+              if (containsNode(el, applied)) return true;
+            }
+          }
+
+          let ancestor = el.parentElement;
+
+          while (ancestor) {
+            if (rule.applied.has(ancestor) || ancestor.matches(selector)) return true;
+            ancestor = ancestor.parentElement;
+          }
+
+          if (rule.hasCss) {
+            let sib = nextSiblingElement(el);
+            let steps = 0;
+
+            while (sib) {
+              if (++steps > 8) return true;
+              if (rule.applied.has(sib) || sib.matches(selector)) return true;
+              if (hasChildElement(sib) && queryFirst(sib, selector)) return true;
+              sib = nextSiblingElement(sib);
+            }
+          }
+        }
+
+        return false;
+      };
+
+      const matchesRuleText = (rule) => {
+        if (!rule.needsCharacterData) return false;
+        if (textAll || !rule.canTextGate) return true;
+
+        for (const el of getTextAncestors()) {
+          if (el.matches(rule.firstSelector)) return true;
+        }
+
+        return false;
+      };
+
+      // Phase 1: READ — evaluate every rule affected by this batch with zero DOM writes.
+      const evaluated = [];
+
+      for (let r = 0; r < rules.length; r++) {
+        const rule = rules[r];
+
+        try {
+          // Hoisted :matches-path check: skip all DOM queries when the route doesn't match,
+          // while still restoring any styles previously applied on an earlier SPA route.
+          if (rule.pathPredicates.length) {
+            let pathOk = true;
+
+            for (let p = 0; p < rule.pathPredicates.length; p++) {
+              if (!rule.pathPredicates[p].test(currentPath)) {
+                pathOk = false;
+                break;
+              }
+            }
+
+            if (!pathOk) {
+              if (rule.applied.size) evaluated.push({ rule, targets: EMPTY_TARGETS, incremental: false });
+              continue;
+            }
+          }
+
+          let mode = 0; // 0 = skip, 1 = full eval, 2 = incremental insert
+
+          if (isFirst || (hasPathChange && rule.pathPredicates.length)) {
+            mode = 1;
+          } else if (pureInsertOnly) {
+            if (!addedRoots) {
+              mode = 0;
+            } else if (rule.canIncrementalInsert) {
+              let ancestorHit = false;
+
+              for (const anc of getAddedAncestors()) {
+                if (anc.matches(rule.firstSelector)) {
+                  ancestorHit = true;
+                  break;
+                }
+              }
+
+              mode = ancestorHit ? 1 : 2;
+            } else {
+              mode = 1;
+            }
+          } else if (hasChildList) {
+            mode = 1;
+          } else {
+            if (hasAttrs && matchesRuleAttrs(rule)) mode = 1;
+            else if (hasCharData && matchesRuleText(rule)) mode = 1;
+          }
+
+          if (mode === 0) continue;
+
+          if (mode === 2) {
+            let nodes = ctx.qsaAdded(rule.firstSelector);
+
+            for (let i = 1; i < rule.operators.length && nodes.length; i++) nodes = rule.operators[i](nodes, ctx);
+            const targets = new Set();
+
+            for (let i = 0; i < nodes.length; i++) {
+              if (nodes[i].nodeType === 1) targets.add(nodes[i]);
+            }
+
+            // For :matches-css* rules, also re-verify currently applied elements (e.g. :last-child changes).
+            if (rule.hasCss && rule.applied.size) {
+              let existing = [];
+
+              for (const node of rule.applied.keys()) {
+                if (node.isConnected) existing.push(node);
+              }
+
+              for (let i = 1; i < rule.operators.length && existing.length; i++) existing = rule.operators[i](existing, ctx);
+              for (let i = 0; i < existing.length; i++) {
+                if (existing[i].nodeType === 1) targets.add(existing[i]);
+              }
+
+              evaluated.push({ rule, targets, incremental: false });
+            } else if (targets.size) {
+              evaluated.push({ rule, targets, incremental: true });
+            }
+          } else {
             let nodes = [document];
 
-            for (const next of rule.operators) nodes = next(nodes);
-            const targets = new Set(nodes.filter((node) => node.nodeType === 1));
+            for (let i = 0; i < rule.operators.length && nodes.length; i++) nodes = rule.operators[i](nodes, ctx);
+            const targets = new Set();
 
-            for (const [node, previous] of rule.applied) {
-              if (!node.isConnected) {
+            for (let i = 0; i < nodes.length; i++) {
+              if (nodes[i].nodeType === 1) targets.add(nodes[i]);
+            }
+
+            if (targets.size || rule.applied.size) evaluated.push({ rule, targets, incremental: false });
+          }
+        } catch {}
+      }
+
+      // Phase 2: WRITE — only disconnect the MutationObserver if at least one DOM write is actually needed.
+      const ensureDisconnected = () => {
+        if (observing) {
+          observer.disconnect();
+          observing = false;
+        }
+      };
+
+      try {
+        for (let e = 0; e < evaluated.length; e++) {
+          const { rule, targets, incremental } = evaluated[e];
+
+          try {
+            if (!incremental) {
+              for (const [node, previous] of rule.applied) {
+                if (!node.isConnected) {
+                  rule.applied.delete(node);
+                  continue;
+                }
+                if (targets.has(node)) continue;
+
+                for (let i = 0; i < previous.length; i++) {
+                  const [name, value, priority, ownedValue, ownedPriority] = previous[i];
+
+                  if (node.style.getPropertyValue(name) !== ownedValue || node.style.getPropertyPriority(name) !== ownedPriority) continue;
+                  ensureDisconnected();
+
+                  if (value) node.style.setProperty(name, value, priority);
+                  else node.style.removeProperty(name);
+                }
+
                 rule.applied.delete(node);
-                continue;
               }
-              if (targets.has(node)) continue;
-
-              for (const [name, value, priority, ownedValue, ownedPriority] of previous) {
-                if (node.style.getPropertyValue(name) !== ownedValue || node.style.getPropertyPriority(name) !== ownedPriority) continue;
-
-                if (value) node.style.setProperty(name, value, priority);
-                else node.style.removeProperty(name);
-              }
-
-              rule.applied.delete(node);
             }
 
             for (const node of targets) {
-              if (rule.action.type === "remove") node.remove();
-              else if (rule.action.type === "remove-attr") node.removeAttribute(rule.action.arg);
-              else if (rule.action.type === "remove-class") node.classList.remove(rule.action.arg);
-              else {
+              if (!node.isConnected) continue;
+
+              if (rule.action.type === "remove") {
+                ensureDisconnected();
+                node.remove();
+              } else if (rule.action.type === "remove-attr") {
+                if (node.hasAttribute(rule.action.arg)) {
+                  ensureDisconnected();
+                  node.removeAttribute(rule.action.arg);
+                }
+              } else if (rule.action.type === "remove-class") {
+                if (node.classList.contains(rule.action.arg)) {
+                  ensureDisconnected();
+                  node.classList.remove(rule.action.arg);
+                }
+              } else {
                 if (!rule.applied.has(node)) {
                   rule.applied.set(
                     node,
@@ -1537,13 +2244,23 @@
                   );
                 }
 
-                for (const [name, value, priority] of rule.styles) node.style.setProperty(name, value, priority);
+                for (let i = 0; i < rule.styles.length; i++) {
+                  const [name, value, priority] = rule.styles[i];
+
+                  if (node.style.getPropertyValue(name) !== value || node.style.getPropertyPriority(name) !== priority) {
+                    ensureDisconnected();
+                    node.style.setProperty(name, value, priority);
+                  }
+                }
               }
             }
           } catch {}
         }
       } finally {
-        observer.observe(document, options);
+        if (!observing) {
+          observer.observe(document, options);
+          observing = true;
+        }
       }
     };
 
@@ -1551,12 +2268,21 @@
 
     // SPA navigations can change :matches-path() without changing the DOM.
     if (window.navigation)
-      window.navigation.addEventListener("navigatesuccess", () => {
-        if (!queued) {
-          queued = true;
-          setTimeout(guard(run), 0);
-        }
-      });
+      window.navigation.addEventListener(
+        "navigatesuccess",
+        guard(() => {
+          dirtyPath = true;
+
+          if (document.hidden) {
+            runOnVisible = true;
+            return;
+          }
+          if (!queued) {
+            queued = true;
+            setTimeout(guard(run), 0);
+          }
+        }),
+      );
   };
 
   handlers.config = (config) => {

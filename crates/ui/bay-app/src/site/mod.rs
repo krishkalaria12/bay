@@ -108,14 +108,7 @@ pub fn share_tab(
     let Some((tab, url)) = b.tabs.get(tab_id).and_then(|t| Some((t, shared_url(t)?))) else {
         return;
     };
-    if bay_parts::share::share_link(&url, page_title(tab), window_id, at)
-        && crate::feature_metrics::counted(b, window_id)
-    {
-        crate::telemetry::record(
-            "browser_action",
-            serde_json::json!({"action": "tab_share_opened"}),
-        );
-    }
+    bay_parts::share::share_link(&url, page_title(tab), window_id, at);
 }
 
 /// The address sharing a tab sends, without its trackers. None for a tab that isn't on a website.
@@ -423,12 +416,8 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
     if !confirmed {
         let options = ConfirmOptions::new(&title, message, "Clear").destructive();
         let (shell, id) = (shell.clone(), tab_id.to_owned());
-        let from_repair = tab(tab_id, cx).repair_open;
         return when_confirmed(options, cx, move |cx| {
             if target.current(shell.read(cx)) {
-                if from_repair {
-                    target.record("repair_clear");
-                }
                 clear_data(&shell, &id, true, cx);
             }
         });

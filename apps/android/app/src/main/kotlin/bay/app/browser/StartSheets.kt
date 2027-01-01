@@ -14,10 +14,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import bay.app.AppModel
 import bay.app.Strings
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.PageOffer
 import bay.core.PreferencesUpdate
 import bay.design.ActionRow
@@ -119,6 +117,5 @@ private fun OfferRow(browser: BrowserModel, strings: Strings, page: PageOffer, t
 /** Puts a page on the start page, with a message to take it off again. */
 internal fun BrowserModel.addEssential(url: String, title: String) {
     val edit = app.addEssential(url, title) ?: return
-    app.telemetry.browserAction(BrowserAction.ESSENTIAL_ADDED, AppModel.now())
     showToast(strings.t("toast.pinned"), strings.t("toast.undo")) { app.undoTabEdit(edit) }
 }

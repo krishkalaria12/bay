@@ -75,16 +75,15 @@ impl Frame {
 
     /// Visit children in the visible band, keeping an in-place editor mounted as it scrolls away.
     /// Each band starts from its own frame's top. The spacer preserves the position of the next
-    /// drawn child. The body already reserves the trailing space. Returns the number skipped.
+    /// drawn child. The body already reserves the trailing space.
     pub fn for_each_visible_child<'a>(
         &'a self,
         band: Range<f64>,
         editing: Option<&str>,
         mut draw: impl FnMut(&'a Frame, f64, Range<f64>),
-    ) -> usize {
-        let mut skipped = self.children.len();
+    ) {
         if self.body <= 0. || self.children.is_empty() {
-            return skipped;
+            return;
         }
         let mut y = self.lead + self.header + self.pad;
         let bottom = self.lead + self.height;
@@ -100,14 +99,12 @@ impl Frame {
             if child.height > 0. && (visible || editing.is_some_and(|key| child.contains_key(key)))
             {
                 draw(child, space, band.start - y..end - y);
-                skipped -= 1;
                 space = 0.;
             } else {
                 space += height;
             }
             y += height;
         }
-        skipped
     }
 
     fn scale(&mut self, p: f64) {

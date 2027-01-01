@@ -17,17 +17,6 @@ pub enum CallerKind {
     Unknown,
 }
 
-impl CallerKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Agent => "agent",
-            Self::App => "app",
-            Self::Cli => "cli",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
 /// Display-only attribution for who is currently driving Bay.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallerInfo {

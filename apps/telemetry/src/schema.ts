@@ -39,7 +39,6 @@ function cleanString(key: string, value: string) {
       return structured(key, value);
     case "signature":
       return /^[a-f0-9]{16}$/.test(value) ? value : undefined;
-    case "from_version":
     case "crashed_version":
     case "crashed_build":
       return version.test(value) ? value : undefined;
@@ -53,9 +52,9 @@ function cleanString(key: string, value: string) {
   }
 }
 
-export function properties(event: string, attrs: Attributes): Attributes {
+export function properties(event: string, attrs: Attributes): Attributes | undefined {
   const definition = Object.hasOwn(events, event) ? events[event] : undefined;
-  if (!definition) throw new Error("unknown event");
+  if (!definition) return;
   const props: Attributes = Object.create(null);
   for (const [key, rule] of Object.entries(definition.fields)) {
     const value = attrs[key];

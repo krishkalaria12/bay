@@ -66,7 +66,7 @@ test("all reports execute on D1, exclude test data and resolve named frames", as
   await db.batch([
     record("app_launched", "selftest", { previous_session: "unclean" }),
     record("app_launched", "production", { previous_session: "clean" }),
-    record("perf_summary", "production", { memory_total_mb: 64 }),
+    record("perf_summary", "production", { memory_total_mb: 64, blocker_panics_caught: 1, plugin_panics_caught: 2 }),
     record("perf_summary", "production", { memory_total_mb: 96 }, "2"),
     record("$exception", "production", { signature: "test", frames: JSON.stringify([{ image_uuid: image, offset: 42 }]) }),
     record("app_freeze", "production", { signature: "slow" }),
@@ -77,7 +77,33 @@ test("all reports execute on D1, exclude test data and resolve named frames", as
     const { results } = await (name === "timeline" ? stmt.bind(id) : stmt).all();
     if (name === "health") expect(results[0]).toMatchObject({ launches: 1, unclean_pct: 0, crash_free_pct: 0 });
     if (name === "errors") expect(results[0]).toMatchObject({ signature: "test", latest_stack: "render" });
+    if (name === "performance") {
+      expect(results).toContainEqual(expect.objectContaining({ metric: "blocker_panics_caught", peak: 1 }));
+      expect(results).toContainEqual(expect.objectContaining({ metric: "plugin_panics_caught", peak: 2 }));
+    }
     if (name === "regressions") expect(results[0]).toMatchObject({ trend: "Worse", change_pct: 50 });
     if (name === "timeline") expect(results).toHaveLength(6);
   }
+});
+
+test("usage keeps rare failures ahead of frequent actions at the row limit", async () => {
+  const db = bindings.DB;
+  await db
+    .prepare(`INSERT INTO usage_daily
+    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<250)
+    SELECT date('now'),'1','macOS','nightly','action_'||i,i+10,1 FROM n`)
+    .run();
+  const failures = ["a_failed", "b_refused", "c_not_imported", "d_gone"];
+  for (const field of failures) {
+    await db.prepare("INSERT INTO usage_daily VALUES(date('now'),'1','macOS','nightly',?,1,1)").bind(field).run();
+  }
+  const { results } = await db.prepare(queries.usage).all();
+  expect(results).toHaveLength(250);
+  expect(
+    results
+      .slice(0, 4)
+      .map((row) => row.field)
+      .sort(),
+  ).toEqual(failures);
+  expect(results[4]).toMatchObject({ field: "action_250" });
 });

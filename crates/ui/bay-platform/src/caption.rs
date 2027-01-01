@@ -10,7 +10,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use bay_theme::Theme;
 use bay_theme::design::Ground;
@@ -32,13 +31,6 @@ pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
 const CLOSE_HOVER: u32 = 0xC42B_1CFF;
 const CLOSE_PRESSED: u32 = 0xC42B_1CE6;
 const GLYPH: f32 = 10.;
-
-static BUTTON_OBSERVER: OnceLock<fn(WindowButton)> = OnceLock::new();
-
-/// Registers a consent-gated telemetry observer for window caption button clicks.
-pub fn set_button_observer(observer: fn(WindowButton)) {
-    let _ = BUTTON_OBSERVER.set(observer);
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowButton {
@@ -483,15 +475,10 @@ pub fn render_buttons(
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| {
-                    if let Some(observer) = BUTTON_OBSERVER.get() {
-                        observer(button);
-                    }
-                    match button {
-                        WindowButton::Minimize => window.minimize_window(),
-                        WindowButton::Maximize => window.zoom_window(),
-                        WindowButton::Close => close_cb(window, cx),
-                    }
+                .on_click(move |_, window, cx| match button {
+                    WindowButton::Minimize => window.minimize_window(),
+                    WindowButton::Maximize => window.zoom_window(),
+                    WindowButton::Close => close_cb(window, cx),
                 })
                 .child(
                     div()

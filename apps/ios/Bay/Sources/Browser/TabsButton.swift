@@ -20,7 +20,6 @@ struct TabsButton: View {
     Button {
       // A hold's lift comes as a tap too, before or just after the hold ends.
       guard !browser.holdMenu.swallowsTap else { return }
-      browser.count(.tabsTap)
       browser.lift.open()
     } label: {
       TabStack(browser: browser, count: count)

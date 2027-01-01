@@ -434,3 +434,161 @@ fn compact_tiles_accept_drops_at_the_second_row() {
     let target = drop_at(&layout, &b, &source, 0., row.y + 43., INNER, false);
     assert!(matches!(target.drop,Drop::Tabs(p) if p.before_id.as_ref()==ids.get(*columns)));
 }
+
+#[test]
+fn folder_row_empty_flag_and_collapsed_active_tab_match_store() {
+    let (mut b, f) = fixture();
+    let empty_folder = b
+        .new_pinned_folder(&f.w, &[], "Empty", None, None, None)
+        .unwrap();
+    let parent_of_empty = b
+        .new_pinned_folder(&f.w, &[], "ParentOfEmpty", None, None, None)
+        .unwrap();
+    let _nested_empty = b
+        .new_pinned_folder(&f.w, &[], "NestedEmpty", Some(&parent_of_empty), None, None)
+        .unwrap();
+
+    // Collapse the populated folder and activate its tab so collapsed active reveal is covered.
+    let member = b.folder_tab_ids(&f.folder, true)[0].clone();
+    b.update_pinned_folder(&f.folder, None, None, Some(true));
+    b.activate(&member, Some(&f.w));
+
+    let layout = sidebar_layout(&b, &f.w, None, INNER, true);
+    for row in &layout.rows {
+        if let RowKind::Folder { id, empty, .. } = &row.kind {
+            assert_eq!(
+                *empty,
+                b.folder_entries(id).is_empty(),
+                "RowKind::Folder.empty mismatch for {id}"
+            );
+            assert_eq!(
+                row.tab_ids,
+                b.folder_tab_ids(id, true),
+                "Row.tab_ids mismatch for {id}"
+            );
+        }
+    }
+    assert!(matches!(
+        layout.row(&format!("f:{empty_folder}")).unwrap().kind,
+        RowKind::Folder { empty: true, .. }
+    ));
+    assert!(matches!(
+        layout.row(&format!("f:{parent_of_empty}")).unwrap().kind,
+        RowKind::Folder { empty: false, .. }
+    ));
+    assert!(
+        layout.row(&format!("t:{member}")).is_some(),
+        "collapsed folder keeps active tab visible"
+    );
+}
+
+#[test]
+fn live_sidebar_block_layouts_match_single_folder_layout() {
+    use std::collections::HashSet;
+
+    use bay_live::{Filters, FolderKind, LiveFolder, LiveItem, LiveState};
+    use bay_runtime::sidebar::{live_block_layout, live_sidebar_block_layouts};
+    use bay_state::model::LiveItem as TabLiveItem;
+
+    let (mut b, f) = fixture();
+    let space = b.windows[&f.w].space_id.clone();
+    let mut state = LiveState::default();
+    let mut completed_open = HashSet::new();
+
+    for i in 0..5 {
+        let fid = format!("lf-{i}");
+        state.folder_order.push(fid.clone());
+        state.folders.insert(
+            fid.clone(),
+            LiveFolder {
+                id: fid.clone(),
+                space_id: space.clone(),
+                kind: FolderKind::Feed,
+                name: format!("Feed {i}"),
+                icon: None,
+                collapsed: i == 2,
+                sources: vec![],
+                filters: Filters::ALL,
+                created_at: 0,
+                extra: Default::default(),
+            },
+        );
+        state.items.insert(
+            fid.clone(),
+            vec![LiveItem {
+                id: format!("item-{i}"),
+                source: "rss".into(),
+                url: format!("https://feed{i}.example/1"),
+                title: format!("Item {i}"),
+                subtitle: String::new(),
+                icon: None,
+                updated_at: 1_764_000_000_000,
+                section: None,
+                pr: None,
+                doc: None,
+            }],
+        );
+        if i % 2 == 0 {
+            completed_open.insert(fid);
+        }
+    }
+
+    // Add both matching and stray live tabs across folders, and activate a stray tab.
+    let active_tab = b
+        .new_tab(
+            &f.w,
+            NewTab {
+                url: Some("https://stray.example".into()),
+                background: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.tabs.get_mut(&active_tab).unwrap().live_item = Some(TabLiveItem {
+        folder_id: "lf-1".into(),
+        item_id: "removed-item".into(),
+        extra: Default::default(),
+    });
+    let matching_tab = b
+        .new_tab(
+            &f.w,
+            NewTab {
+                url: Some("https://feed0.example/1".into()),
+                background: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.tabs.get_mut(&matching_tab).unwrap().live_item = Some(TabLiveItem {
+        folder_id: "lf-0".into(),
+        item_id: "item-0".into(),
+        extra: Default::default(),
+    });
+    b.activate(&active_tab, Some(&f.w));
+
+    let now_ms = 1_764_000_000_000;
+    let batched = live_sidebar_block_layouts(&b, &state, &f.w, None, &completed_open, now_ms);
+    assert_eq!(batched.len(), 5);
+    for (fid, layout) in &batched {
+        let single = live_block_layout(
+            &b,
+            &state,
+            &f.w,
+            None,
+            fid,
+            completed_open.contains(fid),
+            now_ms,
+        );
+        assert_eq!(*layout, single, "mismatch for {fid}");
+    }
+
+    // Private window returns no live blocks.
+    let priv_w = b.create_window(CreateWindow {
+        incognito: true,
+        url: Some("https://private.example".into()),
+        ..Default::default()
+    });
+    assert!(
+        live_sidebar_block_layouts(&b, &state, &priv_w, None, &completed_open, now_ms).is_empty()
+    );
+}

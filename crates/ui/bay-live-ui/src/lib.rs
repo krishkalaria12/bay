@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use bay_host::HostExt;
 use bay_live::net::Endpoints;
 use bay_live::refresh::{self, Before};
-use bay_live::rows::{BlockLayout, BlockView, block_layout};
+use bay_live::rows::BlockLayout;
 use bay_live::sources::{self, SourceEnv};
 use bay_live::store::{FolderPatch, LIVE_DOC};
 use bay_live::{FolderKind, LiveError, LiveErrorKind, LiveItem, LiveState};
@@ -887,52 +887,19 @@ fn raw_block_of(
     space_id: Option<&str>,
     folder_id: &str,
 ) -> BlockLayout {
-    let Some(w) = b.windows.get(window_id) else {
-        return BlockLayout::default();
-    };
-    let space = space_id.unwrap_or(&w.space_id);
-    let view = b.view_tab_ids(window_id, Some(space));
-    let active = b.active_tab_id(window_id, Some(space));
+    let now_ms = now();
     MODEL.with_borrow(|m| {
         let Some(m) = m else {
             return BlockLayout::default();
         };
-        let items: HashSet<&str> = m
-            .state
-            .items_of(folder_id)
-            .iter()
-            .map(|i| i.id.as_str())
-            .collect();
-        let strays: Vec<String> = view
-            .iter()
-            .filter(|id| {
-                b.tabs
-                    .get(*id)
-                    .and_then(|t| t.live_item.as_ref())
-                    .is_some_and(|l| {
-                        l.folder_id == folder_id && !items.contains(l.item_id.as_str())
-                    })
-            })
-            .cloned()
-            .collect();
-        let active_live = active
-            .as_ref()
-            .and_then(|id| b.tabs.get(id))
-            .and_then(|t| t.live_item.as_ref())
-            .filter(|l| l.folder_id == folder_id);
-        let active_stray = active
-            .as_deref()
-            .filter(|id| strays.iter().any(|s| s == id));
-        block_layout(
+        bay_runtime::sidebar::live_block_layout(
+            b,
             &m.state,
+            window_id,
+            space_id,
             folder_id,
-            &BlockView {
-                strays: &strays,
-                active_item: active_live.map(|l| l.item_id.as_str()),
-                active_stray,
-                completed_open: m.completed_open.contains(folder_id),
-                now: now(),
-            },
+            m.completed_open.contains(folder_id),
+            now_ms,
         )
     })
 }
@@ -940,19 +907,24 @@ fn raw_block_of(
 /// The live folders a window's sidebar shows for a space, with each block's height (LiveFolders): none in a private
 /// window.
 pub fn sidebar_blocks(b: &Browser, window_id: &str, space_id: Option<&str>) -> Vec<(String, f64)> {
-    let Some(w) = b.windows.get(window_id).filter(|w| !w.incognito) else {
-        return Vec::new();
-    };
-    let space = space_id.unwrap_or(&w.space_id).to_owned();
-    let ids: Vec<String> = read(|s| {
-        s.space_folders(&space)
-            .iter()
-            .map(|f| f.id.clone())
-            .collect()
+    let now_ms = now();
+    let raw_blocks = MODEL.with_borrow(|m| {
+        let Some(m) = m else {
+            return Vec::new();
+        };
+        bay_runtime::sidebar::live_sidebar_block_layouts(
+            b,
+            &m.state,
+            window_id,
+            space_id,
+            &m.completed_open,
+            now_ms,
+        )
     });
-    ids.into_iter()
-        .map(|id| {
-            let height = block_of(b, window_id, Some(&space), &id).height;
+    raw_blocks
+        .into_iter()
+        .map(|(id, raw)| {
+            let height = motion::layout(window_id, &id, raw).height;
             (id, height)
         })
         .collect()

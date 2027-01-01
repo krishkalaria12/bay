@@ -36,13 +36,6 @@ impl Shell {
                 self.watch_reading(tab_id);
                 return false;
             }
-            if data["type"] == "scrollCorrected" {
-                crate::telemetry::record(
-                    "browser_action",
-                    serde_json::json!({"action": "scroll_corrected"}),
-                );
-                return false;
-            }
             self.reading
                 .observe(&tab.space_id, tab_id, &tab.url, false, &data.to_string())
         })

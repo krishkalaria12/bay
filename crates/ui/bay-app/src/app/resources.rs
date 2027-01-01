@@ -13,12 +13,6 @@ pub struct SleepRequest {
 }
 
 impl Shell {
-    pub(crate) fn tab_metric(&self, id: &str, action: &'static str) {
-        if self.nonprivate_tab(id).is_some() {
-            crate::telemetry::record("browser_action", serde_json::json!({"action": action}));
-        }
-    }
-
     pub(super) fn sweep(&mut self) {
         let now = self.store.now();
         let mut loaded = self.loaded_tabs();
@@ -96,7 +90,6 @@ impl Shell {
         }
         self.lifecycle.kept_awake.insert(id.to_owned());
         self.sleep_queue.cancel(id);
-        self.tab_metric(id, "tab_keep_awake");
         if self.is_asleep(id) {
             self.store.activate(id, Some(window));
         }
@@ -216,8 +209,6 @@ impl Shell {
                     // A new GET cannot resubmit the entry's body, even if the native state changes.
                     live.page.load(&tab.url, false);
                     kick_tick();
-                } else {
-                    self.tab_metric(id, "renderer_stopped");
                 }
             }
             PageEvent::Navigation(n)
@@ -236,14 +227,13 @@ impl Shell {
             }
             PageEvent::LoadError { .. } if live.recovery.cancel() => {
                 self.pages.facts_mut(id).crashed = true;
-                self.tab_metric(id, "renderer_stopped");
             }
             _ => {}
         }
     }
 
     pub(super) fn expire_recoveries(&mut self, now: f64) -> bool {
-        let mut expired = Vec::new();
+        let mut expired = false;
         for (id, live) in &mut self.live {
             if live.recovery.deadline().is_some_and(|due| now >= due) {
                 if let Some(tab) = self.store.tabs.get(id)
@@ -258,12 +248,9 @@ impl Shell {
                 live.recovery.cancel();
                 live.page.command("stop");
                 self.pages.facts_mut(id).crashed = true;
-                expired.push(id.clone());
+                expired = true;
             }
         }
-        for id in &expired {
-            self.tab_metric(id, "renderer_stopped");
-        }
-        !expired.is_empty()
+        expired
     }
 }
