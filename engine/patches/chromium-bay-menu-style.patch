@@ -1,14 +1,16 @@
+diff --git a/chrome/browser/ui/color/chrome_color_mixers.cc b/chrome/browser/ui/color/chrome_color_mixers.cc
+index 721cb58..4d43641 100644
 --- a/chrome/browser/ui/color/chrome_color_mixers.cc
 +++ b/chrome/browser/ui/color/chrome_color_mixers.cc
-@@ -10,6 +10,7 @@
- #include "base/containers/fixed_flat_map.h"
+@@ -9,6 +9,7 @@
+
  #include "base/functional/bind.h"
  #include "base/no_destructor.h"
 +#include "build/build_config.h"
- #include "chrome/browser/ui/color/chrome_color_id.h"
  #include "chrome/browser/ui/color/chrome_color_mixer.h"
  #include "chrome/browser/ui/color/chrome_color_provider_utils.h"
-@@ -23,7 +24,12 @@
+ #include "chrome/browser/ui/color/material_chrome_color_mixer.h"
+@@ -21,7 +22,12 @@
  #include "chrome/browser/ui/color/omnibox_color_mixer.h"
  #include "chrome/browser/ui/color/product_specifications_color_mixer.h"
  #include "chrome/browser/ui/color/tab_strip_color_mixer.h"
@@ -18,13 +20,13 @@
  #include "ui/color/color_provider_utils.h"
 +#include "ui/color/color_recipe.h"
 +#include "ui/gfx/color_utils.h"
- 
+
  namespace {
- 
-@@ -65,6 +71,45 @@
- // .inc file serves to undefine the macros the first inclusion defined.
- #include "ui/color/color_id_map_macros.inc"
- 
+
+@@ -43,6 +49,45 @@ bool ChromeColorProviderUtilsCallbacks::ColorIdToCSSColorId(
+   return false;
+ }
+
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
 +// Every menu in Bay's own colors, whatever the GTK, Qt or Windows theme says.
 +// menu_config.cc has the measurements.
@@ -65,9 +67,9 @@
 +#endif
 +
  }  // namespace
- 
+
  void AddChromeColorMixers(ui::ColorProvider* provider,
-@@ -95,4 +140,8 @@
+@@ -73,4 +118,8 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
    if (key.app_controller) {
      key.app_controller->AddColorMixers(provider, key);
    }
@@ -76,17 +78,19 @@
 +  AddBayMenuColorMixer(provider, key);
 +#endif
  }
+diff --git a/ui/views/controls/menu/menu_config.cc b/ui/views/controls/menu/menu_config.cc
+index a711c50..3dbf4ff 100644
 --- a/ui/views/controls/menu/menu_config.cc
 +++ b/ui/views/controls/menu/menu_config.cc
 @@ -6,6 +6,7 @@
- 
+
  #include "base/debug/dump_without_crashing.h"
  #include "base/no_destructor.h"
 +#include "build/build_config.h"
  #include "ui/base/ui_base_features.h"
  #include "ui/views/controls/menu/menu_controller.h"
  #include "ui/views/controls/menu/menu_item_view.h"
-@@ -22,6 +23,24 @@
+@@ -22,6 +23,24 @@ namespace views {
  MenuConfig::MenuConfig() {
    InitCommon();
    InitPlatform();
@@ -109,26 +113,30 @@
 +  separator_horizontal_border_padding = 12;
 +#endif
  }
- 
+
  MenuConfig::~MenuConfig() = default;
+diff --git a/ui/views/controls/menu/menu_config.h b/ui/views/controls/menu/menu_config.h
+index 953cfa2..92ead35 100644
 --- a/ui/views/controls/menu/menu_config.h
 +++ b/ui/views/controls/menu/menu_config.h
-@@ -176,6 +176,9 @@
+@@ -176,6 +176,9 @@ struct VIEWS_EXPORT MenuConfig {
    // Radius of selection background on menu items.
    int item_corner_radius = 0;
- 
+
 +  // Space between a menu item's edges and its selection background.
 +  int item_highlight_inset = 0;
 +
    // Anchor offset for touchable menus created by a touch event.
    int touchable_anchor_offset = 8;
- 
+
+diff --git a/ui/views/controls/menu/menu_item_view.cc b/ui/views/controls/menu/menu_item_view.cc
+index 2d366c2..271a76e 100644
 --- a/ui/views/controls/menu/menu_item_view.cc
 +++ b/ui/views/controls/menu/menu_item_view.cc
-@@ -1500,12 +1500,21 @@
+@@ -1497,12 +1497,21 @@ void MenuItemView::PaintBackground(gfx::Canvas* canvas,
      }
      AdjustBoundsForRTLUI(&item_bounds);
- 
+
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
 +    // A GTK theme would paint its own square highlight.
 +    cc::PaintFlags flags;
@@ -146,9 +154,9 @@
 +#endif
    }
  }
- 
-@@ -2050,7 +2059,7 @@
- 
+
+@@ -2040,7 +2049,7 @@ gfx::Insets MenuItemView::GetBackgroundPadding() const {
+
  gfx::Insets MenuItemView::GetHighlightInsets() const {
    if (!menu_item_background_.has_value()) {
 -    return gfx::Insets();
@@ -156,9 +164,11 @@
    }
    // Used by PaintBackground() and for positioning child menus.
    const int horizontal_margin =
+diff --git a/ui/views/controls/menu/menu_separator.cc b/ui/views/controls/menu/menu_separator.cc
+index dd7d1de..93d0688 100644
 --- a/ui/views/controls/menu/menu_separator.cc
 +++ b/ui/views/controls/menu/menu_separator.cc
-@@ -87,10 +87,16 @@
+@@ -87,10 +87,16 @@ void MenuSeparator::OnPaint(gfx::Canvas* canvas) {
      menu_separator.color_id = menu_controller->GetSeparatorColorId();
    }
    menu_separator.type = type_;
@@ -173,5 +183,5 @@
                            ui::NativeTheme::ExtraParams(menu_separator));
 +#endif
  }
- 
+
  gfx::Size MenuSeparator::CalculatePreferredSize(

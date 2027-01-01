@@ -122,6 +122,54 @@ class IdentityTests(unittest.TestCase):
 
 
 class ParsingTests(unittest.TestCase):
+    def test_arm64_pgo_allows_the_webview_toolchain_during_gn_generation(self):
+        # With PGO, WebView imports build/timestamp.gni from a non-default
+        # toolchain. GN requires secondary ABI support even for an ARM64 AAR.
+        self.assertIn("enable_android_secondary_abi = true", engine.args_gn_text().splitlines())
+        self.assertEqual(engine.LOCK["gnArgs"]["target_cpu"], "arm64")
+        self.assertEqual(engine.LOCK["abi"], "arm64-v8a")
+
+    def test_android_uses_arm64_profile_and_optimized_link(self):
+        self.assertEqual(engine.LOCK["gnArgs"]["chrome_pgo_phase"], 2)
+        self.assertIn("use_mold = false", engine.args_gn_text().splitlines())
+        self.assertIn("use_lld = true", engine.args_gn_text().splitlines())
+        self.assertTrue(engine.LOCK["gnArgs"]["use_thin_lto"])
+        self.assertTrue(engine.LOCK["gnArgs"]["thin_lto_enable_optimizations"])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            graph = output / "obj/bay/mobile/libbay_engine.ninja"
+            graph.parent.mkdir(parents=True)
+            flags = ("cflags = -flto=thin -fprofile-use=../../chrome/android/orderfiles/arm64/pgo_profile.arm64.profdata\n"
+                     "  ldflags = -flto=thin -Wl,--lto-O2 -fuse-ld=lld\n")
+            graph.write_text(flags)
+            engine.check_optimizations(output)
+            for linker in ("--ld-path=../../buildtools/third_party/mold/cipd/mold",
+                           "-fuse-ld=lld --ld-path=/usr/bin/mold"):
+                with self.subTest(linker=linker):
+                    graph.write_text(flags.replace("-fuse-ld=lld", linker))
+                    with self.assertRaisesRegex(RuntimeError, "LLD.*mold"):
+                        engine.check_optimizations(output)
+            for flag in ("-flto=thin", "-Wl,--lto-O2", "arm64"):
+                graph.write_text(flags.replace(flag, ""))
+                with self.assertRaisesRegex(RuntimeError, "optimized ThinLTO"):
+                    engine.check_optimizations(output)
+
+    def test_build_fetches_the_pgo_profiles_a_restored_tree_lacks(self):
+        steps = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory, mock.patch.multiple(
+                engine, require_linux_host=mock.DEFAULT, verify_base=mock.DEFAULT, apply_network_patches=mock.DEFAULT,
+                apply_overlay=mock.DEFAULT, build_adblock=mock.DEFAULT, generate=steps.generate, run=steps.run):
+            root = Path(directory)
+            self.assertTrue(engine.build(root, None, None))
+        self.assertEqual([call[0] for call in steps.mock_calls], ["run", "run", "generate", "run"])
+        arm32, v8 = (call.args[0] for call in steps.run.call_args_list[:2])
+        self.assertIn("--target=android-arm32", arm32)
+        self.assertEqual(v8[1:3], ["v8/tools/builtins-pgo/download_profiles.py", "download"])
+        # A profile of another V8 revision fails here, not hours into the compile.
+        self.assertIn("--check-v8-revision", v8)
+        for call in steps.run.call_args_list[:2]:
+            self.assertEqual(call.kwargs["cwd"], engine.source_dir(root))
+
     def test_gn_args_are_written_as_gn_literals(self):
         text = engine.gn_args_text({"gnArgs": {"target_os": "android", "is_debug": False, "symbol_level": 0}})
         self.assertEqual(text, 'target_os = "android"\nis_debug = false\nsymbol_level = 0\n')

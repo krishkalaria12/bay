@@ -5,8 +5,12 @@ beside it, and `bay-wrapper`, which `/usr/bin/bay` links to. One staged tree bec
 
 ## Build
 
+Linux uses the Chromium Stable tag and commit under `platforms.linux` in `engine/patches/build/engine-lock.json`.
+Start with a fresh engine root when moving from the CEF-based checkout. Chromium's DEPS hooks fetch the
+Linux profile pinned in `chrome/build/linux.pgo.txt` for profile-guided optimization (PGO).
+
 The Linux x64 engine uses Clang's control-flow integrity checks for C++ virtual calls. The build driver checks
-the browser target's generated Ninja flags for CFI, hidden visibility, ThinLTO and LLD after GN generation
+the browser target's generated Ninja flags for CFI, hidden visibility, PGO and optimized ThinLTO with LLD after GN generation
 and again before archiving. Chromium's separate indirect-call checks stay off because GPUI passes callbacks
 from Rust code compiled outside Clang's ThinLTO build.
 

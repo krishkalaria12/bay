@@ -1,4 +1,5 @@
-"""Regression tests for the direct macOS Chromium privacy phases."""
+"""Regression tests for the direct desktop Chromium privacy phases."""
+import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -12,6 +13,22 @@ PRIVACY = runpy.run_path(str(SCRIPT))
 
 
 class DirectPrivacyTests(unittest.TestCase):
+    def test_windows_and_linux_apply_the_patches_macos_skips(self):
+        desktop = runpy.run_path(str(SCRIPT.parent / 'desktop-privacy.py'))
+        lock = json.loads((SCRIPT.parent / 'engine-lock.json').read_text())
+        for platform, applied in desktop['APPLIED'].items():
+            with self.subTest(platform=platform):
+                policy = desktop['policy_for'](platform)
+                self.assertEqual(policy.PIN, lock['ungoogledCommit'])
+                self.assertEqual(PRIVACY['SKIP'] - policy.SKIP, set(applied))
+                self.assertFalse(policy.SKIP - PRIVACY['SKIP'])
+
+    def test_patches_reach_git_with_their_exact_bytes(self):
+        policy = runpy.run_path(str(SCRIPT.parent / 'desktop-privacy.py'))['policy_for']('win')
+        with mock.patch.object(subprocess, 'run') as run:
+            policy.subprocess.run(['git', 'apply'], cwd='src', input='+caf\u00e9\n', text=True, check=True)
+        run.assert_called_once_with(['git', 'apply'], input=b'+caf\xc3\xa9\n', cwd='src', check=True)
+
     def test_wrong_checkout_rejected_before_either_phase(self):
         for phase in ('patches', 'domains'):
             argv = [str(SCRIPT), '--phase', phase, '--src', '.', '--ungoogled', '.']

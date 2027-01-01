@@ -112,6 +112,9 @@ source_set("lib") {
 }
 
 shared_library_with_jni("libbay_engine") {
+  # As for Chrome's main Android library, optimize this link as well as emitting bitcode.
+  configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
+  configs += [ "//build/config/compiler:thinlto_optimize_max" ]
   sources = [ "app/bay_library_loader.cc" ]
   deps = [
     ":jni_headers",

@@ -62,7 +62,6 @@
 #include "net/base/data_url.h"
 #include "net/base/ip_address.h"
 #include "net/base/isolation_info.h"
-#include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/cookies/canonical_cookie.h"
 #include "net/cookies/cookie_access_result.h"
@@ -235,16 +234,6 @@ const char* TypeOf(const network::ResourceRequest& request) {
     default:
       return "other";
   }
-}
-
-// The Windows and Linux source pipelines still provide a separate cookie
-// suppression flag. Upstream Chromium uses the request's credentials mode.
-bool DoesNotSendCookies(const network::ResourceRequest& request) {
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  return request.load_flags & net::LOAD_DO_NOT_SEND_COOKIES;
-#else
-  return false;
-#endif
 }
 
 struct Decision {
@@ -950,7 +939,7 @@ class FilteringLoader : public network::mojom::URLLoader,
     }
     const bool reads_cookie = std::string_view(wanted).find("\"cookie\"") != std::string::npos;
     free(wanted);
-    if (!reads_cookie || !frame_ || DoesNotSendCookies(request_) ||
+    if (!reads_cookie || !frame_ ||
         !network::cors::CalculateCredentialsFlag(
             request_.credentials_mode, force_omit_same_origin_credentials_
                                            ? network::mojom::FetchResponseType::kCors

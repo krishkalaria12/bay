@@ -47,9 +47,9 @@ diff --git a/ui/gtk/BUILD.gn b/ui/gtk/BUILD.gn
 +        "//testing/gmock",
 +      ]
 +    }
-   }
- } else {
-   group("gtk_unittests") {
+
+     if (ozone_platform_wayland) {
+       sources += [ "wayland/gtk_ui_platform_wayland_unittest.cc" ]
 diff --git a/ui/gtk/settings_provider_gtk.h b/ui/gtk/settings_provider_gtk.h
 --- a/ui/gtk/settings_provider_gtk.h
 +++ b/ui/gtk/settings_provider_gtk.h
@@ -97,7 +97,7 @@ diff --git a/ui/gtk/settings_provider_gtk.cc b/ui/gtk/settings_provider_gtk.cc
 @@ -67,6 +71,12 @@
  SettingsProviderGtk::SettingsProviderGtk(GtkUi* delegate)
      : delegate_(delegate) {
-   DCHECK(delegate_);
+   CHECK(delegate_, base::NotFatalUntil::M163);
 +#if BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS)
 +  button_layout_portal_ =
 +      std::make_unique<WindowButtonLayoutPortal>(base::BindRepeating(

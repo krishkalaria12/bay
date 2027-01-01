@@ -29,10 +29,10 @@ index 5451d0f..0943eac 100644
    DeleteCallback delete_callback_;
 
 diff --git a/services/network/network_context_unittest.cc b/services/network/network_context_unittest.cc
-index e2b582e..680f90e 100644
+index 49c9a68..136f018 100644
 --- a/services/network/network_context_unittest.cc
 +++ b/services/network/network_context_unittest.cc
-@@ -8287,6 +8287,8 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
+@@ -9594,6 +9594,8 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
   public:
    class TestHeaderClient : public mojom::TrustedHeaderClient {
     public:
@@ -41,7 +41,7 @@ index e2b582e..680f90e 100644
      TestHeaderClient() {}
 
      TestHeaderClient(const TestHeaderClient&) = delete;
-@@ -8313,6 +8315,9 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
+@@ -9620,6 +9622,9 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
        new_headers->SetHeader("baz", "qux");
 
        on_headers_received_ssl_info_ = ssl_info;
@@ -51,7 +51,7 @@ index e2b582e..680f90e 100644
        std::move(callback).Run(on_headers_received_result_,
                                new_headers->raw_headers(), GURL());
      }
-@@ -8348,6 +8353,8 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
+@@ -9655,6 +9660,8 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
      mojo::Receiver<mojom::TrustedHeaderClient> receiver_{this};
    };
 
@@ -60,7 +60,7 @@ index e2b582e..680f90e 100644
    explicit TestURLLoaderHeaderClient(
        mojo::PendingReceiver<mojom::TrustedURLLoaderHeaderClient> receiver)
        : receiver_(this, std::move(receiver)) {}
-@@ -8456,6 +8463,66 @@ TEST_F(NetworkContextTest, HeaderClientModifiesHeaders) {
+@@ -9778,6 +9785,66 @@ TEST_F(NetworkContextTest, HeaderClientModifiesHeaders) {
    }
  }
 
@@ -222,18 +222,10 @@ index 2a57cdc..c1afd1b 100644
  // instances. One URLLoader instance can load one URL.
  interface URLLoaderFactory {
 diff --git a/services/network/url_loader.cc b/services/network/url_loader.cc
-index 8cff0e9..bd0c9a1 100644
+index a03063d..8319d1d 100644
 --- a/services/network/url_loader.cc
 +++ b/services/network/url_loader.cc
-@@ -353,6 +353,7 @@ URLLoader::URLLoader(
-       factory_params_(context.GetFactoryParams()),
-       coep_reporter_(context.GetCoepReporter()),
-       dip_reporter_(context.GetDipReporter()),
-+      factory_header_client_(context.GetUrlLoaderHeaderClient()),
-       request_id_(request_id),
-       keepalive_request_size_(keepalive_request_size),
-       keepalive_(request.keepalive),
-@@ -444,22 +445,9 @@ URLLoader::URLLoader(
+@@ -448,22 +448,9 @@ URLLoader::URLLoader(
      }
    }
 
@@ -259,13 +251,13 @@ index 8cff0e9..bd0c9a1 100644
    receiver_.set_disconnect_handler(
        base::BindOnce(&URLLoader::OnMojoDisconnect, base::Unretained(this)));
 
-@@ -775,6 +763,30 @@ URLLoader::~URLLoader() {
+@@ -789,6 +776,30 @@ URLLoader::~URLLoader() {
  // static
  const void* const URLLoader::kUserDataKey = &URLLoader::kUserDataKey;
 
 +void URLLoader::UpdateHeaderClient(bool for_hop,
 +                                   const ResourceRequest* preflight) {
-+  if (!factory_header_client_) {
++  if (!url_loader_header_client_) {
 +    return;
 +  }
 +  if (!for_hop && !(options_ & mojom::kURLLoadOptionUseHeaderClient)) {
@@ -276,10 +268,10 @@ index 8cff0e9..bd0c9a1 100644
 +    return;
 +  }
 +  if (preflight) {
-+    factory_header_client_->OnLoaderForCorsPreflightCreated(
++    url_loader_header_client_->OnLoaderForCorsPreflightCreated(
 +        *preflight, header_client_.BindNewPipeAndPassReceiver());
 +  } else {
-+    factory_header_client_->OnLoaderCreated(
++    url_loader_header_client_->OnLoaderCreated(
 +        request_id_, header_client_.BindNewPipeAndPassReceiver());
 +  }
 +  // A disconnected client must fail the request rather than leave it hanging.
@@ -290,7 +282,7 @@ index 8cff0e9..bd0c9a1 100644
  void URLLoader::FollowRedirect(
      network::HttpRequestHeadersUpdateParams headers_update_params,
      const std::optional<GURL>& new_url) {
-@@ -840,6 +852,7 @@ void URLLoader::FollowRedirect(
+@@ -854,6 +865,7 @@ void URLLoader::FollowRedirect(
        std::move(headers_update_params.modified_headers);
    merged_modified_headers.MergeFrom(
        headers_update_params.modified_cors_exempt_headers);
@@ -299,10 +291,10 @@ index 8cff0e9..bd0c9a1 100644
                                         merged_modified_headers);
    new_redirect_url_.reset();
 diff --git a/services/network/url_loader.h b/services/network/url_loader.h
-index bf23e05..9d30703 100644
+index dfe089d..77faf74 100644
 --- a/services/network/url_loader.h
 +++ b/services/network/url_loader.h
-@@ -472,6 +472,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
+@@ -473,6 +473,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
    // value from the request (if present), the URLLoaderFactoryParams, or null.
    const mojom::ClientSecurityState* GetClientSecurityState();
 
@@ -311,11 +303,3 @@ index bf23e05..9d30703 100644
    // Resets raw headers retrieved from underlying net::URLRequest before
    // starting another network transaction (such as following a redirect).
    void ResetRawHeadersForRedirect();
-@@ -496,6 +498,7 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
-   // The following also belong to URLLoaderFactory and outlives this loader.
-   const raw_ptr<mojom::CrossOriginEmbedderPolicyReporter> coep_reporter_;
-   const raw_ptr<mojom::DocumentIsolationPolicyReporter> dip_reporter_;
-+  const raw_ptr<mojom::TrustedURLLoaderHeaderClient> factory_header_client_;
-
-   const int32_t request_id_;
-   const int keepalive_request_size_;

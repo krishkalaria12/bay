@@ -47,10 +47,14 @@ def make_linux_sysroot(src, install="installer"):
 def make_linux_browser_target(output):
     target = output / "obj/chrome/chrome_initial.ninja"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("cflags = -flto=thin -fsplit-lto-unit -fsanitize=cfi-vcall -fvisibility=hidden\n"
+    profile = output.parents[1] / "chrome/build/linux.pgo.txt"
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    profile.write_text("fixture.profdata\n")
+    target.write_text("cflags = -flto=thin -fsplit-lto-unit -fsanitize=cfi-vcall -fvisibility=hidden "
+                      "-fprofile-use=../../chrome/build/pgo_profiles/fixture.profdata\n"
                       "cflags_cc = -std=c++23\n"
                       "build bay: link obj/chrome/chrome_initial/chrome_main.o\n"
-                      "  ldflags = -flto=thin -fuse-ld=lld -fsanitize=cfi-vcall\n")
+                      "  ldflags = -flto=thin -fuse-ld=lld -fsanitize=cfi-vcall -Wl,--lto-O2\n")
     return target
 
 
@@ -146,12 +150,16 @@ class PlatformTests(unittest.TestCase):
         self.assertNotIn("DEPOT_TOOLS_WIN_TOOLCHAIN", env)
         self.assertEqual(env["BAY_ENGINE_PLATFORM"], "linux")
         self.assertTrue(env["NN_SERIES_BASE"].endswith("series-base-linux"))
-        for text in ('use_sysroot=true', 'use_vaapi=true', 'rtc_use_pipewire=true', 'enable_cef=false'):
+        for text in ('use_sysroot=true', 'use_vaapi=true', 'rtc_use_pipewire=true', 'chrome_pgo_phase=2',
+                     'thin_lto_enable_optimizations=true'):
             self.assertIn(text, env["GN_DEFINES"])
         self.assertNotIn("enable_iterator_debugging", env["GN_DEFINES"])
+        for platform in ("win", "linux"):
+            self.assertNotIn("enable_cef", engine.gn_args(platform))
         self.assertNotIn("use_sysroot", engine.GN_ARGS)
         self.assertNotIn("target_sysroot", engine.gn_args("win"))
         self.assertFalse(engine.gn_args("win")["use_thin_lto"])
+        self.assertNotIn("use_mold", engine.gn_args("win"))
         self.assertNotIn("is_cfi", engine.gn_args("win"))
 
     def test_default_roots_and_explicit_environment_override(self):
@@ -360,26 +368,40 @@ class LinuxPreflightTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
-    def test_linux_download_resumes_sync_before_automate_and_limits_initial_sync(self):
-        for resumed in (False, True):
-            with self.subTest(resumed=resumed), tempfile.TemporaryDirectory() as directory, \
+    def test_download_resumes_direct_checkout(self):
+        for platform, resumed in (("linux", False), ("linux", True), ("win", False), ("win", True)):
+            with self.subTest(platform=platform, resumed=resumed), tempfile.TemporaryDirectory() as directory, \
                  mock.patch.object(engine, "clone_pin"), mock.patch.object(engine, "require_tools"), \
-                 mock.patch.object(engine, "verify_checkout"), mock.patch.object(engine, "run") as run, \
-                 mock.patch.object(engine.urllib.request, "urlopen") as urlopen:
+                 mock.patch.object(engine, "verify_checkout") as verify, mock.patch.object(engine, "run") as run:
                 root = Path(directory)
                 chromium = root / "chromium_git/chromium"
-                chromium.mkdir(parents=True)
                 if resumed:
-                    (chromium / ".gclient").write_text("solutions = []")
-                urlopen.return_value.__enter__.return_value.read.return_value = \
-                    b'run("gclient sync %s" % sync_args, chromium_dir)\n'
-                engine.download(root, engine.environment(root, "linux"), "linux")
+                    (chromium / "src/.git").mkdir(parents=True)
+                engine.download(root, engine.environment(root, platform), platform)
                 commands = [call.args[0] for call in run.call_args_list]
-                self.assertEqual(commands[0], [root / "depot_tools/ensure_bootstrap"])
-                syncs = [cmd for cmd in commands if cmd[0] == "gclient"]
-                self.assertEqual(syncs, [["gclient", "sync", "--no-history", "--jobs=1"]] if resumed else [])
-                self.assertIn("gclient sync --jobs=1 %s", (root / "automate/automate-git.py").read_text())
-                self.assertEqual(commands[-1][1], root / "automate/automate-git.py")
+                # DEPOT_TOOLS_UPDATE=0 skips depot_tools' own bootstrap, so gclient needs this first.
+                bootstrap = (["ensure_bootstrap"] if platform == "linux" else
+                             ["cipd_bin_setup.bat", "bootstrap/win_tools.bat"])
+                self.assertEqual(commands[:len(bootstrap)], [[root / "depot_tools" / name] for name in bootstrap])
+                self.assertEqual(commands[-1], ["gclient", "sync", "--no-history", "--jobs=1"])
+                self.assertIn(f"'checkout_pgo_profiles': {platform == 'linux'}", (chromium / ".gclient").read_text())
+                lock = engine.platform_lock(platform)
+                self.assertEqual([cmd[-1] for cmd in commands if cmd[:2] == ["git", "fetch"]],
+                                 [] if resumed else ["refs/tags/" + lock["chromium"]])
+                self.assertEqual(verify.call_args_list, [mock.call(root, platform)] * 2)
+
+    def test_checks_revision_even_for_matching_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            version = root / "chromium_git/chromium/src/chrome/VERSION"
+            version.parent.mkdir(parents=True)
+            lock = engine.platform_lock("linux")
+            version.write_text("MAJOR={}\nMINOR={}\nBUILD={}\nPATCH={}\n".format(*lock["chromium"].split(".")))
+            with mock.patch.object(subprocess, "check_output", return_value=lock["chromiumCommit"]):
+                engine.verify_checkout(root, "linux")
+            with mock.patch.object(subprocess, "check_output", return_value="0" * 40):
+                with self.assertRaisesRegex(RuntimeError, "Chromium revision"):
+                    engine.verify_checkout(root, "linux")
 
     def test_a_gpui_build_links_one_rust_archive_built_with_the_app_profile(self):
         for platform, target, library in (("win", "x86_64-pc-windows-msvc", "bay_desktop_app.lib"),
@@ -499,50 +521,15 @@ class BuildTests(unittest.TestCase):
                 chromium_tools = install(chromium)
                 self.assertEqual(found(engine.llvm_tools(src, {})), chromium_tools)
 
-    def test_windows_download_bootstraps_depot_tools_before_automate(self):
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "clone_pin"), \
-             mock.patch.object(engine, "verify_checkout"), mock.patch.object(engine, "run") as run, \
-             mock.patch.object(engine.urllib.request, "urlopen") as urlopen:
-            root = Path(directory)
-            urlopen.return_value.__enter__.return_value.read.return_value = b"script\n"
-            engine.download(root, engine.environment(root, "win"), "win")
-            commands = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(commands[:2], [[root / "depot_tools/cipd_bin_setup.bat"],
-                                            [root / "depot_tools/bootstrap/win_tools.bat"]])
-            self.assertEqual(commands[2][1], root / "automate/automate-git.py")
-
     def test_download_refuses_prepared_tree_before_sync_or_cloning(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "run") as run, \
              mock.patch.object(engine, "clone_pin") as clone, mock.patch.object(engine, "require_tools"):
             root = Path(directory)
-            (root / "bay-prepare-state-linux.json").write_text('["chromium-compat"]')
+            (root / "bay-prepare-state-linux.json").write_text('["ungoogled"]')
             with self.assertRaisesRegex(RuntimeError, "prepared tree"):
                 engine.download(root, engine.environment(root, "linux"), "linux")
             run.assert_not_called()
             clone.assert_not_called()
-
-    def test_missing_cef_paths_are_generated_before_gn_and_failure_stops_gn(self):
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine.linux_sysroot, "install"), \
-             mock.patch.object(engine, "require_tools"):
-            root = Path(directory)
-            env = engine.environment(root, "linux")
-            src = Path(env["CHROMIUM_SRC"])
-            make_linux_sysroot(src)
-            (src / "cef").mkdir()
-            def generate(command, **kwargs):
-                if command[1] == "tools/version_manager.py":
-                    (src / "cef/cef_paths.gypi").write_text("generated")
-                elif command[:2] == ["gn", "gen"]:
-                    make_linux_browser_target(src / command[2])
-            with mock.patch.object(engine, "run", side_effect=generate) as run:
-                engine.generate_gn(root, env, "linux")
-                self.assertEqual(run.call_args_list[0].args[0][1:], ["tools/version_manager.py", "-u", "--fast-check"])
-                self.assertEqual(run.call_args_list[1].args[0][0], "gn")
-            (src / "cef/cef_paths.gypi").unlink()
-            with mock.patch.object(engine, "run") as run:
-                with self.assertRaisesRegex(RuntimeError, "did not create"):
-                    engine.generate_gn(root, env, "linux")
-                self.assertEqual(run.call_count, 1)
 
     def test_cli_dispatches_linux_build_options(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -759,32 +746,39 @@ class BuildTests(unittest.TestCase):
                 engine.build(root, engine.environment(root), [], 4, ci_minutes=5)
             self.assertFalse((root / "bay-engine-build.json").exists())
 
-    def test_linux_prepare_preserves_patch_order_and_records_separate_state(self):
+    def test_prepare_preserves_patch_order_and_records_separate_state(self):
+        for platform, state, other in (("linux", "bay-prepare-state-linux.json", "bay-prepare-state.json"),
+                                       ("win", "bay-prepare-state.json", "bay-prepare-state-linux.json")):
+            with self.subTest(platform=platform):
+                self.check_prepare(platform, state, other)
+
+    def check_prepare(self, platform, state, other):
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch.object(engine, "require_linux_integration"), \
              mock.patch.object(engine, "require_tools"), mock.patch.object(engine, "verify_checkout"), \
              mock.patch.object(engine, "source_digest", return_value="digest"):
             root = Path(directory)
-            ug = root / "ungoogled"
-            ug.mkdir()
-            (ug / "domain_substitution.list").write_text("chrome/fixture.cc\n")
             events = mock.Mock()
             with mock.patch.object(engine, "run", events.run), \
                  mock.patch.object(engine, "series", events.series), \
                  mock.patch.object(engine, "generate_gn", events.gn):
-                env = engine.environment(root, "linux")
-                engine.prepare(root, env, "linux")
+                env = engine.environment(root, platform)
+                engine.prepare(root, env, platform)
             calls = events.mock_calls
-            self.assertEqual(Path(calls[0].args[0][1]).as_posix(), "tools/patcher.py")
-            self.assertEqual(Path(calls[1].args[0][1]).name, "03-ungoogled.py")
-            self.assertEqual(Path(calls[2].args[0][1]).name, "domain_substitution.py")
-            self.assertEqual(calls[3], mock.call.series(root, env, "capture-base", "--phase", "chromium"))
-            self.assertEqual(calls[4], mock.call.series(root, env, "apply", "--phase", "chromium"))
-            self.assertEqual(calls[5], mock.call.series(root, env, "check"))
-            self.assertEqual(calls[6], mock.call.gn(root, env, "linux"))
-            self.assertFalse((root / "bay-prepare-state.json").exists())
-            self.assertEqual(json.loads((root / "bay-prepare-state-linux.json").read_text()),
-                             ["chromium-compat", "ungoogled", "domains"])
+            for call, phase in zip(calls[:2], ("patches", "domains")):
+                self.assertEqual(call.args[0][1], engine.REPO / "engine/patches/build/desktop-privacy.py")
+                self.assertEqual(call.args[0][2:6], ["--platform", platform, "--src", Path(env["CHROMIUM_SRC"])])
+                self.assertEqual(call.args[0][-2:], ["--phase", phase])
+            self.assertEqual(calls[2], mock.call.series(root, env, "capture-base", "--phase", "chromium"))
+            self.assertEqual(calls[3], mock.call.series(root, env, "apply", "--phase", "chromium"))
+            self.assertEqual(calls[4], mock.call.series(root, env, "check"))
+            self.assertEqual(calls[5], mock.call.gn(root, env, platform))
+            self.assertFalse((root / other).exists())
+            self.assertEqual(json.loads((root / state).read_text()), ["ungoogled", "domains"])
+            with mock.patch.object(engine, "run") as run, mock.patch.object(engine, "series"), \
+                 mock.patch.object(engine, "generate_gn"):
+                engine.prepare(root, env, platform)
+                run.assert_not_called()
 
     def test_prepare_rejects_invalid_series_before_gn_and_source_stamp(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -792,7 +786,7 @@ class BuildTests(unittest.TestCase):
              mock.patch.object(engine, "generate_gn") as gn:
             root = Path(directory)
             (root / "bay-prepare-state.json").write_text(json.dumps(
-                ["chromium-compat", "ungoogled", "domains"]))
+                ["ungoogled", "domains"]))
 
             def invalid_series(_root, _env, command, *options):
                 if command == "check":
@@ -833,13 +827,11 @@ class BuildTests(unittest.TestCase):
             env = engine.environment(root, "linux")
             src = Path(env["CHROMIUM_SRC"])
             make_linux_sysroot(src)
-            (src / "cef").mkdir()
-            (src / "cef/cef_paths.gypi").write_text("generated")
             target = make_linux_browser_target(src / engine.platform_lock("linux")["outputDirectory"])
             engine.generate_gn(root, env, "linux")
             args = (src / engine.platform_lock("linux")["outputDirectory"] / "args.gn").read_text()
             for key, value in {"is_cfi": "true", "use_thin_lto": "true", "is_clang": "true",
-                               "use_lld": "true", "is_debug": "false", "is_component_build": "false",
+                               "use_lld": "true", "use_mold": "false", "is_debug": "false", "is_component_build": "false",
                                "use_cfi_icall": "false"}.items():
                 self.assertIn(f"{key} = {value}", args.splitlines())
                 self.assertIn(f"{key}={value}", env["GN_DEFINES"].split())
@@ -854,11 +846,17 @@ class BuildTests(unittest.TestCase):
 
     def test_linux_cfi_requires_generated_browser_compile_and_link_flags(self):
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory)
+            output = Path(directory) / "out/Release"
             with self.assertRaisesRegex(RuntimeError, "cannot verify Linux CFI"):
                 engine.require_linux_cfi(output)
             target = make_linux_browser_target(output)
             original = target.read_text()
+            for linker in ("--ld-path=../../buildtools/third_party/mold/cipd/mold",
+                           "-fuse-ld=lld --ld-path=/usr/bin/mold"):
+                with self.subTest(linker=linker):
+                    target.write_text(original.replace("-fuse-ld=lld", linker))
+                    with self.assertRaisesRegex(RuntimeError, "Linux CFI requires.*mold"):
+                        engine.require_linux_cfi(output)
             for flag, replacement in (("-fsanitize=cfi-vcall", "-fsanitize=cfi-icall"),
                                       ("-fuse-ld=lld -fsanitize=cfi-vcall", "-fuse-ld=lld"),
                                       ("-fuse-ld=lld", "-fuse-ld=lld -fno-sanitize=cfi"),
@@ -868,6 +866,17 @@ class BuildTests(unittest.TestCase):
                 with self.subTest(flag=flag, replacement=replacement):
                     target.write_text(original.replace(flag, replacement))
                     with self.assertRaisesRegex(RuntimeError, "Linux CFI requires"):
+                        engine.require_linux_cfi(output)
+
+    def test_linux_rejects_missing_or_wrong_optimizations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out/Release"
+            target = make_linux_browser_target(output)
+            original = target.read_text()
+            for flag, replacement in (("fixture.profdata", "wrong.profdata"), ("--lto-O2", "--lto-O0")):
+                with self.subTest(flag=flag):
+                    target.write_text(original.replace(flag, replacement))
+                    with self.assertRaisesRegex(RuntimeError, "pinned Chromium PGO"):
                         engine.require_linux_cfi(output)
 
     def test_series_uses_environment_platform(self):

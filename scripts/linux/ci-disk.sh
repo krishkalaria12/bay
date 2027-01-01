@@ -12,6 +12,18 @@ set -euo pipefail
 
 mountpoint=${1:-/engine}
 inode_bytes=${2:-}
+# Chromium's ThinLTO budget, including 10 GiB for other work. Reserve swap
+# before pooling both disks. The symbol-free Android link needs 30 GiB in total.
+memory_gib=${3:-40}
+deficit=$(awk -v gib="$memory_gib" '/^(MemTotal|SwapTotal):/ { kb += $2 } END { print gib*1024 - int(kb/1024) }' /proc/meminfo)
+if (( deficit > 0 )); then
+  swap=$(sudo mktemp /mnt/bay-swap.XXXXXXXX)
+  sudo fallocate -l "${deficit}M" "$swap"
+  sudo mkswap "$swap"
+  sudo swapon "$swap"
+fi
+free -h
+
 gib=$((1024 * 1024 * 1024))
 df -h / /mnt 2>/dev/null || true
 

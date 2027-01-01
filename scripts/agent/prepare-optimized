@@ -64,7 +64,11 @@ def check_graph(out, profile):
     if not required.issubset(flags):
         raise ValueError(f"missing arm64 compile flags: {sorted(required.difference(flags))}")
     framework = (out / "obj/chrome/chrome_framework_shared_library.ninja").read_text()
-    if not re.search(r"^ +ldflags = .*?-flto=thin(?: |$)", framework, re.M) or "-Wcrl,strip" in framework or ".dSYM/" in framework:
+    ldflags = next((line.split() for line in framework.splitlines() if line.lstrip().startswith("ldflags = ")), [])
+    linkers = [flag for flag in ldflags if flag.startswith(("-fuse-ld=", "--ld-path="))]
+    if linkers != ["-fuse-ld=lld"] or "-Wl,--lto-O2" not in ldflags:
+        raise ValueError("expected LLD and optimized ThinLTO for the macOS framework")
+    if "-flto=thin" not in ldflags or "-Wcrl,strip" in framework or ".dSYM/" in framework:
         raise ValueError("expected an unstripped ThinLTO framework without dSYMs")
     # Check this before a multi-hour build. Chromium normally gets the CDM
     # machine ID through RLZ, which Bay disables.
@@ -94,7 +98,9 @@ def main():
     v8_profile()
     args = f'''import("//{baseline}/args.gn")
 is_official_build = true
+use_lld = true
 use_thin_lto = true
+thin_lto_enable_optimizations = true
 chrome_pgo_phase = 2
 v8_enable_builtins_optimization = true
 enable_stripping = false

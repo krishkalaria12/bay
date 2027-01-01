@@ -58,8 +58,8 @@ diff --git a/ui/base/clipboard/clipboard.cc b/ui/base/clipboard/clipboard.cc
 diff --git a/ui/base/ui_base_features.cc b/ui/base/ui_base_features.cc
 --- a/ui/base/ui_base_features.cc
 +++ b/ui/base/ui_base_features.cc
-@@ -556,4 +556,14 @@
-   return base::FeatureList::IsEnabled(kColorIdCssStyleSheetOptimization);
+@@ -566,4 +566,14 @@
+   return base::FeatureList::IsEnabled(kThemeChangeOptimizationV2);
  }
  
 +#if BUILDFLAG(IS_LINUX)
@@ -76,9 +76,9 @@ diff --git a/ui/base/ui_base_features.cc b/ui/base/ui_base_features.cc
 diff --git a/ui/base/ui_base_features.h b/ui/base/ui_base_features.h
 --- a/ui/base/ui_base_features.h
 +++ b/ui/base/ui_base_features.h
-@@ -369,6 +369,17 @@
+@@ -391,6 +391,17 @@
  COMPONENT_EXPORT(UI_BASE_FEATURES)
- bool IsColorIdCssStyleSheetOptimizationEnabled();
+ bool IsThemeChangeOptimizationV2Enabled();
  
 +#if BUILDFLAG(IS_LINUX)
 +// Bay: middle-click paste of the primary selection. Overridden from

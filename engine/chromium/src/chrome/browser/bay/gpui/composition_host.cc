@@ -181,9 +181,9 @@ class CompositionHost::LoadingPill {
 
   uint64_t lease() const { return lease_; }
 
-  void Raise() {
+  void Detach() {
     if (auto* container = anchor_.parent())
-      container->StackAtTop(&anchor_);
+      container->Remove(&anchor_);
   }
 
   void Place(ui::Layer* container,
@@ -191,7 +191,7 @@ class CompositionHost::LoadingPill {
              gfx::Vector2dF offset) {
     if (anchor_.parent() != container)
       container->Add(&anchor_);
-    Raise();
+    container->StackAtTop(&anchor_);
     const auto& page = geometry.display_dip;
     gfx::Transform transform;
     transform.Translate(page.x + offset.x() + page.width / 2,
@@ -218,7 +218,9 @@ struct CompositionHost::Page {
   CompositionMask mask;
   gfx::Rect last_bounds;
   gfx::Size last_layout_size;
-  float last_opacity = -1.0f;
+  // Where the last frame put the page, and its parent's offset from there.
+  std::optional<PageGeometry> geometry;
+  gfx::Vector2dF parent_offset;
   bool visible = false;
   base::WeakPtrFactory<Page> weak_factory{this};
 };
@@ -453,16 +455,14 @@ SubmitResult CompositionHost::SubmitWithLease(
   for (const auto& plan : planned) {
     visible.insert(plan.id);
   }
-  bool stacking_dirty = false;
   for (auto it = pages_.begin(); it != pages_.end();) {
     if (!visible.contains(it->first)) {
       auto& page = it->second;
       page->focused = {};
-      page->view->SetWebContents(nullptr);
+      SetPageContents(it->first, *page, nullptr);
       auto removed = parent_->RemoveChildViewT(page->view.get());
       page->view = nullptr;
       it = pages_.erase(it);
-      stacking_dirty = true;
     } else {
       ++it;
     }
@@ -473,7 +473,7 @@ SubmitResult CompositionHost::SubmitWithLease(
     auto existing = pages_.find(plan.id);
     if (existing != pages_.end() &&
         existing->second->view->web_contents() != plan.contents) {
-      existing->second->view->SetWebContents(nullptr);
+      SetPageContents(plan.id, *existing->second, nullptr);
     }
   }
   gfx::Point parent_origin;
@@ -483,7 +483,6 @@ SubmitResult CompositionHost::SubmitWithLease(
     auto& page = pages_[plan.id];
     const bool is_new = !page;
     if (is_new) {
-      stacking_dirty = true;
       page = std::make_unique<Page>();
       auto test = base::BindRepeating(
           [](base::WeakPtr<CompositionHost> host, uint64_t id,
@@ -495,10 +494,6 @@ SubmitResult CompositionHost::SubmitWithLease(
       view->SetEventTargeter(std::make_unique<views::ViewTargeter>(
           std::make_unique<PageViewTargeterDelegate>(std::move(test))));
       view->SetVisible(false);
-      // The clip-window implementation keeps the viewport clip in display
-      // coordinates while scaling the page at its layout size. Its Aura
-      // container is owned by NativeViewHost, never by CompositionHost.
-      view->holder()->SetLayerManagedByViews(false);
       page->view = parent_->AddChildView(std::move(view));
       page->focused =
           page->view->AddWebContentsFocusedCallback(base::BindRepeating(
@@ -518,9 +513,8 @@ SubmitResult CompositionHost::SubmitWithLease(
     bool layout_dirty = is_new;
     if (page->view->web_contents() != plan.contents) {
       // SetWebContents observes destruction and never takes ownership.
-      page->view->SetWebContents(plan.contents);
+      SetPageContents(plan.id, *page, plan.contents);
       layout_dirty = true;
-      stacking_dirty = true;
     }
     const auto& geometry = plan.geometry;
     const gfx::Rect target_bounds =
@@ -563,25 +557,14 @@ SubmitResult CompositionHost::SubmitWithLease(
     }
     if (parent_->GetIndexOf(page->view) != index) {
       parent_->ReorderChildView(page->view, index);
-      stacking_dirty = true;
     }
     index++;
-    // Aura dispatches children in stacking order, independent of Views' layer
-    // order. Keep both in scene order without replacing the compositor root.
     if (container && container->parent()) {
-      const gfx::Vector2dF offset(parent_origin.x() - container->bounds().x(),
-                                  parent_origin.y() - container->bounds().y());
-      page->mask.Update(container->layer(), geometry, offset);
-      // Inside the masked page, above WebContents and below both GPUI layers.
-      if (auto it = pills_.find(plan.id); it != pills_.end())
-        it->second->Place(container->layer(), geometry, offset);
-      if (page->last_opacity != geometry.opacity) {
-        container->layer()->SetOpacity(geometry.opacity);
-        page->last_opacity = geometry.opacity;
-      }
-      if (stacking_dirty || container->parent()->children().back() != container) {
-        container->parent()->StackChildAtTop(container);
-      }
+      page->geometry = geometry;
+      page->parent_offset =
+          gfx::Vector2dF(parent_origin.x() - container->bounds().x(),
+                         parent_origin.y() - container->bounds().y());
+      UpdatePageLayer(plan.id, *page);
     }
   }
   const gfx::Size dip_size =
@@ -672,6 +655,30 @@ uint64_t CompositionHost::SetLoadingPill(
   return next_pill_;
 }
 
+void CompositionHost::SetPageContents(uint64_t id,
+                                      Page& page,
+                                      content::WebContents* contents) {
+  // The holder drops its layer along with its contents, and Views then moves
+  // the layers left inside it to the window. Take the pill out first.
+  if (auto it = pills_.find(id); it != pills_.end())
+    it->second->Detach();
+  page.view->SetWebContents(contents);
+}
+
+void CompositionHost::UpdatePageLayer(uint64_t id, Page& page) {
+  // Chromium 159 scales the native window inside the holder's layer. Keep the
+  // mask and pill in display coordinates so their corners stay circular.
+  auto* layer = page.view->holder()->layer();
+  if (!layer || !page.geometry)
+    return;
+  page.mask.Update(layer, *page.geometry, page.parent_offset);
+  // Inside the masked page, above WebContents and below both GPUI layers.
+  if (auto it = pills_.find(id); it != pills_.end())
+    it->second->Place(layer, *page.geometry, page.parent_offset);
+  if (layer->opacity() != page.geometry->opacity)
+    layer->SetOpacity(page.geometry->opacity);
+}
+
 bool CompositionHost::DetachPage(uint64_t id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   pills_.erase(id);
@@ -711,11 +718,10 @@ bool CompositionHost::ReplacePage(content::WebContents* old_contents,
     if (page->view->web_contents() != old_contents) {
       continue;
     }
-    page->view->SetWebContents(new_contents);
+    SetPageContents(id, *page, new_contents);
     page->view->DeprecatedLayoutImmediately();
-    // A new native child can cover the pill without a GPUI repaint.
-    if (auto it = pills_.find(id); it != pills_.end())
-      it->second->Raise();
+    // GPUI may have nothing to repaint, so don't wait for its next frame.
+    UpdatePageLayer(id, *page);
     replaced = true;
   }
   return replaced;

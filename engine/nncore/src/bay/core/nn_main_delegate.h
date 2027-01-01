@@ -33,10 +33,6 @@ class NNMainDelegate : public ChromeMainDelegate {
 #endif
   content::ContentBrowserClient* CreateContentBrowserClient() override;
   content::ContentRendererClient* CreateContentRendererClient() override;
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  // The desktop WebUI source pipeline supplies this virtual.
-  ui::ResourceBundle::Delegate* GetResourceBundleDelegate() override;
-#endif
 };
 
 // The browser process's lifetime, for the ObjC API.

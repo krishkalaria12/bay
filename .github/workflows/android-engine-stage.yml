@@ -93,7 +93,7 @@ jobs:
           echo "No recent run built ${{ steps.find.outputs.id }}; compiling it"
       - name: Make room for the engine
         if: env.DONE != 'true'
-        run: bash scripts/linux/ci-disk.sh /engine 8192
+        run: bash scripts/linux/ci-disk.sh /engine 8192 30
       - name: Start measuring
         if: env.DONE != 'true'
         run: |

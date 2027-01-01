@@ -1,11 +1,48 @@
+diff --git a/chrome/browser/extensions/extension_install_prompt.cc b/chrome/browser/extensions/extension_install_prompt.cc
+index 5b80255..b7158ab 100644
+--- a/chrome/browser/extensions/extension_install_prompt.cc
++++ b/chrome/browser/extensions/extension_install_prompt.cc
+@@ -61,12 +61,19 @@ SkBitmap GetDefaultIconBitmapForMaxScaleFactor(bool is_app) {
+       .GetBitmap();
+ }
+
++ExtensionInstallPrompt::BayPromptHandler g_bay_prompt_handler = nullptr;
++
+ }  // namespace
+
+ InstallPromptData::PromptType
+     ExtensionInstallPrompt::g_last_prompt_type_for_tests =
+         InstallPromptData::UNSET_PROMPT_TYPE;
+
++// static
++void ExtensionInstallPrompt::SetBayPromptHandler(BayPromptHandler handler) {
++  g_bay_prompt_handler = handler;
++}
++
+ // static
+ InstallPromptData::PromptType
+ ExtensionInstallPrompt::GetReEnablePromptTypeForExtension(
+@@ -303,6 +310,12 @@ void ExtensionInstallPrompt::ShowConfirmation() {
+           &done_callback_)) {
+     return;
+   }
++#else
++  if (g_bay_prompt_handler &&
++      g_bay_prompt_handler(profile_, show_params_->GetParentWebContents(),
++                           *prompt_, &done_callback_)) {
++    return;
++  }
+ #endif
+
+   if (show_dialog_callback_.is_null())
 diff --git a/chrome/browser/extensions/extension_install_prompt.h b/chrome/browser/extensions/extension_install_prompt.h
+index 7edcac8..61a596d 100644
 --- a/chrome/browser/extensions/extension_install_prompt.h
 +++ b/chrome/browser/extensions/extension_install_prompt.h
-@@ -59,6 +59,15 @@
-   // Callback to show the default extension install dialog.
+@@ -60,6 +60,15 @@ class ExtensionInstallPrompt : public extensions::ExtensionInstallPromptClient {
    // The implementations of this function are platform-specific.
    static ShowDialogCallback GetDefaultShowDialogCallback();
-+
+
 +  // Bay's web desktop host shows its own install prompt: the handler returns
 +  // true when it took `done_callback` and will run it with the answer.
 +  using BayPromptHandler =
@@ -14,42 +51,7 @@ diff --git a/chrome/browser/extensions/extension_install_prompt.h b/chrome/brows
 +               const extensions::InstallPromptData& prompt,
 +               DoneCallback* done_callback);
 +  static void SetBayPromptHandler(BayPromptHandler handler);
- 
++
    // Returns the appropriate prompt type for the given `extension`.
    // TODO(devlin): This method is yucky - callers probably only care about one
-diff --git a/chrome/browser/extensions/extension_install_prompt.cc b/chrome/browser/extensions/extension_install_prompt.cc
---- a/chrome/browser/extensions/extension_install_prompt.cc
-+++ b/chrome/browser/extensions/extension_install_prompt.cc
-@@ -61,11 +61,18 @@
-       .GetBitmap();
- }
- 
-+ExtensionInstallPrompt::BayPromptHandler g_bay_prompt_handler = nullptr;
-+
- }  // namespace
- 
- InstallPromptData::PromptType
-     ExtensionInstallPrompt::g_last_prompt_type_for_tests =
-         InstallPromptData::UNSET_PROMPT_TYPE;
-+
-+// static
-+void ExtensionInstallPrompt::SetBayPromptHandler(BayPromptHandler handler) {
-+  g_bay_prompt_handler = handler;
-+}
- 
- // static
- InstallPromptData::PromptType
-@@ -301,6 +308,13 @@
-   if (cef::HandleExtensionInstallPrompt(
-           profile_, show_params_->GetParentWebContents(), *prompt_,
-           &done_callback_)) {
-+    return;
-+  }
-+#else
-+  // Bay's web desktop host may show its own install prompt.
-+  if (g_bay_prompt_handler &&
-+      g_bay_prompt_handler(profile_, show_params_->GetParentWebContents(),
-+                           *prompt_, &done_callback_)) {
-     return;
-   }
- #endif
+   // prompt type. We just need to comb through and figure out what it is.

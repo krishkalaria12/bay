@@ -28,14 +28,12 @@
 
 namespace bay {
 namespace {
-// CEF's base patch adds a priority argument; its stock mock does not. Hold
-// throttles without registering them with a live load.
+// Hold throttles without registering them with a live load.
 class Registry final : public content::NavigationThrottleRegistry {
  public:
   explicit Registry(content::NavigationHandle* handle) : handle_(handle) {}
   content::NavigationHandle& GetNavigationHandle() override { return *handle_; }
-  void AddThrottle(std::unique_ptr<content::NavigationThrottle> throttle,
-                   bool = false) override {
+  void AddThrottle(std::unique_ptr<content::NavigationThrottle> throttle) override {
     throttles_.push_back(std::move(throttle));
   }
   bool HasThrottle(const std::string&) override { return false; }

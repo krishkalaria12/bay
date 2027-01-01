@@ -22,7 +22,7 @@ diff --git a/chrome/app/chrome_exe_main_win.cc b/chrome/app/chrome_exe_main_win.
 +  // here can hand a Store launch to an unrelated running copy of Bay.
 +  wchar_t data[MAX_PATH], invalid[MAX_PATH];
 +  if (!GetUserDataDirectoryThunk(data, std::size(data), invalid,
-+                                 std::size(invalid)) || !data[0]) {
++                                 std::size(invalid), nullptr) || !data[0]) {
      return false;
 -  policy::path_parser::CheckUserDataDirPolicy(&user_data_dir);
 -
@@ -36,8 +36,8 @@ diff --git a/chrome/app/chrome_exe_main_win.cc b/chrome/app/chrome_exe_main_win.
 diff --git a/chrome/install_static/user_data_dir.cc b/chrome/install_static/user_data_dir.cc
 --- a/chrome/install_static/user_data_dir.cc
 +++ b/chrome/install_static/user_data_dir.cc
-@@ -71,6 +71,21 @@
-                                   invalid_supplied_directory);
+@@ -76,6 +76,21 @@
+                                   invalid_supplied_directory, policy_set);
  }
  
 +// Bay's Microsoft Store package. Windows keeps the files a package creates in
@@ -58,7 +58,7 @@ diff --git a/chrome/install_static/user_data_dir.cc b/chrome/install_static/user
  // Populates |result| with the default User Data directory for the current
  // user. Returns false if all attempts at locating a User Data directory fail.
  // TODO(ananta)
-@@ -99,7 +114,7 @@
+@@ -104,7 +119,7 @@
      result->push_back(L'\\');
    AppendChromeInstallSubDirectory(mode, true /* include_suffix */, result);
    result->push_back(L'\\');
@@ -67,7 +67,7 @@ diff --git a/chrome/install_static/user_data_dir.cc b/chrome/install_static/user
    return true;
  }
  
-@@ -117,6 +132,10 @@
+@@ -121,7 +136,11 @@
    std::wstring user_data_dir =
        GetCommandLineSwitchValue(command_line, kUserDataDirSwitch);
 +  // Resolve Bay's scratch profile here, before chrome_elf caches the path.
@@ -75,7 +75,8 @@ diff --git a/chrome/install_static/user_data_dir.cc b/chrome/install_static/user
 +  if (user_data_dir.empty())
 +    user_data_dir = GetEnvironmentString(L"BAY_DATA_DIR");
 
-   GetUserDataDirFromRegistryPolicyIfSet(mode, &user_data_dir);
+   bool set_by_policy =
+       GetUserDataDirFromRegistryPolicyIfSet(mode, &user_data_dir);
 
    // Headless Chrome instances are expected to run in parallel with the headful
 diff --git a/chrome/installer/util/install_util.h b/chrome/installer/util/install_util.h

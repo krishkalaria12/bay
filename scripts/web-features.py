@@ -91,12 +91,6 @@ def check(src: pathlib.Path) -> int:
     table = json.loads(MAP.read_text(encoding="utf-8"))
     methods = delegate_methods((src / DELEGATE_HEADER).read_text(encoding="utf-8"))
     permissions = permission_types((src / PERMISSION_HEADER).read_text(encoding="utf-8"))
-    # The 158 desktop trees still expose CEF's custom view and the old
-    # storage permission. Keep the inventory strict for both engine lines.
-    version = src / "chrome/VERSION"
-    if version.exists() and int(version.read_text().splitlines()[0].split("=")[1]) >= 159:
-        del table["delegate"]["GetCustomWebContentsView"]
-        del table["permissions"]["TOP_LEVEL_STORAGE_ACCESS"]
     found = problems(table, methods, permissions)
     for line in found:
         print(f"web-features: {line}", file=sys.stderr)

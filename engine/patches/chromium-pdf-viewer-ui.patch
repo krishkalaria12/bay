@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/resources/pdf/BUILD.gn b/chrome/browser/resources/pdf/BUILD.gn
-index 025f1275d..c8f7c08f1 100644
+index 98a4e5e..d9c67fd 100644
 --- a/chrome/browser/resources/pdf/BUILD.gn
 +++ b/chrome/browser/resources/pdf/BUILD.gn
 @@ -30,6 +30,7 @@ build_webui("build") {
@@ -12,7 +12,7 @@ index 025f1275d..c8f7c08f1 100644
      "elements/viewer_attachment.ts",
 diff --git a/chrome/browser/resources/pdf/elements/bay_icons.ts b/chrome/browser/resources/pdf/elements/bay_icons.ts
 new file mode 100644
-index 000000000..808083898
+index 0000000..8060398
 --- /dev/null
 +++ b/chrome/browser/resources/pdf/elements/bay_icons.ts
 @@ -0,0 +1,63 @@
@@ -80,13 +80,13 @@ index 000000000..808083898
 +};
 +// clang-format on
 diff --git a/chrome/browser/resources/pdf/elements/icons.html.ts b/chrome/browser/resources/pdf/elements/icons.html.ts
-index 27f1b5f2b..e5830683f 100644
+index 27f1b5f..e583068 100644
 --- a/chrome/browser/resources/pdf/elements/icons.html.ts
 +++ b/chrome/browser/resources/pdf/elements/icons.html.ts
 @@ -167,6 +167,23 @@ if (document.documentElement.hasAttribute('webui-rounded-icons')) {
  `;
  }
- 
+
 +// Bay's line glyphs for buttons that must stay cr-icon-buttons; they draw in
 +// the button's colour.
 +const bayIcons = document.createElement('div');
@@ -108,10 +108,10 @@ index 27f1b5f2b..e5830683f 100644
  for (const iconset of iconsets) {
    document.head.appendChild(iconset);
 diff --git a/chrome/browser/resources/pdf/elements/ink_color_selector.css b/chrome/browser/resources/pdf/elements/ink_color_selector.css
-index e44bbbb31..f6b2c6cee 100644
+index a6e4a62..7ba8e59 100644
 --- a/chrome/browser/resources/pdf/elements/ink_color_selector.css
 +++ b/chrome/browser/resources/pdf/elements/ink_color_selector.css
-@@ -21,9 +21,9 @@ cr-grid {
+@@ -19,9 +19,9 @@ cr-grid {
    align-items: center;
    cursor: pointer;
    display: flex;
@@ -121,9 +121,9 @@ index e44bbbb31..f6b2c6cee 100644
 -  width: 48px;
 +  width: var(--ink-color-item-size, 48px);
  }
- 
+
  .color-chip {
-@@ -33,8 +33,8 @@ cr-grid {
+@@ -31,8 +31,8 @@ cr-grid {
    border-radius: 50%;
    cursor: pointer;
    margin: 0;
@@ -132,11 +132,11 @@ index e44bbbb31..f6b2c6cee 100644
 +  height: var(--ink-color-chip-size, 24px);
 +  width: var(--ink-color-chip-size, 24px);
  }
- 
+
  .color-chip.blended {
-@@ -42,8 +42,10 @@ cr-grid {
+@@ -40,8 +40,10 @@ cr-grid {
  }
- 
+
  .color-chip[checked] {
 -  height: 36px;
 -  width: 36px;
@@ -145,15 +145,15 @@ index e44bbbb31..f6b2c6cee 100644
 +  outline-offset: 2px;
 +  width: var(--ink-color-chip-checked-size, 36px);
  }
- 
+
  .color-chip:focus-visible:focus {
 diff --git a/chrome/browser/resources/pdf/elements/ink_size_selector.css b/chrome/browser/resources/pdf/elements/ink_size_selector.css
-index dd0d368e1..33c3aa655 100644
+index 9c68f28..3762b7f 100644
 --- a/chrome/browser/resources/pdf/elements/ink_size_selector.css
 +++ b/chrome/browser/resources/pdf/elements/ink_size_selector.css
-@@ -14,12 +14,12 @@
+@@ -11,12 +11,12 @@
  }
- 
+
  cr-radio-group {
 -  --cr-radio-group-item-padding: 6px;
 +  --cr-radio-group-item-padding: 0;
@@ -161,14 +161,14 @@ index dd0d368e1..33c3aa655 100644
 -  justify-content: center;
 +  justify-content: space-between;
  }
- 
+
  selectable-icon-button {
 -  --selectable-icon-button-size: 36px;
 +  --selectable-icon-button-size: var(--ink-size-button-size, 36px);
    --selectable-icon-button-icon-size: 24px;
  }
 diff --git a/chrome/browser/resources/pdf/elements/ink_size_selector.html.ts b/chrome/browser/resources/pdf/elements/ink_size_selector.html.ts
-index 8edff997f..3c1464e20 100644
+index 8edff99..3c1464e 100644
 --- a/chrome/browser/resources/pdf/elements/ink_size_selector.html.ts
 +++ b/chrome/browser/resources/pdf/elements/ink_size_selector.html.ts
 @@ -15,8 +15,9 @@ export function getHtml(this: InkSizeSelectorElement) {
@@ -184,12 +184,12 @@ index 8edff997f..3c1464e20 100644
      </selectable-icon-button>
    `)}
 diff --git a/chrome/browser/resources/pdf/elements/pdf_shared.css b/chrome/browser/resources/pdf/elements/pdf_shared.css
-index 5db40d554..57272f014 100644
+index 5db40d5..57272f0 100644
 --- a/chrome/browser/resources/pdf/elements/pdf_shared.css
 +++ b/chrome/browser/resources/pdf/elements/pdf_shared.css
 @@ -9,33 +9,31 @@
   * #css_wrapper_metadata_end */
- 
+
  cr-icon-button {
 -  --cr-icon-button-fill-color: var(--pdf-toolbar-text-color);
 +  --cr-icon-button-fill-color: var(--bay-pdf-text);
@@ -199,14 +199,14 @@ index 5db40d554..57272f014 100644
 +  border-radius: 6px;
    margin: 0;
  }
- 
+
  cr-icon-button:hover {
 -  background: rgba(255, 255, 255, 0.08);
 -  border-radius: 50%;
 +  background: var(--bay-pdf-hover);
 +  border-radius: 6px;
  }
- 
+
 -/* Dark mode styles copied from
 -   ui/webui/resources/cr_elements/shared_vars_css.html. Unfortunately there
 -   seems to be no great way to share styles with the
@@ -235,10 +235,10 @@ index 5db40d554..57272f014 100644
 +  --cr-action-menu-disabled-item-opacity: 1;
 +  --cr-action-menu-padding: 5px;
  }
- 
+
  .md-select {
 diff --git a/chrome/browser/resources/pdf/elements/selectable_icon_button.css b/chrome/browser/resources/pdf/elements/selectable_icon_button.css
-index 46e83e428..b40aea51e 100644
+index 46e83e4..b40aea5 100644
 --- a/chrome/browser/resources/pdf/elements/selectable_icon_button.css
 +++ b/chrome/browser/resources/pdf/elements/selectable_icon_button.css
 @@ -14,6 +14,7 @@ cr-icon-button {
@@ -247,10 +247,10 @@ index 46e83e428..b40aea51e 100644
    --cr-icon-button-size: var(--selectable-icon-button-size, 32px);
 +  border-radius: 8px;
  }
- 
+
  :host([checked]) cr-icon-button {
 diff --git a/chrome/browser/resources/pdf/elements/shared_vars.css b/chrome/browser/resources/pdf/elements/shared_vars.css
-index 0ecae8d93..db6d1c357 100644
+index 0ecae8d..db6d1c3 100644
 --- a/chrome/browser/resources/pdf/elements/shared_vars.css
 +++ b/chrome/browser/resources/pdf/elements/shared_vars.css
 @@ -10,13 +10,13 @@
@@ -272,7 +272,7 @@ index 0ecae8d93..db6d1c357 100644
 +  --viewer-icon-ink-selected-background-color: var(--bay-pdf-accent-soft);
    /* Always use light mode version of cr-fallback-color-primary. */
    --viewer-text-annotation-active-color: rgb(11, 87, 208);
- 
+
 @@ -52,7 +52,53 @@ html {
    --viewer-text-annotation-padding-y-rotated:
        calc(2 * var(--viewer-text-annotation-offset-y-rotated));
@@ -331,12 +331,12 @@ index 0ecae8d93..db6d1c357 100644
 +  }
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_attachment.css b/chrome/browser/resources/pdf/elements/viewer_attachment.css
-index 52e5249e8..e7cc768ce 100644
+index 52e5249..e7cc768 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_attachment.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_attachment.css
 @@ -32,7 +32,7 @@
  }
- 
+
  #download {
 -  --cr-icon-button-fill-color: var(--primary-text-color);
 +  --cr-icon-button-fill-color: var(--bay-pdf-text);
@@ -344,24 +344,23 @@ index 52e5249e8..e7cc768ce 100644
    --cr-icon-button-size: 28px;
    margin: 0;
 diff --git a/chrome/browser/resources/pdf/elements/viewer_bookmark.css b/chrome/browser/resources/pdf/elements/viewer_bookmark.css
-index 1ca0b273e..1e48de4e0 100644
+index e4c80c1..1e48de4 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_bookmark.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_bookmark.css
-@@ -51,7 +51,7 @@
+@@ -51,6 +51,7 @@
  }
- 
+
  #expand {
--  --cr-icon-button-fill-color: var(--primary-text-color);
 +  --cr-icon-button-fill-color: var(--bay-pdf-text);
    --cr-icon-button-icon-size: 16px;
    --cr-icon-button-size: var(--expand-button-size);
    left: 0;
 diff --git a/chrome/browser/resources/pdf/elements/viewer_download_controls.html.ts b/chrome/browser/resources/pdf/elements/viewer_download_controls.html.ts
-index c2c5c22ba..f403c7152 100644
+index c2c5c22..f403c71 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_download_controls.html.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_download_controls.html.ts
 @@ -8,7 +8,7 @@ import type {ViewerDownloadControlsElement} from './viewer_download_controls.js'
- 
+
  export function getHtml(this: ViewerDownloadControlsElement) {
    return html`<!--_html_template_start_-->
 -<cr-icon-button id="save" iron-icon="cr:download" part="button"
@@ -370,7 +369,7 @@ index c2c5c22ba..f403c7152 100644
      aria-haspopup="${this.getAriaHasPopup()}" title="$i18n{tooltipDownload}">
  </cr-icon-button>
 diff --git a/chrome/browser/resources/pdf/elements/viewer_page_selector.css b/chrome/browser/resources/pdf/elements/viewer_page_selector.css
-index ca2acc7bc..9638fe2b5 100644
+index ca2acc7..9638fe2 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_page_selector.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_page_selector.css
 @@ -11,13 +11,14 @@
@@ -385,15 +384,15 @@ index ca2acc7bc..9638fe2b5 100644
 +  font-size: 13px;
 +  font-variant-numeric: tabular-nums;
    text-align: center;
- 
+
 -  --page-selector-spacing: 4px;
 +  --page-selector-spacing: 6px;
  }
- 
+
  #pageSelector::selection {
 @@ -33,16 +34,23 @@ input,
  }
- 
+
  input {
 -  background: rgba(0, 0, 0, 0.5);
 -  border: none;
@@ -411,7 +410,7 @@ index ca2acc7bc..9638fe2b5 100644
    padding: 0 var(--page-selector-spacing);
    text-align: center;
  }
- 
+
 +input:focus {
 +  border-color: var(--bay-pdf-accent);
 +  box-shadow: 0 0 0 2px var(--bay-pdf-accent-soft);
@@ -421,12 +420,12 @@ index ca2acc7bc..9638fe2b5 100644
    margin: 0 var(--page-selector-spacing);
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.css b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.css
-index 4dfee8f4e..ab085ed7d 100644
+index 4dfee8f..ab085ed 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.css
 @@ -14,65 +14,72 @@
   * #css_wrapper_metadata_end */
- 
+
  :host {
 -  --sidenav-selected-tab-color: var(--google-blue-300);
 -  background-color: var(--viewer-side-background-color);
@@ -440,7 +439,7 @@ index 4dfee8f4e..ab085ed7d 100644
    overflow: hidden;
    width: var(--viewer-pdf-sidenav-width);
  }
- 
+
 -#icons {
 -  display: flex;
 -  flex-direction: column;
@@ -449,7 +448,7 @@ index 4dfee8f4e..ab085ed7d 100644
 +  flex-shrink: 0;
 +  padding: 10px 10px 6px;
  }
- 
+
 -/* These are dummy styles currently - replace with real content. */
 -#content {
 -  color: white;
@@ -461,7 +460,7 @@ index 4dfee8f4e..ab085ed7d 100644
 +  line-height: 14px;
 +  padding: 0 2px 8px;
  }
- 
+
 -#icons:not([hidden]) + #content {
 -  --viewer-thumbnail-bar-padding-inline-end: 28px;
 -}
@@ -472,7 +471,7 @@ index 4dfee8f4e..ab085ed7d 100644
 +  display: flex;
 +  gap: 4px;
  }
- 
+
 -.button-wrapper {
 -  --button-wrapper-height: 36px;
 -  --button-wrapper-margin: 12px;
@@ -495,13 +494,13 @@ index 4dfee8f4e..ab085ed7d 100644
 +  outline: none;
 +  padding: 0;
  }
- 
+
 -.cr-vertical-tab {
 -  --cr-vertical-tab-selected-color: var(--sidenav-selected-tab-color);
 +.tab:hover {
 +  background-color: var(--bay-pdf-hover);
  }
- 
+
 -.cr-vertical-tab::before {
 -  transform: translateY(var(--button-wrapper-total-height));
 -  transition: transform 250ms cubic-bezier(.4, 0, .2, 1);
@@ -510,13 +509,13 @@ index 4dfee8f4e..ab085ed7d 100644
 +  background-color: var(--bay-pdf-accent-soft);
 +  color: var(--bay-pdf-accent);
  }
- 
+
 -.cr-vertical-tab.selected + .cr-vertical-tab::before {
 -  transform: translateY(calc(-1 * var(--button-wrapper-total-height)));
 +.tab:focus-visible {
 +  box-shadow: 0 0 0 2px var(--bay-pdf-accent);
  }
- 
+
 -.cr-vertical-tab.selected::before {
 -  transform: translateY(0);
 +.bay-icon {
@@ -524,7 +523,7 @@ index 4dfee8f4e..ab085ed7d 100644
 +  height: 16px;
 +  width: 16px;
  }
- 
+
 -cr-icon-button {
 -  margin: 0 auto;
 +#content {
@@ -534,11 +533,11 @@ index 4dfee8f4e..ab085ed7d 100644
 +  overflow-x: hidden;
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.html.ts b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.html.ts
-index 3e2041317..b55a25dd1 100644
+index 3e20413..b55a25d 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.html.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.html.ts
 @@ -8,19 +8,20 @@ import type {ViewerPdfSidenavElement} from './viewer_pdf_sidenav.js';
- 
+
  export function getHtml(this: ViewerPdfSidenavElement) {
    return html`
 -<div id="icons" ?hidden="${this.hideIcons_()}" role="tablist"
@@ -569,7 +568,7 @@ index 3e2041317..b55a25dd1 100644
  <div id="content">
    <viewer-thumbnail-bar id="thumbnailBar" tabindex="0"
 diff --git a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.ts b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.ts
-index 9b84cbea4..71e8201fe 100644
+index 9b84cbe..71e8201 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_pdf_sidenav.ts
 @@ -6,17 +6,17 @@ import './icons.html.js';
@@ -577,17 +576,17 @@ index 9b84cbea4..71e8201fe 100644
  import './viewer_document_outline.js';
  import './viewer_thumbnail_bar.js';
 -import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
- 
+
  import {assert, assertNotReachedCase} from 'chrome://resources/js/assert.js';
  import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
  import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 -import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 +import type {PropertyValues, TemplateResult} from 'chrome://resources/lit/v3_0/lit.rollup.js';
- 
+
  import type {Bookmark} from '../bookmark_type.js';
  import type {Attachment} from '../constants.js';
  import {record, UserAction} from '../metrics.js';
- 
+
 +import {BAY_ICONS} from './bay_icons.js';
  import type {ViewerAttachmentBarElement} from './viewer_attachment_bar.js';
  import type {ViewerDocumentOutlineElement} from './viewer_document_outline.js';
@@ -599,11 +598,11 @@ index 9b84cbea4..71e8201fe 100644
 -  icon: string;
 +  icon: TemplateResult;
  }
- 
+
  export interface ViewerPdfSidenavElement {
 @@ -92,10 +92,10 @@ export class ViewerPdfSidenavElement extends CrLitElement {
    }
- 
+
    private computeTabs_(): Tab[] {
 -    const tabs = [
 +    const tabs: Tab[] = [
@@ -634,7 +633,7 @@ index 9b84cbea4..71e8201fe 100644
      }
 @@ -174,15 +174,16 @@ export class ViewerPdfSidenavElement extends CrLitElement {
    }
- 
+
    protected onKeydown_(e: KeyboardEvent) {
 -    if (this.tabs_.length === 1 ||
 -        (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) {
@@ -643,27 +642,27 @@ index 9b84cbea4..71e8201fe 100644
 +    if (this.tabs_.length === 1 || (!previous && !next)) {
        return;
      }
- 
+
      e.preventDefault();
      e.stopPropagation();
- 
+
 -    if (e.key === 'ArrowUp') {
 +    if (previous) {
        if (this.selectedTab_ === 0) {
          this.selectedTab_ = this.tabs_.length - 1;
        } else {
 diff --git a/chrome/browser/resources/pdf/elements/viewer_save_controls_shared.css b/chrome/browser/resources/pdf/elements/viewer_save_controls_shared.css
-index 4bd7df989..7c3888f1e 100644
+index 4bd7df9..7c3888f 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_save_controls_shared.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_save_controls_shared.css
 @@ -12,10 +12,10 @@
- 
+
  cr-action-menu::part(dialog) {
    position: fixed;
 -  top: 48px;
 +  top: 40px;
  }
- 
+
  :host([menu-open_]) #save {
 -  background-color: var(--active-button-bg);
 -  border-radius: 50%;
@@ -671,17 +670,19 @@ index 4bd7df989..7c3888f1e 100644
 +  border-radius: 6px;
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_side_panel.css b/chrome/browser/resources/pdf/elements/viewer_side_panel.css
-index 166a824d3..a6e1d3ee6 100644
+index 26b5008..abea2eb 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_side_panel.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_side_panel.css
-@@ -10,9 +10,48 @@
-  * #include=pdf-shared side-panel-shared
+@@ -9,16 +9,76 @@
+  * #include=side-panel-shared
   * #css_wrapper_metadata_end */
- 
+
+-#brush-options {
+-  padding-top: 27px;
 +/* Bay: a small panel that floats over the page's top right corner. */
- :host {
-   --cr-icon-button-margin-end: 0;
-   --cr-icon-button-margin-start: 0;
++:host {
++  --cr-icon-button-margin-end: 0;
++  --cr-icon-button-margin-start: 0;
 +  --ink-brush-button-gap: 22px;
 +  --ink-brush-button-size: 36px;
 +  --ink-color-chip-checked-ring: 2px solid var(--bay-pdf-accent);
@@ -720,22 +721,23 @@ index 166a824d3..a6e1d3ee6 100644
 +#grip .bay-icon {
 +  height: 16px;
 +  width: 16px;
++}
++
++cr-icon-button {
++  --cr-icon-button-fill-color: var(--viewer-icon-ink-fill-color);
++}
++
++cr-icon-button[data-selected='true'] {
++  --cr-icon-button-fill-color: var(--viewer-icon-ink-selected-fill-color);
++  background-color: var(--viewer-icon-ink-selected-background-color);
  }
- 
- cr-icon-button {
-@@ -24,16 +63,23 @@ cr-icon-button[data-selected='true'] {
-   background-color: var(--viewer-icon-ink-selected-background-color);
- }
- 
--#brush-options {
--  padding-top: 27px;
-+ink-brush-selector {
-+  padding: 2px 0 6px;
- }
- 
--ink-brush-selector {
+
+ ink-brush-selector {
 -  border-bottom: 1px solid var(--viewer-border-color);
 -  padding: 12px 0;
++  padding: 2px 0 6px;
++}
++
 +.side-panel-content {
 +  padding: 6px 12px 0;
 +}
@@ -746,7 +748,7 @@ index 166a824d3..a6e1d3ee6 100644
 +  font-weight: 500;
 +  margin: 0 0 4px 4px;
  }
- 
+
 -ink-color-selector,
 -ink-size-selector {
 -  margin: 16px 0 32px;
@@ -756,16 +758,16 @@ index 166a824d3..a6e1d3ee6 100644
 +  margin: 0 0 10px;
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_side_panel.html.ts b/chrome/browser/resources/pdf/elements/viewer_side_panel.html.ts
-index ad7fdd571..2c7c7c67b 100644
+index ad7fdd5..2c7c7c6 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_side_panel.html.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_side_panel.html.ts
 @@ -4,11 +4,18 @@
- 
+
  import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
- 
+
 +import {BAY_ICONS} from './bay_icons.js';
  import type {ViewerSidePanelElement} from './viewer_side_panel.js';
- 
+
  export function getHtml(this: ViewerSidePanelElement) {
    // clang-format off
    return html`<!--_html_template_start_-->
@@ -779,7 +781,7 @@ index ad7fdd571..2c7c7c67b 100644
      @current-type-changed="${this.onCurrentTypeChanged}">
  </ink-brush-selector>
 diff --git a/chrome/browser/resources/pdf/elements/viewer_side_panel.ts b/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
-index 333e50f84..8a0498eb6 100644
+index 333e50f..29ef392 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
 @@ -32,8 +32,82 @@ export class ViewerSidePanelElement extends ViewerSidePanelElementBase {
@@ -859,20 +861,20 @@ index 333e50f84..8a0498eb6 100644
 +    this.style.translate = `${panelOffset.x}px ${panelOffset.y}px`;
 +  }
  }
- 
+
 +const panelOffset: {x: number, y: number} = {x: 0, y: 0};
 +
  declare global {
    interface HTMLElementTagNameMap {
      'viewer-side-panel': ViewerSidePanelElement;
 diff --git a/chrome/browser/resources/pdf/elements/viewer_thumbnail.css b/chrome/browser/resources/pdf/elements/viewer_thumbnail.css
-index debc5df40..33be35866 100644
+index 34a313e..cb40a5c 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_thumbnail.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_thumbnail.css
-@@ -9,54 +9,62 @@
-  * #include=pdf-shared
+@@ -7,54 +7,62 @@
+  * #import=chrome://resources/cr_elements/cr_shared_vars.css.js
   * #css_wrapper_metadata_end */
- 
+
 +/* Bay: the page number beside its page, the current page on a tinted card. */
  :host {
 -  --focus-border-color: var(--google-blue-300);
@@ -885,11 +887,11 @@ index debc5df40..33be35866 100644
 +  margin: 0 8px;
 +  padding: 8px 10px 8px 4px;
  }
- 
+
  :host(:focus) {
    outline: none;
  }
- 
+
 -#thumbnail {
 -  align-items: center;
 -  background-color: white;
@@ -908,20 +910,20 @@ index debc5df40..33be35866 100644
 +:host(:hover) {
 +  background-color: var(--bay-pdf-hover);
  }
- 
+
 -:host(:focus-visible) #thumbnail {
 -  box-shadow: 0 0 0 2px var(--focus-border-color);
 +:host([is-active]),
 +:host([is-active]:hover) {
 +  background-color: var(--bay-pdf-accent-soft);
  }
- 
+
 -:host([is-active]:focus-visible) #thumbnail {
 -  box-shadow: 0 0 0 8px var(--focus-border-color);
 +:host(:focus-visible) {
 +  box-shadow: inset 0 0 0 2px var(--bay-pdf-accent);
  }
- 
+
 -canvas {
 -  display: block;
 -  opacity: 0.5;
@@ -934,13 +936,13 @@ index debc5df40..33be35866 100644
 +  min-width: 14px;
 +  text-align: end;
  }
- 
+
 -:host([is-active]) canvas {
 -  opacity: 1;
 +:host([is-active]) #pageNumber {
 +  color: var(--bay-pdf-accent);
  }
- 
+
 -:host([is-active]) canvas:hover,
 -canvas:hover {
 -  opacity: 0.7;
@@ -957,18 +959,18 @@ index debc5df40..33be35866 100644
 +  overflow: hidden;
 +  width: 96px;
  }
- 
+
 -#pageNumber {
 -  line-height: 1;
 +canvas {
 +  display: block;
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_thumbnail.html.ts b/chrome/browser/resources/pdf/elements/viewer_thumbnail.html.ts
-index e1adf8136..816a03085 100644
+index e1adf81..816a030 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_thumbnail.html.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_thumbnail.html.ts
 @@ -8,6 +8,6 @@ import type {ViewerThumbnailElement} from './viewer_thumbnail.js';
- 
+
  export function getHtml(this: ViewerThumbnailElement) {
    return html`
 -<div id="thumbnail" @click="${this.onClick_}" role="button"></div>
@@ -977,7 +979,7 @@ index e1adf8136..816a03085 100644
 +<div id="thumbnail" @click="${this.onClick_}" role="button"></div>`;
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_thumbnail.ts b/chrome/browser/resources/pdf/elements/viewer_thumbnail.ts
-index ef02b98d6..087b66391 100644
+index ef02b98..087b663 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_thumbnail.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_thumbnail.ts
 @@ -13,9 +13,9 @@ import {getHtml} from './viewer_thumbnail.html.js';
@@ -986,18 +988,18 @@ index ef02b98d6..087b66391 100644
  // `kMaxWidthLandscapePx` in pdf/thumbnail.cc.
 -export const PORTRAIT_WIDTH: number = 108;
 +export const PORTRAIT_WIDTH: number = 96;
- 
+
 -export const LANDSCAPE_WIDTH: number = 140;
 +export const LANDSCAPE_WIDTH: number = 120;
- 
+
  export const PAINTED_ATTRIBUTE: string = 'painted';
- 
+
 diff --git a/chrome/browser/resources/pdf/elements/viewer_thumbnail_bar.css b/chrome/browser/resources/pdf/elements/viewer_thumbnail_bar.css
-index a3dcca516..da1cdca9e 100644
+index a3dcca5..da1cdca 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_thumbnail_bar.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_thumbnail_bar.css
 @@ -22,13 +22,10 @@
- 
+
  #thumbnails {
    box-sizing: border-box;
 +  display: flex;
@@ -1015,13 +1017,13 @@ index a3dcca516..da1cdca9e 100644
 +  padding: 2px 0 16px;
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_toolbar.css b/chrome/browser/resources/pdf/elements/viewer_toolbar.css
-index c6a96c4a3..ab57c290c 100644
+index 5a42aee..ab57c29 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_toolbar.css
 +++ b/chrome/browser/resources/pdf/elements/viewer_toolbar.css
-@@ -9,152 +9,153 @@
+@@ -9,147 +9,153 @@
   * #include=pdf-shared
   * #css_wrapper_metadata_end */
- 
+
 +/* Bay's toolbar: the document's name, which opens the viewer's menu, on the
 + * left; zoom, drawing and download on the right. One strip in the page's own
 + * colour, with no rule under it. */
@@ -1032,7 +1034,7 @@ index c6a96c4a3..ab57c290c 100644
 +  font-family: var(--bay-pdf-font);
    position: relative;
  }
- 
+
 -:host([more-menu-open_]) #more {
 -  background-color: var(--active-button-bg);
 -  border-radius: 50%;
@@ -1047,8 +1049,9 @@ index c6a96c4a3..ab57c290c 100644
 +  gap: 12px;
    height: var(--viewer-pdf-toolbar-height);
 -  padding: 0 16px;
--}
--
++  padding: 0 10px;
+ }
+
 -#title {
 -  font-size: 0.87rem;
 -  font-weight: 500;
@@ -1056,17 +1059,12 @@ index c6a96c4a3..ab57c290c 100644
 -  overflow: hidden;
 -  text-overflow: ellipsis;
 -  white-space: nowrap;
-+  padding: 0 10px;
- }
- 
--#actionMenuTrigger {
--  margin-inline-end: 6px;
 +#start {
 +  display: flex;
 +  flex: 1;
 +  min-width: 0;
  }
- 
+
 -#start {
 +#end {
    align-items: center;
@@ -1076,7 +1074,7 @@ index c6a96c4a3..ab57c290c 100644
 +  flex-shrink: 0;
 +  gap: 2px;
  }
- 
+
 -#start,
 -#end {
 -  flex: 1;
@@ -1086,7 +1084,7 @@ index c6a96c4a3..ab57c290c 100644
 +  height: 16px;
 +  width: 16px;
  }
- 
+
 -#center {
 +button.pill,
 +button.icon {
@@ -1104,7 +1102,7 @@ index c6a96c4a3..ab57c290c 100644
 +  outline: none;
 +  padding: 0;
  }
- 
+
 -#end {
 -  align-items: center;
 -  display: flex;
@@ -1119,7 +1117,7 @@ index c6a96c4a3..ab57c290c 100644
 +  min-width: 0;
 +  padding: 0 6px;
  }
- 
+
 -.vertical-separator {
 -  background: rgba(255, 255, 255, 0.3);
 -  height: 20px;
@@ -1128,7 +1126,7 @@ index c6a96c4a3..ab57c290c 100644
 +  justify-content: center;
 +  width: 28px;
  }
- 
+
 -#zoom-controls {
 -  align-items: center;
 -  display: flex;
@@ -1138,14 +1136,14 @@ index c6a96c4a3..ab57c290c 100644
 +button.pill[aria-expanded='true'] {
 +  background-color: var(--bay-pdf-hover);
  }
- 
+
 -#zoom-controls input::selection {
 -  background-color: var(--viewer-text-input-selection-color);
 +button.pill:active,
 +button.icon:active:not([disabled]) {
 +  background-color: var(--bay-pdf-pressed);
  }
- 
+
 -@media(max-width: 600px) {
 -  #title,
 -  #zoom-controls input {
@@ -1155,7 +1153,7 @@ index c6a96c4a3..ab57c290c 100644
 +button.icon:focus-visible {
 +  box-shadow: 0 0 0 2px var(--bay-pdf-accent);
  }
- 
+
 -@media(max-width: 500px) {
 -  #start,
 -  #fit {
@@ -1164,7 +1162,7 @@ index c6a96c4a3..ab57c290c 100644
 +button.icon[disabled] {
 +  color: var(--bay-pdf-text-disabled);
  }
- 
+
 -@media(max-width: 420px) {
 -  #center {
 -    display: none;
@@ -1173,7 +1171,7 @@ index c6a96c4a3..ab57c290c 100644
 +  color: var(--bay-pdf-text-secondary);
 +  display: inline-flex;
 +}
- 
+
 -  #end {
 -    padding-inline-start: initial;
 -    text-align: center;
@@ -1182,7 +1180,7 @@ index c6a96c4a3..ab57c290c 100644
 +  height: 12px;
 +  width: 12px;
  }
- 
+
 -viewer-page-selector {
 -  display: inline-flex;
 -  height: 36px; /* Matching default --cr-icon-button-size */
@@ -1193,14 +1191,14 @@ index c6a96c4a3..ab57c290c 100644
 +  text-overflow: ellipsis;
 +  white-space: nowrap;
  }
- 
+
 -viewer-page-selector::part(input),
 -input {
 -  max-height: var(--viewer-pdf-toolbar-height);
 +#zoomValue {
 +  font-variant-numeric: tabular-nums;
  }
- 
+
 -input {
 -  background: rgba(0, 0, 0, 0.5);
 -  border: none;
@@ -1231,13 +1229,13 @@ index c6a96c4a3..ab57c290c 100644
 +  background-color: var(--bay-pdf-accent-soft);
  }
 +</if>
- 
+
 -#fit {
 -  margin-inline-start: 12px;
 +viewer-download-controls {
 +  display: inline-flex;
  }
- 
+
  cr-progress {
 -  --cr-progress-active-color: var(--google-blue-300);
 +  --cr-progress-active-color: var(--bay-pdf-accent);
@@ -1248,32 +1246,30 @@ index c6a96c4a3..ab57c290c 100644
    position: absolute;
    width: 100%;
  }
- 
+
  cr-progress,
 -#center,
  #end {
    transition: opacity 100ms cubic-bezier(0, 0, 0.2, 1);
  }
- 
+
  cr-progress,
--:host([loading_]) #menuButton,
 -:host([loading_]) #center,
  :host([loading_]) #end {
    opacity: 0;
    /* Ensure UI is not interactable while hidden */
-@@ -162,8 +163,6 @@ cr-progress,
+@@ -157,7 +163,6 @@ cr-progress,
  }
- 
+
  :host([loading_]) cr-progress,
--#menuButton,
 -#center,
  #end {
    opacity: 1;
    visibility: visible;
-@@ -174,67 +173,101 @@ cr-progress,
+@@ -168,67 +173,101 @@ cr-progress,
    display: flex;
  }
- 
+
 -#glic-controls .vertical-separator {
 -  margin-inline: 6px;
 -}
@@ -1300,7 +1296,7 @@ index c6a96c4a3..ab57c290c 100644
 +  padding-inline-end: 10px;
 +  padding-inline-start: 6px;
  }
- 
+
 -<if expr="enable_pdf_ink2">
 -.annotate-button.active {
 -  background-color: var(--active-button-bg);
@@ -1311,7 +1307,7 @@ index c6a96c4a3..ab57c290c 100644
 +  font-family: var(--bay-pdf-font);
 +  font-size: 13px;
  }
- 
+
 -#annotate-controls {
 -  align-items: center;
 -  display: flex;
@@ -1319,13 +1315,13 @@ index c6a96c4a3..ab57c290c 100644
 +#menu {
 +  --bay-menu-width: 248px;
  }
- 
+
 -#annotate-controls .annotate-button.active {
 -  --cr-icon-button-fill-color: var(--viewer-icon-ink-selected-fill-color);
 +#zoomMenu {
 +  --bay-menu-width: 188px;
  }
- 
+
 -#annotate-controls .vertical-separator {
 -  margin-inline: 6px;
 +.dropdown-item,
@@ -1338,7 +1334,7 @@ index c6a96c4a3..ab57c290c 100644
 +  width: var(--bay-menu-width);
  }
 -</if>
- 
+
 -<if expr="enable_pdf_save_to_drive">
 -viewer-download-controls::part(button),
 -</if>
@@ -1348,14 +1344,14 @@ index c6a96c4a3..ab57c290c 100644
 +.dropdown-item {
 +  color: var(--bay-pdf-text);
  }
- 
+
 -.dropdown-item {
 -  padding-inline-end: 16px;
 -  padding-inline-start: 12px;
 +.dropdown-item .bay-icon {
 +  color: var(--bay-pdf-text-secondary);
  }
- 
+
 -.check-container {
 -  margin-inline-end: 12px;
 -  width: 16px;
@@ -1406,7 +1402,7 @@ index c6a96c4a3..ab57c290c 100644
 +viewer-page-selector {
 +  display: inline-flex;
  }
- 
+
  cr-action-menu hr {
    border: none;
 -  border-top: var(--cr-separator-line);
@@ -1414,7 +1410,7 @@ index c6a96c4a3..ab57c290c 100644
 +  margin: 5px 8px;
  }
 diff --git a/chrome/browser/resources/pdf/elements/viewer_toolbar.html b/chrome/browser/resources/pdf/elements/viewer_toolbar.html
-index b4048ce56..8afa94470 100644
+index 51f1404..16e18c4 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_toolbar.html
 +++ b/chrome/browser/resources/pdf/elements/viewer_toolbar.html
 @@ -1,4 +1,5 @@
@@ -1424,7 +1420,7 @@ index b4048ce56..8afa94470 100644
  import {AnnotationMode} from '../constants.js';
  </if>
 @@ -6,53 +7,25 @@ import {AnnotationMode} from '../constants.js';
- 
+
  <div id="toolbar">
    <div id="start">
 -    <cr-icon-button id="sidenavToggle" iron-icon="pdf:menu"
@@ -1534,10 +1530,10 @@ index b4048ce56..8afa94470 100644
      <span id="glic-controls">
 -      <span class="vertical-separator"></span>
        <cr-button id="glic-summarize-button"
-           aria-label="$i18n{glicSummarize}"
+           aria-label="${this.getGlicSummarizeButtonLabel_()}"
            title="$i18n{glicSummarizeTooltip}"
 @@ -104,8 +73,6 @@ import {AnnotationMode} from '../constants.js';
-         $i18n{glicSummarize}
+         ${this.getGlicSummarizeButtonLabel_()}
        </cr-button>
      </span>` : ''}
 -  </div>
@@ -1561,7 +1557,7 @@ index b4048ce56..8afa94470 100644
  <cr-progress id="progress" .value="${this.loadProgress}"
 @@ -139,40 +99,97 @@ import {AnnotationMode} from '../constants.js';
  </cr-progress>
- 
+
  <cr-action-menu id="menu" @open-changed="${this.onMoreOpenChanged_}">
 +  <div id="pageRow" class="menu-row"
 +      @mouseover="${this.onPageRowMouseover_}">
@@ -1675,13 +1671,13 @@ index b4048ce56..8afa94470 100644
 +  `)}
  </cr-action-menu>
 diff --git a/chrome/browser/resources/pdf/elements/viewer_toolbar.ts b/chrome/browser/resources/pdf/elements/viewer_toolbar.ts
-index d5f764264..d3ab4f5a5 100644
+index 0797c4b..e754767 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_toolbar.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_toolbar.ts
 @@ -44,6 +44,7 @@ import type {UndoRedoStateChangedDetail} from '../undo_redo_stack.js';
  // </if>
  import {record, UserAction} from '../metrics.js';
- 
+
 +import {BAY_ICONS} from './bay_icons.js';
  import {getCss} from './viewer_toolbar.css.js';
  import {getHtml} from './viewer_toolbar.html.js';
@@ -1693,7 +1689,7 @@ index d5f764264..d3ab4f5a5 100644
 +    'open-externally': CustomEvent<void>;
    }
  }
- 
+
 +// The zoom levels the zoom menu offers, within the viewer's bounds.
 +const ZOOM_PRESETS: number[] = [50, 75, 100, 125, 150, 200, 300, 400];
 +
@@ -1709,10 +1705,10 @@ index d5f764264..d3ab4f5a5 100644
      presentButton: HTMLButtonElement,
      twoPageViewButton: HTMLButtonElement,
    };
-@@ -108,6 +118,11 @@ export class ViewerToolbarElement extends CrLitElement {
+@@ -106,6 +116,11 @@ export class ViewerToolbarElement extends CrLitElement {
          reflect: true,
        },
- 
+
 +      zoomMenuOpen_: {
 +        type: Boolean,
 +        reflect: true,
@@ -1721,7 +1717,7 @@ index d5f764264..d3ab4f5a5 100644
        displayAnnotations_: {type: Boolean},
        fittingType_: {type: String},
        printingEnabled_: {type: Boolean},
-@@ -154,9 +169,10 @@ export class ViewerToolbarElement extends CrLitElement {
+@@ -152,9 +167,10 @@ export class ViewerToolbarElement extends CrLitElement {
    protected accessor displayAnnotations_: boolean = true;
    private accessor fittingType_: FittingType = FittingType.FIT_TO_PAGE;
    protected accessor moreMenuOpen_: boolean = false;
@@ -1730,13 +1726,13 @@ index d5f764264..d3ab4f5a5 100644
    protected accessor printingEnabled_: boolean = false;
 -  private accessor viewportZoomPercent_: number = 0;
 +  protected accessor viewportZoomPercent_: number = 0;
- 
+
    protected accessor pdfGlicSummarizeEnabled_: boolean = false;
- 
-@@ -224,15 +240,6 @@ export class ViewerToolbarElement extends CrLitElement {
+   private accessor pdfGlicSummarizeUseLongButtonText_: boolean = false;
+@@ -223,15 +239,6 @@ export class ViewerToolbarElement extends CrLitElement {
      // </if>
    }
- 
+
 -  override updated(changedProperties: PropertyValues<this>) {
 -    super.updated(changedProperties);
 -
@@ -1749,14 +1745,14 @@ index d5f764264..d3ab4f5a5 100644
    private updateLoadTimeData_() {
      this.printingEnabled_ = loadTimeData.getBoolean('printingEnabled');
      this.pdfGlicSummarizeEnabled_ =
-@@ -247,25 +254,10 @@ export class ViewerToolbarElement extends CrLitElement {
- 
+@@ -248,25 +255,10 @@ export class ViewerToolbarElement extends CrLitElement {
+
    protected onSidenavToggleClick_() {
      record(UserAction.TOGGLE_SIDENAV);
 +    this.$.menu.close();
      this.dispatchEvent(new CustomEvent('sidenav-toggle-click'));
    }
- 
+
 -  protected fitToButtonIcon_(): string {
 -    return 'pdf' +
 -        (this.fittingType_ === FittingType.FIT_TO_PAGE ? ':fit-page-height' :
@@ -1773,17 +1769,17 @@ index d5f764264..d3ab4f5a5 100644
 -                                                        'tooltipFitToWidth');
 -  }
 -
-   protected onGlicSummarizeClick_() {
-     this.fire('glic-summarize');
-   }
-@@ -277,13 +269,46 @@ export class ViewerToolbarElement extends CrLitElement {
+   protected getGlicSummarizeButtonLabel_(): string {
+     if (!this.strings) {
+       return '';
+@@ -287,13 +279,46 @@ export class ViewerToolbarElement extends CrLitElement {
    // </if>
- 
+
    protected onPrintClick_() {
 +    this.$.menu.close();
      this.dispatchEvent(new CustomEvent('print'));
    }
- 
+
 +  protected printShortcut_(): string {
 +    return IS_MAC ? '\u2318P' : 'Ctrl+P';
 +  }
@@ -1792,7 +1788,7 @@ index d5f764264..d3ab4f5a5 100644
 +    this.$.menu.close();
      this.dispatchEvent(new CustomEvent('rotate-left'));
    }
- 
+
 +  // Bay: hands the document (with its drawings) to the system's PDF app,
 +  // Preview on macOS.
 +  protected onOpenExternallyClick_() {
@@ -1823,10 +1819,10 @@ index d5f764264..d3ab4f5a5 100644
    protected onDisplayAnnotationsClick_() {
      record(UserAction.TOGGLE_DISPLAY_ANNOTATIONS);
      this.displayAnnotations_ = !this.displayAnnotations_;
-@@ -327,6 +352,33 @@ export class ViewerToolbarElement extends CrLitElement {
+@@ -337,6 +362,33 @@ export class ViewerToolbarElement extends CrLitElement {
      this.dispatchEvent(new CustomEvent('zoom-out'));
    }
- 
+
 +  protected zoomPresets_(): number[] {
 +    return ZOOM_PRESETS.filter(
 +        percent => percent >= this.zoomBounds.min &&
@@ -1857,10 +1853,10 @@ index d5f764264..d3ab4f5a5 100644
    forceFit(fittingType: FittingType) {
      // The fitting type is the new state. We want to set the button fitting type
      // to the opposite value.
-@@ -348,26 +400,6 @@ export class ViewerToolbarElement extends CrLitElement {
+@@ -358,26 +410,6 @@ export class ViewerToolbarElement extends CrLitElement {
      this.fitToggle();
    }
- 
+
 -  private getZoomInput_(): HTMLInputElement {
 -    return this.shadowRoot.querySelector('#zoom-controls input')!;
 -  }
@@ -1884,10 +1880,10 @@ index d5f764264..d3ab4f5a5 100644
    /**
     * @param value The new zoom value
     * @return Whether the zoom-changed event was sent.
-@@ -386,23 +418,39 @@ export class ViewerToolbarElement extends CrLitElement {
+@@ -396,23 +428,39 @@ export class ViewerToolbarElement extends CrLitElement {
      return true;
    }
- 
+
 -  protected onZoomInputPointerup_(e: Event) {
 -    (e.target as HTMLInputElement).select();
 +  // Bay's menus hang 4 px below their button.
@@ -1904,7 +1900,7 @@ index d5f764264..d3ab4f5a5 100644
 +      anchorAlignmentY: AnchorAlignment.AFTER_END,
 +    });
    }
- 
+
    protected onMoreClick_() {
 -    const anchor = this.shadowRoot.querySelector<HTMLElement>('#more')!;
 -    this.$.menu.showAt(anchor, {
@@ -1915,11 +1911,11 @@ index d5f764264..d3ab4f5a5 100644
 +    this.showMenuBelow_(
 +        this.$.menu, this.$.titleButton, AnchorAlignment.AFTER_START);
    }
- 
+
    protected onMoreOpenChanged_(e: CustomEvent<{value: boolean}>) {
      this.moreMenuOpen_ = e.detail.value;
    }
- 
+
 +  protected onZoomMenuClick_() {
 +    this.showMenuBelow_(
 +        this.$.zoomMenu, this.$.zoomButton, AnchorAlignment.BEFORE_END);
@@ -1932,10 +1928,10 @@ index d5f764264..d3ab4f5a5 100644
    protected isAtMinimumZoom_(): boolean {
      return this.zoomBounds !== undefined &&
          this.viewportZoomPercent_ === this.zoomBounds.min;
-@@ -424,6 +472,11 @@ export class ViewerToolbarElement extends CrLitElement {
+@@ -434,6 +482,11 @@ export class ViewerToolbarElement extends CrLitElement {
      return mode === this.annotationMode ? 'true' : 'false';
    }
- 
+
 +  protected onDrawMenuClick_() {
 +    this.$.menu.close();
 +    this.onAnnotationClick_();
@@ -1943,9 +1939,9 @@ index d5f764264..d3ab4f5a5 100644
 +
    protected onAnnotationClick_() {
      assert(this.pdfInk2Enabled);
- 
+
 diff --git a/chrome/browser/resources/pdf/index.html b/chrome/browser/resources/pdf/index.html
-index af3787cfb..0a8f9e8f0 100644
+index af3787c..0a8f9e8 100644
 --- a/chrome/browser/resources/pdf/index.html
 +++ b/chrome/browser/resources/pdf/index.html
 @@ -14,6 +14,13 @@
@@ -1963,12 +1959,12 @@ index af3787cfb..0a8f9e8f0 100644
  </head>
  <body>
 diff --git a/chrome/browser/resources/pdf/pdf_viewer.css b/chrome/browser/resources/pdf/pdf_viewer.css
-index 8fb930d5e..c15cc1f75 100644
+index d3936e9..d09441f 100644
 --- a/chrome/browser/resources/pdf/pdf_viewer.css
 +++ b/chrome/browser/resources/pdf/pdf_viewer.css
 @@ -14,7 +14,7 @@
   * #css_wrapper_metadata_end */
- 
+
  :host {
 -  --viewer-pdf-sidenav-width: 300px;
 +  --viewer-pdf-sidenav-width: 168px;
@@ -1976,13 +1972,13 @@ index 8fb930d5e..c15cc1f75 100644
    flex-direction: column;
    height: 100%;
 @@ -23,20 +23,88 @@
- 
+
  viewer-pdf-sidenav,
  viewer-toolbar {
 -  --pdf-toolbar-text-color: rgb(241, 241, 241);
 +  --pdf-toolbar-text-color: var(--bay-pdf-text);
  }
- 
+
  <if expr="enable_pdf_ink2">
 +/* Bay: the Draw panel floats over the page's top right corner and moves by
 + * its grip (elements/viewer_side_panel.ts). */
@@ -1994,7 +1990,7 @@ index 8fb930d5e..c15cc1f75 100644
 +  z-index: 2;
  }
  </if>
- 
+
  viewer-toolbar {
 -  --active-button-bg: rgba(255, 255, 255, 0.24);
 +  --active-button-bg: var(--bay-pdf-pressed);
@@ -2014,7 +2010,7 @@ index 8fb930d5e..c15cc1f75 100644
 +  transform: translateY(-50%);
    z-index: 1;
  }
- 
+
 +.page-tick {
 +  background-color: var(--bay-pdf-text-disabled);
 +  border-radius: 1px;
@@ -2069,7 +2065,7 @@ index 8fb930d5e..c15cc1f75 100644
    viewer-toolbar {
 @@ -84,7 +152,7 @@ viewer-toolbar {
  }
- 
+
  #content-focus-rectangle {
 -  border: 2px solid var(--google-grey-500);
 +  border: 2px solid var(--bay-pdf-accent-soft);
@@ -2077,10 +2073,10 @@ index 8fb930d5e..c15cc1f75 100644
    box-sizing: border-box;
    height: 100%;
 diff --git a/chrome/browser/resources/pdf/pdf_viewer.html b/chrome/browser/resources/pdf/pdf_viewer.html
-index dd97d43e5..b94f7e6b5 100644
+index 9f90d57..7020ba5 100644
 --- a/chrome/browser/resources/pdf/pdf_viewer.html
 +++ b/chrome/browser/resources/pdf/pdf_viewer.html
-@@ -43,6 +43,7 @@ import {AnnotationMode} from './constants.js';
+@@ -42,6 +42,7 @@ import {AnnotationMode} from './constants.js';
      @annotation-mode-updated="${this.onAnnotationModeUpdated_}"
  </if>
      @print="${this.onPrint_}" @save="${this.onToolbarSave_}"
@@ -2088,7 +2084,7 @@ index dd97d43e5..b94f7e6b5 100644
  <if expr="enable_pdf_save_to_drive">
      @save-to-drive="${this.onSaveToDrive_}"
  </if>
-@@ -80,6 +81,15 @@ import {AnnotationMode} from './constants.js';
+@@ -79,6 +80,15 @@ import {AnnotationMode} from './constants.js';
      </div>
      <div id="content-focus-rectangle" ?hidden="${!this.documentHasFocus_}">
      </div>
@@ -2105,10 +2101,10 @@ index dd97d43e5..b94f7e6b5 100644
        ${this.shouldShowInkBottomToolbar_() ? html`
          <cr-page-selector id="bottom" attr-for-selected="toolbar-name"
 diff --git a/chrome/browser/resources/pdf/pdf_viewer.ts b/chrome/browser/resources/pdf/pdf_viewer.ts
-index 84aa2add1..e2ee68d7e 100644
+index 6459d43..f350dd1 100644
 --- a/chrome/browser/resources/pdf/pdf_viewer.ts
 +++ b/chrome/browser/resources/pdf/pdf_viewer.ts
-@@ -170,7 +170,12 @@ export const LOCAL_STORAGE_TWO_UP_VIEW_ENABLED_KEY: string = 'twoUpViewEnabled';
+@@ -171,7 +171,12 @@ export const LOCAL_STORAGE_TWO_UP_VIEW_ENABLED_KEY: string = 'twoUpViewEnabled';
   * The background color used for the regular viewer.
   */
  // LINT.IfChange(PdfBackgroundColor)
@@ -2122,7 +2118,7 @@ index 84aa2add1..e2ee68d7e 100644
  // clang-format off
  // LINT.ThenChange(//components/pdf/common/pdf_util.cc:PdfBackgroundColor)
  // clang-format on
-@@ -434,7 +439,8 @@ export class PdfViewerElement extends PdfViewerBaseElement {
+@@ -452,7 +457,8 @@ export class PdfViewerElement extends PdfViewerBaseElement {
      super.connectedCallback();
      this.tracker.add(window, 'beforeunload', this.onBeforeUnload_.bind(this));
      // <if expr="enable_pdf_ink2">
@@ -2132,9 +2128,9 @@ index 84aa2add1..e2ee68d7e 100644
      this.useSidePanelForInk_ = mediaQuery.matches;
      this.tracker.add(mediaQuery, 'change', () => {
        this.useSidePanelForInk_ = mediaQuery.matches;
-@@ -490,7 +496,62 @@ export class PdfViewerElement extends PdfViewerBaseElement {
+@@ -508,7 +514,62 @@ export class PdfViewerElement extends PdfViewerBaseElement {
    }
- 
+
    getBackgroundColor(): number {
 -    return BACKGROUND_COLOR;
 +    return window.matchMedia(DARK_SCHEME_QUERY).matches ?
@@ -2194,53 +2190,72 @@ index 84aa2add1..e2ee68d7e 100644
 +      this.viewport.goToPage(Number(page));
 +    }
    }
- 
+
    setPluginSrc(plugin: HTMLEmbedElement) {
-@@ -525,6 +586,9 @@ export class PdfViewerElement extends PdfViewerBaseElement {
+@@ -543,6 +604,9 @@ export class PdfViewerElement extends PdfViewerBaseElement {
        chrome.mimeHandlerPrivate.onSave.addListener(this.onSave_.bind(this));
      }
- 
+
 +    window.matchMedia(DARK_SCHEME_QUERY)
 +        .addEventListener('change', this.onColorSchemeChange_.bind(this));
 +
      // Listen for hash updates from the browser.
      chrome.pdfViewerPrivate.onShouldUpdateViewport.addListener(
          this.handleMaybeUpdateViewport_.bind(this));
+diff --git a/extensions/browser/mime_handler/mime_handler_page.cc b/extensions/browser/mime_handler/mime_handler_page.cc
+index f134af5..4232388 100644
+--- a/extensions/browser/mime_handler/mime_handler_page.cc
++++ b/extensions/browser/mime_handler/mime_handler_page.cc
+@@ -63,6 +63,14 @@ std::string CreateTemplateMimeHandlerPage(const GURL& resource_url,
+                                        SkColorGetR(color), SkColorGetG(color),
+                                        SkColorGetB(color));
+     }
++    // Bay: the PDF viewer's page colour while it loads, light and dark
++    // (chrome/browser/resources/pdf/elements/shared_vars.css
++    // --bay-pdf-background).
++    if (mime_type == "application/pdf") {
++      maybe_color =
++          "color-scheme:light dark;"
++          "background-color:light-dark(rgb(255,255,255),rgb(30,30,31));";
++    }
+
+     return base::ReplaceStringPlaceholders(
+         html, {maybe_color, internal_id, mime_type, internal_id},
 diff --git a/pdf/draw_utils/shadow.cc b/pdf/draw_utils/shadow.cc
-index 13829d7c6..cea3cd0a6 100644
+index 13829d7..cea3cd0 100644
 --- a/pdf/draw_utils/shadow.cc
 +++ b/pdf/draw_utils/shadow.cc
 @@ -54,7 +54,7 @@ inline uint8_t ProcessColor(uint8_t src_color,
  }
- 
+
  ShadowMatrix::ShadowMatrix(uint32_t depth, double factor, uint32_t background)
 -    : depth_(depth) {
 +    : depth_(depth), background_(background) {
    DCHECK_GT(depth_, 0U);
    matrix_.resize(depth_ * depth_);
- 
+
 diff --git a/pdf/draw_utils/shadow.h b/pdf/draw_utils/shadow.h
-index cbe766368..f18010ac6 100644
+index cbe7663..f18010a 100644
 --- a/pdf/draw_utils/shadow.h
 +++ b/pdf/draw_utils/shadow.h
 @@ -37,9 +37,11 @@ class ShadowMatrix {
    }
- 
+
    uint32_t depth() const { return depth_; }
 +  uint32_t background() const { return background_; }
- 
+
   private:
    const uint32_t depth_;
 +  const uint32_t background_;
    std::vector<uint32_t> matrix_;
  };
- 
+
 diff --git a/pdf/pdf_view_web_plugin.cc b/pdf/pdf_view_web_plugin.cc
-index d00ab5f7b..d0e7299de 100644
+index 81f6d1e..09b9839 100644
 --- a/pdf/pdf_view_web_plugin.cc
 +++ b/pdf/pdf_view_web_plugin.cc
-@@ -2135,8 +2135,19 @@ void PdfViewWebPlugin::HandleSelectAllMessage(
- 
+@@ -2131,8 +2131,19 @@ void PdfViewWebPlugin::HandleSelectAllMessage(
+
  void PdfViewWebPlugin::HandleSetBackgroundColorMessage(
      const base::DictValue& message) {
 -  background_color_ =
@@ -2258,16 +2273,16 @@ index d00ab5f7b..d0e7299de 100644
 +    paint_manager_.InvalidateRect(gfx::Rect(plugin_rect_.size()));
 +  }
  }
- 
+
  void PdfViewWebPlugin::HandleSetPresentationModeMessage(
 diff --git a/pdf/pdfium/pdfium_engine.cc b/pdf/pdfium/pdfium_engine.cc
-index ee7e1e52a..69fadd432 100644
+index ca4fd19..82ab76b 100644
 --- a/pdf/pdfium/pdfium_engine.cc
 +++ b/pdf/pdfium/pdfium_engine.cc
-@@ -4737,10 +4737,13 @@ void PDFiumEngine::DrawPageShadow(const gfx::Rect& page_rc,
+@@ -4732,10 +4732,13 @@ void PDFiumEngine::DrawPageShadow(const gfx::Rect& page_rc,
                               shadow_rect.bottom() - page_rect.bottom()});
    depth = static_cast<uint32_t>(depth * 1.5) + 1;
- 
+
 -  // We need to check depth only to verify our copy of shadow matrix is correct.
 -  if (!page_shadow_ || page_shadow_->depth() != depth) {
 -    page_shadow_ = std::make_unique<draw_utils::ShadowMatrix>(
@@ -2280,24 +2295,5 @@ index ee7e1e52a..69fadd432 100644
 +    page_shadow_ = std::make_unique<draw_utils::ShadowMatrix>(depth, factor,
 +                                                              background);
    }
- 
+
    DCHECK(!image_data.isNull());
-diff --git a/extensions/browser/mime_handler/mime_handler_page.cc b/extensions/browser/mime_handler/mime_handler_page.cc
-index 43822cb9a..cca31ccf0 100644
---- a/extensions/browser/mime_handler/mime_handler_page.cc
-+++ b/extensions/browser/mime_handler/mime_handler_page.cc
-@@ -59,6 +59,14 @@ std::string CreateTemplateMimeHandlerPage(const GURL& resource_url,
-                                        SkColorGetR(color), SkColorGetG(color),
-                                        SkColorGetB(color));
-     }
-+    // Bay: the PDF viewer's page colour while it loads, light and dark
-+    // (chrome/browser/resources/pdf/elements/shared_vars.css
-+    // --bay-pdf-background).
-+    if (mime_type == "application/pdf") {
-+      maybe_color =
-+          "color-scheme:light dark;"
-+          "background-color:light-dark(rgb(255,255,255),rgb(30,30,31));";
-+    }
- 
-     return base::ReplaceStringPlaceholders(
-         html, {maybe_color, internal_id, mime_type, internal_id},

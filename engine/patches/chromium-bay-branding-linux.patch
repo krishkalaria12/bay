@@ -42,18 +42,34 @@ diff --git a/chrome/browser/shell_integration_linux.cc b/chrome/browser/shell_in
  #endif
  }
  
-diff --git a/chrome/common/channel_info_posix.cc b/chrome/common/channel_info_posix.cc
---- a/chrome/common/channel_info_posix.cc
-+++ b/chrome/common/channel_info_posix.cc
-@@ -148,7 +148,7 @@
-   if (name.has_value() && !name.value().empty()) {
-     return name.value();
+diff --git a/base/version_info/nix/version_extra_utils.cc b/base/version_info/nix/version_extra_utils.cc
+--- a/base/version_info/nix/version_extra_utils.cc
++++ b/base/version_info/nix/version_extra_utils.cc
+@@ -116,7 +116,7 @@ std::string GetDesktopName(base::Environment& env) {
+   if (!name.empty()) {
+     return name;
    }
 -  return "chromium-browser.desktop";
 +  return "bay.desktop";
  #endif
  }
- #endif  // BUILDFLAG(IS_LINUX)
+
+diff --git a/base/version_info/nix/version_extra_utils_unittest.cc b/base/version_info/nix/version_extra_utils_unittest.cc
+--- a/base/version_info/nix/version_extra_utils_unittest.cc
++++ b/base/version_info/nix/version_extra_utils_unittest.cc
+@@ -190,10 +190,10 @@ TEST(VersionExtraUtilsTest, GetDesktopName) {
+ #else
+   EXPECT_CALL(env, GetVar(StrEq("CHROME_DESKTOP")))
+       .WillOnce(Return(std::nullopt));
+-  EXPECT_EQ("chromium-browser.desktop", GetDesktopName(env));
++  EXPECT_EQ("bay.desktop", GetDesktopName(env));
+
+   EXPECT_CALL(env, GetVar(StrEq("CHROME_DESKTOP"))).WillOnce(Return(""));
+-  EXPECT_EQ("chromium-browser.desktop", GetDesktopName(env));
++  EXPECT_EQ("bay.desktop", GetDesktopName(env));
+
+   EXPECT_CALL(env, GetVar(StrEq("CHROME_DESKTOP")))
+       .WillOnce(Return("chromium.desktop"));
 diff --git a/chrome/common/chrome_constants.cc b/chrome/common/chrome_constants.cc
 --- a/chrome/common/chrome_constants.cc
 +++ b/chrome/common/chrome_constants.cc
@@ -94,15 +110,15 @@ diff --git a/chrome/common/chrome_paths.cc b/chrome/common/chrome_paths.cc
 diff --git a/chrome/common/chrome_paths_linux.cc b/chrome/common/chrome_paths_linux.cc
 --- a/chrome/common/chrome_paths_linux.cc
 +++ b/chrome/common/chrome_paths_linux.cc
-@@ -95,7 +95,7 @@
+@@ -96,7 +96,7 @@
  #elif BUILDFLAG(GOOGLE_CHROME_BRANDING)
    std::string data_dir_basename = "google-chrome";
  #else
 -  std::string data_dir_basename = "chromium";
 +  std::string data_dir_basename = "bay";
  #endif
+   // LINT.ThenChange(//chrome/installer/linux/snap/build.py:ConfigDirName)
    *result = config_dir.Append(data_dir_basename + GetChannelSuffixForDataDir());
-   return true;
 diff --git a/components/policy/core/common/policy_paths.cc b/components/policy/core/common/policy_paths.cc
 --- a/components/policy/core/common/policy_paths.cc
 +++ b/components/policy/core/common/policy_paths.cc

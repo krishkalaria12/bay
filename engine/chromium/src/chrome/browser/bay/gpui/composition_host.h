@@ -98,6 +98,10 @@ class CompositionHost final : public views::ViewObserver {
   class LoadingPill;
   class SoftwareFrame;
   bool HostAvailable() const;
+  void SetPageContents(uint64_t id, Page& page, content::WebContents* contents);
+  // Applies the page's mask, loading pill and opacity. Its layer starts
+  // without them whenever its contents change.
+  void UpdatePageLayer(uint64_t id, Page& page);
   void OnFrameReady();
   void OnPageFocused(uint64_t id,
                      base::WeakPtr<Page> mount,

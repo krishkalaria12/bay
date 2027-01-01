@@ -4,9 +4,9 @@ index 94cdb3274..344dc434f 100644
 +++ b/chrome/browser/ui/extensions/extension_dialog_utils.h
 @@ -9,6 +9,7 @@
  #include <vector>
- 
+
  #include "build/build_config.h"
-+#include "cef/libcef/features/features.h"
++#include "build/build_config.h"
  #include "extensions/buildflags/buildflags.h"
  #include "extensions/common/extension_id.h"
  #include "ui/gfx/native_ui_types.h"
@@ -14,9 +14,9 @@ index 94cdb3274..344dc434f 100644
  void ShowDialog(content::WebContents* web_contents,
                  const std::vector<extensions::ExtensionId>& extension_ids,
                  std::unique_ptr<ui::DialogModel> dialog_model);
-+#if BUILDFLAG(ENABLE_CEF) && defined(TOOLKIT_VIEWS)
++#if BUILDFLAG(IS_MAC) && defined(TOOLKIT_VIEWS)
 +// Like ShowDialog(), for a dialog that only informs (no buttons). A window
-+// without the extensions toolbar (a CEF client window, which hides Chrome's
++// without the extensions toolbar (a Bay host window, which hides Chrome's
 +// toolbar) gets a bubble at the top-right corner of its client area instead of
 +// a browser-modal sheet: the bubble has a close button and closes on Escape or
 +// when the window is clicked, where the sheet had none of those.
@@ -24,7 +24,7 @@ index 94cdb3274..344dc434f 100644
 +                    const extensions::ExtensionId& extension_id,
 +                    std::unique_ptr<ui::DialogModel> dialog_model);
 +#endif
- 
+
  // Shows a modal dialog constructed from `dialog_model` on the `parent` window.
  void ShowModalDialog(gfx::NativeWindow parent,
 diff --git a/chrome/browser/ui/extensions/extension_dialog_utils_views.cc b/chrome/browser/ui/extensions/extension_dialog_utils_views.cc
@@ -35,7 +35,7 @@ index 6f7b58373..ef09193e5 100644
                      std::move(dialog_model));
    }
  }
-+#if BUILDFLAG(ENABLE_CEF)
++#if BUILDFLAG(IS_MAC)
 +void ShowInfoDialog(gfx::NativeWindow parent,
 +                    const extensions::ExtensionId& extension_id,
 +                    std::unique_ptr<ui::DialogModel> dialog_model) {
@@ -63,8 +63,8 @@ index 6f7b58373..ef09193e5 100644
 +      std::move(bubble), views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)
 +      ->Show();
 +}
-+#endif  // BUILDFLAG(ENABLE_CEF)
- 
++#endif  // BUILDFLAG(IS_MAC)
+
  void ShowDialog(ExtensionsContainerViews* container,
                  const std::vector<extensions::ExtensionId>& extension_ids,
 diff --git a/chrome/browser/ui/extensions/extension_post_install_dialog.cc b/chrome/browser/ui/extensions/extension_post_install_dialog.cc
@@ -73,9 +73,9 @@ index 2938bf674..f7e4e941b 100644
 +++ b/chrome/browser/ui/extensions/extension_post_install_dialog.cc
 @@ -184,8 +184,13 @@ void ShowExtensionPostInstallDialog(
  #endif  // !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
- 
+
    std::unique_ptr<ui::DialogModel> dialog_model = dialog_model_builder.Build();
-+#if BUILDFLAG(ENABLE_CEF) && defined(TOOLKIT_VIEWS)
++#if BUILDFLAG(IS_MAC) && defined(TOOLKIT_VIEWS)
 +  ShowInfoDialog(native_window, weak_delegate->model()->extension_id(),
 +                 std::move(dialog_model));
 +#else
@@ -83,5 +83,5 @@ index 2938bf674..f7e4e941b 100644
               std::move(dialog_model));
 +#endif
  }
- 
+
  }  // namespace

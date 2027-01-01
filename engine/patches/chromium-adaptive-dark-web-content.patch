@@ -1,11 +1,11 @@
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index b6acbda0a..4c8f7fd57 100644
+index 5f066b6..08777c9 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -4037,6 +4037,12 @@ bool ChromeContentBrowserClient::ShouldDenyRequestOnCertificateError(
+@@ -4039,6 +4039,12 @@ bool ChromeContentBrowserClient::ShouldDenyRequestOnCertificateError(
  }
  #endif
- 
+
 +// Bay's Adaptive Dark Mode (chrome/browser/bay/nn_adaptive_dark.cc): whether a
 +// page is darkened. Null until the app first sets the policy.
 +extern bool (*g_bay_adaptive_dark_web_content)(content::WebContents* contents);
@@ -13,10 +13,10 @@ index b6acbda0a..4c8f7fd57 100644
 +    nullptr;
 +
  namespace {
- 
+
  bool ShouldDisableForcedColorsForWebContent(content::WebContents* contents,
-@@ -4194,6 +4200,12 @@ GetPreferredColorScheme(const WebPreferences& web_prefs,
-       }
+@@ -4193,6 +4199,12 @@ GetPreferredColorScheme(const WebPreferences& web_prefs,
+               : blink::mojom::PreferredColorScheme::kLight;
      }
    }
 +  // A darkened page prefers dark, so one with its own dark style shows it and
@@ -27,9 +27,9 @@ index b6acbda0a..4c8f7fd57 100644
 +  }
    return {preferred_color_scheme, preferred_root_scrollbar_color_scheme};
  }
- 
-@@ -5103,6 +5115,11 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
- 
+
+@@ -5115,6 +5127,11 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
+
    web_prefs->is_xslt_deprecation_banner_suppressed =
        prefs->GetBoolean(prefs::kXSLTDeprecationBannerSuppressed);
 +
@@ -38,12 +38,12 @@ index b6acbda0a..4c8f7fd57 100644
 +        g_bay_adaptive_dark_web_content(web_contents);
 +  }
  }
- 
+
  bool ChromeContentBrowserClientParts::OverrideWebPreferencesAfterNavigation(
-@@ -5192,6 +5209,14 @@ bool ChromeContentBrowserClient::OverrideWebPreferencesAfterNavigation(
+@@ -5204,6 +5221,14 @@ bool ChromeContentBrowserClient::OverrideWebPreferencesAfterNavigation(
        web_prefs->preferred_root_scrollbar_color_scheme !=
            old_preferred_root_scrollbar_color_scheme;
- 
+
 +  // Decided again on every committed navigation, so a site's own choice
 +  // applies from the new page's first style.
 +  if (g_bay_adaptive_dark_web_content) {

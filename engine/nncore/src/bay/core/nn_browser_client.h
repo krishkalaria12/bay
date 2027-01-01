@@ -164,23 +164,16 @@ class SharedContentBrowserClient : public ChromeContentBrowserClient {
                            mojo::NullRemote(), std::move(options.header_client));
   }
 
-#if BUILDFLAG(IS_MAC)
   void ConfigureNetworkContextParams(
-#else
-  bool ConfigureNetworkContextParams(
-#endif
       content::BrowserContext* context,
       bool in_memory,
       const base::FilePath& relative_partition_path,
       network::mojom::NetworkContextParams* network_context_params,
       cert_verifier::mojom::CertVerifierCreationParams*
           cert_verifier_creation_params) override {
-#if !BUILDFLAG(IS_MAC)
-    const bool result =
-#endif
-        ChromeContentBrowserClient::ConfigureNetworkContextParams(
-            context, in_memory, relative_partition_path, network_context_params,
-            cert_verifier_creation_params);
+    ChromeContentBrowserClient::ConfigureNetworkContextParams(
+        context, in_memory, relative_partition_path, network_context_params,
+        cert_verifier_creation_params);
     // Session cookies outlive a restart: a regular profile's main on-disk partition keeps
     // and restores them. Chrome would drop them unless it restores its own last session,
     // which the app does itself. Private profiles stay in memory.
@@ -189,9 +182,6 @@ class SharedContentBrowserClient : public ChromeContentBrowserClient {
       network_context_params->restore_old_session_cookies = true;
       network_context_params->persist_session_cookies = true;
     }
-#if !BUILDFLAG(IS_MAC)
-    return result;
-#endif
   }
 };
 

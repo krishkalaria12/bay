@@ -17,7 +17,6 @@
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/events/event.h"
-#include "ui/gfx/canvas.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/menu_button.h"
 #include "ui/views/controls/label.h"
@@ -37,7 +36,7 @@ class BarButton final : public views::MenuButton {
 
  public:
   // The label holds the title in views' accelerator form, "&" before the
-  // mnemonic and "&&" for a literal "&", so the prefix flags can underline it.
+  // mnemonic and "&&" for a literal "&".
   BarButton(PressedCallback callback,
             const std::u16string& title,
             size_t mnemonic_index)
@@ -48,8 +47,8 @@ class BarButton final : public views::MenuButton {
   }
 
   void SetMnemonicUnderlined(bool underlined) {
-    label()->SetDrawStringsFlags(underlined ? gfx::Canvas::SHOW_PREFIX
-                                            : gfx::Canvas::HIDE_PREFIX);
+    using Mode = views::Label::MnemonicMode;
+    label()->SetMnemonicMode(underlined ? Mode::kUnderline : Mode::kHide);
   }
 
  private:
@@ -88,12 +87,16 @@ class NativeMenuBar::Adapter final : public views::MenuModelAdapter {
     *mnemonics = true;
     return bar_->Sibling(point, button);
   }
+#if BUILDFLAG(IS_WIN)
+  // The Windows bar switches between sibling menus with Bay's menu patch.
+  // Linux opens a single popup whose submenus are handled by MenuRunner.
   void OnUnhandledOpenSubmenu(views::MenuItemView*, bool rtl) override {
     bar_->Switch(!rtl);
   }
   void OnUnhandledCloseSubmenu(views::MenuItemView*, bool rtl) override {
     bar_->Switch(rtl);
   }
+#endif
   raw_ref<NativeMenuBar> bar_;
 };
 

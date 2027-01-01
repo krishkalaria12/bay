@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
-index 9d3629395..e7a5628cc 100644
+index a1bbacb..c74d0c4 100644
 --- a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
 +++ b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
 @@ -13,6 +13,7 @@
@@ -8,9 +8,9 @@ index 9d3629395..e7a5628cc 100644
  #include "base/values.h"
 +#include "bay/core/nn_content_hooks.h"  // nogncheck
  #include "build/build_config.h"
- #include "cef/libcef/features/features.h"
  #include "chrome/browser/browser_process.h"
-@@ -454,13 +455,18 @@ scoped_refptr<DevToolsAgentHost> ChromeDevToolsManagerDelegate::CreateNewTarget(
+ #include "chrome/browser/devtools/chrome_devtools_session.h"
+@@ -479,13 +480,18 @@ scoped_refptr<DevToolsAgentHost> ChromeDevToolsManagerDelegate::CreateNewTarget(
      const GURL& url,
      DevToolsManagerDelegate::TargetType target_type,
      bool new_window) {
@@ -24,21 +24,21 @@ index 9d3629395..e7a5628cc 100644
      return nullptr;
    }
    NavigateParams params(profile, url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
--  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+-  params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
 +  params.disposition = g_bay_devtools_background_target
-+                           ? WindowOpenDisposition::kNewBackgroundTab
-+                           : WindowOpenDisposition::kNewForegroundTab;
++                           ? ui::mojom::WindowOpenDisposition::kNewBackgroundTab
++                           : ui::mojom::WindowOpenDisposition::kNewForegroundTab;
    Navigate(&params);
    if (!params.navigated_or_inserted_contents)
      return nullptr;
 diff --git a/chrome/browser/devtools/protocol/target_handler.cc b/chrome/browser/devtools/protocol/target_handler.cc
-index a70077eb4..d8a508b56 100644
+index 179b933..1d8ad74 100644
 --- a/chrome/browser/devtools/protocol/target_handler.cc
 +++ b/chrome/browser/devtools/protocol/target_handler.cc
 @@ -7,7 +7,9 @@
  #include <ranges>
  #include <string_view>
- 
+
 +#include "base/auto_reset.h"
  #include "base/notreached.h"
 +#include "bay/core/nn_content_hooks.h"  // nogncheck
@@ -48,7 +48,7 @@ index a70077eb4..d8a508b56 100644
 @@ -230,7 +232,13 @@ protocol::Response TargetHandler::CreateTarget(
        profile, gurl, ui::PAGE_TRANSITION_AUTO_TOPLEVEL, create_new_window,
        create_in_background, target_browser_interface);
- 
+
 -  Navigate(&params);
 +  {
 +    // Bay hosts the Browser Chrome makes for a new window in one of its own windows: this tells it the tab asked for
@@ -61,13 +61,13 @@ index a70077eb4..d8a508b56 100644
      return protocol::Response::ServerError("Failed to open a new tab");
    }
 diff --git a/content/browser/devtools/protocol/target_handler.cc b/content/browser/devtools/protocol/target_handler.cc
-index 3c5724c74..fbb521f40 100644
+index ab929ab..5de4a79 100644
 --- a/content/browser/devtools/protocol/target_handler.cc
 +++ b/content/browser/devtools/protocol/target_handler.cc
 @@ -9,6 +9,7 @@
  #include <optional>
  #include <string_view>
- 
+
 +#include "base/auto_reset.h"
  #include "base/base64.h"
  #include "base/containers/flat_map.h"
@@ -75,7 +75,7 @@ index 3c5724c74..fbb521f40 100644
 @@ -40,6 +41,12 @@
  #include "content/public/common/url_constants.h"
  #include "url/url_constants.h"
- 
+
 +#include "bay/core/nn_content_hooks.h"  // nogncheck
 +
 +bool g_bay_devtools_background_target = false;
@@ -83,9 +83,9 @@ index 3c5724c74..fbb521f40 100644
 +content::BrowserContext* g_bay_devtools_target_context = nullptr;
 +
  namespace content::protocol {
- 
+
  namespace {
-@@ -1448,6 +1455,10 @@ Response TargetHandler::CreateTarget(
+@@ -1450,6 +1457,10 @@ Response TargetHandler::CreateTarget(
                         DevToolsSession::Mode::kSupportsTabTarget)
            ? DevToolsManagerDelegate::kTab
            : DevToolsManagerDelegate::kFrame;

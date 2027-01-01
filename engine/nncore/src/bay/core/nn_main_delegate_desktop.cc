@@ -184,7 +184,7 @@ void NNMainDelegate::PreSandboxStartup() {
     base::FilePath directory;
     wchar_t data[MAX_PATH], invalid[MAX_PATH];
     if (GetUserDataDirectoryThunk(data, std::size(data), invalid,
-                                  std::size(invalid)) && data[0]) {
+                                  std::size(invalid), nullptr) && data[0]) {
       directory = base::FilePath(data);
       if (command->GetSwitchValuePath(switches::kUserDataDir) != directory) {
         command->RemoveSwitch(switches::kUserDataDir);
@@ -239,8 +239,5 @@ content::ContentBrowserClient* NNMainDelegate::CreateContentBrowserClient() {
 content::ContentRendererClient* NNMainDelegate::CreateContentRendererClient() {
   static base::NoDestructor<NNContentRendererClient> client;
   return client.get();
-}
-ui::ResourceBundle::Delegate* NNMainDelegate::GetResourceBundleDelegate() {
-  return ProductStrings();
 }
 }  // namespace nncore

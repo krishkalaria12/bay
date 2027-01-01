@@ -305,6 +305,18 @@ def download(root: pathlib.Path):
     (root / BASE_STAMP).write_text(json.dumps({"baseId": base_id(), "lock": LOCK}, indent=2) + "\n")
 
 
+def fetch_profiles(src: pathlib.Path, env):
+    """The PGO profiles this build reads. DEPS fetches them only with checkout_pgo_profiles, along with others it
+    doesn't. Fetched before each build, so a restored tree gets one it lacks; a current profile is kept."""
+    # DEPS installs the ARM64 profile with its matching orderfile. GN also
+    # evaluates the secondary ARM32 toolchain when generating Android targets.
+    run([sys.executable, "tools/update_pgo_profiles.py", "--target=android-arm32", "update",
+         "--gs-url-base=chromium-optimization-profiles/pgo_profiles"], cwd=src, env=env)
+    # V8 builds its builtins with these for both ABIs (its x64 profile serves ARM64, x86 serves ARM32).
+    run([sys.executable, "v8/tools/builtins-pgo/download_profiles.py", "download",
+         "--depot-tools", "third_party/depot_tools", "--check-v8-revision", "--quiet"], cwd=src, env=env)
+
+
 def generate(root: pathlib.Path, env):
     src = source_dir(root)
     directory = src / LOCK["outputDirectory"]
@@ -320,6 +332,21 @@ def generate(root: pathlib.Path, env):
     unused = unused_gn_args(result.stdout)
     if unused:
         raise RuntimeError(f"the pinned tree doesn't declare these GN args: {', '.join(unused)}")
+    check_optimizations(directory)
+
+
+def check_optimizations(directory: pathlib.Path):
+    graph = (directory / "obj/bay/mobile/libbay_engine.ninja").read_text()
+    flags = {name: value.split() for name, value in re.findall(r"^ *(cflags|ldflags) = (.*)$", graph, re.M)}
+    link_flags = flags.get("ldflags", [])
+    linkers = [flag for flag in link_flags if flag.startswith(("-fuse-ld=", "--ld-path="))]
+    if linkers != ["-fuse-ld=lld"]:
+        raise RuntimeError(f"Android ThinLTO requires LLD for libbay_engine, got {linkers}")
+    profile = "-fprofile-use=../../chrome/android/orderfiles/arm64/pgo_profile.arm64.profdata"
+    if (not {"-flto=thin", profile}.issubset(flags.get("cflags", []))
+            or not {"-flto=thin", "-Wl,--lto-O2"}.issubset(link_flags)):
+        raise RuntimeError("Android engine requires the ARM64 PGO profile and optimized ThinLTO")
+    print("Verified ARM64 PGO and optimized ThinLTO for libbay_engine", flush=True)
 
 
 def apply_network_patches(src: pathlib.Path):
@@ -367,6 +394,7 @@ def build(root: pathlib.Path, jobs: int | None, ci_minutes: int | None) -> bool:
     apply_network_patches(source_dir(root))
     apply_overlay(root)
     build_adblock(source_dir(root), env)
+    fetch_profiles(source_dir(root), env)
     generate(root, env)
     # -k 0 keeps compiling past a failure, so one run reports every broken file.
     command = ["autoninja", "-C", LOCK["outputDirectory"], "-k", "0"]
