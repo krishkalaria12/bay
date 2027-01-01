@@ -237,8 +237,10 @@ settings! {
     ShowBookmarksImport = "advanced.showBookmarksImport", "Show the Import Bookmarks button", "bookmarks bar";
     Chromium = "advanced.chromium", "Chromium", "web engine version";
 
+    Widevine = "advanced.widevine", "Widevine", "drm protected video playback chromium component streaming cdm";
+
     // streaming
-    ProtectedMedia = "streaming.protectedMedia", "Open streaming sites in WebKit", "engine webkit safari netflix disney prime video hulu max spotify apple tv drm protected media fairplay widevine";
+    ProtectedMedia = "streaming.protectedMedia", "Open streaming sites in WebKit", "engine webkit safari mubi netflix disney prime video hulu max spotify apple tv drm protected media fairplay widevine";
     ProtectedVideoFallback = "streaming.protectedVideoFallback", "When protected video won’t play", "drm widevine fairplay video move webkit ask";
 }
 

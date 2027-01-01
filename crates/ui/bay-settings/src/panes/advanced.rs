@@ -4,6 +4,7 @@ use crate::controls::{group, row, section_header, set_setting, setting_on, switc
 use crate::{Host, SettingsWindow};
 use bay_runtime::kill_switches::switch_title;
 use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_panes::widevine::Widevine;
 use bay_theme::design::{Roles, TextRole};
 use gpui::{AnyElement, Context, SharedString, prelude::*};
 use serde_json::json;
@@ -42,15 +43,29 @@ pub(super) fn advanced(
             .child(SharedString::from(text))
             .into_any_element()
     };
-    let (widevine, plays) = match &view.widevine {
-        None => (Some(value("…".to_owned())), true),
-        Some(Some(version)) => (Some(value(version.clone())), true),
-        Some(None) => (None, false),
-    };
-    let widevine_detail = if plays {
-        "Plays protected video, like Netflix."
+    let alternative = if host.store(cx).webkit_on() {
+        "For sites that support FairPlay, try WebKit under Streaming sites."
     } else {
-        "Not in this build, so protected video, like Netflix, won’t play."
+        "For protected video, try a browser the site supports."
+    };
+    let (status, detail) = match &view.widevine {
+        None => ("…", "Checking Chromium’s protected video component."),
+        Some(Widevine::Unknown) => ("Unknown", "Reopen Advanced to check again."),
+        Some(Widevine::Unavailable) => ("Unavailable", alternative),
+        Some(Widevine::Missing) => ("Not installed", alternative),
+        Some(Widevine::Updating) => (
+            "Updating",
+            "Reopen Advanced to check progress, then restart Bay.",
+        ),
+        Some(Widevine::UpdateFailed(None)) => ("Update failed", alternative),
+        Some(Widevine::UpdateFailed(Some(version))) => (
+            version.as_str(),
+            "The last update failed. Check for a Bay update and restart.",
+        ),
+        Some(Widevine::Installed(version)) => (
+            version.as_str(),
+            "Installed for Chromium. Playback also depends on the site and format.",
+        ),
     };
     let mut out = turned_off(&host, roles);
     out.extend(super::engines::sections(view, roles, cx));
@@ -80,7 +95,12 @@ pub(super) fn advanced(
                     Some("Draws most pages."),
                     Some(value(version.unwrap_or_else(|| "…".to_owned()))),
                 ),
-                row(roles, "Widevine", Some(widevine_detail), widevine),
+                row(
+                    roles,
+                    Setting::Widevine,
+                    Some(detail),
+                    Some(value(status.to_owned())),
+                ),
             ],
         ),
     ]);

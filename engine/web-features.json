@@ -191,7 +191,7 @@
     "autofill:addresses-and-cards": "checklist: autofill suggestions",
     "downloads:file": "checklist: download",
     "external:app-links": "checklist: external app answer",
-    "media:drm": "checklist: Widevine video plays in Chromium once its component has downloaded, and FairPlay video plays in WebKit on the Mac",
+    "media:drm": "checklist: Verify encrypted playback, Widevine component status and macOS WebKit/FairPlay routing as described in docs/releasing.md",
     "media:session": "checklist: now playing",
     "graphics:webgpu": "checklist: a WebGPU sample renders, and WebGL falls back when the GPU can't",
     "capture:tab": "checklist: tab capture",

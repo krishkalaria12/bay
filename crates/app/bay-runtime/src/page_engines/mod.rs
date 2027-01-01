@@ -100,6 +100,8 @@ pub fn host_label(site: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProtectedVideo {
     Nothing,
+    /// Stay in Chromium and point the person to the component status.
+    Explain,
     /// "Play <host> in WebKit?"
     Offer(String),
     Move {
@@ -161,6 +163,9 @@ pub struct PageEngines {
     pub visits: Visits,
     /// Sites whose move was turned down to keep unsaved work: not moved again this run.
     declined: HashSet<String>,
+    /// Reopen in Chromium can match the default, in which case the store needs no engine pick.
+    /// Remember that explicit choice for fallback until this tab leaves the site.
+    reopened_in_chromium: HashMap<String, String>,
     moving: HashSet<String>,
     site_moves: HashMap<String, f64>,
     /// Awake tabs in the background whose engine a settings change moved: they move when next shown, so a big session
@@ -231,6 +236,7 @@ impl PageEngines {
         self.storage.retain(|id, _| here(id));
         self.last_page.retain(|id, _| here(id));
         self.site_moves.retain(|id, _| here(id));
+        self.reopened_in_chromium.retain(|id, _| here(id));
         out.save = self.pending.len() != before;
         for id in self.visits.tabs() {
             if !b.tabs.contains_key(&id) {
@@ -342,6 +348,11 @@ impl PageEngines {
         if url.is_empty() || url == "about:blank" {
             return out;
         }
+        if let Some(domain) = self.reopened_in_chromium.get(tab_id)
+            && (engine != CHROMIUM || site_domain_of(url).as_ref() != Some(domain))
+        {
+            self.reopened_in_chromium.remove(tab_id);
+        }
         if !is_loading {
             out.loaded = true;
             if self.storage.get(tab_id).is_some_and(|s| s.engine == engine)
@@ -391,6 +402,10 @@ impl PageEngines {
         if Some(&site) == site_of(previous).as_ref() || b.tabs.get(tab_id)?.opener_id.is_some() {
             return None;
         }
+        // A subdomain change must not undo an explicit tab pick within the same site.
+        if tab_pick(b.tabs.get(tab_id)?, url).is_some() {
+            return None;
+        }
         let chosen = b.chosen_engine(url).filter(|chosen| chosen != engine)?;
         let now = b.now();
         if self
@@ -404,42 +419,71 @@ impl PageEngines {
         Some(chosen)
     }
 
+    pub fn reopened(&mut self, tab_id: &str, engine: &str, domain: &str) {
+        if engine == CHROMIUM {
+            self.reopened_in_chromium
+                .insert(tab_id.to_owned(), domain.to_owned());
+        } else {
+            self.reopened_in_chromium.remove(tab_id);
+        }
+    }
+
     /// A Chromium page's protected video couldn't play: it moves to WebKit, or offers to, as Settings › Advanced › Streaming sites › When
     /// protected video won't play says. A site or tab the person put in Chromium stays there.
     pub fn protected_video(&self, b: &Browser, tab_id: &str) -> ProtectedVideo {
+        if self.moving.contains(tab_id) {
+            return ProtectedVideo::Nothing;
+        }
+        self.video_policy(b, tab_id)
+    }
+
+    /// Recheck preferences while a move waits on an unsaved-work prompt or a storage transfer.
+    pub fn allow_video_move(&self, b: &Browser, tab_id: &str, accepted: bool) -> bool {
+        match self.video_policy(b, tab_id) {
+            ProtectedVideo::Move { .. } => true,
+            ProtectedVideo::Offer(_) => accepted,
+            _ => false,
+        }
+    }
+
+    fn video_policy(&self, b: &Browser, tab_id: &str) -> ProtectedVideo {
         let Some(t) = b.tabs.get(tab_id) else {
             return ProtectedVideo::Nothing;
         };
         let fallback = b.settings.str("protectedVideoFallback").unwrap_or("move");
-        let stays = !b.can_use_webkit(&t.url)
-            || b.tab_engine(tab_id) == WEBKIT
+        let Some(site) = site_of(&t.url) else {
+            return ProtectedVideo::Nothing;
+        };
+        if b.tab_engine_str(tab_id) == WEBKIT || self.declined.contains(&site) {
+            return ProtectedVideo::Nothing;
+        }
+        if !b.can_use_webkit(&t.url)
             || b.settings.engine_mode() == CHROMIUM
             || fallback == "stay"
             || b.site_rule(&t.url).as_deref() == Some(CHROMIUM)
-            || tab_pick(t, &t.url).as_deref() == Some(CHROMIUM);
-        match site_of(&t.url) {
-            Some(site)
-                if !stays && !self.declined.contains(&site) && !self.moving.contains(tab_id) =>
-            {
-                if fallback == "ask" {
-                    ProtectedVideo::Offer(host_label(&site))
-                } else {
-                    ProtectedVideo::Move { site }
-                }
-            }
-            _ => ProtectedVideo::Nothing,
+            || tab_pick(t, &t.url) == Some(CHROMIUM)
+            || self
+                .reopened_in_chromium
+                .get(tab_id)
+                .is_some_and(|domain| site_domain_of(&t.url).as_ref() == Some(domain))
+        {
+            ProtectedVideo::Explain
+        } else if fallback == "ask" {
+            ProtectedVideo::Offer(host_label(&site))
+        } else {
+            ProtectedVideo::Move { site }
         }
     }
 
     /// The move for protected video is under way.
-    pub fn video_moving(&mut self, tab_id: &str) {
-        self.moving.insert(tab_id.to_owned());
+    pub fn video_moving(&mut self, tab_id: &str) -> bool {
+        self.moving.insert(tab_id.to_owned())
     }
 
     /// It's over; one turned down isn't asked about again this run.
-    pub fn video_moved(&mut self, tab_id: &str, site: &str, moved: bool) {
+    pub fn video_finished(&mut self, tab_id: &str, site: &str, declined: bool) {
         self.moving.remove(tab_id);
-        if !moved {
+        if declined {
             self.declined.insert(site.to_owned());
         }
     }

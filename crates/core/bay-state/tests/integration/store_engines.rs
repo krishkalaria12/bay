@@ -75,6 +75,11 @@ fn streaming_sites_open_in_webkit_over_https_subdomains_included() {
     for (url, protected) in [
         ("https://www.netflix.com/watch/1", true),
         ("https://netflix.com/", true),
+        ("https://mubi.com/en/in", true),
+        ("https://www.mubi.com/films/", true),
+        ("https://notmubi.com/", false),
+        ("https://mubi.com.example.org/", false),
+        ("http://mubi.com/", false),
         ("https://open.spotify.com/track/1", true),
         ("https://www.spotify.com/", false),
         ("https://netflix.com.example.com/", false),
@@ -94,6 +99,30 @@ fn streaming_sites_open_in_webkit_over_https_subdomains_included() {
         s.b.engine_for_url("https://www.netflix.com/browse"),
         "webkit"
     );
+}
+
+#[test]
+fn mubi_follows_the_streaming_preference_and_explicit_engine_choices() {
+    let film = "https://mubi.com/en/in/films/example";
+    let mut s = setup(json!({}));
+    assert_eq!(s.b.engine_for_url(film), "webkit");
+    let id = s.tab(film, engine("chromium"));
+    s.b.keep_engine_pick(&id, "chromium", "mubi.com");
+    assert_eq!(s.b.wanted_engine(&id), "chromium");
+    // Restore clears a page's last engine but retains an explicit pick until the tab leaves the site.
+    s.b.tabs.get_mut(&id).unwrap().engine = None;
+    assert_eq!(s.b.tab_engine(&id), "chromium");
+    s.b.tabs.get_mut(&id).unwrap().url = "https://netflix.com/".into();
+    assert_eq!(s.b.tab_engine(&id), "webkit");
+    s.b.set_webkit_on(false);
+    assert_eq!(s.b.engine_for_url(film), "chromium");
+    for settings in [
+        json!({"streamingInWebKit":false}),
+        json!({"engineMode":"chromium"}),
+        json!({"siteEngines":{"mubi.com":"chromium"}}),
+    ] {
+        assert_eq!(setup(settings).b.engine_for_url(film), "chromium");
+    }
 }
 
 #[test]

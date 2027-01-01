@@ -382,8 +382,14 @@ void PageMessageEvents::Message(content::RenderFrameHost* frame,
                       base::DictValue().Set("url", url.spec()));
     return;
   }
-  if (!main)
+  if (!main) {
+    // A stalled embedded player can only expose manual help in Site Controls.
+    if (kind == "drm" && Text(data, "status", 16) == "stalled") {
+      Emit("onPageMessage", base::DictValue().Set("kind", "drm").Set(
+          "data", base::DictValue().Set("status", "unsupported")));
+    }
     return;
+  }
   base::Value filtered;
   if (kind == "selection") {
     auto rect = Rect(data);
@@ -394,6 +400,11 @@ void PageMessageEvents::Message(content::RenderFrameHost* frame,
               kind == "captureGesture" || kind == "boost" ||
               kind == "reading" || kind == "pageInteractions") && data) {
     filtered = value.Clone();
+  } else if (kind == "drm" && data) {
+    const auto status = Text(data, "status", 16);
+    if (status != "unsupported" && status != "stalled" && status != "clear")
+      return;
+    filtered = base::Value(base::DictValue().Set("status", status));
   } else if (kind == "scroll" && data) {
     const auto state = Text(data, "state", 8);
     if (state != "up" && state != "down" && state != "top")

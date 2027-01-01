@@ -103,17 +103,39 @@ On a signed candidate with the grant, use a test account and check both paths in
 - Allow passkeys in Settings, then register and sign in with a passkey in Chromium and WebKit. Cancel a request
   and check the site can offer another sign-in method. Change access in System Settings and check Bay updates on return.
 
-### Protected playback on macOS
+### Protected playback
 
-In Settings › Advanced, select automatic engine selection, enable streaming in WebKit and remove any
-Netflix override. Play a full episode or film in Bay, check that the tab uses WebKit and verify audio
-and video after seeking and resuming. Record the Bay and macOS versions, engine and outcome without
-account details.
+On macOS, Bay opens [known streaming sites](../crates/core/bay-state/src/store/engines.rs), including
+MUBI and Netflix, in WebKit for FairPlay. This requires WebKit, Automatic mode and **Open streaming
+sites in WebKit**. A site rule or a tab’s explicit engine choice takes precedence. Providers decide
+which browsers, devices and accounts they support. [MUBI lists Safari on Mac and Chrome on Linux](https://help.mubi.com/article/1135-updating-browsers-and-widevine-cdm).
 
-The [streaming site list](../crates/core/bay-state/src/store/engines.rs) controls routing.
-For other sites, the [fallback](../crates/app/bay-runtime/src/page_engines/mod.rs) can switch to WebKit,
-ask first or leave stalled protected video in Chromium. Explicit Chromium choices take precedence.
-[Routing tests](../crates/app/bay-runtime/tests/integration/page_engines.rs) cannot verify subscription playback.
+For other sites, an unsupported configuration exposes a manual option in Site Controls. A stalled
+encrypted player without keys in the main frame can trigger **Move to WebKit**, **Ask** or **Stay in
+Chromium**. A capability probe alone never switches engines. Embedded players can only expose manual
+help. A page with keys waiting for a license should stay in its engine.
+
+Chromium on macOS, Windows and Linux registers the Widevine component when built with support.
+This build does not bundle the proprietary CDM or enable Google’s component download hosts.
+[Widevine requires an agreement](https://developers.google.com/widevine/drm/overview). Windows and
+Linux have no WebKit fallback. Keep provider restrictions, content protection and updater policy intact.
+
+- Check **Settings › Advanced › Components** on fresh and existing profiles. A registered component
+  at version `0.0.0.0` is missing. A failed update can leave an installed version usable. Reopen Advanced
+  for a fresh check. After a component change restart Bay, particularly on Linux where Chromium
+  selects the CDM at startup.
+- Compare the same AVC/MP4 and VP9/WebM configurations with Widevine and Clear Key on HTTPS.
+  `NotSupportedError` before key creation can mean an unavailable key system or an unsupported
+  configuration. Check the codec separately with `MediaSource.isTypeSupported`. License delivery and
+  output restrictions are later steps. Never collect keys, license messages, URLs or account details.
+- With a macOS dev build and the Chromium source checkout, run
+  `CB="$HOME/chromium-build-159" node scripts/gpui/test-protected-video.mjs target/gpui`.
+  This uses Chromium’s encrypted Clear Key sample on loopback, checks seek and resume after relaunch,
+  and exercises a real stall and FairPlay capability check outside the streaming list.
+- On the signed candidate, play a film on MUBI and a title from a second provider with authorized test
+  accounts. Confirm the engine, advancing audio and video, seek, pause and resume after relaunch. Repeat
+  with a Chromium override and check the unsupported path. Record versions, engine and outcome.
+  Capability and routing tests alone cannot verify a provider license.
 
 ### Local candidate
 

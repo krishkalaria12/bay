@@ -499,6 +499,9 @@ fn this_site(
         .flex()
         .flex_col()
         .child(heading(r, "This site", None))
+        .children(crate::page_engines::view::playback_help(
+            shell, r, tab_id, cx,
+        ))
         .child(
             MenuRow::new("site-repair", "Repair This Site", r)
                 .icon("wrench.and.screwdriver")
