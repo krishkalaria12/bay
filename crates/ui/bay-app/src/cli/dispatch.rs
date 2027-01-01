@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bay_engine::api::{Service, calls::SiteDataClear};
 use bay_runtime::control::{
     ControlError, ControlPostEffect, ControlReply, TabRuntimeFacts, UsageSnapshot, check_command,
     dispatch_store_method, execute_apply, is_public_tab, list_commands_json, reply_ok,
@@ -829,7 +830,9 @@ fn site_request(method: &str, params: &Value) -> Result<(), ControlError> {
 }
 
 fn cleared_site(answer: Value, origin: &str) -> Result<Value, ControlError> {
-    if answer["storage"] != true || answer["cookies"] == false {
+    let cleared = SiteDataClear::read(answer.clone())
+        .is_ok_and(|cleared| cleared.storage && cleared.cookies.is_some());
+    if !cleared {
         return Err(ControlError::failed("Couldn’t clear site data."));
     }
     Ok(json!({"cleared":true,"origin":origin,"result":answer}))
@@ -2073,7 +2076,26 @@ mod tests {
             )
             .is_ok()
         );
-        assert!(cleared_site(json!({"cookies":true,"storage":false}), "example").is_err());
+    }
+
+    #[test]
+    fn a_site_is_cleared_only_when_its_cookies_and_storage_went() {
+        for answer in [
+            json!({"cookies":3,"storage":false}),
+            json!({"cookies":null,"storage":true}),
+            json!({"cookies":true,"storage":true}),
+            json!({"storage":true}),
+        ] {
+            assert!(
+                cleared_site(answer.clone(), "https://a.test").is_err(),
+                "{answer}"
+            );
+        }
+        let answer = json!({"cookies":0,"storage":true});
+        assert_eq!(
+            cleared_site(answer.clone(), "https://a.test").unwrap(),
+            json!({"cleared":true,"origin":"https://a.test","result":answer})
+        );
     }
 
     #[test]
