@@ -292,16 +292,19 @@ mod chromium {
         });
     }
 
-    /// The host's folder picker has its own title; the prompt and message are not shown.
+    /// The host's folder picker shows the prompt as its title; it has no place for the message.
     pub fn choose_folder_titled(
         parent: ServiceParent,
-        _prompt: &str,
+        prompt: &str,
         _message: &str,
         done: impl FnOnce(Option<String>) + 'static,
     ) {
-        parent.call("BayExtensions", "chooseFolder", &json!([]), move |answer| {
-            done(path(answer))
-        });
+        parent.call(
+            "BayExtensions",
+            "chooseFolder",
+            &json!([prompt]),
+            move |answer| done(path(answer)),
+        );
     }
 
     /// Performs the native action, reporting completion rather than queue acceptance.

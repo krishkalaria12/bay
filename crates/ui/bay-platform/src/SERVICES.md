@@ -200,7 +200,7 @@ document/gesture adapter.
 | --- | --- | --- | --- |
 | choose_files(done) | shell::choose_files (sync, wrapped) | BayShell.pickFiles → file:// list | parent |
 | choose_folder(done) | shell::choose_folder | BaySharedFolders.pick → granted folder | parent |
-| choose_folder_titled(prompt, message, done) | system::choose_folder | BayExtensions.chooseFolder (host title) | wired |
+| choose_folder_titled(prompt, message, done) | system::choose_folder | BayExtensions.chooseFolder (the prompt as its title) | wired |
 | file_action(Exists) | shell::file_action | `Path::exists` in Rust | wired |
 | perform(Open / Reveal / Trash / Copy, done), file_action | shell::file_action | BaySystem.openFile / revealFile / moveToTrash / copyFile | wired; result-dependent UI uses completion callbacks; fire-and-forget calls log failure and never report pending as success |
 | file_icon(path, size) | shell::file_icon | BaySystem.fileIcon via `call`, cached by path/size; queued redraw on completion | wired; generic icon until native pixels arrive |

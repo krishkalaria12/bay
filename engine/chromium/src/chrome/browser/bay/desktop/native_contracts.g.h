@@ -119,7 +119,7 @@ inline constexpr Method methods[] = {
   {"BayExtensions", "reload", true, 2, 2},
   {"BayExtensions", "configure", true, 3, 3},
   {"BayExtensions", "searchEngineList", true, 1, 1},
-  {"BayExtensions", "chooseFolder", true, 0, 0},
+  {"BayExtensions", "chooseFolder", true, 0, 1},
   {"BaySwipe", "haptic", true, 1, 1},
   {"BayPlugins", "fetch", true, 4, 4},
   {"BaySync", "readPasswords", true, 1, 1},
