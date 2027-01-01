@@ -164,13 +164,11 @@ private struct HighlightSheet: View {
           return
         }
       }
-      let regular = canReport
       let json = try? await view.runScript(.readerHighlights)
       guard !Task.isCancelled, current, tab == app.activeTabId else { return }
       guard view === browser.activeView, url == browser.activeUrl, let json, json != "null" else { stale = true; return }
       article = readerHighlights(document: json)
       if article == nil {
-        if regular && canReport { app.telemetry.featureOutcome("highlight_jump_result", "empty") }
         browser.panel = nil
         browser.showNotice(strings.t("reader.empty"))
       }
@@ -179,17 +177,14 @@ private struct HighlightSheet: View {
       guard let jump, let article, current, !stale else { return }
       let tab = app.activeTabId
       let url = browser.activeUrl
-      let regular = canReport
       let view = browser.activeView
       let result = try? await view?.runScript(.readerHighlights, args: ["token": article.token, "index": Int(jump)])
       guard !Task.isCancelled, current, tab == app.activeTabId else { return }
       let revealed = result == "true" && view === browser.activeView && url == browser.activeUrl && !stale
-      if regular && canReport { app.telemetry.featureOutcome("highlight_jump_result", revealed ? "revealed" : "stale") }
       self.jump = nil
       if revealed { browser.panel = nil } else { stale = true }
     }
   }
 
   private var current: Bool { showing && browser.panel == .reader }
-  private var canReport: Bool { !browser.inPrivate && browser.activeTab?.private == false }
 }

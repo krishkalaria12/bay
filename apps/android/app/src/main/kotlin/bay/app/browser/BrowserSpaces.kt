@@ -1,8 +1,6 @@
 package bay.app.browser
 
-import bay.app.AppModel
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.BrowserSpace
 import bay.core.BrowserTab
 import bay.core.SpaceColor
@@ -51,7 +49,6 @@ internal fun BrowserModel.deleteSpace(id: String) {
 
 internal fun BrowserModel.showSpaceOverview() {
     panel = Panel.SPACE_OVERVIEW
-    if (activeTab?.private == false) app.telemetry.browserAction(BrowserAction.SPACE_OVERVIEW, AppModel.now())
 }
 
 internal fun BrowserModel.moveFromOverview(tab: BrowserTab, space: BrowserSpace) {
@@ -59,7 +56,6 @@ internal fun BrowserModel.moveFromOverview(tab: BrowserTab, space: BrowserSpace)
         app.allTabs.none { it.id == tab.id && !it.private && it.spaceId == tab.spaceId }) return
     if (!editTabs(Action.MoveTabs(listOf(tab.id), space.id), strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings))))) return
     refreshMounted()
-    if (activeTab?.private == false) app.telemetry.browserAction(BrowserAction.SPACE_MOVE, AppModel.now())
 }
 
 /** Switches to a space, out of Private too: the tab it was last on (or a fresh one) becomes current. */

@@ -48,7 +48,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import bay.app.browser.Wallpaper
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.WallpaperColor
 import bay.core.WallpaperId
 import bay.design.BayText
@@ -101,7 +100,6 @@ internal fun WallpaperTuning(settings: SettingsModel) {
                     picking = null
                     if (picked != null) {
                         app.dispatch(Action.WallpaperColor(picked.hue, picked.saturation))
-                        settings.count(BrowserAction.WALLPAPER_COLOR)
                     }
                 },
             )
@@ -124,7 +122,6 @@ internal fun WallpaperTuning(settings: SettingsModel) {
                     graining = null
                     if (level != null && level.toLong() != preferences.wallpaperGrain) {
                         app.dispatch(Action.WallpaperGrain(level.toLong()))
-                        settings.count(BrowserAction.WALLPAPER_GRAIN)
                     }
                 },
             )

@@ -13,9 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import bay.app.AppModel
 import bay.app.Strings
-import bay.core.BrowserAction
 import bay.core.networkSignIn
 
 /** Observe only while the failed page is visible. The default route matters, not a nearby
@@ -51,5 +49,4 @@ internal fun BrowserModel.openNetworkSettings(context: Context, strings: Strings
     val opened = listOf(Settings.ACTION_WIFI_SETTINGS, Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
         .any { action -> runCatching { context.startActivity(Intent(action)) }.isSuccess }
     if (!opened) showToast(strings.t("pageError.portal.help"))
-    else if (activeTab?.private == false) app.telemetry.browserAction(BrowserAction.NETWORK_SIGN_IN, AppModel.now())
 }

@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import bay.app.Strings
-import bay.app.featureOutcome
 import bay.core.ReaderHighlights
 import bay.core.readerHighlights
 import bay.core.readerVariables
@@ -34,7 +33,6 @@ internal fun HighlightRows(browser: BrowserModel, strings: Strings, showing: () 
     var article by remember(refresh) { mutableStateOf<ReaderHighlights?>(null) }
     var stale by remember(refresh) { mutableStateOf(false) }
     var jump by remember(refresh) { mutableStateOf<UInt?>(null) }
-    fun regular() = !browser.inPrivate && browser.activeTab?.private == false
     LaunchedEffect(refresh) {
         if (!isCurrent()) return@LaunchedEffect
         val view = browser.activeView
@@ -58,7 +56,6 @@ internal fun HighlightRows(browser: BrowserModel, strings: Strings, showing: () 
                 return@LaunchedEffect
             }
         }
-        val report = regular()
         val json = runCatching { view.runScript(PageScript.READER_HIGHLIGHTS) }.getOrNull()
         if (!isActive || !isCurrent()) return@LaunchedEffect
         if (browser.activeView !== view || browser.activeUrl != url || json == null || json == "null") {
@@ -67,7 +64,6 @@ internal fun HighlightRows(browser: BrowserModel, strings: Strings, showing: () 
         }
         article = readerHighlights(json)
         if (article == null) {
-            if (report && regular()) browser.app.telemetry.featureOutcome("highlight_jump_result", "empty")
             browser.panel = null
             browser.showNotice(strings.t("reader.empty"))
         }
@@ -76,13 +72,11 @@ internal fun HighlightRows(browser: BrowserModel, strings: Strings, showing: () 
         val index = jump ?: return@LaunchedEffect
         if (!isCurrent() || stale || browser.activeUrl != url) return@LaunchedEffect
         val token = article?.token ?: return@LaunchedEffect
-        val report = regular()
         val view = browser.activeView
         val args = mapOf("token" to token, "index" to index.toInt())
         val result = runCatching { view?.runScript(PageScript.READER_HIGHLIGHTS, args) }.getOrNull()
         if (!isActive || !isCurrent()) return@LaunchedEffect
         val revealed = result == "true" && browser.activeView === view && browser.activeUrl == url && browser.readerTab == tab
-        if (report && regular()) browser.app.telemetry.featureOutcome("highlight_jump_result", if (revealed) "revealed" else "stale")
         jump = null
         if (revealed) browser.panel = null else stale = true
     }

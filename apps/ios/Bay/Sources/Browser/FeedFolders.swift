@@ -128,7 +128,6 @@ struct FeedFolders: View {
       invalid = true
       return
     }
-    app.telemetry.feedSubscribed(nowMs: AppModel.now())
     adding = false
     address = ""
     reload()

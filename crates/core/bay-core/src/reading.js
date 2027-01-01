@@ -118,9 +118,7 @@
       // On traversal avoid a second jump after the engine or site has already moved the viewport.
       // Width changes are different: intentionally keep following the visible paragraph.
       if (height >= innerHeight && (reflow || scrollY <= tolerance) && Math.abs(top - scrollY) > tolerance) {
-        const before = scrollY;
         window.scrollTo({ top, behavior: "instant" });
-        if (!reflow && Math.abs(scrollY - before) > tolerance) send({ type: "scrollCorrected" });
       }
       schedule();
     };

@@ -128,12 +128,12 @@ final class TabDrop: ObservableObject {
       browser.pairTabs(right ? beside : tab.id, right ? tab.id : beside)
     case .top:
       let first = app.pins.first { $0.kind == .row && $0.folderId == nil }
-      browser.pinCards([tab.id], beside: first?.id, dropped: true)
+      browser.pinCards([tab.id], beside: first?.id)
     case .pin(let id):
       guard let pin = app.pins.first(where: { $0.id == id }) else { return }
-      browser.pinCards([tab.id], folder: pin.folderId, beside: id, after: after, dropped: true)
+      browser.pinCards([tab.id], folder: pin.folderId, beside: id, after: after)
     case .folder(let id):
-      browser.pinCards([tab.id], folder: id, dropped: true)
+      browser.pinCards([tab.id], folder: id)
     case .card(let id):
       if let group = browser.group(for: id) { add(tab.id, to: group, browser: browser) }
       else if id != tab.id { browser.groupDraft = TabGroupDraft(ids: [tab.id, id]) }
