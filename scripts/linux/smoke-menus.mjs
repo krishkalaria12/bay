@@ -29,13 +29,19 @@ const server = createServer((req, res) => {
   }
   if (req.url.startsWith("/button/")) lastClick = req.url;
   res.setHeader("Content-Type", "text/html");
+  // Chromium drops clicks on a new site until its first frame is on screen, which the paint entry for the text reports.
+  // Animation frames run before that.
   res.end(`<title>Menu test</title>
     <script src="http://control.test:${server.address().port}/ads.js"></script>
     <script src="http://doubleclick.net:${server.address().port}/ads.js"></script>
     <script>
     document.onmousedown = e => fetch("/button/" + e.button);
-    requestAnimationFrame(() => requestAnimationFrame(() => fetch("/button/ready")));
-  </script>`);
+    new PerformanceObserver((_, observer) => {
+      observer.disconnect();
+      fetch("/button/ready");
+    }).observe({ type: "paint", buffered: true });
+  </script>
+  <p>Menu test</p>`);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const url = `http://page.example:${server.address().port}/`;
