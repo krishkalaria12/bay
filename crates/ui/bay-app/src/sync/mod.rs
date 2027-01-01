@@ -131,10 +131,6 @@ fn wait_for<T>(answer: &std::sync::mpsc::Receiver<T>) -> Option<T> {
 }
 
 impl Host for AppHost {
-    fn snapshot_deferred(&self) {
-        self.on_main(|_, _| crate::diagnostics::hit("sync_snapshots_deferred"));
-    }
-
     fn reading_percent(&self, tab: &str, url: &str) -> i32 {
         self.reading.percent(tab, url, false, true)
     }
@@ -206,10 +202,6 @@ impl Host for AppHost {
             .clone()
     }
 
-    fn state_written(&self, bytes: u64) {
-        self.on_main(move |_, _| crate::diagnostics::add("sync_state_bytes", bytes));
-    }
-
     fn changed(&self) {
         self.on_main(|_, cx| {
             REVISION.set(REVISION.get().wrapping_add(1));
@@ -243,7 +235,6 @@ impl HttpClient for EngineHttp {
             "headers": request.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
             "binary": true,
         });
-        let upload = (request.method == "PUT").then(|| request.body.as_ref().map_or(0, Vec::len));
         if let Some(body) = &request.body {
             spec["bodyBase64"] =
                 Value::String(base64::engine::general_purpose::STANDARD.encode(body));
@@ -256,10 +247,6 @@ impl HttpClient for EngineHttp {
         let (answer, answered) = oneshot::channel();
         if !on_main(&self.main, move |_, _| {
             if DISPATCH.accepts(ticket) && !answer.is_canceled() {
-                if let Some(bytes) = upload {
-                    crate::diagnostics::hit("sync_relay_puts");
-                    crate::diagnostics::add("sync_relay_put_bytes", bytes as u64);
-                }
                 crate::platform::net::request(&spec, move |reply| {
                     let _ = answer.send(reply);
                 });

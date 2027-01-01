@@ -224,7 +224,7 @@ internal fun BrowserModel.handleWidget(value: String, settings: SettingsModel): 
     if (!value.startsWith(PREFIX)) return false
     if (privateShowing || searching?.privately == true) return true
     if (context.locked()) {
-        handoffFailed(widget = true, locked = true)
+        handoffFailed(locked = true)
         return true
     }
     shelveRequest()
@@ -240,7 +240,7 @@ internal fun BrowserModel.handleWidget(value: String, settings: SettingsModel): 
         reviewHandoff(target.spaceId, source.deviceId, source.url, key)
         return true
     }
-    if (key !in listOf("devices", "enable", "refresh")) handoffFailed(widget = true, locked = key == "locked")
+    if (key !in listOf("devices", "enable", "refresh")) handoffFailed(locked = key == "locked")
     settings.open()
     settings.stack.show(listOf(SettingsPage.SYNC))
     return true

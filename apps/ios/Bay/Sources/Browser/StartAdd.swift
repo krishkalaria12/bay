@@ -60,7 +60,6 @@ extension BrowserModel {
   /// Puts a page on the start page after the Essentials there are, with a message to take it off again.
   func addEssential(_ url: String, title: String) {
     guard let edit = app.store.addEssential(spaceId: app.activeSpaceId, pinId: UUID().uuidString, url: url, title: title) else { return }
-    count(.essentialAdded)
     showToast(strings.t("toast.pinned"), actionLabel: strings.t("toast.undo")) { [weak self] in self?.app.undoTabEdit(edit) }
   }
 }

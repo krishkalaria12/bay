@@ -290,9 +290,6 @@ pub(crate) fn launch() {
         bay_widgets::text_input::bind_keys(cx);
         cx.set_hover_fade(Duration::from_secs_f64(bay_theme::design::motion::HOVER));
         crate::platform::a11y::start(cx);
-        crate::platform::caption::set_button_observer(|_| {
-            crate::diagnostics::hit("window_caption_clicks");
-        });
         crate::platform::caption::start(cx);
         crate::import::native::start(cx);
         crate::window::bind_keys(cx);
@@ -924,19 +921,6 @@ impl Shell {
     }
 
     pub(crate) fn finish_find(&mut self, tab: &str) {
-        if self
-            .nonprivate_tab(tab)
-            .is_some_and(|t| t.peek_of.is_some())
-            && let Some(f) = self.store.find.get(tab).filter(|f| f.open)
-            && crate::telemetry::sharing()
-        {
-            let outcome = match f.count {
-                Some(0) => "empty",
-                Some(_) => "match",
-                None => "cancelled",
-            };
-            crate::telemetry::record("peek_find_result", serde_json::json!({"outcome":outcome}));
-        }
         self.store.set_find(tab, |find| {
             find.open = false;
             find.count = None;
@@ -1382,16 +1366,6 @@ impl Shell {
         self.sync_due = false;
         let scale = self.store.settings.interface_scale();
         if scale != cx.interface_scale() {
-            if !self.open.is_empty()
-                && self
-                    .store
-                    .ui
-                    .focused_window_id
-                    .as_ref()
-                    .is_some_and(|id| crate::feature_metrics::counted(&self.store, id))
-            {
-                crate::diagnostics::hit("interface_scale_changes");
-            }
             cx.set_interface_scale(scale);
         }
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
@@ -1622,9 +1596,6 @@ impl Shell {
         for op in ops {
             match op {
                 PageOp::Create(spec) if spec.window_id == window_id => {
-                    if self.pages.loading_in_background(&spec.tab_id) {
-                        self.tab_metric(&spec.tab_id, "background_load");
-                    }
                     self.create_page_in_window(spec, window, private_moves, cx);
                 }
                 other => self.page_op(other, cx),
@@ -1744,12 +1715,7 @@ impl Shell {
 
     fn page_op(&mut self, op: PageOp, cx: &mut Context<Self>) {
         match op {
-            PageOp::Create(spec) => {
-                if self.pages.loading_in_background(&spec.tab_id) {
-                    self.tab_metric(&spec.tab_id, "background_load");
-                }
-                self.create_page(spec, cx)
-            }
+            PageOp::Create(spec) => self.create_page(spec, cx),
             PageOp::Remove {
                 tab_id, hand_off, ..
             } => {
@@ -1787,11 +1753,8 @@ impl Shell {
             }
             PageOp::SetWarm { tab_id, warm } => {
                 if let Some(live) = self.live.get_mut(&tab_id) {
-                    if warm {
-                        if self.lifecycle.frozen.remove(&tab_id) {
-                            live.page.set_frozen(false);
-                        }
-                        crate::diagnostics::hit("space_swipe_previews");
+                    if warm && self.lifecycle.frozen.remove(&tab_id) {
+                        live.page.set_frozen(false);
                     }
                     live.warm = warm;
                     live.page.set_warm(warm);
@@ -1890,19 +1853,6 @@ impl Shell {
         for (tab_id, live) in &self.live {
             let parked = self.store.parked_peek(tab_id);
             if live.parked_preview.replace(parked) != parked {
-                if self.store.tabs.get(tab_id).is_some_and(|tab| {
-                    tab.peek_of.is_some() && !bay_state::store::is_incognito_space(&tab.space_id)
-                }) {
-                    let action = if parked {
-                        "preview_parked"
-                    } else {
-                        "preview_resumed"
-                    };
-                    crate::telemetry::record(
-                        "browser_action",
-                        serde_json::json!({"action":action}),
-                    );
-                }
                 if parked {
                     self.pause_parked_preview(tab_id, live);
                 } else {
@@ -2172,7 +2122,6 @@ impl Shell {
                     return;
                 };
                 if name == "adoptionLost" {
-                    self.tab_metric(&tab_id, "page_adoption_lost");
                     return;
                 }
                 if matches!(name.as_str(), "mountReady" | "mountFailed") {
@@ -2205,15 +2154,6 @@ impl Shell {
                 };
                 let counted = self.nonprivate_tab(&tab_id).is_some();
                 if counted {
-                    if matches!(&event, PageEvent::Navigation(n) if n.pending_site_change && n.is_loading)
-                        && !self
-                            .store
-                            .live
-                            .get(&tab_id)
-                            .is_some_and(|l| l.pending_site_change)
-                    {
-                        crate::diagnostics::hit("favicon_pending_site_changes");
-                    }
                     crate::diagnostics::page_event(token, &event, &payload, || {
                         bay_runtime::lifecycle::shown_tabs(&self.store).contains(&tab_id)
                     });
@@ -2265,26 +2205,14 @@ impl Shell {
                 {
                     live.page.set_muted(true);
                 }
-                let was_discarded =
-                    matches!(event, PageEvent::Discarded { .. } | PageEvent::Ready { .. })
-                        && self.lifecycle.discarded.contains(&tab_id);
                 if !self.lifecycle.accept_page_event(&tab_id, &event) {
                     return;
                 }
-                match &event {
-                    PageEvent::Discarded { .. } => {
-                        crate::translate::loading(&tab_id, cx);
-                        if self.sleep_queue.discarded(&tab_id) {
-                            self.tab_command(&tab_id, "reload");
-                        }
-                        if !was_discarded {
-                            self.tab_metric(&tab_id, "tab_sleep");
-                        }
+                if let PageEvent::Discarded { .. } = &event {
+                    crate::translate::loading(&tab_id, cx);
+                    if self.sleep_queue.discarded(&tab_id) {
+                        self.tab_command(&tab_id, "reload");
                     }
-                    PageEvent::Ready { .. } if was_discarded => {
-                        self.tab_metric(&tab_id, "tab_wake");
-                    }
-                    _ => {}
                 }
                 if let PageEvent::TabOut { backwards } = event
                     && let Some(live) = self.live.get(&tab_id)
@@ -2326,13 +2254,7 @@ impl Shell {
                     && payload["active"] == true
                     && !self.media.state.pip_open.contains_key(&tab_id)
                 {
-                    let kind = if payload["kind"] == "document" {
-                        "document"
-                    } else {
-                        "video"
-                    };
                     crate::diagnostics::hit("pip_shown");
-                    crate::telemetry::record("pip_shown", serde_json::json!({"kind":kind}));
                 }
                 self.with_media(|media| {
                     crate::media::page_event(media, &tab_id, &name, &payload, cx)
@@ -2578,7 +2500,6 @@ impl Shell {
                     && live.recovery.drawn(self.store.now(), epoch)
                 {
                     self.pages.facts_mut(id).crashed = false;
-                    self.tab_metric(id, "renderer_recovered");
                 }
             }
             Inbound::ArchiveChecked { ticket, id, idle } => self.archive_reply(ticket, &id, idle),
@@ -2644,7 +2565,6 @@ impl Shell {
                 }
             }
             Inbound::App(AppEvent::AdoptPage(offer)) => {
-                let windows = self.store.windows.len();
                 if !host::adoption::accept(
                     &mut self.store,
                     host::adoption::Offer {
@@ -2664,13 +2584,6 @@ impl Shell {
                     host::release_page_offer(&offer.adopt_id);
                 } else {
                     self.pending_offers.track(&self.store, &offer.adopt_id);
-                    if offer.source_offer.is_some() && !offer.incognito {
-                        if self.store.windows.len() > windows {
-                            crate::diagnostics::hit("chromium_sibling_windows_opened");
-                        } else {
-                            crate::diagnostics::hit("chromium_tabs_grouped");
-                        }
-                    }
                 }
             }
             Inbound::App(AppEvent::LittleBay) => {
@@ -2946,7 +2859,6 @@ impl Shell {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        crate::diagnostics::woke();
         crate::diagnostics::context(&self.store, self.lifecycle.system);
         let mut changed = false;
         crate::telemetry::tick(&self.store);
@@ -3055,22 +2967,13 @@ impl Shell {
                 self.save_warnings = warnings;
                 cx.refresh_windows();
             }
-            let report = saver.take_report();
-            if report.archive_writes > 0 {
-                crate::diagnostics::add("archive_writes", report.archive_writes);
-            }
-            if report.page_saves_deferred > 0 {
-                crate::diagnostics::hit("page_saves_deferred");
-            }
-            if report.failed > 0 {
-                crate::diagnostics::add("session_saves_failed", report.failed);
+            let failed = saver.take_failed_writes();
+            if failed > 0 {
+                crate::diagnostics::add("session_saves_failed", failed);
                 crate::telemetry::emit(
                     "log",
                     serde_json::json!({"level":"error","message":"Session save failed"}),
                 );
-            }
-            if report.recovered > 0 {
-                crate::diagnostics::add("session_saves_recovered", report.recovered);
             }
         }
         if changed {

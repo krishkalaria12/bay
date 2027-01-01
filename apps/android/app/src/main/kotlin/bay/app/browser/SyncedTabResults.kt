@@ -13,9 +13,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.window.Dialog
 import bay.app.AppModel
-import bay.app.featureOutcome
 import bay.app.locked
-import bay.core.BrowserAction
 import bay.core.HandoffChoice
 import bay.core.HandoffOffer
 import bay.core.SyncView
@@ -48,45 +46,31 @@ internal val SyncedTabSource.age: String get() = snapshotAge(seenMs)
 
 internal fun BrowserModel.reviewHandoff(space: String, device: String, url: String, widgetKey: String? = null) {
     if (privateShowing || searching?.privately == true) return
-    if (context.locked()) return handoffFailed(widgetKey != null, locked = true)
+    if (context.locked()) return handoffFailed(locked = true)
     handoff = if (app.leavingSync) null else app.sync.handoff(space, device, url, widgetKey, AppModel.now())
-    if (handoff == null) handoffFailed(widgetKey != null)
+    if (handoff == null) handoffFailed()
 }
 
-internal fun BrowserModel.handoffFailed(widget: Boolean, locked: Boolean = false) {
+internal fun BrowserModel.handoffFailed(locked: Boolean = false) {
     handoff = null
     showToast(strings.t(if (locked) "handoff.locked" else "handoff.stale"))
-    if (widget) app.telemetry.featureOutcome("widget_open_result", if (locked) "locked" else "stale")
 }
 
 private fun BrowserModel.acceptHandoff(offer: HandoffOffer, choice: HandoffChoice) {
     if (handoff != offer) return
     handoff = null
     if (privateShowing || searching?.privately == true) return
-    if (context.locked()) return handoffFailed(offer.widget, locked = true)
+    if (context.locked()) return handoffFailed(locked = true)
     val id = UUID.randomUUID().toString()
     val action = if (app.leavingSync) null else app.sync.handoffAction(offer, choice, id, AppModel.now())
-    if (action == null) return handoffFailed(offer.widget)
+    if (action == null) return handoffFailed()
     val blank = activeTab?.takeIf { !it.private && it.url.isEmpty() && it.spaceId == offer.spaceId }?.id
     if (choice != HandoffChoice.SWITCH_LOCAL || offer.localId != app.activeTabId) leaveCurrentTab()
-    if (!app.dispatch(action)) return handoffFailed(offer.widget)
+    if (!app.dispatch(action)) return handoffFailed()
     if (choice == HandoffChoice.RESUME) app.reading.resumeSynced(offer.spaceId, id, offer.source.url, false, offer.source.percent)
     if (offer.localId == null) blank?.let(::close)
     didSelectTab()
-    val event = when (choice) {
-        HandoffChoice.SWITCH_LOCAL -> BrowserAction.REMOTE_TAB_SWITCHED
-        HandoffChoice.RESUME -> BrowserAction.REMOTE_TAB_RESUMED
-        HandoffChoice.FROM_START -> if (offer.localId == null) BrowserAction.REMOTE_TAB_OPENED else BrowserAction.REMOTE_TAB_COPIED
-    }
-    app.telemetry.browserAction(event, AppModel.now())
-    if (offer.widget) {
-        val outcome = when (choice) {
-            HandoffChoice.SWITCH_LOCAL -> "switched"
-            HandoffChoice.RESUME -> "resumed"
-            HandoffChoice.FROM_START -> "opened"
-        }
-        app.telemetry.featureOutcome("widget_open_result", outcome)
-    }
+
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -99,7 +83,7 @@ internal fun HandoffDialog(browser: BrowserModel) {
     }
     val sync = browser.app.syncView
     if (browser.app.activeSpaceId != offer.originId || !sync.types.tabs || sync.devices.none { it.id == offer.source.deviceId }) {
-        LaunchedEffect(offer) { browser.handoffFailed(offer.widget) }
+        LaunchedEffect(offer) { browser.handoffFailed() }
         return
     }
     val strings = browser.strings

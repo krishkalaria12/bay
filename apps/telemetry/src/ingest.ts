@@ -42,13 +42,14 @@ function match(value: Scalar | undefined, pattern: RegExp) {
 function statement(db: D1Database, source: string, resource: Attributes, record: Record<string, unknown>, country: string | null, now: number) {
   const a = attributes(record.attributes);
   const event = a.event;
-  check(typeof event === "string" && match(a.uuid, uuid) && event !== "feedback_submitted");
+  check(typeof event === "string" && event.length > 0 && match(a.uuid, uuid) && event !== "feedback_submitted");
   check((source === "bay-site") === event.startsWith("site_"));
-  check((source === "bay-cli") === (event === "cli_command"));
   check(typeof record.timeUnixNano === "string" && /^\d{16,20}$/.test(record.timeUnixNano));
   const ts = Math.min(Number(BigInt(record.timeUnixNano) / 1000000n), now + 300000);
   const date = day(ts);
   const props = properties(event, a);
+  // The CLI key is for feedback. Retired CLI events can only be discarded.
+  check(source !== "bay-cli" || !props);
   const app = match(resource.$app_version, version);
   const channel = match(resource.channel, /^(stable|nightly)$/);
   const os = match(resource.$os, /^(macos|windows|linux|ios|android)$/i);
@@ -56,30 +57,33 @@ function statement(db: D1Database, source: string, resource: Attributes, record:
   const env = match(resource.$environment, /^(production|test|dev|selftest)$/);
   check(env);
   if (event === "daily_active") {
-    check(app && channel && os && arch && Number.isInteger(props.os_major));
+    check(props && app && channel && os && arch && Number.isInteger(props.os_major));
     check(a.distinct_id === undefined && a.$session_id === undefined && a.watch_report === undefined);
     const flags = [props.first, props.weekly, props.monthly];
     check(flags.every((f) => typeof f === "boolean"));
     // A non-production probe must never change the public active totals.
-    if (env !== "production") return db.prepare("SELECT 1");
+    if (env !== "production") return;
     return db
       .prepare(`INSERT INTO daily_active VALUES (?,?,?,?,?,?,?,?,?,1)
  ON CONFLICT DO UPDATE SET count=count+1`)
       .bind(date, app, channel, os, props.os_major, arch, ...flags.map(Number));
   }
-  // Once the raw rows expire, recomputing that day from an offline retry
-  // would overwrite the complete aggregate with a partial sample.
-  const retention = ["$exception", "app_freeze", "log"].includes(event) ? 90 : 14;
-  if (date < day(now - retention * 86400000)) return db.prepare("SELECT 1");
   const site = source === "bay-site";
   const install = site ? "" : match(a.distinct_id, uuid);
   const session = site ? "" : match(a.$session_id, uuid);
   check(site || (install && session));
-  if (event === "usage_counts") check(!["tabs", "windows", "profiles"].some((k) => Object.hasOwn(a, k)) && Object.keys(props).length);
+  // Older clients can send retired events alongside current diagnostics.
+  if (!props) return;
+  if (event === "usage_counts") {
+    check(!["tabs", "windows", "profiles"].some((k) => Object.hasOwn(a, k)));
+    if (!Object.keys(props).length) return;
+  }
+  if (event === "site_vital" && props.metric !== "LCP") return;
+  // Once the raw rows expire, recomputing that day from an offline retry
+  // would overwrite the complete aggregate with a partial sample.
+  const retention = ["$exception", "app_freeze", "log"].includes(event) ? 90 : 14;
+  if (date < day(now - retention * 86400000)) return;
   if (event === "app_launched" && source === "bay-desktop") check(props.previous_session);
-  if (event === "settings_section_opened") check(props.section);
-  if (event === "settings_search_ended") check(props.result);
-  if (event === "page_prompt_answered") check(props.prompt && props.answer);
   if (event === "app_session_ended") check(typeof props.duration_minutes === "number");
   if (!site) {
     const watch = match(a.watch_report, /^FB-[A-F0-9]{16}$/);
@@ -104,6 +108,7 @@ export async function ingest(request: Request, db: D1Database, source: string) {
   const tooLarge = () => new Response(null, { status: 413 });
   if (Number(request.headers.get("content-length")) > MAX_BYTES) return tooLarge();
   const batch: D1PreparedStatement[] = [];
+  let count = 0;
   let probe: D1PreparedStatement | undefined;
   const now = Date.now();
   const country = typeof request.cf?.country === "string" && /^[A-Z]{2}$/.test(request.cf.country) ? request.cf.country : null;
@@ -130,9 +135,11 @@ export async function ingest(request: Request, db: D1Database, source: string) {
       check(attrs["service.name"] === source);
       for (const scope of list(scopeLogs)) {
         for (const record of list(object(scope).logRecords)) {
-          check(batch.length < limit);
+          check(++count <= limit);
           const item = object(record);
-          batch.push(statement(db, source, attrs, item, country, now));
+          const insert = statement(db, source, attrs, item, country, now);
+          if (!insert) continue;
+          batch.push(insert);
           if (source === "bay-desktop" && attrs.$environment === "selftest" && attrs.$geoip_disable === true) {
             const fields = attributes(item.attributes);
             if (fields.event === "app_launched") {
@@ -151,12 +158,12 @@ export async function ingest(request: Request, db: D1Database, source: string) {
     return new Response(null, { status: 400 });
   }
   try {
-    if (probe && batch.length === 1) {
+    if (probe && count === 1) {
       const [, readback] = await db.batch([...batch, probe]);
       if (!readback?.results.length) throw new Error("Missing release probe");
       return Response.json(readback.results[0]);
     }
-    await db.batch(batch);
+    if (batch.length) await db.batch(batch);
     return Response.json({});
   } catch {
     return new Response(null, { status: 503, headers: { "Retry-After": "60" } });

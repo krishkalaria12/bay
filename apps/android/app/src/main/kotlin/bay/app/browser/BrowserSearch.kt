@@ -4,7 +4,6 @@ import android.content.ClipDescription
 import android.os.Build
 import android.view.textclassifier.TextClassifier
 import bay.app.AppModel
-import bay.core.BrowserAction
 import bay.core.PasteAction
 import bay.core.PinnedSite
 import bay.core.classifyPaste
@@ -64,13 +63,11 @@ internal fun BrowserModel.search(
 
 /** The address tapped: this tab's own, to edit. Going somewhere stays in the tab. */
 internal fun BrowserModel.searchFromBar() {
-    if (hasPage) countBar(BrowserAction.ADDRESS_EDIT)
     search(inNewTab = false)
 }
 
 /** Searches for a new tab, which is made only once the search goes somewhere. */
 internal fun BrowserModel.searchNewTab(privately: Boolean = inPrivate) {
-    countBar(BrowserAction.NEW_TAB_SEARCH, privately || inPrivate)
     search(inNewTab = true, privately = privately)
 }
 
@@ -85,8 +82,6 @@ internal fun BrowserModel.dismissSearch(used: Boolean = false) {
     val session = searching?.takeIf { overlay == Overlay.SEARCH } ?: return
     if (session.address.isEmpty()) {
         searchDraft = if (used || searchTyped.isEmpty() || session.privately) null else SearchDraft(searchTyped, AppModel.now())
-    } else if (!used) {
-        countBar(BrowserAction.ADDRESS_DISMISSED, session.privately || inPrivate)
     }
     overlay = if (session.origin == SearchSession.Origin.TABS) Overlay.TABS else Overlay.NONE
     if (session.swipedIn) tabSwipe.leaveNew()
@@ -116,7 +111,6 @@ internal fun BrowserModel.openBeside(url: String, privately: Boolean, spaceId: S
 
 /** A pinned tab picked in search: the tab itself, with its page as it was left. */
 internal fun BrowserModel.openSearchPin(site: PinnedSite) {
-    countBar(BrowserAction.SEARCH_PIN_OPENED)
     leaveSearch()
     openPin(site)
 }

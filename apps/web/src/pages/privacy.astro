@@ -7,7 +7,7 @@ const url = `${site.url}/privacy/`;
 const title = "Privacy";
 const description =
   "What Bay keeps on your computer, what it sends and when: update checks, crash reports only if you turn them on, and pages only when you share them.";
-const updated = "2026-12-24";
+const updated = "2026-12-31";
 
 // The app's own list (disclosure::groups() in bay-telemetry, shown by bay-settings' privacy pane) says the same in
 // Settings › Privacy & Security.
@@ -15,8 +15,8 @@ const shared = [
   "A random install ID that stays the same until you reset it, and a new session ID on each launch",
   "Bay’s version, the engine’s version, your operating system’s version and the processor type",
   "Crashes and errors: their type, the function names involved, and the message with web addresses, file paths, names and quoted text taken out",
-  "Counts: launches, updates, tabs and windows open, and which features you use, such as Split View, spaces, the command bar or a Settings section",
-  "Speed and memory: time to the first window, space switching, command bar speed, and memory use once an hour",
+  "Launches, session length, tab and window counts, selected settings, feature use and failures",
+  "Time to launch, switch or open tabs, load pages and show suggestions, plus stalls, frame counts, memory and CPU use",
 ] as const;
 
 const never = [
@@ -68,7 +68,7 @@ const sections = [
     id: "website",
     heading: "This website",
     body: [
-      "Bay counts page views by category, download clicks by platform, and which of the page’s demos you use, such as switching a space or copying a command. We measure page speed, visual stability and whether a script failed. These requests omit cookies, referrers and error messages. Each event has its own random ID. We keep no visitor ID or session recording. Cloudflare hosts the site.",
+      "Bay counts page views by category, download clicks by platform and script errors by type. We measure how long the largest visible image or text block takes to appear. These requests omit cookies, referrers and error messages. Each event has its own random ID. We keep no visitor ID or session recording. Cloudflare hosts the site.",
     ],
   },
   {

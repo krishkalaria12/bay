@@ -49,7 +49,6 @@ struct ComparisonSheet: View {
       guard let document, document != "null", browser.activeView === view else { invalidate(); return }
       let links = comparisonSources(document: document, privately: !regular)
       candidates = links
-      if links.count < 2 { report("fallback") }
     }
     .onDisappear { cancel() }
     .onChange(of: regular) { if !$0 { cancel() } }
@@ -79,7 +78,6 @@ struct ComparisonSheet: View {
     results = []
     selected = []
     changed = true
-    report("fallback")
   }
 
   @ViewBuilder private func chooser(_ links: [ComparisonSource]) -> some View {
@@ -116,7 +114,6 @@ struct ComparisonSheet: View {
             guard current, sources.contains(source) else { return }
             work?.cancel()
             work = nil
-            report("opened_source")
             browser.panel = nil
             browser.openTab(source.url)
           }
@@ -159,7 +156,6 @@ struct ComparisonSheet: View {
         guard browser.activeView === view else { invalidate(); return }
         results.append(quote)
       }
-      if results.contains(nil) { report("fallback") }
       work = nil
     }
   }
@@ -170,10 +166,6 @@ struct ComparisonSheet: View {
     self.work = nil
     results = []
     sources = []
-    report("cancelled")
   }
 
-  private func report(_ outcome: String) {
-    if regular { app.telemetry.featureOutcome("source_compare_result", outcome) }
-  }
 }
