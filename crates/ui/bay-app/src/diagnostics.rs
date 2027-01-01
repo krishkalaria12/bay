@@ -386,6 +386,9 @@ pub fn performance() -> Value {
             out["blocker_responses"] = json!(responses.checked);
             out["blocker_header_reads"] = json!(responses.headers);
         }
+        if s.epoch.is_some() && (responses.scriptlet_lookups > 0 || responses.cosmetic_frames > 0) {
+            out["blocker_scriptlet_lookups"] = json!(responses.scriptlet_lookups);
+        }
         if s.epoch.is_some() && responses.scripts_rewritten > 0 {
             out["blocker_scripts_rewritten"] = json!(responses.scripts_rewritten);
         }
@@ -650,6 +653,8 @@ fn take_engine(force: bool) {
                     "engine_rejected",
                     "engine_process_gone",
                     "engine_pip_skips",
+                    "history_queries",
+                    "history_query_us",
                     "omnibox_ok",
                     "omnibox_failed",
                     "omnibox_blocked",
