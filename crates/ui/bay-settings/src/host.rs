@@ -153,18 +153,6 @@ impl Host {
         self.0.edit(cx, change);
     }
 
-    /// One engine call for a profile ("" for the default one); `reply` gets its answer.
-    pub fn engine_call(
-        &self,
-        name: &str,
-        profile: &str,
-        args: Value,
-        cx: &App,
-        reply: impl FnOnce(Value) + 'static,
-    ) {
-        self.0.call_engine(name, profile, args, cx, Box::new(reply));
-    }
-
     /// Asks over Settings; `done` runs in the window when the person agrees.
     pub fn confirm_in<T: 'static>(
         &self,

@@ -4,6 +4,7 @@ mod toast;
 pub use documents::{document_unreadable, not_saved, save_refused};
 pub use toast::{Toast, ToastAction};
 
+use bay_engine_api::{Call, Refused, Reply, Service};
 use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 use bay_state::{Browser, DataDir};
 use gpui::{App, Context, Global, Image, Subscription, Window};
@@ -68,6 +69,8 @@ pub trait AppHost {
         cx: &App,
         reply: Box<dyn FnOnce(Value)>,
     );
+    /// Sends an engine call; `HostExt::ask_engine` reads its answer too.
+    fn send_engine(&self, call: Call, cx: &App, reply: Reply);
     fn tab_command(&self, tab: &str, command: &str, cx: &App);
     fn sharing(&self) -> bool;
     fn refresh(&self, cx: &mut App);
@@ -133,6 +136,21 @@ pub trait AppHost {
 
 /// Typed conveniences for feature-specific host trait objects.
 pub trait HostExt: AppHost {
+    /// One engine call for a profile ("" the default one); `reply` gets its answer.
+    fn ask_engine<S: Service>(
+        &self,
+        profile: &str,
+        service: S,
+        cx: &App,
+        reply: impl FnOnce(Result<S::Answer, Refused>) + 'static,
+    ) {
+        self.send_engine(
+            service.to(profile),
+            cx,
+            Box::new(move |answer| reply(S::read(answer))),
+        );
+    }
+
     fn edit<R>(&self, cx: &mut App, change: impl FnOnce(&mut Browser) -> R) -> R {
         let mut change = Some(change);
         let mut result = None;

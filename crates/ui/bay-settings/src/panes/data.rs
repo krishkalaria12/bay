@@ -2,7 +2,9 @@
 //! shows, and the way their engine calls answer back into the window.
 
 use crate::SettingsWindow;
-use bay_runtime::settings_panes::{autofill, extensions, passwords, privacy};
+use bay_engine_api::calls::{ExternalApp, SavedAddress, SavedCard};
+use bay_engine_api::{Refused, Service};
+use bay_runtime::settings_panes::{extensions, passwords, privacy};
 use bay_theme::design::Roles;
 use bay_widgets::text_input::TextInput;
 use gpui::{AnyElement, Context, Entity, Image, Task};
@@ -75,7 +77,7 @@ pub struct PaneData {
     pub blocker: Slot<Option<privacy::Blocker>>,
     pub dns: Slot<Option<privacy::SecureDns>>,
     pub origins: Slot<Vec<String>>,
-    pub apps: Slot<Vec<privacy::AppAllowance>>,
+    pub apps: Slot<Vec<ExternalApp>>,
     pub zoom: Slot<Vec<(String, String)>>,
     /// A profile's logins and never-saved sites; None when the engine couldn't read them.
     pub logins: Slot<Option<Rc<super::passwords::Saved>>>,
@@ -91,8 +93,8 @@ pub struct PaneData {
     pub import_status: String,
     pub importing: bool,
     pub export_status: String,
-    pub addresses: Slot<Option<Vec<autofill::Address>>>,
-    pub cards: Slot<Option<Vec<autofill::Card>>>,
+    pub addresses: Slot<Option<Vec<SavedAddress>>>,
+    pub cards: Slot<Option<Vec<SavedCard>>>,
     pub autofill_on: Slot<[Option<bay_runtime::settings_panes::SwitchPref>; 2]>,
     pub extensions: Slot<Vec<extensions::Extension>>,
     /// The extension whose details show: its id and name.
@@ -137,38 +139,42 @@ impl PaneData {
 }
 
 /// Calls the engine for a profile; `then` gets its answer in the window.
-pub fn ask(
+pub fn ask<S: Service>(
     view: &SettingsWindow,
-    name: &str,
     profile: &str,
-    args: Value,
+    service: S,
     cx: &mut Context<SettingsWindow>,
-    then: impl FnOnce(&mut SettingsWindow, Value, &mut Context<SettingsWindow>) + 'static,
+    then: impl FnOnce(&mut SettingsWindow, Result<S::Answer, Refused>, &mut Context<SettingsWindow>)
+    + 'static,
 ) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    view.host
-        .engine_call(name, profile, args, cx, move |answer| {
+    view.host.send_engine(
+        service.to(profile),
+        cx,
+        Box::new(move |answer| {
             let _ = tx.send(answer);
-        });
-    answer_with(rx, cx, then);
+        }),
+    );
+    answer_with(rx, cx, move |this, answer, cx| {
+        then(this, S::read(answer), cx)
+    });
 }
 
-/// Reads `slot`'s value for `profile` from the engine (`name`), unless it's already read or being read.
-pub fn fetch<T: 'static>(
+/// Reads `slot`'s value for `profile` from the engine, unless it's already read or being read.
+pub fn fetch<S: Service, T: 'static>(
     view: &mut SettingsWindow,
     slot: fn(&mut PaneData) -> &mut Slot<T>,
-    name: &str,
     profile: &str,
-    args: Value,
-    parse: impl FnOnce(&Value) -> T + 'static,
+    service: S,
+    read: impl FnOnce(Result<S::Answer, Refused>) -> T + 'static,
     cx: &mut Context<SettingsWindow>,
 ) {
     if !slot(&mut view.data).want(profile) {
         return;
     }
     let key = profile.to_owned();
-    ask(view, name, profile, args, cx, move |this, answer, _| {
-        slot(&mut this.data).answer(&key, parse(&answer))
+    ask(view, profile, service, cx, move |this, answer, _| {
+        slot(&mut this.data).answer(&key, read(answer))
     });
 }
 

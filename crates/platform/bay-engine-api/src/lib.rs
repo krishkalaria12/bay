@@ -58,7 +58,7 @@ pub const ABI_VERSION: i32 = 1;
 /// A call of `calls`: its arguments, which name what it answers.
 pub trait Service: schema::Sent {
     const NAME: &'static str;
-    type Answer: DeserializeOwned;
+    type Answer: DeserializeOwned + 'static;
 
     /// The call for an engine profile ("" the default one).
     fn to(self, profile: impl Into<String>) -> Call {
@@ -88,6 +88,16 @@ pub trait Service: schema::Sent {
 pub struct Refused {
     pub message: String,
     pub answer: Value,
+}
+
+impl Refused {
+    /// The engine went away without an answer.
+    pub fn unanswered() -> Self {
+        Self {
+            message: "no answer".to_owned(),
+            answer: Value::Null,
+        }
+    }
 }
 
 /// A service call on its way: its name, the engine profile ("" the default one) and its arguments (a JSON object).

@@ -203,13 +203,14 @@ pub(crate) use sent;
 macro_rules! answered {
     (
         $(#[doc = $doc:literal])*
+        $(#[derive($($also:ident),*)])?
         $name:ident {
             $($(#[$meta:meta])* $field:ident $(as $key:literal)? : $ty:ty),* $(,)?
         }
     ) => {
         record! {
             $(#[doc = $doc])*
-            #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+            #[derive(Clone, Debug, Default, PartialEq, Deserialize $($(, $also)*)?)]
             $name { $($(#[$meta])* $(#[serde(rename = $key)])? $field $(as $key)? : $ty),* }
         }
     };
@@ -237,6 +238,13 @@ macro_rules! choice {
             pub fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$value => $text,)*
+                }
+            }
+
+            pub fn named(text: &str) -> Option<Self> {
+                match text {
+                    $($text => Some(Self::$value),)*
+                    _ => None,
                 }
             }
         }

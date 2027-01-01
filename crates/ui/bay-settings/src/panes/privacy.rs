@@ -9,11 +9,14 @@ use crate::controls::{
     switch_row,
 };
 use crate::{Host, SettingsWindow};
+use bay_engine_api::calls::{
+    ExternalAppsAllowances, ExternalAppsRemove, PrefsGet, PrefsSet, SiteDataClear, SiteSettings,
+    SiteSettingsGet, SiteSettingsOrigins, SiteSettingsReset, SiteSettingsSet, ZoomList, ZoomSet,
+};
+use bay_host::HostExt;
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
-use bay_runtime::settings_panes::privacy::{
-    self as model, AppAllowance, Blocker, CATEGORIES, SecureDns,
-};
+use bay_runtime::settings_panes::privacy::{self as model, Blocker, CATEGORIES, SecureDns};
 use bay_runtime::settings_panes::without_scheme;
 use bay_theme::design::{Roles, space};
 use bay_widgets::MenuItem;
@@ -105,36 +108,24 @@ fn unsaved_note(state: Option<&Blocker>, roles: &Roles) -> Option<AnyElement> {
     )
 }
 
+const DNS_MODE: &str = "dns_over_https.mode";
+const DNS_TEMPLATES: &str = "dns_over_https.templates";
+
 /// Reads the engine's Secure DNS setting, unless it's read already.
 fn load_dns(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     if view.data.dns.want("") {
-        let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-        let (mode_tx, mode_rx) = futures::channel::oneshot::channel::<Value>();
-        let host = &view.host;
-        host.engine_call(
-            "nn_prefs_get",
-            "",
-            json!({ "name": "dns_over_https.mode" }),
-            cx,
-            move |a| {
-                let _ = mode_tx.send(a);
-            },
-        );
-        host.engine_call(
-            "nn_prefs_get",
-            "",
-            json!({ "name": "dns_over_https.templates" }),
-            cx,
-            move |a| {
-                let _ = tx.send(a);
-            },
-        );
+        let [mode, templates] = [DNS_MODE, DNS_TEMPLATES].map(|name| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let name = name.to_owned();
+            view.host
+                .ask_engine("", PrefsGet { name }, cx, move |pref| {
+                    let _ = tx.send(pref);
+                });
+            rx
+        });
         cx.spawn(async move |this, cx| {
-            let (mode, templates) = (mode_rx.await, rx.await);
-            let dns = match (mode, templates) {
-                (Ok(m), Ok(t)) if m.get("error").is_none() && t.get("error").is_none() => {
-                    Some(SecureDns::from_prefs(&m, &t))
-                }
+            let dns = match (mode.await, templates.await) {
+                (Ok(Ok(mode)), Ok(Ok(templates))) => Some(SecureDns::from_prefs(&mode, &templates)),
                 _ => None,
             };
             let _ = this.update(cx, |this, cx| {
@@ -149,14 +140,12 @@ fn load_dns(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 /// Reads the sites with a permission and those with a zoom level, for the spaces shown.
 fn load_sites(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let sites = data::profile_of(view, &kit::shown_space(view, "privacy.sites", cx), cx);
-    let origins = "nn_site_settings_origins";
     fetch(
         view,
         |d| &mut d.origins,
-        origins,
         &sites,
-        json!({}),
-        model::origins,
+        SiteSettingsOrigins {},
+        |answer| answer.map(|sites| sites.origins).unwrap_or_default(),
         cx,
     );
     let zoom = data::profile_of(view, &kit::shown_space(view, "privacy.zoom", cx), cx);
@@ -165,10 +154,9 @@ fn load_sites(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         fetch(
             view,
             |d| &mut d.zoom,
-            "nn_zoom_list",
             &zoom,
-            json!({}),
-            model::zoom_rows,
+            ZoomList { tab: None },
+            |answer| answer.map(model::zoom_rows).unwrap_or_default(),
             cx,
         );
     } else if view.data.zoom.want(&zoom) {
@@ -179,14 +167,12 @@ fn load_sites(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 /// Reads the apps that open without asking, for the space shown.
 fn load_apps(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let apps = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
-    let allowances = "nn_external_apps_allowances";
     fetch(
         view,
         |d| &mut d.apps,
-        allowances,
         &apps,
-        json!({}),
-        AppAllowance::parse_list,
+        ExternalAppsAllowances {},
+        |answer| answer.map(|apps| apps.allowances).unwrap_or_default(),
         cx,
     );
 }
@@ -592,29 +578,22 @@ fn host_section(
 }
 
 fn apply_dns(view: &SettingsWindow, mode: &str, templates: &str, cx: &mut Context<SettingsWindow>) {
+    let set = |name: &str, value: &str| PrefsSet {
+        name: name.to_owned(),
+        value: value.into(),
+    };
     let secure = mode == "secure";
-    let mode = mode.to_owned();
+    let mode = set(DNS_MODE, mode);
     let set_mode = move |view: &SettingsWindow, cx: &mut Context<SettingsWindow>| {
-        ask(
-            view,
-            "nn_prefs_set",
-            "",
-            json!({ "name": "dns_over_https.mode", "value": mode }),
-            cx,
-            |this, _, _| this.data.dns.reset(),
-        );
+        ask(view, "", mode, cx, |this, _, _| this.data.dns.reset());
     };
     if !secure {
         return set_mode(view, cx);
     }
-    ask(
-        view,
-        "nn_prefs_set",
-        "",
-        json!({ "name": "dns_over_https.templates", "value": templates }),
-        cx,
-        move |this, _, cx| set_mode(this, cx),
-    );
+    let templates = set(DNS_TEMPLATES, templates);
+    ask(view, "", templates, cx, move |this, _, cx| {
+        set_mode(this, cx)
+    });
 }
 
 /// The Secure DNS row (SecureDnsSection): hidden until Chrome's setting is read.
@@ -746,22 +725,15 @@ fn load_site(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
         site.origin.clone(),
         site.request.clone(),
     );
-    ask(
-        view,
-        "nn_site_settings_get",
-        &profile,
-        json!({ "origin": origin }),
-        cx,
-        move |this, a, _| {
-            if let Some(Sheet::Site(site)) = this.data.sheet.as_mut()
-                && Rc::ptr_eq(&site.request, &request)
-            {
-                site.rows = Some(model::site_setting_rows(
-                    a.get("settings").unwrap_or(&Value::Null),
-                ));
-            }
-        },
-    );
+    let get = SiteSettingsGet { origin, kind: None };
+    ask(view, &profile, get, cx, move |this, settings, _| {
+        if let Some(Sheet::Site(site)) = this.data.sheet.as_mut()
+            && Rc::ptr_eq(&site.request, &request)
+        {
+            let settings: SiteSettings = settings.unwrap_or_default();
+            site.rows = Some(model::site_setting_rows(&settings));
+        }
+    });
 }
 
 /// A change to the site's settings, then the sheet and the list read again.
@@ -798,21 +770,24 @@ pub(super) fn app_links(
                 let (p, origin, scheme) = (profile.clone(), a.origin.clone(), a.scheme.clone());
                 let remove = kit::remove_button(
                     format!("app-{}|{}", a.origin, a.scheme),
-                    &format!("Remove {}", a.title()),
+                    &format!("Remove {}", model::app_title(a)),
                     roles,
                     cx.listener(move |this, _, _, cx| {
-                        let args = json!({ "origin": origin, "scheme": scheme });
-                        ask(
-                            this,
-                            "nn_external_apps_remove",
-                            &p,
-                            args,
-                            cx,
-                            |this, _, _| this.data.apps.reset(),
-                        );
+                        let remove = ExternalAppsRemove {
+                            origin: origin.clone(),
+                            scheme: scheme.clone(),
+                        };
+                        ask(this, &p, remove, cx, |this, _, _| this.data.apps.reset());
                     }),
                 );
-                icon_row(roles, icon, a.title(), Some(&a.description()), Some(remove))
+                let description = model::app_description(a);
+                icon_row(
+                    roles,
+                    icon,
+                    model::app_title(a),
+                    Some(&description),
+                    Some(remove),
+                )
             })
             .collect(),
     };
@@ -853,10 +828,12 @@ fn zoom_levels(
                     true,
                     roles,
                     cx.listener(move |this, _, _, cx| {
-                        let args = json!({ "host": h.to_lowercase(), "level": 0 });
-                        ask(this, "nn_zoom_set", &p, args, cx, |this, _, _| {
-                            this.data.zoom.reset()
-                        });
+                        let reset = ZoomSet {
+                            host: h.to_lowercase(),
+                            level: 0.,
+                            tab: None,
+                        };
+                        ask(this, &p, reset, cx, |this, _, _| this.data.zoom.reset());
                     }),
                 );
                 icon_row(
@@ -1263,12 +1240,13 @@ fn site_sheet(
                     &r.chosen,
                     roles,
                     move |value, cx| {
-                        let args = json!({ "origin": o, "type": kind, "value": value });
-                        let p = p.clone();
+                        let set = SiteSettingsSet {
+                            origin: o.clone(),
+                            kind: kind.to_owned(),
+                            value: value.to_owned(),
+                        };
                         let _ = this.update(cx, |this, cx| {
-                            ask(this, "nn_site_settings_set", &p, args, cx, |this, _, cx| {
-                                site_changed(this, cx)
-                            });
+                            ask(this, &p, set, cx, |this, _, cx| site_changed(this, cx));
                         });
                     },
                 )
@@ -1286,14 +1264,10 @@ fn site_sheet(
             true,
             roles,
             cx.listener(move |this, _, _, cx| {
-                ask(
-                    this,
-                    "nn_site_settings_reset",
-                    &p,
-                    json!({ "origin": o }),
-                    cx,
-                    |this, _, cx| site_changed(this, cx),
-                );
+                let origin = o.clone();
+                ask(this, &p, SiteSettingsReset { origin }, cx, |this, _, cx| {
+                    site_changed(this, cx)
+                });
             }),
         )
     };
@@ -1306,21 +1280,15 @@ fn site_sheet(
             true,
             roles,
             cx.listener(move |this, _, _, cx| {
-                let request = request.clone();
-                ask(
-                    this,
-                    "nn_site_data_clear",
-                    &p,
-                    json!({ "origin": o }),
-                    cx,
-                    move |this, a, _| {
-                        if let Some(Sheet::Site(site)) = this.data.sheet.as_mut()
-                            && Rc::ptr_eq(&site.request, &request)
-                        {
-                            site.status = model::cleared_text(&a);
-                        }
-                    },
-                );
+                let (request, origin) = (request.clone(), o.clone());
+                let clear = SiteDataClear { origin };
+                ask(this, &p, clear, cx, move |this, cleared, _| {
+                    if let Some(Sheet::Site(site)) = this.data.sheet.as_mut()
+                        && Rc::ptr_eq(&site.request, &request)
+                    {
+                        site.status = model::cleared_text(cleared);
+                    }
+                });
             }),
         )
     };

@@ -13,6 +13,8 @@ pub mod spaces;
 pub mod sync;
 pub mod widevine;
 
+use bay_engine_api::Refused;
+use bay_engine_api::calls::Pref;
 use serde_json::Value;
 
 /// What protects Chromium's local encryption key.
@@ -31,10 +33,12 @@ pub struct SwitchPref {
 }
 
 impl SwitchPref {
-    pub fn read(answer: &Value) -> Option<Self> {
+    /// None when the preference couldn't be read.
+    pub fn read(answer: Result<Pref, Refused>) -> Option<Self> {
+        let pref = answer.ok()?;
         Some(Self {
-            on: answer.get("value")?.as_bool()?,
-            managed: answer["managed"] == true,
+            on: pref.value.as_bool()?,
+            managed: pref.managed,
         })
     }
 }
@@ -115,13 +119,15 @@ pub(crate) fn texts(v: &Value, key: &str) -> Vec<String> {
 
 #[test]
 fn policy_and_unavailable_switches_are_distinct() {
+    use bay_engine_api::{Service, calls::PrefsGet};
     use serde_json::json;
     assert_eq!(
-        SwitchPref::read(&json!({"value":false,"managed":true})),
+        SwitchPref::read(PrefsGet::read(json!({"value":false,"managed":true}))),
         Some(SwitchPref {
             on: false,
             managed: true
         })
     );
-    assert_eq!(SwitchPref::read(&json!({"error":"missing"})), None);
+    let missing = PrefsGet::read(json!({"error":"missing"}));
+    assert_eq!(SwitchPref::read(missing), None);
 }

@@ -1,6 +1,8 @@
 //! Settings › Privacy (Privacy.tsx, OwnFilters.tsx, SecureDns.tsx, lib/secureDns.ts): the content blocker's
 //! categories and lists, site permissions, apps allowed to open links, zoom levels and Secure DNS.
 
+use bay_engine_api::Refused;
+use bay_engine_api::calls::{ExternalApp, Pref, SiteDataCleared, SiteSettings, ZoomLevels};
 use serde_json::Value;
 
 use super::{flag, grouped, optional_text, text, texts, without_scheme};
@@ -289,110 +291,60 @@ pub struct SiteSettingRow {
     pub description: Option<String>,
 }
 
-/// The rows of a site's sheet, for the settings the engine has for it (nn_site_settings_get's `settings`).
-pub fn site_setting_rows(settings: &Value) -> Vec<SiteSettingRow> {
+/// The rows of a site's sheet, for the settings the engine has for it.
+pub fn site_setting_rows(site: &SiteSettings) -> Vec<SiteSettingRow> {
     SITE_SETTINGS
         .iter()
         .filter_map(|(kind, title)| {
-            let s = settings.get(*kind).filter(|s| s.is_object())?;
-            let value = text(s, "value");
-            let default = flag(s, "isDefault");
+            let setting = site.settings.get(*kind)?;
+            let value = setting.value.as_str();
+            let default = setting.is_default;
             Some(SiteSettingRow {
                 kind,
                 title,
-                chosen: if default {
-                    "default".to_owned()
-                } else {
-                    value.clone()
-                },
+                chosen: if default { "default" } else { value }.to_owned(),
                 description: default.then(|| format!("Default ({value})")),
             })
         })
         .collect()
 }
 
-/// What Clear Site Data says it did (nn_site_data_clear's answer).
-pub fn cleared_text(answer: &Value) -> String {
-    if answer.get("error").is_some_and(|error| !error.is_null()) {
-        return "Couldn’t clear site data. Try again.".to_owned();
-    }
-    match answer.get("cookies").and_then(Value::as_f64) {
-        Some(n) => {
-            let n = n as u64;
-            format!(
-                "Cleared {n} cookie{} and site data.",
-                if n == 1 { "" } else { "s" }
-            )
-        }
-        None => "Site data cleared.".to_owned(),
+/// What Clear Site Data says it did.
+pub fn cleared_text(answer: Result<SiteDataCleared, Refused>) -> String {
+    match answer.map(|cleared| cleared.cookies) {
+        Ok(Some(n)) => format!(
+            "Cleared {n} cookie{} and site data.",
+            if n == 1 { "" } else { "s" }
+        ),
+        Ok(None) => "Site data cleared.".to_owned(),
+        Err(_) => "Couldn’t clear site data. Try again.".to_owned(),
     }
 }
 
-/// An app a site may open without asking (ExternalAppAllowance).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppAllowance {
-    pub origin: String,
-    pub scheme: String,
-    pub app: Option<String>,
-    pub icon: Option<String>,
+/// The title of an app a site may open without asking: the site.
+pub fn app_title(app: &ExternalApp) -> &str {
+    without_scheme(&app.origin)
 }
 
-impl AppAllowance {
-    pub fn parse_list(answer: &Value) -> Vec<Self> {
-        answer
-            .get("allowances")
-            .and_then(Value::as_array)
-            .map(|list| {
-                list.iter()
-                    .map(|a| Self {
-                        origin: text(a, "origin"),
-                        scheme: text(a, "scheme"),
-                        app: optional_text(a, "app"),
-                        icon: optional_text(a, "icon"),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn title(&self) -> &str {
-        without_scheme(&self.origin)
-    }
-
-    pub fn description(&self) -> String {
-        format!(
-            "Opens {}: links in {}",
-            self.scheme,
-            self.app
-                .as_deref()
-                .unwrap_or("an app that’s no longer installed")
-        )
-    }
+pub fn app_description(app: &ExternalApp) -> String {
+    let name = app.app.as_deref();
+    format!(
+        "Opens {}: links in {}",
+        app.scheme,
+        name.unwrap_or("an app that’s no longer installed")
+    )
 }
 
-/// The hosts with a zoom level, sorted, with the level as a percentage: nn_zoom_list's levels are Chrome's (steps of
-/// 1.2), shown as factors as NNCoreServices rounds them.
-pub fn zoom_rows(answer: &Value) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = answer
-        .get("levels")
-        .and_then(Value::as_object)
-        .map(|levels| {
-            levels
-                .iter()
-                .filter_map(|(host, level)| {
-                    let factor = (1.2f64.powf(level.as_f64()?) * 100.).round() / 100.;
-                    Some((host.clone(), format!("{}%", (factor * 100.).round() as i64)))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    rows.sort();
-    rows
-}
-
-/// The origins with site settings (nn_site_settings_origins).
-pub fn origins(answer: &Value) -> Vec<String> {
-    texts(answer, "origins")
+/// The hosts with a zoom level, sorted, with the level as a percentage: the engine's are Chrome's (steps of 1.2),
+/// shown as factors as NNCoreServices rounds them.
+pub fn zoom_rows(zoom: ZoomLevels) -> Vec<(String, String)> {
+    let percent = |level: f64| {
+        let factor = (1.2f64.powf(level) * 100.).round() / 100.;
+        format!("{}%", (factor * 100.).round() as i64)
+    };
+    (zoom.levels.into_iter())
+        .map(|(host, level)| (host, percent(level)))
+        .collect()
 }
 
 // MARK: Secure DNS
@@ -424,17 +376,17 @@ pub struct SecureDns {
 }
 
 impl SecureDns {
-    /// From the two nn_prefs_get answers; a mode Chrome doesn't name reads as automatic.
-    pub fn from_prefs(mode: &Value, templates: &Value) -> Self {
-        let m = mode.get("value").and_then(Value::as_str).unwrap_or("");
+    /// From the two preferences; a mode Chrome doesn't name reads as automatic.
+    pub fn from_prefs(mode: &Pref, templates: &Pref) -> Self {
+        let m = mode.value.as_str().unwrap_or("");
         Self {
             mode: if matches!(m, "off" | "automatic" | "secure") {
                 m.to_owned()
             } else {
                 "automatic".to_owned()
             },
-            templates: text(templates, "value"),
-            managed: flag(mode, "managed") || flag(templates, "managed"),
+            templates: templates.value.as_str().unwrap_or("").to_owned(),
+            managed: mode.managed || templates.managed,
         }
     }
 
@@ -546,6 +498,10 @@ pub fn template_from_entry(nextdns: bool, entry: &str) -> Result<String, &'stati
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bay_engine_api::Service;
+    use bay_engine_api::calls::{
+        ExternalAppsAllowances, PrefsGet, SiteDataClear, SiteSettingsGet, ZoomList,
+    };
     use serde_json::json;
 
     #[test]
@@ -657,51 +613,48 @@ mod tests {
 
     #[test]
     fn site_settings() {
-        let rows = site_setting_rows(&json!({
+        let site = SiteSettingsGet::read(json!({"settings": {
             "camera": {"value": "ask", "isDefault": true},
             "popups": {"value": "allow", "isDefault": false},
-        }));
+        }}));
+        let rows = site_setting_rows(&site.unwrap());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].kind, "popups");
         assert_eq!(rows[0].chosen, "allow");
         assert_eq!(rows[0].description, None);
         assert_eq!(rows[1].chosen, "default");
         assert_eq!(rows[1].description.as_deref(), Some("Default (ask)"));
-        assert_eq!(
-            cleared_text(&json!({"cookies": 1})),
-            "Cleared 1 cookie and site data."
-        );
-        assert_eq!(
-            cleared_text(&json!({"cookies": 3})),
-            "Cleared 3 cookies and site data."
-        );
-        assert_eq!(
-            cleared_text(&json!({"cookies": false})),
-            "Site data cleared."
-        );
-        for error in [json!({"code": "failed"}), json!("no answer")] {
-            assert_eq!(
-                cleared_text(&json!({"error": error})),
-                "Couldn’t clear site data. Try again."
-            );
+        let cleared = |answer| cleared_text(SiteDataClear::read(answer));
+        for (cookies, text) in [
+            (json!(1), "Cleared 1 cookie and site data."),
+            (json!(3), "Cleared 3 cookies and site data."),
+            (json!(null), "Site data cleared."),
+        ] {
+            let answer = json!({"cookies": cookies, "storage": true});
+            assert_eq!(cleared(answer), text);
         }
+        assert_eq!(
+            cleared(json!({"error": "no answer"})),
+            "Couldn’t clear site data. Try again."
+        );
     }
 
     #[test]
     fn apps_and_zoom() {
-        let apps = AppAllowance::parse_list(&json!({"allowances": [
+        let apps = ExternalAppsAllowances::read(json!({"allowances": [
             {"origin": "https://zoom.us", "scheme": "zoommtg", "app": "zoom.us"},
-            {"origin": "https://x.test", "scheme": "x"}
+            {"origin": "https://x.test", "scheme": "x", "app": null}
         ]}));
-        assert_eq!(apps[0].title(), "zoom.us");
-        assert_eq!(apps[0].description(), "Opens zoommtg: links in zoom.us");
+        let apps = apps.unwrap().allowances;
+        assert_eq!(app_title(&apps[0]), "zoom.us");
+        assert_eq!(app_description(&apps[0]), "Opens zoommtg: links in zoom.us");
         assert_eq!(
-            apps[1].description(),
+            app_description(&apps[1]),
             "Opens x: links in an app that’s no longer installed"
         );
-        let zoom = zoom_rows(&json!({"levels": {"b.test": 1.0, "a.test": -1.0}}));
+        let zoom = ZoomList::read(json!({"levels": {"b.test": 1.0, "a.test": -1.0}}));
         assert_eq!(
-            zoom,
+            zoom_rows(zoom.unwrap()),
             vec![
                 ("a.test".into(), "83%".into()),
                 ("b.test".into(), "120%".into())
@@ -711,9 +664,10 @@ mod tests {
 
     #[test]
     fn secure_dns() {
-        let dns = |mode: &str, t: &str| {
-            SecureDns::from_prefs(&json!({"value": mode}), &json!({"value": t}))
+        let pref = |value: &str, managed: bool| {
+            PrefsGet::read(json!({"value": value, "managed": managed})).unwrap()
         };
+        let dns = |mode: &str, t: &str| SecureDns::from_prefs(&pref(mode, false), &pref(t, false));
         assert_eq!(dns("automatic", "").choice(), "automatic");
         assert_eq!(dns("bogus", "").mode, "automatic");
         assert_eq!(
@@ -732,7 +686,7 @@ mod tests {
                 .ends_with(" https://dns.example/q{?dns}")
         );
         assert!(
-            SecureDns::from_prefs(&json!({"value": "off", "managed": true}), &json!({}))
+            SecureDns::from_prefs(&pref("off", true), &pref("", false))
                 .description()
                 .contains("organization")
         );

@@ -3,13 +3,16 @@
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Deref;
 use std::time::Duration;
 
+use bay_engine_api::Refused;
+use bay_engine_api::calls::{Done, PasswordRevealed, Pref};
 use serde_json::Value;
 
-use super::{flag, grouped, plural, text, texts};
+use super::{grouped, plural, text};
 use crate::history_page::matches_query;
+
+pub use bay_engine_api::calls::SavedLogin as Login;
 
 /// How long an unlock lasts, as Chrome's password page (kPasswordManagerAuthValidity).
 pub const UNLOCK_MS: f64 = 5. * 60. * 1000.;
@@ -47,15 +50,17 @@ pub enum Refusal {
     Failed,
 }
 
-impl Refusal {
-    fn named(answer: &Value) -> Self {
-        match answer.get("error").and_then(Value::as_str) {
-            Some("Not authenticated") => Self::Cancelled,
-            Some("No such password") => Self::Gone,
+impl From<Refused> for Refusal {
+    fn from(refused: Refused) -> Self {
+        match refused.message.as_str() {
+            "Not authenticated" => Self::Cancelled,
+            "No such password" => Self::Gone,
             _ => Self::Failed,
         }
     }
+}
 
+impl Refusal {
     /// What the sheet says when a login's changes weren't saved.
     pub fn save_line(self) -> &'static str {
         match self {
@@ -65,15 +70,6 @@ impl Refusal {
             Self::Gone => "This login is no longer saved, so nothing was changed.",
             Self::Failed => "Couldn’t save your changes. Nothing was changed.",
         }
-    }
-}
-
-/// Whether the engine made a change (nn_passwords_add, _update, _remove, _allow): only an answer that says so counts.
-pub fn changed(answer: &Value) -> Result<(), Refusal> {
-    if flag(answer, "ok") {
-        Ok(())
-    } else {
-        Err(Refusal::named(answer))
     }
 }
 
@@ -118,27 +114,32 @@ pub enum Next {
     Edit,
 }
 
-/// The password of the login a sheet shows. `P` is how the app holds one (wiped when dropped).
+/// The password of the login a sheet shows.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub enum Secret<P> {
+pub enum Secret {
     Loading(Purpose),
     Hidden(Hidden),
-    Known { password: P, shown: bool },
+    Known {
+        password: bay_engine_api::Secret,
+        shown: bool,
+    },
 }
 
-impl<P: From<String> + Deref<Target = String>> Secret<P> {
-    /// The engine's answer to nn_passwords_reveal. A null password is a cancelled unlock, never an empty password.
-    pub fn answered(&mut self, mut answer: Value) -> Next {
+impl Secret {
+    /// The engine's answer to a reveal. No password is a cancelled unlock, never an empty password.
+    pub fn answered(&mut self, answer: Result<PasswordRevealed, Refused>) -> Next {
         let Self::Loading(purpose) = *self else {
             return Next::Nothing;
         };
-        *self = match answer.get_mut("password").map(Value::take) {
-            Some(Value::String(password)) => Self::Known {
-                password: P::from(password),
+        let revealed = answer
+            .map_err(Refusal::from)
+            .and_then(|answer| answer.password.ok_or(Refusal::Cancelled));
+        *self = match revealed {
+            Ok(password) => Self::Known {
+                password,
                 shown: purpose == Purpose::Show,
             },
-            Some(Value::Null) => Self::Hidden(Hidden::Refused(Refusal::Cancelled)),
-            _ => Self::Hidden(Hidden::Refused(Refusal::named(&answer))),
+            Err(refusal) => Self::Hidden(Hidden::Refused(refusal)),
         };
         if purpose == Purpose::Edit && self.password().is_some() {
             Next::Edit
@@ -188,7 +189,7 @@ impl<P: From<String> + Deref<Target = String>> Secret<P> {
         }
     }
 
-    pub fn password(&self) -> Option<&P> {
+    pub fn password(&self) -> Option<&bay_engine_api::Secret> {
         match self {
             Self::Known { password, .. } => Some(password),
             _ => None,
@@ -245,31 +246,6 @@ pub fn storage() -> String {
         "Saved on this computer and encrypted with a key protected by {}.",
         super::DATA_PROTECTION
     )
-}
-
-/// A saved login, by site and username (SavedPassword).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Login {
-    pub origin: String,
-    pub username: String,
-}
-
-/// The logins nn_passwords_list answers.
-pub fn logins(answer: &Value) -> Option<Vec<Login>> {
-    let list = answer.get("passwords")?.as_array()?;
-    Some(
-        list.iter()
-            .map(|p| Login {
-                origin: text(p, "origin"),
-                username: text(p, "username"),
-            })
-            .collect(),
-    )
-}
-
-/// The sites never saved for (nn_passwords_exceptions).
-pub fn never_saved(answer: &Value) -> Vec<String> {
-    texts(answer, "origins")
 }
 
 /// The logins a search finds, by site or username: the place of each in `list`, and a number that tells it from the
@@ -333,13 +309,16 @@ pub struct Manager {
 }
 
 impl Manager {
-    pub fn parse(answer: &Value) -> Option<Self> {
-        let autofill = answer.get("value")?.as_bool()?;
-        let control = if answer["managed"] == true {
+    /// None when the preference couldn't be read.
+    pub fn read(answer: Result<Pref, Refused>) -> Option<Self> {
+        let pref = answer.ok()?;
+        let autofill = pref.value.as_bool()?;
+        let control = if pref.managed {
             Some("Your organization manages this setting.".to_owned())
-        } else if answer["extensionControlled"] == true {
-            let name = answer["extensionName"]
-                .as_str()
+        } else if pref.extension_controlled == Some(true) {
+            let name = pref
+                .extension_name
+                .as_deref()
                 .filter(|n| !n.is_empty())
                 .unwrap_or("An extension");
             Some(format!(
@@ -471,9 +450,9 @@ impl Import {
         }
     }
 
-    /// Counts the engine's answer (nn_passwords_add) for a login.
-    pub fn count(&mut self, login: Login, answer: &Value) {
-        if changed(answer).is_ok() {
+    /// Counts the engine's answer for a login it was asked to add.
+    pub fn count(&mut self, login: Login, answer: Result<Done, Refused>) {
+        if answer.is_ok() {
             self.saved += 1;
             self.known.insert(login);
         } else if self.known.contains(&login) {
@@ -552,28 +531,31 @@ pub fn masked(password: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bay_engine_api::Service;
+    use bay_engine_api::calls::{PasswordsAdd, PasswordsReveal, PasswordsUpdate, PrefsGet};
     use serde_json::json;
+
+    fn refused(message: &str) -> Value {
+        json!({ "error": message })
+    }
 
     #[test]
     fn extension_control_uses_the_effective_value_and_policy_takes_priority() {
-        let mut answer =
-            json!({"value": false, "extensionControlled":true, "extensionName":"iCloud Passwords"});
-        let manager = Manager::parse(&answer).unwrap();
+        let mut answer = json!({"value": false, "managed": false, "extensionControlled": true, "extensionName": "iCloud Passwords"});
+        let manager = Manager::read(PrefsGet::read(answer.clone())).unwrap();
         assert!(!manager.autofill);
         assert!(manager.control.unwrap().contains("iCloud Passwords"));
         answer["managed"] = json!(true);
         assert!(
-            Manager::parse(&answer)
+            Manager::read(PrefsGet::read(answer))
                 .unwrap()
                 .control
                 .unwrap()
                 .contains("organization")
         );
-        assert!(Manager::parse(&json!({"error":"managed"})).is_none());
-        assert_eq!(
-            Manager::parse(&json!({"value":true})).unwrap().control,
-            None
-        );
+        assert!(Manager::read(PrefsGet::read(refused("managed"))).is_none());
+        let own = PrefsGet::read(json!({"value": true, "managed": false}));
+        assert_eq!(Manager::read(own).unwrap().control, None);
     }
 
     #[test]
@@ -609,26 +591,24 @@ mod tests {
 
     #[test]
     fn lists_and_searches() {
-        let list = logins(&json!({"passwords": [
-            {"origin": "https://github.com", "username": "octo"},
-            {"origin": "https://example.com", "username": ""}
-        ]}))
-        .unwrap();
+        let login = |origin: &str, username: &str| Login {
+            origin: origin.to_owned(),
+            username: username.to_owned(),
+        };
+        let list = [
+            login("https://github.com", "octo"),
+            login("https://example.com", ""),
+        ];
         let (all, keys) = matching(&list, "");
         assert_eq!(all, [0, 1]);
         assert_ne!(keys[0], keys[1]);
         assert_eq!(matching(&list, "git"), (vec![0], vec![keys[0]]));
         assert_eq!(matching(&list, "octo hub").0, [0]);
         assert_eq!(matching(&list, "example"), (vec![1], vec![keys[1]]));
-        assert!(logins(&json!({"error": "x"})).is_none());
         assert_eq!(username_label(""), "(no username)");
         assert_eq!(list_title(None), "Saved passwords");
         assert_eq!(list_title(Some(1)), "1 saved password");
         assert_eq!(empty_title("x"), "No passwords match");
-        assert_eq!(
-            never_saved(&json!({"origins": ["https://a.test"]})),
-            vec!["https://a.test"]
-        );
     }
 
     #[test]
@@ -702,18 +682,19 @@ mod tests {
         assert_eq!(masked(&"x".repeat(40)).chars().count(), 12);
     }
 
-    /// Stands in for the app's wiped string.
-    type Held = std::rc::Rc<String>;
-
-    fn asked(purpose: Purpose, answer: Value) -> (Secret<Held>, Next) {
+    fn asked(purpose: Purpose, answer: Value) -> (Secret, Next) {
         let mut secret = Secret::Loading(purpose);
-        let next = secret.answered(answer);
+        let next = secret.answered(PasswordsReveal::read(answer));
         (secret, next)
     }
 
-    fn known(password: &str, shown: bool) -> Secret<Held> {
+    fn revealed(password: Option<&str>) -> Result<PasswordRevealed, Refused> {
+        PasswordsReveal::read(json!({ "password": password }))
+    }
+
+    fn known(password: &str, shown: bool) -> Secret {
         Secret::Known {
-            password: Held::new(password.to_owned()),
+            password: password.to_owned().into(),
             shown,
         }
     }
@@ -733,7 +714,7 @@ mod tests {
         for answer in [
             json!({"error": "closed"}),
             json!({"error": "no answer"}),
-            json!({}),
+            json!({"password": 1}),
             Value::Null,
         ] {
             let (secret, _) = asked(Purpose::Hold, answer);
@@ -753,15 +734,15 @@ mod tests {
         assert_eq!(secret.press_eye(), Next::Nothing);
         assert!(!secret.is_shown());
 
-        let mut secret: Secret<Held> = Secret::Hidden(Hidden::Refused(Refusal::Cancelled));
+        let mut secret: Secret = Secret::Hidden(Hidden::Refused(Refusal::Cancelled));
         assert_eq!(secret.press_eye(), Next::Ask);
         assert_eq!(secret.press_eye(), Next::Nothing);
         assert_eq!(secret, Secret::Loading(Purpose::Hold));
         secret.press_eye();
-        assert_eq!(secret.answered(json!({"password": "abc"})), Next::Nothing);
+        assert_eq!(secret.answered(revealed(Some("abc"))), Next::Nothing);
         assert_eq!(secret, known("abc", true));
         // Nothing is being asked for any more: another answer changes nothing.
-        secret.answered(json!({"password": null}));
+        secret.answered(revealed(None));
         assert_eq!(secret, known("abc", true));
     }
 
@@ -769,23 +750,23 @@ mod tests {
     fn an_edit_opens_only_with_a_revealed_password() {
         assert_eq!(known("abc", false).press_edit(), Next::Edit);
 
-        let mut secret: Secret<Held> = Secret::Hidden(Hidden::Refused(Refusal::Cancelled));
+        let mut secret: Secret = Secret::Hidden(Hidden::Refused(Refusal::Cancelled));
         assert_eq!(secret.press_edit(), Next::Ask);
         assert_eq!(secret.press_edit(), Next::Nothing);
-        assert_eq!(secret.answered(json!({"password": null})), Next::Nothing);
+        assert_eq!(secret.answered(revealed(None)), Next::Nothing);
         assert_eq!(secret.password(), None);
         assert_eq!(secret.press_edit(), Next::Ask);
-        assert_eq!(secret.answered(json!({"password": "abc"})), Next::Edit);
+        assert_eq!(secret.answered(revealed(Some("abc"))), Next::Edit);
         assert_eq!(secret, known("abc", false));
 
-        let mut loading: Secret<Held> = Secret::Loading(Purpose::Hold);
+        let mut loading: Secret = Secret::Loading(Purpose::Hold);
         assert_eq!(loading.press_edit(), Next::Nothing);
-        assert_eq!(loading.answered(json!({"password": "abc"})), Next::Edit);
+        assert_eq!(loading.answered(revealed(Some("abc"))), Next::Edit);
     }
 
     #[test]
     fn a_change_counts_only_when_the_engine_says_so() {
-        assert_eq!(changed(&json!({"ok": true})), Ok(()));
+        assert!(PasswordsUpdate::read(json!({"ok": true})).is_ok());
         for (error, refusal) in [
             ("Not authenticated", Refusal::Cancelled),
             ("No such password", Refusal::Gone),
@@ -793,7 +774,8 @@ mod tests {
             ("The password store didn’t take the change", Refusal::Failed),
             ("closed", Refusal::Failed),
         ] {
-            assert_eq!(changed(&json!({"error": error})), Err(refusal));
+            let answer = PasswordsUpdate::read(refused(error)).unwrap_err();
+            assert_eq!(Refusal::from(answer), refusal);
             assert!(
                 refusal
                     .save_line()
@@ -801,7 +783,8 @@ mod tests {
                     .contains("nothing was changed")
             );
         }
-        assert_eq!(changed(&Value::Null), Err(Refusal::Failed));
+        let nothing = PasswordsUpdate::read(Value::Null).unwrap_err();
+        assert_eq!(Refusal::from(nothing), Refusal::Failed);
         assert_ne!(Refusal::Cancelled.save_line(), Refusal::Failed.save_line());
     }
 
@@ -811,25 +794,29 @@ mod tests {
             origin: format!("https://site{n}.test"),
             username: "u".to_owned(),
         };
-        let refused = json!({"error": "Could not save the password (invalid, or already saved)"});
+        let refusal = || {
+            PasswordsAdd::read(refused(
+                "Could not save the password (invalid, or already saved)",
+            ))
+        };
         // Ten rows, the first and fifth of them saved before.
         let existing = vec![login(0), login(4)];
         let mut import = Import::new(existing.clone());
         for n in 0..10 {
             let answer = if existing.contains(&login(n)) {
-                refused.clone()
+                refusal()
             } else {
-                json!({"ok": true})
+                Ok(Done { ok: true })
             };
-            import.count(login(n), &answer);
+            import.count(login(n), answer);
         }
         assert_eq!(import.saved, 8);
         assert_eq!(import.text(), "Imported 8 passwords. 2 were already saved.");
 
         // A row the file repeats, one the engine won't have, and one it never answered for.
-        import.count(login(9), &refused);
-        import.count(login(10), &refused);
-        import.count(login(11), &json!({"error": "no answer"}));
+        import.count(login(9), refusal());
+        import.count(login(10), refusal());
+        import.count(login(11), PasswordsAdd::read(refused("no answer")));
         assert_eq!(
             import.text(),
             "Imported 8 passwords. 3 were already saved. 2 couldn’t be saved."
@@ -837,7 +824,7 @@ mod tests {
 
         // Without the list, a refusal can only be counted as not saved.
         let mut import = Import::new(Vec::new());
-        import.count(login(0), &refused);
+        import.count(login(0), refusal());
         assert_eq!((import.already_saved, import.not_saved), (0, 1));
     }
 
@@ -884,7 +871,7 @@ mod tests {
         assert!(secret.note().unwrap().contains("changes weren’t saved"));
 
         // One being asked for waits for its answer.
-        let mut secret: Secret<Held> = Secret::Loading(Purpose::Show);
+        let mut secret: Secret = Secret::Loading(Purpose::Show);
         secret.lock(false);
         assert_eq!(secret, Secret::Loading(Purpose::Show));
     }

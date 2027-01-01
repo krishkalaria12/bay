@@ -275,7 +275,7 @@ sent! {
         id: Option<String>,
         name: Option<String>,
         exp_month as "expMonth": Option<u32>,
-        exp_year as "expYear": Option<u32>,
+        exp_year as "expYear": Option<i32>,
     }
 }
 
@@ -411,6 +411,7 @@ answered! {
 
 answered! {
     /// A saved login, by site and username.
+    #[derive(Eq, Hash)]
     SavedLogin { origin: String, username: String }
 }
 
@@ -457,7 +458,7 @@ answered! {
         network: String,
         last4: String,
         exp_month as "expMonth": Option<u32>,
-        exp_year as "expYear": Option<u32>,
+        exp_year as "expYear": Option<i32>,
     }
 }
 

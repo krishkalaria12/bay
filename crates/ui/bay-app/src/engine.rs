@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use bay_engine::api::{Call, Engine, Event, call};
+use bay_engine::api::{Call, Engine, Event, Refused, Reply, Service, call};
 use bay_runtime::bookmark_move::{KEPT_MS, LEGACY_FILE};
 use bay_runtime::bookmark_sync::{BookmarkSync, CACHE_FILE, Job};
 use bay_runtime::engine_requests::dispatch;
@@ -164,6 +164,21 @@ impl EngineLink {
             },
             Box::new(reply),
         );
+    }
+
+    /// One engine call; `reply` gets its answer as the engine sent it.
+    pub fn send_call(&self, request: Call, reply: Reply) {
+        call(&self.engine, request, reply);
+    }
+
+    /// One engine call for a profile ("" the default one); `reply` gets its answer.
+    pub fn ask<S: Service>(
+        &self,
+        profile: &str,
+        service: S,
+        reply: impl FnOnce(Result<S::Answer, Refused>) + 'static,
+    ) {
+        bay_engine::api::ask(&self.engine, profile, service, reply);
     }
 
     /// Runs what the store asked of the engine; the requests only the app handles come back.

@@ -1,6 +1,7 @@
 //! Settings › Extensions (Extensions.tsx, @bay/chromium extensions.ts): a space's installed extensions as
 //! nn_extensions_list answers them, and their details.
 
+use bay_engine_api::calls::SiteAccess;
 use serde_json::Value;
 
 use super::{flag, optional_text, text, texts};
@@ -39,15 +40,26 @@ pub struct Extension {
     pub incognito_split: bool,
 }
 
-/// Where its site access can be set (SITE_ACCESS): the pane's value and title, and Chrome's name for it.
-pub const SITE_ACCESS: [(&str, &str, &str); 3] = [
-    ("allSites", "On all sites", "ON_ALL_SITES"),
-    ("specificSites", "On specific sites", "ON_SPECIFIC_SITES"),
-    ("onClick", "On click", "ON_CLICK"),
+/// What its site access can be set to, with the pane's titles.
+pub const SITE_ACCESS: [(SiteAccess, &str); 3] = [
+    (SiteAccess::AllSites, "On all sites"),
+    (SiteAccess::SpecificSites, "On specific sites"),
+    (SiteAccess::OnClick, "On click"),
 ];
 
+/// A site access by the name Chrome has for it (developerPrivate's HostAccess), which an extension's list and the bay
+/// command use.
+pub fn site_access_named(chrome: &str) -> Option<SiteAccess> {
+    match chrome {
+        "ON_ALL_SITES" => Some(SiteAccess::AllSites),
+        "ON_SPECIFIC_SITES" => Some(SiteAccess::SpecificSites),
+        "ON_CLICK" => Some(SiteAccess::OnClick),
+        _ => None,
+    }
+}
+
 impl Extension {
-    /// The list nn_extensions_list answers; None for an error.
+    /// The list the host glue reads (the engine's, with what each manifest's action says); None for an error.
     pub fn parse_list(answer: &Value) -> Option<Vec<Self>> {
         let list = answer.get("extensions")?.as_array()?;
         Some(
@@ -115,13 +127,10 @@ impl Extension {
         )
     }
 
-    /// Its site access as the pop-up's value (siteAccessOf).
-    pub fn site_access_choice(&self) -> &'static str {
-        match self.site_access.as_deref() {
-            Some("ON_CLICK") => "onClick",
-            Some("ON_SPECIFIC_SITES") => "specificSites",
-            _ => "allSites",
-        }
+    /// Its site access as the pop-up shows it (siteAccessOf).
+    pub fn site_access_choice(&self) -> SiteAccess {
+        let access = self.site_access.as_deref().and_then(site_access_named);
+        access.unwrap_or(SiteAccess::AllSites)
     }
 
     /// Its store page, for one from the store.
@@ -159,18 +168,43 @@ pub fn remove_message(from_web_store: bool) -> &'static str {
     }
 }
 
-/// Chrome's name for a site-access choice, for nn_extensions_configure.
-pub fn site_access_value(choice: &str) -> &'static str {
-    SITE_ACCESS
-        .iter()
-        .find(|(v, _, _)| *v == choice)
-        .map_or("ON_ALL_SITES", |(_, _, chrome)| *chrome)
-}
-
 /// The image bytes of a data: address's base64 (an extension's icon).
 pub fn data_url_bytes(url: &str) -> Option<(String, &str)> {
     let rest = url.strip_prefix("data:")?;
     let (meta, data) = rest.split_once(',')?;
     let mime = meta.strip_suffix(";base64")?;
     Some((mime.to_owned(), data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bay_engine_api::Service;
+    use bay_engine_api::calls::ExtensionsConfigure;
+
+    #[test]
+    fn site_access_is_read_by_chromes_names_and_set_by_the_engines() {
+        let shown = |access: Option<&str>| {
+            Extension {
+                site_access: access.map(str::to_owned),
+                ..Default::default()
+            }
+            .site_access_choice()
+        };
+        assert_eq!(shown(Some("ON_CLICK")), SiteAccess::OnClick);
+        assert_eq!(shown(Some("ON_SPECIFIC_SITES")), SiteAccess::SpecificSites);
+        assert_eq!(shown(None), SiteAccess::AllSites);
+        for (access, sent) in [
+            (SiteAccess::AllSites, "allSites"),
+            (SiteAccess::SpecificSites, "specificSites"),
+            (SiteAccess::OnClick, "onClick"),
+        ] {
+            assert_eq!(SiteAccess::named(sent), Some(access));
+            let configure = ExtensionsConfigure {
+                site_access: Some(access),
+                ..Default::default()
+            };
+            assert_eq!(configure.to("").args["siteAccess"], sent);
+        }
+    }
 }

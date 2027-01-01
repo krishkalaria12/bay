@@ -1,5 +1,6 @@
 //! The desktop services shared by feature hosts.
 use crate::app::{Shell, update_store};
+use bay_engine::api::{Call, Reply};
 use bay_host::{AppHost, Confirmation, PromptReply, Toast};
 use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 use bay_state::{Browser, DataDir};
@@ -37,6 +38,10 @@ impl AppHost for ShellHost {
         reply: Box<dyn FnOnce(Value)>,
     ) {
         self.0.read(cx).engine.send(name, profile, args, reply);
+    }
+
+    fn send_engine(&self, call: Call, cx: &App, reply: Reply) {
+        self.0.read(cx).engine.send_call(call, reply);
     }
 
     fn tab_command(&self, tab: &str, command: &str, cx: &App) {

@@ -9,6 +9,11 @@ use crate::controls::{
     centered, empty_row, field_box, first, group, loading_row, row, row_with, section_header,
     switch_row,
 };
+use bay_engine_api::Service;
+use bay_engine_api::calls::{
+    Done, ExtensionsConfigure, ExtensionsReload, ExtensionsSetEnabled, ExtensionsUninstall,
+    SiteAccess,
+};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
 use bay_runtime::settings_panes::extensions::{self as model, Extension};
@@ -17,7 +22,6 @@ use bay_widgets::Icon;
 use bay_widgets::text_input::{TextInput, TextSubmitted};
 use bay_widgets::ui::{self, ButtonSize, Switch, ink};
 use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*, px};
-use serde_json::{Value, json};
 
 /// The space's extensions are read when the pane first shows them, and followed from then on.
 fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
@@ -29,13 +33,12 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
 /// A change to an extension, then the list read again.
 fn change(
     view: &SettingsWindow,
-    name: &str,
     profile: &str,
-    args: Value,
+    service: impl Service<Answer = Done>,
     cx: &mut Context<SettingsWindow>,
 ) {
     let key = profile.to_owned();
-    ask(view, name, profile, args, cx, move |view, _, cx| {
+    ask(view, profile, service, cx, move |view, _, cx| {
         view.host.refresh_extensions(&key, true, cx);
     });
 }
@@ -82,13 +85,11 @@ fn enabled_switch(
     )
     .on_click(cx.listener(move |this, _, _, cx| {
         cx.stop_propagation();
-        change(
-            this,
-            "nn_extensions_set_enabled",
-            &p,
-            json!({ "id": id, "enabled": !on }),
-            cx,
-        );
+        let set = ExtensionsSetEnabled {
+            id: id.clone(),
+            enabled: !on,
+        };
+        change(this, &p, set, cx);
     }))
     .into_any_element()
 }
@@ -299,20 +300,21 @@ fn details(
         let this = cx.entity().downgrade();
         let options = model::SITE_ACCESS
             .iter()
-            .map(|(v, t, _)| kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
+            .map(|(v, t)| kit::Choice::Option(v.as_str().to_owned(), (*t).to_owned()))
             .collect();
         let control = kit::pop_up_control(
             "site-access",
             "Site access",
             options,
-            ext.site_access_choice(),
+            ext.site_access_choice().as_str(),
             roles,
             move |choice, cx| {
-                let args = json!({ "id": id, "siteAccess": model::site_access_value(choice) });
-                let p = p.clone();
-                let _ = this.update(cx, |this, cx| {
-                    change(this, "nn_extensions_configure", &p, args, cx)
-                });
+                let configure = ExtensionsConfigure {
+                    id: id.clone(),
+                    site_access: SiteAccess::named(choice),
+                    ..Default::default()
+                };
+                let _ = this.update(cx, |this, cx| change(this, &p, configure, cx));
             },
         )
         .into_any_element();
@@ -331,6 +333,7 @@ fn details(
                      about: &str,
                      on: bool,
                      enabled: bool,
+                     set: fn(bool) -> ExtensionsConfigure,
                      cx: &mut Context<SettingsWindow>| {
         let (id, p) = (ext.id.clone(), profile.to_owned());
         switch_row(
@@ -341,9 +344,11 @@ fn details(
             on,
             enabled,
             cx.listener(move |this, _, _, cx| {
-                let mut args = json!({ "id": id });
-                args[key] = json!(!on);
-                change(this, "nn_extensions_configure", &p, args, cx);
+                let configure = ExtensionsConfigure {
+                    id: id.clone(),
+                    ..set(!on)
+                };
+                change(this, &p, configure, cx);
             }),
         )
     };
@@ -354,6 +359,10 @@ fn details(
             "Shows its button next to the address.",
             ext.pinned,
             true,
+            |on| ExtensionsConfigure {
+                pinned: Some(on),
+                ..Default::default()
+            },
             cx,
         ),
         configure(
@@ -362,6 +371,10 @@ fn details(
             ext.incognito_description(),
             ext.incognito,
             ext.incognito_editable(),
+            |on| ExtensionsConfigure {
+                incognito: Some(on),
+                ..Default::default()
+            },
             cx,
         ),
     ];
@@ -399,7 +412,7 @@ fn details(
                 true,
                 roles,
                 cx.listener(move |this, _, _, cx| {
-                    change(this, "nn_extensions_reload", &p, json!({ "id": id }), cx)
+                    change(this, &p, ExtensionsReload { id: id.clone() }, cx)
                 }),
             )),
         ));
@@ -440,7 +453,7 @@ fn details(
                     let (id, p) = (id.clone(), p.clone());
                     this.host.confirm_in(options, cx, move |this, cx| {
                         this.data.extension = None;
-                        change(this, "nn_extensions_uninstall", &p, json!({ "id": id }), cx);
+                        change(this, &p, ExtensionsUninstall { id }, cx);
                     });
                 })),
             )
