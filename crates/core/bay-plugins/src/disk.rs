@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Mutex,
+    Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -25,25 +25,95 @@ const INVALID: &str = "Invalid plugin storage request";
 const DENIED: &str = "File access denied";
 const QUOTA: &str = "Plugin storage limit exceeded";
 
-// Serialize read-modify-write and cleanup even across overlapping generations.
-// Only acquired by the host's background disk tasks. Never wait on a plugin.
-// Files are replaced whole, so a panic leaves nothing half done for the next holder.
-static TRANSACTION: Mutex<()> = Mutex::new(());
+// Lock ordering everywhere: MAINTENANCE -> SCOPES -> ScopeState -> Disk::grants.
+// Normal plugin disk operations take a shared read lock on MAINTENANCE plus
+// their per-(base, plugin, scope) ScopeState mutex so independent plugins
+// never block each other. Rare uninstall/purge_profile take an exclusive write
+// lock on MAINTENANCE to invalidate caches and release open directory handles
+// before removing directories.
+static MAINTENANCE: RwLock<()> = RwLock::new(());
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ScopeKey {
+    base: PathBuf,
+    plugin: String,
+    scope: String,
+}
+
+#[derive(Default)]
+struct ScopeState {
+    dir: Option<Dir>,
+    store: Option<store::CachedEntry>,
+}
+
+static SCOPES: Mutex<BTreeMap<ScopeKey, Weak<Mutex<ScopeState>>>> = Mutex::new(BTreeMap::new());
+
+fn read_maintenance() -> RwLockReadGuard<'static, ()> {
+    MAINTENANCE.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write_maintenance() -> RwLockWriteGuard<'static, ()> {
+    MAINTENANCE.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn scope_slot(base: &Path, plugin_digest: &str, scope: &str) -> Arc<Mutex<ScopeState>> {
+    let key = ScopeKey {
+        base: base.to_path_buf(),
+        plugin: plugin_digest.to_owned(),
+        scope: scope.to_owned(),
+    };
+    let mut map = lock(&SCOPES);
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    map.retain(|_, weak| weak.strong_count() > 0);
+    let slot = Arc::new(Mutex::new(ScopeState::default()));
+    map.insert(key, Arc::downgrade(&slot));
+    slot
+}
+
+/// Must be called while holding `write_maintenance()`.
+fn invalidate_scopes(mut predicate: impl FnMut(&ScopeKey) -> bool) {
+    let mut map = lock(&SCOPES);
+    map.retain(|key, weak| {
+        let Some(slot) = weak.upgrade() else {
+            return false;
+        };
+        if predicate(key) {
+            let mut state = lock(&slot);
+            state.dir = None;
+            state.store = None;
+        }
+        true
+    });
+}
 
 pub struct Disk {
     base: PathBuf,
     plugin: String,
-    profile: String,
+    plugin_digest: String,
+    profile_digest: Option<String>,
+    global_slot: Arc<Mutex<ScopeState>>,
+    profile_slot: Option<Arc<Mutex<ScopeState>>>,
     grants: Mutex<BTreeMap<String, Dir>>,
     stopped: AtomicBool,
 }
 
 impl Disk {
     pub fn new(base: PathBuf, plugin: &str, profile: &str) -> Self {
+        let plugin_digest = digest(plugin);
+        let profile_digest = (!profile.is_empty()).then(|| digest(profile));
+        let global_slot = scope_slot(&base, &plugin_digest, "global");
+        let profile_slot = profile_digest
+            .as_deref()
+            .map(|pd| scope_slot(&base, &plugin_digest, pd));
         Self {
             base,
             plugin: plugin.to_owned(),
-            profile: profile.to_owned(),
+            plugin_digest,
+            profile_digest,
+            global_slot,
+            profile_slot,
             grants: Mutex::default(),
             stopped: AtomicBool::new(false),
         }
@@ -54,6 +124,10 @@ impl Disk {
         // Release open directory handles immediately so uninstall can delete plugin
         // storage on Windows without hitting sharing violations.
         lock(&self.grants).clear();
+        lock(&self.global_slot).dir = None;
+        if let Some(slot) = &self.profile_slot {
+            lock(slot).dir = None;
+        }
     }
 
     fn active(&self) -> Result<()> {
@@ -64,15 +138,22 @@ impl Disk {
     }
 
     fn data(&self, profile: bool) -> Result<Dir> {
-        let plugin = child(&base_dir(&self.base)?, &digest(&self.plugin))?;
+        let plugin = child(&base_dir(&self.base)?, &self.plugin_digest)?;
         if profile {
-            if self.profile.is_empty() {
+            let Some(profile_digest) = self.profile_digest.as_deref() else {
                 return Err(DENIED.into());
-            }
-            child(&plugin, &digest(&self.profile))
+            };
+            child(&plugin, profile_digest)
         } else {
             child(&plugin, "global")
         }
+    }
+
+    fn cached_dir<'a>(&self, state: &'a mut ScopeState, profile: bool) -> Result<&'a Dir> {
+        if state.dir.is_none() {
+            state.dir = Some(self.data(profile)?);
+        }
+        state.dir.as_ref().ok_or_else(|| IO_ERROR.to_owned())
     }
 
     pub fn call(&self, manifest: &Manifest, method: &str, args: Value) -> Result<Value> {
@@ -81,11 +162,22 @@ impl Disk {
         }
         // A picked folder may be a remote mount. Never hold the private
         // database lock while waiting for an unrelated external filesystem.
-        let files = method.starts_with("files.");
-        let private = !files || matches!(args["root"].as_str(), Some("private" | "profile"));
-        let _lock = private.then(|| lock(&TRANSACTION));
-        self.active()?;
-        if files {
+        if method.starts_with("files.") {
+            let root = args["root"].as_str();
+            if matches!(root, Some("private" | "profile")) {
+                let _maintenance = read_maintenance();
+                let profile = root == Some("profile");
+                let slot = if profile {
+                    self.active()?;
+                    self.profile_slot.as_ref().ok_or(DENIED)?
+                } else {
+                    &self.global_slot
+                };
+                let _state = lock(slot);
+                self.active()?;
+                return self.files(manifest, method, &args);
+            }
+            self.active()?;
             return self.files(manifest, method, &args);
         }
         let profile = match args.get("scope") {
@@ -94,7 +186,16 @@ impl Disk {
             Some(v) if v == "profile" => true,
             _ => return Err(INVALID.into()),
         };
-        self.storage(&self.data(profile)?, method, &args)
+        let _maintenance = read_maintenance();
+        self.active()?;
+        let slot = if profile {
+            self.profile_slot.as_ref().ok_or(DENIED)?
+        } else {
+            &self.global_slot
+        };
+        let mut state = lock(slot);
+        self.active()?;
+        self.storage(&mut state, profile, method, &args)
     }
 
     // Build the entire replacement before renaming. A failed write (including
@@ -188,14 +289,17 @@ fn remove(dir: &Dir, name: &str) -> Result<()> {
 }
 
 pub fn uninstall(base: &Path, plugin: &str) -> Result<()> {
-    let _lock = lock(&TRANSACTION);
-    remove(&base_dir(base)?, &digest(plugin))
+    let _maintenance = write_maintenance();
+    let plugin_digest = digest(plugin);
+    invalidate_scopes(|key| key.plugin == plugin_digest);
+    remove(&base_dir(base)?, &plugin_digest)
 }
 
 pub fn purge_profile(base: &Path, profile: &str) -> Result<()> {
-    let _lock = lock(&TRANSACTION);
-    let dir = base_dir(base)?;
+    let _maintenance = write_maintenance();
     let name = digest(profile);
+    invalidate_scopes(|key| key.scope == name);
+    let dir = base_dir(base)?;
     for entry in dir.entries().map_err(|_| IO_ERROR)? {
         let plugin = entry.map_err(|_| IO_ERROR)?.file_name();
         if plugin
