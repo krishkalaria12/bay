@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use bay_engine_api::calls::SiteSettings;
 use bay_runtime::page_engines::sign_ins::{
     Ledger, MAX_CARRIED, PageStorage, SiteCookie, applied, carried, cookies_from,
     cookies_may_carry, plan_carry, storage_from, write_storage_script,
@@ -512,13 +513,13 @@ fn sign_ins_go_along_only_where_the_setting_says_and_never_privately() {
 
 #[test]
 fn blocked_cookies_prevent_sign_in_carry() {
-    assert!(!cookies_may_carry(
-        &json!({ "settings": { "cookies": { "value": "block" } } })
-    ));
-    assert!(cookies_may_carry(
-        &json!({ "settings": { "cookies": { "value": "allow" } } })
-    ));
-    assert!(cookies_may_carry(&Value::Null));
+    let site = |value: &str| {
+        let answer = json!({ "settings": { "cookies": { "value": value, "isDefault": false } } });
+        serde_json::from_value::<SiteSettings>(answer).unwrap()
+    };
+    assert!(!cookies_may_carry(&site("block")));
+    assert!(cookies_may_carry(&site("allow")));
+    assert!(cookies_may_carry(&SiteSettings::default()));
 }
 
 #[test]

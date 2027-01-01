@@ -1,6 +1,7 @@
 //! Site Controls (components/site/SiteControls.tsx): the site's permissions and their pop-up choices, the ad blocker's
 //! row, the connection's security and certificate, the footer's badge and the More menu.
 
+use bay_engine_api::calls::{SiteDataCleared, SiteSettings};
 use serde_json::Value;
 
 use crate::library::boosts::BoostRow;
@@ -78,31 +79,17 @@ pub fn host_of(origin: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// The site's settings as nn_site_settings_get answers: each type's value.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SiteSettings(pub Value);
-
-impl SiteSettings {
-    pub fn from_answer(answer: &Value) -> Option<Self> {
-        answer
-            .get("settings")
-            .filter(|s| s.is_object())
-            .map(|s| Self(s.clone()))
-    }
-
-    /// The type's value, "ask" when the engine has none.
-    pub fn value(&self, kind: &str) -> &str {
-        self.0
-            .get(kind)
-            .and_then(|s| s.get("value"))
-            .and_then(Value::as_str)
-            .unwrap_or("ask")
-    }
+/// The type's value, "ask" when the engine has none.
+pub fn setting_value<'a>(settings: &'a SiteSettings, kind: &str) -> &'a str {
+    settings
+        .settings
+        .get(kind)
+        .map_or("ask", |setting| setting.value.as_str())
 }
 
 /// What the permission's pop-up button says: its value, or "…" while the settings load.
 pub fn permission_label(settings: Option<&SiteSettings>, kind: &str) -> &'static str {
-    settings.map_or("…", |s| choice_title(kind, s.value(kind)))
+    settings.map_or("…", |s| choice_title(kind, setting_value(s, kind)))
 }
 
 /// The ad blocker as the row needs it: on in Settings, and whether this site is let through.
@@ -347,25 +334,49 @@ pub fn certificate_rows(security: &SecurityInfo) -> Vec<(&'static str, String)> 
     rows
 }
 
-/// What Clear Cookies and Data says it did, from the engine's answer (`cookies`: a count, or false).
-pub fn cleared_text(answer: &Value) -> String {
-    if answer.get("error").is_some()
-        || answer.get("storage").and_then(Value::as_bool) == Some(false)
-    {
+/// What clearing a site's data did: how many cookies went, when they were counted, and whether its storage did.
+/// Nothing did when there was no answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cleared {
+    pub cookies: Option<u32>,
+    pub storage: bool,
+    /// None when the cache goes with the storage.
+    pub cache: Option<bool>,
+}
+
+impl Cleared {
+    /// A page's own answer, WebKit's or a private window's: `cookies` is a count, or false.
+    pub fn parse(answer: &Value) -> Self {
+        let flag = |key: &str| answer.get(key).and_then(Value::as_bool);
+        let cookies = answer.get("cookies").and_then(Value::as_u64);
+        Self {
+            cookies: cookies.and_then(|n| n.try_into().ok()),
+            storage: flag("storage") == Some(true),
+            cache: flag("cache"),
+        }
+    }
+}
+
+impl From<SiteDataCleared> for Cleared {
+    fn from(answer: SiteDataCleared) -> Self {
+        Self {
+            cookies: answer.cookies,
+            storage: answer.storage,
+            cache: None,
+        }
+    }
+}
+
+/// What Clear Cookies and Data says it did.
+pub fn cleared_text(cleared: Cleared) -> String {
+    if !cleared.storage {
         return "Couldn’t clear site data".into();
     }
-    match answer
-        .get("cookies")
-        .and_then(Value::as_f64)
-        .filter(|n| *n > 0.)
-    {
-        Some(n) => {
-            let n = n as u64;
-            format!(
-                "Cleared {n} cookie{} and site data",
-                if n == 1 { "" } else { "s" }
-            )
-        }
+    match cleared.cookies.filter(|n| *n > 0) {
+        Some(n) => format!(
+            "Cleared {n} cookie{} and site data",
+            if n == 1 { "" } else { "s" }
+        ),
         None => "Cleared site data".into(),
     }
 }
@@ -387,17 +398,15 @@ pub fn clear_cache_question(host: &str) -> (String, &'static str) {
 }
 
 /// What Clear Cookies and Cache did: whether it worked, and its toast's title and message.
-pub fn clear_cache_toast(host: &str, answer: &Value) -> (bool, &'static str, String) {
-    if answer.get("storage").and_then(Value::as_bool) != Some(true)
-        || answer.get("cache").and_then(Value::as_bool) == Some(false)
-    {
+pub fn clear_cache_toast(host: &str, cleared: Cleared) -> (bool, &'static str, String) {
+    if !cleared.storage || cleared.cache == Some(false) {
         return (
             false,
             "Couldn’t clear site data",
             format!("Cookies for {host} may still be there. Try again."),
         );
     }
-    let cookies = answer.get("cookies").and_then(Value::as_u64).unwrap_or(0);
+    let cookies = cleared.cookies.unwrap_or(0);
     let message = if cookies > 0 {
         format!(
             "{} removed from {host}.",
@@ -552,20 +561,26 @@ mod tests {
 
     #[test]
     fn a_failed_profile_cache_is_not_reported_as_cleared() {
-        assert!(
-            !clear_cache_toast(
-                "example.test",
-                &json!({"storage":true,"cookies":0,"cache":false})
-            )
-            .0
+        let worked = |answer| clear_cache_toast("example.test", Cleared::parse(&answer)).0;
+        assert!(!worked(json!({"storage":true,"cookies":0,"cache":false})));
+        assert!(worked(json!({"storage":true,"cookies":0,"cache":true})));
+        assert!(worked(json!({"storage":true,"cookies":0})));
+    }
+
+    #[test]
+    fn site_data_is_cleared_only_when_the_answer_says_so() {
+        let said = |answer| cleared_text(Cleared::parse(&answer));
+        assert_eq!(
+            said(json!({"cookies": 1, "storage": true})),
+            "Cleared 1 cookie and site data"
         );
-        assert!(
-            clear_cache_toast(
-                "example.test",
-                &json!({"storage":true,"cookies":0,"cache":true})
-            )
-            .0
+        assert_eq!(
+            said(json!({"cookies": false, "storage": true})),
+            "Cleared site data"
         );
+        for answer in [json!({"cookies": false, "storage": false}), Value::Null] {
+            assert_eq!(said(answer), "Couldn’t clear site data");
+        }
     }
 
     #[test]
