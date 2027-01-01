@@ -6,10 +6,13 @@
 //!
 //! The store's requests become calls in bay-runtime (`bay_runtime::engine_requests`), so this crate knows nothing of
 //! the store.
+//!
+//! `verbs` declares the app's other way to the desktop: the service bus, for what isn't the engine's.
 
 pub mod calls;
 pub mod schema;
 mod secret;
+pub mod verbs;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
