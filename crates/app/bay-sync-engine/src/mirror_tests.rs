@@ -25,6 +25,7 @@ fn bulk_exclusions_keep_known_order_and_duplicates() {
 #[derive(Default)]
 struct CountingRelay {
     inner: StandInRelay,
+    gets: AtomicUsize,
     removes: AtomicUsize,
     puts: AtomicUsize,
 }
@@ -32,6 +33,9 @@ struct CountingRelay {
 #[async_trait::async_trait]
 impl HttpClient for CountingRelay {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        if request.method == "GET" {
+            self.gets.fetch_add(1, Ordering::Relaxed);
+        }
         if request.method == "PUT" {
             assert!(request.body.as_ref().unwrap().len() <= 8 * 1024 * 1024);
             self.puts.fetch_add(1, Ordering::Relaxed);
@@ -53,6 +57,68 @@ fn mirror(
         relay: RelayTransport::new(keys, Relay::new("https://relay.test", relay)),
         state: Arc::new(Mutex::new(MirrorIndex::default())),
     }
+}
+
+#[test]
+fn one_version_get_covers_twenty_idle_spaces_but_never_hides_folder_or_remote_changes() {
+    use bay_core::sync::hlc::Clock;
+    use bay_core::sync::scope::{ScopeOptions, ScopeState, pull};
+    block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let net = Arc::new(CountingRelay::default());
+        let transport = mirror(root.path(), Arc::new(SyncKeys::new([17; 32])), net.clone());
+        let log = r#"{"v":1,"kind":"log","device":"peer","seq":1,"at":1,"ops":[]}"#;
+        let first = transport.write("app", log).await.unwrap();
+        let mut states = vec![ScopeState::default(); 21];
+        let mut clock = Clock::new("local", None, Box::new(|| 100));
+        for n in 0..2 {
+            net.gets.store(0, Ordering::Relaxed);
+            let options = ScopeOptions {
+                chain_state: transport.chain_state().await,
+                ..Default::default()
+            };
+            for (i, state) in states.iter_mut().enumerate() {
+                let scope = if i == 0 {
+                    "app".to_string()
+                } else {
+                    format!("p:{i}")
+                };
+                pull(state, &transport, &scope, &mut clock, 100, &options)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                net.gets.load(Ordering::Relaxed),
+                if n == 0 { 22 } else { 1 }
+            );
+        }
+        transport.folder.remove("app", &[first]).await.unwrap();
+        let local = transport.folder.write("app", log).await.unwrap();
+        let options = ScopeOptions {
+            chain_state: transport.chain_state().await,
+            ..Default::default()
+        };
+        pull(&mut states[0], &transport, "app", &mut clock, 100, &options)
+            .await
+            .unwrap();
+        assert_eq!(
+            transport.relay.read("app", &[]).await.unwrap().present,
+            [local]
+        );
+        let remote = transport.relay.write("p:1", log).await.unwrap();
+        let options = ScopeOptions {
+            chain_state: transport.chain_state().await,
+            ..Default::default()
+        };
+        pull(&mut states[1], &transport, "p:1", &mut clock, 100, &options)
+            .await
+            .unwrap();
+        assert!(states[1].files.contains_key(&remote));
+        assert_eq!(
+            transport.folder.read("p:1", &[]).await.unwrap().present,
+            [remote]
+        );
+    });
 }
 
 #[test]

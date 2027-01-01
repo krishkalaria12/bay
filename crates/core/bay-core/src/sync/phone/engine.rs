@@ -19,7 +19,7 @@ use crate::sync::hlc::Clock;
 use crate::sync::scope::{
     Adapter, Expired, Persist, ScopeError, ScopeOptions, ScopeState, sync_scope, visible,
 };
-use crate::sync::transport::Transport;
+use crate::sync::transport::{BatchSink, Listing, Transport, TransportError};
 
 /// Where every device names itself and the computer lists its profiles.
 pub const APP_SCOPE: &str = "app";
@@ -257,6 +257,18 @@ impl Transport for InvalidatingTransport {
         res
     }
 
+    async fn read_batches(
+        &self,
+        scope: &str,
+        known: &[String],
+        unchanged: bool,
+        sink: &mut BatchSink<'_>,
+    ) -> Result<Listing, TransportError> {
+        let result = self.inner.read_batches(scope, known, unchanged, sink).await;
+        self.store.invalidate();
+        result
+    }
+
     async fn remove(
         &self,
         scope: &str,
@@ -459,6 +471,7 @@ async fn run_scopes(
         shared: shared.clone(),
     };
 
+    let chain_state = deps.transport.chain_state().await;
     let cycle_store = CycleStore::new(deps.store.clone());
     let store: Arc<dyn StoreAccess> = cycle_store.clone();
     let transport = InvalidatingTransport {
@@ -472,6 +485,7 @@ async fn run_scopes(
     };
     let mut app = Turn::take(&shared, APP_SCOPE, &mut dirty);
     let options = ScopeOptions {
+        chain_state,
         persist: Some(persist_for(&shared, APP_SCOPE, deps)),
         ..ScopeOptions::default()
     };
@@ -516,6 +530,7 @@ async fn run_scopes(
         };
         let mut turn = Turn::take(&shared, &scope, &mut dirty);
         let options = ScopeOptions {
+            chain_state,
             expired: Some(expired.clone()),
             persist: Some(persist_for(&shared, &scope, deps)),
             ..ScopeOptions::default()

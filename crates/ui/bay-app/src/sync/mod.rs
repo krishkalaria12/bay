@@ -243,6 +243,7 @@ impl HttpClient for EngineHttp {
             "headers": request.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
             "binary": true,
         });
+        let listing = request.method == "GET" && request.url.contains("/scopes/");
         let upload = (request.method == "PUT").then(|| request.body.as_ref().map_or(0, Vec::len));
         if let Some(body) = &request.body {
             spec["bodyBase64"] =
@@ -256,6 +257,9 @@ impl HttpClient for EngineHttp {
         let (answer, answered) = oneshot::channel();
         if !on_main(&self.main, move |_, _| {
             if DISPATCH.accepts(ticket) && !answer.is_canceled() {
+                if listing {
+                    crate::diagnostics::hit("sync_relay_scope_lists");
+                }
                 if let Some(bytes) = upload {
                     crate::diagnostics::hit("sync_relay_puts");
                     crate::diagnostics::add("sync_relay_put_bytes", bytes as u64);

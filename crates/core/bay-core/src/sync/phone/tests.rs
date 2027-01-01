@@ -724,6 +724,7 @@ fn a_phone_joins_sixty_thousand_records_and_keeps_syncing_the_next_space() {
     #[derive(Default)]
     struct Counting {
         inner: StandInRelay,
+        gets: AtomicUsize,
         reads: AtomicUsize,
         puts: AtomicUsize,
         downloaded: AtomicUsize,
@@ -731,6 +732,9 @@ fn a_phone_joins_sixty_thousand_records_and_keeps_syncing_the_next_space() {
     #[async_trait::async_trait]
     impl HttpClient for Counting {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            if request.method == "GET" {
+                self.gets.fetch_add(1, Relaxed);
+            }
             if request.method == "PUT" {
                 assert!(request.body.as_ref().unwrap().len() <= bay_sync_protocol::MAX_FILE);
                 self.puts.fetch_add(1, Relaxed);
@@ -801,6 +805,10 @@ fn a_phone_joins_sixty_thousand_records_and_keeps_syncing_the_next_space() {
         let puts = net.puts.load(Relaxed);
         run_cycle(&mut doc, &deps, false).await.unwrap();
         assert_eq!(net.puts.load(Relaxed), puts);
+        // All scopes are caught up. One chain check covers this idle cycle.
+        net.gets.store(0, Relaxed);
+        run_cycle(&mut doc, &deps, false).await.unwrap();
+        assert_eq!(net.gets.load(Relaxed), 1);
         relay.write("p:work", &batch(2, 1)).await.unwrap();
         run_cycle(&mut doc, &deps, false).await.unwrap();
         assert_eq!(doc.scopes["p:work"].vv["writer"], 2);
