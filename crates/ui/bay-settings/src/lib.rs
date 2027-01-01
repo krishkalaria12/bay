@@ -36,7 +36,6 @@ const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
 const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
-    layout_timing: bay_widgets::frames::LayoutTiming,
     _closed: gpui::Subscription,
     _observing: gpui::Subscription,
     pub host: Host,
@@ -305,7 +304,7 @@ impl SettingsWindow {
     }
 
     fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let layout_timing = host.observe_settings_frames(window, cx);
+        host.observe_settings_frames(window, cx);
         cx.on_release(|view, cx| {
             view.give_up_search(cx);
             view.host.clone().closing(view, cx);
@@ -373,7 +372,6 @@ impl SettingsWindow {
             }
         });
         Self {
-            layout_timing,
             _closed: closed,
             _observing: observing,
             host,
@@ -993,7 +991,6 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut timing = self.layout_timing.begin();
         let pane_key = format!("{}:{:?}", self.nav.pane, self.nav.space_id);
         if self.rendered_pane != pane_key {
             self.space_reorder.cancel_on_exit(bay_widgets::clock::now());
@@ -1068,7 +1065,7 @@ impl Render for SettingsWindow {
         let panel = theme.roles(Ground::Panel);
         let data_sheet = panes::data::sheet(self, &panel, cx);
         let needed = self.needed_view(&roles, cx);
-        let body = timing.content(|| panes::pane(self, &roles, cx));
+        let body = panes::pane(self, &roles, cx);
         controls::style_fields(&roles, cx);
         let drag_listeners = panes::space_drag_events(self, window, cx);
         let sheet = self.engine_sheet_view(&panel, cx);
@@ -1156,7 +1153,7 @@ impl Render for SettingsWindow {
                 panes::sheet_key(this, e, window, cx)
             }))
             .children(drag_listeners)
-            .child(timing.sidebar(|| self.sidebar(&theme, cx)))
+            .child(self.sidebar(&theme, cx))
             .child(
                 div()
                     .flex_1()

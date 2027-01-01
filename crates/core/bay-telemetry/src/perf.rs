@@ -73,22 +73,16 @@ impl Counts {
     }
 }
 
-const BANDS: [&str; 5] = ["under_17", "under_33", "under_50", "under_100", "over_100"];
 #[derive(Default)]
 struct Histogram {
     n: u64,
-    bands: [u64; 5],
-    max: u64,
     // Millisecond precision up to 100 ms, then geometric steps. This keeps
-    // memory fixed regardless of frame count and session duration.
+    // memory fixed regardless of the number of completed journeys.
     quantiles: BTreeMap<u64, u64>,
 }
 impl Histogram {
     fn record(&mut self, ms: u64) {
         self.n += 1;
-        self.max = self.max.max(ms);
-        let band = [17, 33, 50, 100].partition_point(|&n| ms >= n);
-        self.bands[band] += 1;
         let resolution = (ms / 100)
             .max(1)
             .checked_next_power_of_two()
@@ -98,37 +92,23 @@ impl Histogram {
             .entry(ms / resolution * resolution)
             .or_default() += 1;
     }
-    fn percentile(&self, p: u64) -> u64 {
-        let mut rank = (self.n * p).div_ceil(100);
+    fn p95(&self) -> u64 {
+        let mut rank = (self.n * 95).div_ceil(100);
         for (&ms, &count) in &self.quantiles {
             if rank <= count {
                 return ms;
             }
             rank -= count;
         }
-        self.max
+        unreachable!("the quantile counts sum to the sample count")
     }
     fn append(&self, prefix: &str, out: &mut Map<String, Value>) {
-        if self.n == 0 {
-            return;
-        }
-        for (band, count) in BANDS.iter().zip(self.bands) {
-            if count > 0 {
-                out.insert(format!("{prefix}_{band}"), count.into());
-            }
-        }
         out.insert(format!("{prefix}_n"), self.n.into());
-        out.insert(format!("{prefix}_max_ms"), self.max.into());
-        if prefix.starts_with("journey_") {
-            for p in [50, 95] {
-                out.insert(format!("{prefix}_p{p}_ms"), self.percentile(p).into());
-            }
-        }
+        out.insert(format!("{prefix}_p95_ms"), self.p95().into());
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Journey {
-    Selection,
     Switch,
     NewTab,
     Navigate,
@@ -137,7 +117,6 @@ pub enum Journey {
 impl Journey {
     fn label(self) -> &'static str {
         match self {
-            Self::Selection => "journey_selection",
             Self::Switch => "journey_switch",
             Self::NewTab => "journey_new_tab",
             Self::Navigate => "journey_navigate",
@@ -146,43 +125,25 @@ impl Journey {
     }
     fn timeout(self) -> u64 {
         match self {
-            Self::Switch | Self::Selection => 20_000,
+            Self::Switch => 20_000,
             Self::NewTab => 60_000,
             Self::Navigate => 30_000,
             Self::Omnibox => 5000,
         }
     }
 }
-/// Peaks for submitted frames by window type. Stage timings use microseconds
-/// because most frames spend less than a millisecond in individual stages.
-#[derive(Default)]
-struct Stages {
-    n: u64,
-    peaks: [u64; 4],
-    slow_layout: [u64; 4],
-}
-
 #[derive(Default)]
 pub struct Performance {
-    superseded: u64,
     stalls: BTreeMap<&'static str, u64>,
     longest: u64,
-    frames: Histogram,
-    stages: BTreeMap<&'static str, Stages>,
+    frames: u64,
+    frame_max_ms: u64,
     late: u64,
     dropped: u64,
-    input: Histogram,
-    slow_input: [u64; 3],
     scrolls: u64,
     scroll_stalls: u64,
-    pinches: u64,
     pending: BTreeMap<Journey, u64>,
     journeys: BTreeMap<Journey, Histogram>,
-}
-fn count_longest<const N: usize>(counts: &mut [u64; N], durations: [u64; N]) {
-    if let Some((index, _)) = durations.iter().enumerate().max_by_key(|(_, d)| *d) {
-        counts[index] += 1;
-    }
 }
 
 impl Performance {
@@ -197,44 +158,17 @@ impl Performance {
             self.journeys.entry(kind).or_default().record(ms);
         }
     }
-    pub fn frame(
-        &mut self,
-        kind: &'static str,
-        ms: u64,
-        stages_us: [u64; 4],
-        render_us: [u64; 3],
-        late: bool,
-    ) {
-        self.frames.record(ms);
-        let stages = self.stages.entry(kind).or_default();
-        stages.n += 1;
-        // Root rendering is inside request_layout. Attribute each slow frame
-        // once, comparing disjoint intervals from that same draw.
-        if stages_us[0] > 50_000 {
-            let [root, sidebar, content] = render_us;
-            let other = root.saturating_sub(sidebar + content);
-            let elements = stages_us[0].saturating_sub(root);
-            count_longest(&mut stages.slow_layout, [sidebar, content, other, elements]);
-        }
-        for (peak, value) in stages.peaks.iter_mut().zip(stages_us) {
-            *peak = (*peak).max(value);
-        }
+    pub fn frame(&mut self, ms: u64, late: bool) {
+        self.frames += 1;
+        self.frame_max_ms = self.frame_max_ms.max(ms);
         self.late += u64::from(late);
     }
     pub fn dropped(&mut self) {
         self.dropped += 1;
     }
-    pub fn input(&mut self, ms: u64, pinch: bool, stages_us: [u64; 3]) {
-        if ms >= 33 {
-            count_longest(&mut self.slow_input, stages_us);
-        }
-        self.input.record(ms);
-        if pinch {
-            self.pinches += 1;
-        } else {
-            self.scrolls += 1;
-            self.scroll_stalls += u64::from(stall_bucket(ms).is_some());
-        }
+    pub fn scroll(&mut self, ms: u64) {
+        self.scrolls += 1;
+        self.scroll_stalls += u64::from(stall_bucket(ms).is_some());
     }
     pub fn stall(&mut self, ms: u64) {
         if let Some(bucket) = stall_bucket(ms) {
@@ -253,40 +187,18 @@ impl Performance {
                 std::mem::take(&mut self.longest).into(),
             );
         }
-        std::mem::take(&mut self.frames).append("frame", &mut out);
-        std::mem::take(&mut self.input).append("frame_input", &mut out);
-        for (kind, stages) in std::mem::take(&mut self.stages) {
-            out.insert(format!("frame_{kind}_n"), stages.n.into());
-            for (phase, count) in ["sidebar", "content", "render", "elements"]
-                .into_iter()
-                .zip(stages.slow_layout)
-            {
-                if count > 0 {
-                    out.insert(format!("frame_{kind}_slow_{phase}"), count.into());
-                }
-            }
-            for (phase, peak) in ["layout", "prepaint", "paint", "present"]
-                .into_iter()
-                .zip(stages.peaks)
-            {
-                out.insert(format!("frame_{kind}_{phase}_max_us"), peak.into());
-            }
-        }
-        for (phase, count) in ["delivery", "wait", "present"]
-            .into_iter()
-            .zip(std::mem::take(&mut self.slow_input))
-        {
-            if count > 0 {
-                out.insert(format!("frame_input_slow_{phase}"), count.into());
-            }
+        if self.frames > 0 {
+            out.insert("frame_n".into(), std::mem::take(&mut self.frames).into());
+            out.insert(
+                "frame_max_ms".into(),
+                std::mem::take(&mut self.frame_max_ms).into(),
+            );
         }
         for (key, count) in [
-            ("switch_superseded", &mut self.superseded),
             ("frame_late", &mut self.late),
             ("frame_dropped", &mut self.dropped),
             ("frame_scrolls", &mut self.scrolls),
             ("frame_scroll_stalls", &mut self.scroll_stalls),
-            ("frame_pinches", &mut self.pinches),
         ] {
             if *count > 0 {
                 out.insert(key.into(), std::mem::take(count).into());
@@ -304,68 +216,24 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn slow_frames_count_the_dominant_phase_per_draw_and_reset() {
+    fn frames_and_scrolls_reset() {
         let mut p = Performance::default();
-        for (layout, root, sidebar, content) in [
-            (50_000, 45_000, 0, 0),
-            (50_001, 42_000, 28_000, 2_000),
-            (60_000, 52_000, 5_000, 39_000),
-            (70_000, 61_000, 5_000, 2_000),
-            (80_000, 19_000, 5_000, 2_000),
-        ] {
-            p.frame(
-                "browser",
-                layout / 1000,
-                [layout, 0, 0, 0],
-                [root, sidebar, content],
-                false,
-            );
-        }
-        p.input(32, false, [0, 0, 32_000]);
-        p.input(33, false, [30_000, 2_000, 1_000]);
-        p.input(42, false, [1_000, 30_000, 11_000]);
-        p.input(50, true, [1_000, 9_000, 40_000]);
+        p.frame(20, true);
+        p.frame(5, false);
+        p.dropped();
+        p.scroll(249);
+        p.scroll(250);
+        p.scroll(1050);
         let summary = p.take();
         assert_eq!(
-            crate::sanitize::clean_properties("perf_summary", &summary),
-            Some(summary.clone())
+            summary,
+            json!({"frame_n":2,"frame_max_ms":20,"frame_late":1,
+            "frame_dropped":1,"frame_scrolls":3,"frame_scroll_stalls":2})
         );
-        for phase in ["sidebar", "content", "render", "elements"] {
-            assert_eq!(summary[format!("frame_browser_slow_{phase}")], 1);
-        }
-        for phase in ["delivery", "wait", "present"] {
-            assert_eq!(summary[format!("frame_input_slow_{phase}")], 1);
-        }
-        assert_eq!(p.take(), json!({}));
-    }
-
-    #[test]
-    fn presentation_is_separate_from_input_latency() {
-        let mut p = Performance::default();
-        p.frame("browser", 20, [10, 11, 12, 13], [0; 3], true);
-        p.frame("browser", 5, [15, 3, 6, 10], [0; 3], false);
-        p.input(95, true, [0, 0, 95_000]);
-        p.dropped();
-        let summary = p.take();
-        assert_eq!(summary["frame_late"], 1);
-        assert_eq!(summary["frame_dropped"], 1);
-        assert_eq!(summary["frame_browser_layout_max_us"], 15);
-        assert_eq!(summary["frame_browser_paint_max_us"], 12);
-        assert_eq!(summary["frame_input_under_100"], 1);
-        assert_eq!(summary["frame_pinches"], 1);
-        assert_eq!(summary["frame_n"], 2);
-        assert_eq!(p.take(), json!({}));
-    }
-    #[test]
-    fn slow_scroll_frames_exclude_pinches_and_reset() {
-        let mut p = Performance::default();
-        p.input(249, false, [0, 0, 249_000]);
-        p.input(250, false, [0, 0, 250_000]);
-        p.input(1050, false, [0, 0, 1_050_000]);
-        p.input(1050, true, [0, 0, 1_050_000]);
-        let summary = p.take();
-        assert_eq!(summary["frame_scrolls"], 3);
-        assert_eq!(summary["frame_scroll_stalls"], 2);
+        assert_eq!(
+            crate::sanitize::clean_properties("perf_summary", &summary),
+            Some(summary)
+        );
         assert_eq!(p.take(), json!({}));
     }
     #[test]
@@ -392,7 +260,6 @@ mod tests {
         p.finish(Journey::Switch, 20001);
         let out = p.take();
         assert_eq!(out["journey_switch_n"], 100);
-        assert_eq!(out["journey_switch_p50_ms"], 50);
         assert_eq!(out["journey_switch_p95_ms"], 95);
     }
     #[test]

@@ -2946,7 +2946,6 @@ impl Shell {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        crate::diagnostics::woke();
         crate::diagnostics::context(&self.store, self.lifecycle.system);
         let mut changed = false;
         crate::telemetry::tick(&self.store);

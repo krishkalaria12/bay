@@ -90,12 +90,8 @@ impl SettingsHost for ShellHost {
         crate::prompts::dialog_overlay(SETTINGS, cx)
     }
 
-    fn observe_settings_frames(
-        &self,
-        window: &gpui::Window,
-        cx: &App,
-    ) -> bay_widgets::frames::LayoutTiming {
-        crate::diagnostics::observe_frames(window, cx, None)
+    fn observe_settings_frames(&self, window: &gpui::Window, cx: &App) {
+        crate::diagnostics::observe_frames(window, cx, false)
     }
 
     fn window_closed(&self, cx: &mut App) {

@@ -31,26 +31,15 @@ struct Queue {
     events: Vec<QueuedEvent>,
 }
 
-#[derive(Default, Debug, PartialEq)]
-pub struct PostStats {
-    pub posts: u64,
-    pub failed_posts: u64,
-    pub bytes_posted: u64,
-    pub local_lines: u64,
-    pub local_bytes: u64,
-}
-
 pub struct Delivery {
     pub generation: u64,
     pub body: Value,
     permit: Consent,
     count: usize,
-    bytes: u64,
 }
 
 pub struct Client {
     pub saved: Saved,
-    pub stats: PostStats,
     pub dropped_while_off: u64,
     scope: u64,
     queue: Vec<QueuedEvent>,
@@ -179,7 +168,6 @@ impl Client {
             next_at: 0.,
             failures: 0,
             batch: BATCH,
-            stats: PostStats::default(),
             dropped_while_off: 0,
             sealed: false,
             future,
@@ -238,7 +226,6 @@ impl Client {
         self.saved.settings_day = None;
         self.cancel();
         self.queue.clear();
-        self.stats = PostStats::default();
         self.failures = 0;
         self.next_at = now + DELAY;
         self.batch = BATCH;
@@ -382,10 +369,6 @@ impl Client {
             return false;
         }
         if self.local.len() < 2000 {
-            if sent {
-                self.stats.local_lines += 1;
-                self.stats.local_bytes += line.len() as u64 + 1;
-            }
             self.local.push(line);
         }
         if !sent {
@@ -439,7 +422,6 @@ impl Client {
                     permit,
                     body,
                     count,
-                    bytes,
                 });
             }
             count = count.div_ceil(2);
@@ -454,12 +436,7 @@ impl Client {
             return;
         }
         self.busy = false;
-        self.stats.posts += 1;
-        self.stats.bytes_posted += delivery.bytes;
         let success = (200..300).contains(&status);
-        if !success {
-            self.stats.failed_posts += 1;
-        }
         if success || status == 400 || (status == 413 && delivery.count == 1) {
             self.queue.drain(..delivery.count);
             self.failures = 0;
@@ -593,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn opt_out_discards_queue_and_ignores_old_reply_and_statistics() {
+    fn opt_out_discards_queue_and_ignores_old_reply() {
         let mut c = client();
         capture(&mut c, 10);
         let stale_queue = c.documents().1;
@@ -608,15 +585,9 @@ mod tests {
         c.completed(&old, 200, NOW);
         assert!(c.busy);
         assert_eq!(c.queued(), 1);
-        assert_eq!(c.stats.posts, 0);
-        assert_eq!(c.stats.failed_posts, 0);
-        assert_eq!(c.stats.bytes_posted, 0);
-        assert_eq!(c.stats.local_lines, 1); // only the new period's capture
         c.completed(&new, 200, NOW);
         assert_eq!(c.queued(), 0);
-        assert_eq!(c.stats.posts, 1);
         c.reset_id(id(5), id(6), NOW);
-        assert_eq!(c.stats, PostStats::default());
         assert!(c.take_local().is_empty());
     }
 
@@ -794,7 +765,7 @@ mod tests {
         );
         let first = prepare(&mut c);
         assert_eq!(first.count, BATCH);
-        assert!(first.bytes <= 500_000);
+        assert!(first.body.to_string().len() <= 500_000);
         let head = c.queue[0].uuid.clone();
         assert!(!capture(&mut c, 76));
         assert_eq!(c.queue[0].uuid, head);

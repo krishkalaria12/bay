@@ -236,20 +236,7 @@ impl Telemetry {
             self.record("usage_counts", counts);
         }
         self.summary_at = Instant::now();
-        let mut perf = diagnostics::performance();
-        let stats = std::mem::take(&mut self.client.stats);
-        for (field, n) in [
-            ("pipe_posts", stats.posts),
-            ("pipe_failed_posts", stats.failed_posts),
-            ("pipe_bytes_posted", stats.bytes_posted),
-            ("pipe_queue_bytes", self.client.documents().1.len() as u64),
-            ("pipe_lines", stats.local_lines),
-            ("pipe_bytes", stats.local_bytes),
-        ] {
-            if n > 0 {
-                perf[field] = json!(n);
-            }
-        }
+        let perf = diagnostics::performance();
         if perf.as_object().is_some_and(|m| !m.is_empty()) {
             self.record("perf_summary", perf);
         }

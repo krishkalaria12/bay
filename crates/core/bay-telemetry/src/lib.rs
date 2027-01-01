@@ -11,7 +11,7 @@ pub mod perf;
 mod queue;
 pub mod sanitize;
 pub use consent::{Consent, PeriodTally, Saved};
-pub use queue::{Client, Delivery, PostStats, cli, otlp_attributes};
+pub use queue::{Client, Delivery, cli, otlp_attributes};
 
 pub const STATE_DOC: &str = "telemetry.json";
 pub const QUEUE_DOC: &str = "telemetry-queue.json";
