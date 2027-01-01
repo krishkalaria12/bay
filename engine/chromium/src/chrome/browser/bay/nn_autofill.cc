@@ -44,17 +44,33 @@ using autofill::PersonalDataManager;
 constexpr int kSettleChecks = 20;
 constexpr base::TimeDelta kSettleStep = base::Milliseconds(50);
 
-// The app's address keys and Chrome's field types.
-constexpr std::pair<const char*, autofill::FieldType> kAddressFields[] = {
-    {"name", autofill::NAME_FULL},
-    {"organization", autofill::COMPANY_NAME},
-    {"street", autofill::ADDRESS_HOME_STREET_ADDRESS},
-    {"city", autofill::ADDRESS_HOME_CITY},
-    {"state", autofill::ADDRESS_HOME_STATE},
-    {"postalCode", autofill::ADDRESS_HOME_ZIP},
-    {"country", autofill::ADDRESS_HOME_COUNTRY},
-    {"phone", autofill::PHONE_HOME_WHOLE_NUMBER},
-    {"email", autofill::EMAIL_ADDRESS},
+// An address's fields: the key an import sends one under, Chrome's type, and
+// where the app's calls have it.
+struct AddressField {
+  const char* key;
+  autofill::FieldType type;
+  std::optional<std::string> calls::SavedAddress::*saved;
+  std::optional<std::string> calls::AddressToSave::*given;
+};
+constexpr AddressField kAddressFields[] = {
+    {"name", autofill::NAME_FULL, &calls::SavedAddress::name,
+     &calls::AddressToSave::name},
+    {"organization", autofill::COMPANY_NAME, &calls::SavedAddress::organization,
+     &calls::AddressToSave::organization},
+    {"street", autofill::ADDRESS_HOME_STREET_ADDRESS,
+     &calls::SavedAddress::street, &calls::AddressToSave::street},
+    {"city", autofill::ADDRESS_HOME_CITY, &calls::SavedAddress::city,
+     &calls::AddressToSave::city},
+    {"state", autofill::ADDRESS_HOME_STATE, &calls::SavedAddress::state,
+     &calls::AddressToSave::state},
+    {"postalCode", autofill::ADDRESS_HOME_ZIP,
+     &calls::SavedAddress::postal_code, &calls::AddressToSave::postal_code},
+    {"country", autofill::ADDRESS_HOME_COUNTRY, &calls::SavedAddress::country,
+     &calls::AddressToSave::country},
+    {"phone", autofill::PHONE_HOME_WHOLE_NUMBER, &calls::SavedAddress::phone,
+     &calls::AddressToSave::phone},
+    {"email", autofill::EMAIL_ADDRESS, &calls::SavedAddress::email,
+     &calls::AddressToSave::email},
 };
 
 const char* NetworkName(const std::string& network) {
@@ -85,32 +101,32 @@ std::string Digits(const std::string& text) {
   return digits;
 }
 
-base::DictValue AddressEntry(const autofill::AutofillProfile& profile) {
-  base::DictValue entry;
-  entry.Set("id", profile.guid());
-  for (const auto& [key, type] : kAddressFields) {
-    std::u16string value = profile.GetRawInfo(type);
+calls::SavedAddress AddressEntry(const autofill::AutofillProfile& profile) {
+  calls::SavedAddress entry;
+  entry.id = profile.guid();
+  for (const AddressField& field : kAddressFields) {
+    const std::u16string value = profile.GetRawInfo(field.type);
     if (!value.empty()) {
-      entry.Set(key, value);
+      entry.*field.saved = base::UTF16ToUTF8(value);
     }
   }
   return entry;
 }
 
-base::DictValue CardEntry(const autofill::CreditCard& card) {
-  base::DictValue entry;
-  entry.Set("id", card.guid());
-  std::u16string name = card.GetRawInfo(autofill::CREDIT_CARD_NAME_FULL);
+calls::SavedCard CardEntry(const autofill::CreditCard& card) {
+  calls::SavedCard entry;
+  entry.id = card.guid();
+  const std::u16string name = card.GetRawInfo(autofill::CREDIT_CARD_NAME_FULL);
   if (!name.empty()) {
-    entry.Set("name", name);
+    entry.name = base::UTF16ToUTF8(name);
   }
-  entry.Set("network", NetworkName(card.network()));
-  entry.Set("last4", card.LastFourDigits());
+  entry.network = NetworkName(card.network());
+  entry.last4 = base::UTF16ToUTF8(card.LastFourDigits());
   if (card.expiration_month()) {
-    entry.Set("expMonth", card.expiration_month());
+    entry.exp_month = card.expiration_month();
   }
   if (card.expiration_year()) {
-    entry.Set("expYear", card.expiration_year());
+    entry.exp_year = card.expiration_year();
   }
   return entry;
 }
@@ -167,23 +183,23 @@ class AutofillState : public ProfileState,
 };
 
 // Runs |then| with the loaded data manager, or replies with an error.
-void Load(const Call& call,
-          base::OnceCallback<void(PersonalDataManager*, Reply)> then,
-          Reply reply) {
+template <typename Answer>
+void Load(Profile* profile,
+          base::OnceCallback<void(PersonalDataManager*, ReplyOf<Answer>)> then,
+          ReplyOf<Answer> reply) {
   PersonalDataManager* pdm =
-      autofill::PersonalDataManagerFactory::GetForBrowserContext(
-          call.profile());
+      autofill::PersonalDataManagerFactory::GetForBrowserContext(profile);
   if (!pdm) {
     return reply.Error("no autofill in this profile");
   }
-  StateFor<AutofillState>(call.profile())
-      .WhenLoaded(pdm, base::BindOnce(
-                           [](base::OnceCallback<void(PersonalDataManager*,
-                                                      Reply)> then,
-                              Reply reply, PersonalDataManager* pdm) {
-                             std::move(then).Run(pdm, std::move(reply));
-                           },
-                           std::move(then), std::move(reply)));
+  StateFor<AutofillState>(profile).WhenLoaded(
+      pdm, base::BindOnce(
+               [](base::OnceCallback<void(PersonalDataManager*,
+                                          ReplyOf<Answer>)> then,
+                  ReplyOf<Answer> reply, PersonalDataManager* pdm) {
+                 std::move(then).Run(pdm, std::move(reply));
+               },
+               std::move(then), std::move(reply)));
 }
 
 using Check = base::RepeatingCallback<bool(PersonalDataManager*)>;
@@ -200,27 +216,28 @@ Write StartWrite(Profile* profile, PersonalDataManager* pdm) {
   return {pdm->GetWeakPtr(), state.GetWeakPtr(), state.changes()};
 }
 
-// Sends |result| once Chrome has written the change (its data changed since
+// Sends |answer| once Chrome has written the change (its data changed since
 // the write began: the in-memory copy updates before the database does) and
 // |landed| holds for what it read back; an error after kSettleChecks (Chrome
 // refused it: a duplicate, say).
+template <typename Answer>
 void Settle(Write write,
             Check landed,
-            base::DictValue result,
-            Reply reply,
+            Answer answer,
+            ReplyOf<Answer> reply,
             int checks_left = kSettleChecks) {
   if (!write.pdm || !write.state) {
     return reply.Error("closed");
   }
   if (write.state->changes() > write.changes && landed.Run(write.pdm.get())) {
-    return reply.Send(std::move(result));
+    return reply.Send(std::move(answer));
   }
   if (checks_left <= 1) {
     return reply.Error("Chrome didn’t save the change");
   }
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE,
-      base::BindOnce(&Settle, write, landed, std::move(result),
+      base::BindOnce(&Settle<Answer>, write, landed, std::move(answer),
                      std::move(reply), checks_left - 1),
       kSettleStep);
 }
@@ -279,15 +296,15 @@ std::optional<ImportedAddress> ToAddress(const base::Value& entry) {
     return std::nullopt;
   }
   ImportedAddress address;
-  for (const auto& [key, type] : kAddressFields) {
-    const std::string* value = dict->FindString(key);
+  for (const AddressField& field : kAddressFields) {
+    const std::string* value = dict->FindString(field.key);
     if (!value) {
       continue;
     }
     std::u16string trimmed;
     base::TrimWhitespace(base::UTF8ToUTF16(*value), base::TRIM_ALL, &trimmed);
     if (!trimmed.empty()) {
-      address.fields.emplace_back(type, std::move(trimmed));
+      address.fields.emplace_back(field.type, std::move(trimmed));
     }
   }
   if (address.fields.empty()) {
@@ -360,7 +377,9 @@ std::optional<autofill::CreditCard> ToCard(const base::Value& entry) {
 }
 
 // Adds what the profile doesn't have yet; replies once it's queued.
-void ImportLoaded(ImportBatch batch, PersonalDataManager* pdm, Reply reply) {
+void ImportLoaded(ImportBatch batch,
+                  PersonalDataManager* pdm,
+                  ReplyOf<calls::AutofillImported> reply) {
   autofill::AddressDataManager& adm = pdm->address_data_manager();
   autofill::PaymentsDataManager& paydm = pdm->payments_data_manager();
   autofill::AutofillProfileComparator comparator(adm.app_locale());
@@ -418,61 +437,56 @@ void ImportLoaded(ImportBatch batch, PersonalDataManager* pdm, Reply reply) {
     added_cards.push_back(&card);
   }
 
-  reply.Send(base::DictValue()
-                 .Set("addresses", static_cast<int>(added_addresses.size()))
-                 .Set("cards", static_cast<int>(added_cards.size()))
-                 .Set("existing", existing)
-                 .Set("rejected", rejected));
+  reply.Send({
+      .addresses = static_cast<int>(added_addresses.size()),
+      .cards = static_cast<int>(added_cards.size()),
+      .existing = existing,
+      .rejected = rejected,
+  });
 }
 
 }  // namespace
 }  // namespace bay
 
-using bay::Call;
-using bay::Reply;
 using autofill::PersonalDataManager;
+using bay::ReplyOf;
+using bay::calls::CardNumber;
+using bay::calls::Done;
+using bay::calls::Saved;
+using bay::calls::SavedAddresses;
+using bay::calls::SavedCards;
 
-#define NN_AUTOFILL_CALL()                           \
-  Call call(profile_dir, args_json, reply, context); \
-  if (!call) {                                       \
-    return;                                          \
-  }
-
-NN_ENGINE_CALL(nn_autofill_addresses) {
-  NN_AUTOFILL_CALL();
+NN_ENGINE_SERVICE(nn_autofill_addresses, AutofillAddresses) {
   bay::Load(
-      call, base::BindOnce([](PersonalDataManager* pdm, Reply reply) {
-        base::ListValue list;
-        for (const autofill::AutofillProfile* profile :
-             pdm->address_data_manager().GetProfilesForSettings()) {
-          list.Append(bay::AddressEntry(*profile));
-        }
-        reply.Send(base::DictValue().Set("addresses", std::move(list)));
-      }),
+      call.profile(),
+      base::BindOnce(
+          [](PersonalDataManager* pdm, ReplyOf<SavedAddresses> reply) {
+            SavedAddresses answer;
+            for (const autofill::AutofillProfile* profile :
+                 pdm->address_data_manager().GetProfilesForSettings()) {
+              answer.addresses.push_back(bay::AddressEntry(*profile));
+            }
+            reply.Send(std::move(answer));
+          }),
       call.TakeReply());
 }
 
-NN_ENGINE_CALL(nn_autofill_save_address) {
-  NN_AUTOFILL_CALL();
-  const base::DictValue* address = call.args().FindDict("address");
-  if (!address) {
-    return call.TakeReply().Error("address required");
-  }
+NN_ENGINE_SERVICE(nn_autofill_save_address, AutofillSaveAddress) {
   bay::Load(
-      call,
+      call.profile(),
       base::BindOnce(
-          [](Profile* owner, base::DictValue address, PersonalDataManager* pdm,
-             Reply reply) {
+          [](Profile* owner, bay::calls::AddressToSave address,
+             PersonalDataManager* pdm, ReplyOf<Saved> reply) {
             autofill::AddressDataManager& adm = pdm->address_data_manager();
-            const std::string* id = address.FindString("id");
+            const std::string id = address.id.value_or("");
             const autofill::AutofillProfile* existing =
-                id && !id->empty() ? adm.GetProfileByGUID(*id) : nullptr;
-            if (id && !id->empty() && !existing) {
+                id.empty() ? nullptr : adm.GetProfileByGUID(id);
+            if (!id.empty() && !existing) {
               return reply.Error("No such address");
             }
             // As chrome://settings saves an address (autofillPrivate's
             // saveAddress): every field, trimmed and user-verified.
-            const std::string* country = address.FindString("country");
+            const std::string country = address.country.value_or("");
             autofill::AutofillProfile profile =
                 existing
                     ? *existing
@@ -481,22 +495,24 @@ NN_ENGINE_CALL(nn_autofill_save_address) {
                               ? autofill::AutofillProfile::RecordType::kAccount
                               : autofill::AutofillProfile::RecordType::
                                     kLocalOrSyncable,
-                          country && !country->empty()
-                              ? autofill::AddressCountryCode(*country)
-                              : autofill::i18n_model_definition::
-                                    kLegacyHierarchyCountryCode);
-            for (const auto& [key, type] : bay::kAddressFields) {
-              const std::string* value = address.FindString(key);
+                          country.empty()
+                              ? autofill::i18n_model_definition::
+                                    kLegacyHierarchyCountryCode
+                              : autofill::AddressCountryCode(country));
+            for (const bay::AddressField& field : bay::kAddressFields) {
               std::u16string trimmed;
-              base::TrimWhitespace(base::UTF8ToUTF16(value ? *value : ""),
-                                   base::TRIM_ALL, &trimmed);
+              base::TrimWhitespace(
+                  base::UTF8ToUTF16((address.*field.given).value_or("")),
+                  base::TRIM_ALL, &trimmed);
               profile.SetRawInfoWithVerificationStatus(
-                  type, trimmed, autofill::VerificationStatus::kUserVerified);
+                  field.type, trimmed,
+                  autofill::VerificationStatus::kUserVerified);
             }
             profile.FinalizeAfterImport();
-            const std::string guid = profile.guid();
+            Saved answer;
+            answer.id = profile.guid();
             if (existing && existing->Compare(profile) == 0) {
-              return reply.Send(base::DictValue().Set("id", guid));
+              return reply.Send(std::move(answer));
             }
             bay::Write write = bay::StartWrite(owner, pdm);
             if (existing) {
@@ -515,43 +531,37 @@ NN_ENGINE_CALL(nn_autofill_save_address) {
                       return saved && saved->Compare(wanted) == 0;
                     },
                     profile),
-                base::DictValue().Set("id", guid), std::move(reply));
+                std::move(answer), std::move(reply));
           },
-          call.profile(), address->Clone()),
+          call.profile(), std::move(call->address)),
       call.TakeReply());
 }
 
-NN_ENGINE_CALL(nn_autofill_cards) {
-  NN_AUTOFILL_CALL();
+NN_ENGINE_SERVICE(nn_autofill_cards, AutofillCards) {
   bay::Load(
-      call, base::BindOnce([](PersonalDataManager* pdm, Reply reply) {
-        base::ListValue list;
+      call.profile(),
+      base::BindOnce([](PersonalDataManager* pdm, ReplyOf<SavedCards> reply) {
+        SavedCards answer;
         for (const autofill::CreditCard* card :
              pdm->payments_data_manager().GetCreditCards()) {
-          list.Append(bay::CardEntry(*card));
+          answer.cards.push_back(bay::CardEntry(*card));
         }
-        reply.Send(base::DictValue().Set("cards", std::move(list)));
+        reply.Send(std::move(answer));
       }),
       call.TakeReply());
 }
 
-NN_ENGINE_CALL(nn_autofill_save_card) {
-  NN_AUTOFILL_CALL();
-  const base::DictValue* card = call.args().FindDict("card");
-  if (!card) {
-    return call.TakeReply().Error("card required");
-  }
+NN_ENGINE_SERVICE(nn_autofill_save_card, AutofillSaveCard) {
   bay::Load(
-      call,
+      call.profile(),
       base::BindOnce(
-          [](Profile* owner, base::DictValue card, std::string number,
-             PersonalDataManager* pdm,
-             Reply reply) {
+          [](Profile* owner, bay::calls::CardToSave card, std::string number,
+             PersonalDataManager* pdm, ReplyOf<Saved> reply) {
             autofill::PaymentsDataManager& paydm = pdm->payments_data_manager();
-            const std::string* id = card.FindString("id");
+            const std::string id = card.id.value_or("");
             const autofill::CreditCard* existing =
-                id && !id->empty() ? paydm.GetCreditCardByGUID(*id) : nullptr;
-            if (id && !id->empty() && !existing) {
+                id.empty() ? nullptr : paydm.GetCreditCardByGUID(id);
+            if (!id.empty() && !existing) {
               return reply.Error("No such card");
             }
             const std::string digits = bay::Digits(number);
@@ -568,29 +578,28 @@ NN_ENGINE_CALL(nn_autofill_save_card) {
             if (!existing) {
               credit_card.set_is_user_confirmed(true);
             }
-            if (const std::string* name = card.FindString("name")) {
+            if (card.name) {
               credit_card.SetRawInfo(autofill::CREDIT_CARD_NAME_FULL,
-                                     base::UTF8ToUTF16(*name));
+                                     base::UTF8ToUTF16(*card.name));
             }
             if (!digits.empty()) {
               credit_card.SetRawInfo(autofill::CREDIT_CARD_NUMBER,
                                      base::UTF8ToUTF16(digits));
             }
-            if (std::optional<int> month = card.FindInt("expMonth");
-                month && *month > 0) {
+            if (const int month = card.exp_month.value_or(0); month > 0) {
               credit_card.SetRawInfo(
                   autofill::CREDIT_CARD_EXP_MONTH,
-                  base::UTF8ToUTF16((*month < 10 ? "0" : "") +
-                                    base::NumberToString(*month)));
+                  base::UTF8ToUTF16((month < 10 ? "0" : "") +
+                                    base::NumberToString(month)));
             }
-            if (std::optional<int> year = card.FindInt("expYear");
-                year && *year > 0) {
+            if (const int year = card.exp_year.value_or(0); year > 0) {
               credit_card.SetRawInfo(autofill::CREDIT_CARD_EXP_4_DIGIT_YEAR,
-                                     base::NumberToString16(*year));
+                                     base::NumberToString16(year));
             }
-            const std::string guid = credit_card.guid();
+            Saved answer;
+            answer.id = credit_card.guid();
             if (existing && existing->Compare(credit_card) == 0) {
-              return reply.Send(base::DictValue().Set("id", guid));
+              return reply.Send(std::move(answer));
             }
             bay::Write write = bay::StartWrite(owner, pdm);
             if (existing) {
@@ -609,19 +618,19 @@ NN_ENGINE_CALL(nn_autofill_save_card) {
                       return saved && saved->Compare(wanted) == 0;
                     },
                     credit_card),
-                base::DictValue().Set("id", guid), std::move(reply));
+                std::move(answer), std::move(reply));
           },
-          call.profile(), card->Clone(), call.String("number")),
+          call.profile(), std::move(call->card),
+          std::move(call->number).value_or("")),
       call.TakeReply());
 }
 
-NN_ENGINE_CALL(nn_autofill_remove) {
-  NN_AUTOFILL_CALL();
+NN_ENGINE_SERVICE(nn_autofill_remove, AutofillRemove) {
   bay::Load(
-      call,
+      call.profile(),
       base::BindOnce(
           [](Profile* owner, std::string id, PersonalDataManager* pdm,
-             Reply reply) {
+             ReplyOf<Done> reply) {
             const bool address =
                 !!pdm->address_data_manager().GetProfileByGUID(id);
             if (!address &&
@@ -644,23 +653,22 @@ NN_ENGINE_CALL(nn_autofill_remove) {
                                  id);
                     },
                     id),
-                base::DictValue().Set("ok", true), std::move(reply));
+                Done{.ok = true}, std::move(reply));
           },
-          call.profile(), call.String("id")),
+          call.profile(), std::move(call->id)),
       call.TakeReply());
 }
 
-NN_ENGINE_CALL(nn_autofill_card_number) {
-  NN_AUTOFILL_CALL();
+NN_ENGINE_SERVICE(nn_autofill_card_number, AutofillCardNumber) {
   // Load() runs |then| at once or from the profile's own state, so the
   // profile is alive when it does.
   bay::Load(
-      call,
+      call.profile(),
       base::BindOnce(
           [](Profile* profile, std::string id, PersonalDataManager* pdm,
-             Reply reply) {
+             ReplyOf<CardNumber> reply) {
             if (!pdm->payments_data_manager().GetCreditCardByGUID(id)) {
-              return reply.Send(base::DictValue().Set("number", base::Value()));
+              return reply.Send({});
             }
             // Chrome's reauth before a full card number, every time (Chrome's
             // payments page asks when its mandatory reauth is on).
@@ -676,7 +684,7 @@ NN_ENGINE_CALL(nn_autofill_card_number) {
                 base::TimeDelta(),
                 base::BindOnce(
                     [](std::string id, base::WeakPtr<PersonalDataManager> pdm,
-                       Reply reply, bool authenticated) {
+                       ReplyOf<CardNumber> reply, bool authenticated) {
                       const autofill::CreditCard* card =
                           authenticated && pdm
                               ? pdm->payments_data_manager()
@@ -687,68 +695,64 @@ NN_ENGINE_CALL(nn_autofill_card_number) {
                                      card->GetRawInfo(
                                          autofill::CREDIT_CARD_NUMBER)))
                                : std::string();
-                      base::DictValue result;
-                      if (number.empty()) {
-                        result.Set("number", base::Value());
-                      } else {
-                        result.Set("number", number);
+                      CardNumber answer;
+                      if (!number.empty()) {
+                        answer.number = std::move(number);
                       }
-                      result.Set("authenticated", authenticated);
-                      reply.Send(std::move(result));
+                      answer.authenticated = authenticated;
+                      reply.Send(std::move(answer));
                     },
                     id, pdm->GetWeakPtr(), std::move(reply)));
           },
-          call.profile(), call.String("id")),
+          call.profile(), std::move(call->id)),
       call.TakeReply());
 }
 
 NN_ENGINE_CALL(nn_autofill_import) {
-  // Parsed here, not by Call, so this copy of the card numbers is ours to
-  // zero.
-  Call call(profile_dir, nullptr, reply, context);
+  // Parsed here, not by ServiceCall, so this copy of the card numbers is ours
+  // to zero.
+  bay::Call call(profile_dir, nullptr, reply, context);
   if (!call) {
     return;
   }
+  ReplyOf<bay::calls::AutofillImported> out(call.TakeReply());
   if (call.profile()->IsOffTheRecord()) {
-    return call.TakeReply().Error("private profile");
+    return out.Error("private profile");
   }
   bay::ImportBatch batch;
   {
     bay::SensitiveArgs args(args_json, bay::kMaxImportBytes);
+    bay::calls::AutofillImport given;
+    std::string_view wrong;
     if (args.too_large()) {
-      return call.TakeReply().Error("arguments too large");
+      return out.Error("arguments too large");
     }
     if (!args.dict()) {
-      return call.TakeReply().Error("arguments are not a JSON object");
+      return out.Error("arguments are not a JSON object");
     }
-    const base::ListValue* addresses = args.dict()->FindList("addresses");
-    const base::ListValue* cards = args.dict()->FindList("cards");
-    if ((addresses && addresses->size() > bay::kMaxImportItems) ||
-        (cards && cards->size() > bay::kMaxImportItems)) {
-      return call.TakeReply().Error("too many items in one call");
+    if (!bay::calls::AutofillImport::Read(*args.dict(), given, wrong)) {
+      return out.Error("addresses and cards must be lists");
     }
-    if (addresses) {
-      for (const base::Value& entry : *addresses) {
-        if (std::optional<bay::ImportedAddress> address =
-                bay::ToAddress(entry)) {
-          batch.addresses.push_back(std::move(*address));
-        } else {
-          ++batch.rejected;
-        }
+    if (given.addresses->size() > bay::kMaxImportItems ||
+        given.cards->size() > bay::kMaxImportItems) {
+      return out.Error("too many items in one call");
+    }
+    for (const base::Value& entry : *given.addresses) {
+      if (std::optional<bay::ImportedAddress> address = bay::ToAddress(entry)) {
+        batch.addresses.push_back(std::move(*address));
+      } else {
+        ++batch.rejected;
       }
     }
-    if (cards) {
-      for (const base::Value& entry : *cards) {
-        if (std::optional<autofill::CreditCard> card =
-                bay::ToCard(entry)) {
-          batch.cards.push_back(std::move(*card));
-        } else {
-          ++batch.rejected;
-        }
+    for (const base::Value& entry : *given.cards) {
+      if (std::optional<autofill::CreditCard> card = bay::ToCard(entry)) {
+        batch.cards.push_back(std::move(*card));
+      } else {
+        ++batch.rejected;
       }
     }
   }  // The parsed arguments are zeroed here.
-  bay::Load(call,
-                  base::BindOnce(&bay::ImportLoaded, std::move(batch)),
-                  call.TakeReply());
+  bay::Load(call.profile(),
+            base::BindOnce(&bay::ImportLoaded, std::move(batch)),
+            std::move(out));
 }

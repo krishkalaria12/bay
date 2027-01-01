@@ -20,8 +20,9 @@
 //     free the buffer then (arguments holding secrets are zeroed at once).
 //   - The reply runs exactly once, on the UI thread, possibly before the call
 //     returns. Its JSON is an object: {"error": "<message>"} on failure,
-//     otherwise the call's own result. The string is only valid during the
-//     reply. If the engine shuts down first the reply may never run.
+//     otherwise the call's own result (what each takes and answers is declared
+//     in crates/platform/bay-engine-api/src/calls.rs, and nn_calls.g.h made
+//     from it). The string is only valid during the reply. If the engine shuts down first the reply may never run.
 //   - Changes the app should hear about without asking arrive through the one
 //     event sink as (topic, JSON object); every event carries "profile" (the
 //     profile directory). Topics are "<domain>.<what>".

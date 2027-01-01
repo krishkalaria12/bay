@@ -26,10 +26,9 @@ content::HostZoomMap* ZoomMap(Profile* profile) {
 // with "tab", that tab's own profile (a private window's off-the-record
 // profile, whose zoom map lives and dies with the private session, as in
 // Chrome's incognito). Null if the tab is gone.
-Profile* ZoomProfile(const Call& call) {
-  std::optional<int> tab = call.args().FindInt("tab");
+Profile* ZoomProfile(Profile* profile, std::optional<int> tab) {
   if (!tab) {
-    return call.profile();
+    return profile;
   }
   // Every Browser's tabs, private ones included: CEF's private profiles are
   // off-the-record profiles of their own, which chrome.tabs' lookup (the
@@ -49,8 +48,7 @@ Profile* ZoomProfile(const Call& call) {
       });
   // Only a tab of the profile the call names, or of one of its private
   // profiles.
-  return found && found->GetOriginalProfile() == call.profile() ? found
-                                                                  : nullptr;
+  return found && found->GetOriginalProfile() == profile ? found : nullptr;
 }
 
 // Tells the app about every host zoom change in the profile.
@@ -80,47 +78,38 @@ class ZoomState : public ProfileState {
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_zoom_list) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  Profile* profile = bay::ZoomProfile(call);
+NN_ENGINE_SERVICE(nn_zoom_list, ZoomList) {
+  Profile* profile = bay::ZoomProfile(call.profile(), call->tab);
   if (!profile) {
     return call.TakeReply().Error("no such tab");
   }
   bay::StateFor<bay::ZoomState>(profile);
   content::HostZoomMap* map = bay::ZoomMap(profile);
   const double fallback = map->GetDefaultZoomLevel();
-  base::DictValue levels;
+  bay::calls::ZoomLevels answer;
   for (const auto& entry : map->GetAllZoomLevels()) {
     if (entry.mode == content::HostZoomMap::ZOOM_CHANGED_FOR_HOST &&
         !blink::ZoomValuesEqual(entry.zoom_level, fallback)) {
-      levels.Set(entry.host, entry.zoom_level);
+      answer.levels[entry.host] = entry.zoom_level;
     }
   }
-  call.TakeReply().Send(base::DictValue().Set("levels", std::move(levels)));
+  call.TakeReply().Send(std::move(answer));
 }
 
-NN_ENGINE_CALL(nn_zoom_set) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  Profile* profile = bay::ZoomProfile(call);
+NN_ENGINE_SERVICE(nn_zoom_set, ZoomSet) {
+  Profile* profile = bay::ZoomProfile(call.profile(), call->tab);
   if (!profile) {
     return call.TakeReply().Error("no such tab");
   }
   bay::StateFor<bay::ZoomState>(profile);
-  const std::string host = call.String("host");
-  const std::optional<double> level = call.args().FindDouble("level");
-  if (host.empty() || !level || !std::isfinite(*level)) {
+  const double level = call->level;
+  if (call->host.empty() || !std::isfinite(level)) {
     return call.TakeReply().Error("host and level required");
   }
   content::HostZoomMap* map = bay::ZoomMap(profile);
   // As chrome://settings removes a site's zoom: the default level erases it.
   map->SetZoomLevelForHost(
-      host, blink::ZoomValuesEqual(*level, 0) ? map->GetDefaultZoomLevel()
-                                              : *level);
+      call->host, blink::ZoomValuesEqual(level, 0) ? map->GetDefaultZoomLevel()
+                                                   : level);
   call.TakeReply().Ok();
 }

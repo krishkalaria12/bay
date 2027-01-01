@@ -119,9 +119,11 @@ class PasswordsState : public ProfileState {
   void Export(PasswordsPrivateDelegate* delegate,
               const base::FilePath& path,
               base::ScopedClosureRunner busy,
-              Reply reply) {
+              ReplyOf<calls::ExportEnded> reply) {
     if (exporter_) {
-      return reply.Send(base::DictValue().Set("status", "inProgress"));
+      calls::ExportEnded answer;
+      answer.status = "inProgress";
+      return reply.Send(std::move(answer));
     }
     export_reply_.emplace(std::move(reply));
     export_busy_ = std::move(busy);
@@ -167,8 +169,9 @@ class PasswordsState : public ProfileState {
       return;
     }
     if (export_reply_) {
-      export_reply_->Send(
-          base::DictValue().Set("status", StatusName(info.status)));
+      calls::ExportEnded answer;
+      answer.status = StatusName(info.status);
+      export_reply_->Send(std::move(answer));
       export_reply_.reset();
     }
     // The exporter may not be destroyed inside its own callback.
@@ -181,7 +184,7 @@ class PasswordsState : public ProfileState {
   int busy_ = 0;
   base::OneShotTimer idle_;
   std::unique_ptr<password_manager::PasswordManagerExporter> exporter_;
-  std::optional<Reply> export_reply_;
+  std::optional<ReplyOf<calls::ExportEnded>> export_reply_;
   base::ScopedClosureRunner export_busy_;
   base::WeakPtrFactory<PasswordsState> weak_factory_{this};
 };
@@ -197,8 +200,8 @@ struct Session {
   Profile* profile() const { return state->profile(); }
 };
 
-std::optional<Session> Open(const Call& call) {
-  PasswordsState& state = StateFor<PasswordsState>(call.profile());
+std::optional<Session> Open(Profile* profile) {
+  PasswordsState& state = StateFor<PasswordsState>(profile);
   Session session{state.GetWeakPtr(), nullptr, {}};
   PasswordsPrivateDelegate* delegate = state.Use(&session.busy);
   if (!delegate) {
@@ -208,17 +211,21 @@ std::optional<Session> Open(const Call& call) {
   return session;
 }
 
-using Then = base::OnceCallback<void(Session, Reply, const Entries&)>;
+template <typename Answer>
+using Then =
+    base::OnceCallback<void(Session, ReplyOf<Answer>, const Entries&)>;
 
 // The list, once the delegate has loaded it (its presenter is then
 // initialized: adding checks duplicates against it, exporting reads it).
-void WithList(Session session, Reply reply, Then then) {
+template <typename Answer>
+void WithList(Session session, ReplyOf<Answer> reply, Then<Answer> then) {
   if (!session.alive()) {
     return reply.Error("closed");
   }
   base::WeakPtr<PasswordsPrivateDelegate> delegate = session.delegate;
   delegate->GetSavedPasswordsList(base::BindOnce(
-      [](Session session, Reply reply, Then then, const Entries& entries) {
+      [](Session session, ReplyOf<Answer> reply, Then<Answer> then,
+         const Entries& entries) {
         if (!session.alive()) {
           return reply.Error("closed");
         }
@@ -227,20 +234,22 @@ void WithList(Session session, Reply reply, Then then) {
       std::move(session), std::move(reply), std::move(then)));
 }
 
-using Authenticated = base::OnceCallback<void(Session, Reply, bool)>;
+template <typename Answer>
+using Authenticated = base::OnceCallback<void(Session, ReplyOf<Answer>, bool)>;
 
 // Chrome's reauth (nn_reauth.h) with the password page's source.
+template <typename Answer>
 void Reauthenticate(Session session,
-                    Reply reply,
+                    ReplyOf<Answer> reply,
                     int prompt,
                     base::TimeDelta validity,
-                    Authenticated then) {
+                    Authenticated<Answer> then) {
   Profile* profile = session.profile();
   Reauth(profile, device_reauth::DeviceAuthSource::kPasswordManager,
          l10n_util::GetStringUTF16(prompt), validity,
          base::BindOnce(
-             [](Session session, Reply reply, Authenticated then,
-                bool authenticated) {
+             [](Session session, ReplyOf<Answer> reply,
+                Authenticated<Answer> then, bool authenticated) {
                if (!session.alive()) {
                  return reply.Error("closed");
                }
@@ -255,12 +264,15 @@ using Check =
 
 // Replies {ok} once |landed| holds for the list, or an error after
 // kSettleChecks: the store didn't take the change.
-void Settle(Session session, Reply reply, Check landed, int checks_left) {
+void Settle(Session session,
+            ReplyOf<calls::Done> reply,
+            Check landed,
+            int checks_left) {
   WithList(
       std::move(session), std::move(reply),
       base::BindOnce(
-          [](Check landed, int checks_left, Session session, Reply reply,
-             const Entries& entries) {
+          [](Check landed, int checks_left, Session session,
+             ReplyOf<calls::Done> reply, const Entries& entries) {
             if (landed.Run(session.delegate.get(), entries)) {
               return reply.Ok();
             }
@@ -304,74 +316,70 @@ Check Gone(std::string origin, std::string username) {
       std::move(origin), std::move(username));
 }
 
-std::optional<std::u16string> OptionalUTF16(const std::string* text) {
-  return text ? std::optional<std::u16string>(base::UTF8ToUTF16(*text))
-              : std::nullopt;
-}
-
 }  // namespace
 }  // namespace bay
 
-using bay::Call;
 using bay::Entries;
-using bay::Reply;
+using bay::ReplyOf;
 using bay::Session;
+using bay::calls::Done;
+using bay::calls::ExportEnded;
+using bay::calls::Origins;
+using bay::calls::PasswordRevealed;
+using bay::calls::Passwords;
+using bay::calls::PasswordsUnlocked;
 
-#define NN_PASSWORDS_OPEN()                                  \
-  Call call(profile_dir, args_json, reply, context);         \
-  if (!call) {                                               \
-    return;                                                  \
-  }                                                          \
-  std::optional<Session> session = bay::Open(call);    \
-  if (!session) {                                            \
-    return call.TakeReply().Error("no password manager");    \
+#define NN_PASSWORDS_OPEN()                                    \
+  std::optional<Session> session = bay::Open(call.profile()); \
+  if (!session) {                                              \
+    return call.TakeReply().Error("no password manager");      \
   }
 
-NN_ENGINE_CALL(nn_passwords_list) {
+NN_ENGINE_SERVICE(nn_passwords_list, PasswordsList) {
   NN_PASSWORDS_OPEN();
   bay::WithList(
       std::move(*session), call.TakeReply(),
-      base::BindOnce([](Session, Reply reply, const Entries& entries) {
-        base::ListValue list;
+      base::BindOnce([](Session, ReplyOf<Passwords> reply, const Entries& entries) {
+        Passwords answer;
         for (const auto& entry : entries) {
           if (entry.is_passkey) {
             continue;
           }
-          list.Append(base::DictValue()
-                          .Set("origin", bay::OriginOf(entry))
-                          .Set("username", entry.username));
+          bay::calls::SavedLogin& login = answer.passwords.emplace_back();
+          login.origin = bay::OriginOf(entry);
+          login.username = entry.username;
         }
-        reply.Send(base::DictValue().Set("passwords", std::move(list)));
+        reply.Send(std::move(answer));
       }));
 }
 
-NN_ENGINE_CALL(nn_passwords_unlock) {
+NN_ENGINE_SERVICE(nn_passwords_unlock, PasswordsUnlock) {
   NN_PASSWORDS_OPEN();
   bay::WithList(
       std::move(*session), call.TakeReply(),
-      base::BindOnce([](Session session, Reply reply, const Entries& entries) {
+      base::BindOnce([](Session session, ReplyOf<PasswordsUnlocked> reply, const Entries& entries) {
         const bool any = std::ranges::any_of(
             entries, [](const auto& entry) { return !entry.is_passkey; });
         if (!any) {
-          return reply.Send(base::DictValue().Set("unlocked", true));
+          return reply.Send({.unlocked = true});
         }
         bay::Reauthenticate(
             std::move(session), std::move(reply),
             IDS_PASSWORDS_PAGE_AUTHENTICATION_PROMPT_BIOMETRIC_SUFFIX,
             password_manager::constants::kPasswordManagerAuthValidity,
-            base::BindOnce([](Session, Reply reply, bool unlocked) {
-              reply.Send(base::DictValue().Set("unlocked", unlocked));
+            base::BindOnce([](Session, ReplyOf<PasswordsUnlocked> reply, bool unlocked) {
+              reply.Send({.unlocked = unlocked});
             }));
       }));
 }
 
-NN_ENGINE_CALL(nn_passwords_reveal) {
+NN_ENGINE_SERVICE(nn_passwords_reveal, PasswordsReveal) {
   NN_PASSWORDS_OPEN();
   bay::WithList(
       std::move(*session), call.TakeReply(),
       base::BindOnce(
           [](std::string origin, std::string username, Session session,
-             Reply reply, const Entries& entries) {
+             ReplyOf<PasswordRevealed> reply, const Entries& entries) {
             const auto* entry = bay::Find(entries, origin, username);
             if (!entry) {
               return reply.Error("No such password");
@@ -383,38 +391,35 @@ NN_ENGINE_CALL(nn_passwords_reveal) {
                 IDS_PASSWORDS_PAGE_AUTHENTICATION_PROMPT_BIOMETRIC_SUFFIX,
                 password_manager::constants::kPasswordManagerAuthValidity,
                 base::BindOnce(
-                    [](int id, Session session, Reply reply,
+                    [](int id, Session session, ReplyOf<PasswordRevealed> reply,
                        bool authenticated) {
                       std::optional<password_manager::CredentialUIEntry>
                           credential;
                       if (authenticated) {
                         credential = session.delegate->GetCredentialFromId(id);
                       }
-                      base::DictValue result;
+                      PasswordRevealed answer;
                       if (credential) {
-                        result.Set("password", credential->password.value());
-                      } else {
-                        result.Set("password", base::Value());
+                        answer.password =
+                            base::UTF16ToUTF8(credential->password.value());
                       }
-                      reply.Send(std::move(result));
+                      reply.Send(std::move(answer));
                     },
                     entry->id));
           },
-          call.String("origin"), call.String("username")));
+          std::move(call->origin), std::move(call->username)));
 }
 
-NN_ENGINE_CALL(nn_passwords_add) {
+NN_ENGINE_SERVICE(nn_passwords_add, PasswordsAdd) {
   NN_PASSWORDS_OPEN();
-  const std::string origin = call.String("origin");
-  const std::string password = call.String("password");
-  if (origin.empty() || password.empty()) {
+  if (call->origin.empty() || call->password.empty()) {
     return call.TakeReply().Error("origin and password required");
   }
   bay::WithList(
       std::move(*session), call.TakeReply(),
       base::BindOnce(
           [](std::string origin, std::string username, std::string password,
-             Session session, Reply reply, const Entries&) {
+             Session session, ReplyOf<Done> reply, const Entries&) {
             if (!session.delegate->AddPassword(
                     origin, base::UTF8ToUTF16(username),
                     base::UTF8ToUTF16(password), /*note=*/u"",
@@ -427,18 +432,19 @@ NN_ENGINE_CALL(nn_passwords_add) {
                 bay::Saved(origin, username, base::UTF8ToUTF16(password)),
                 bay::kSettleChecks);
           },
-          origin, call.String("username"), password));
+          std::move(call->origin), std::move(call->username),
+          std::move(call->password)));
 }
 
-NN_ENGINE_CALL(nn_passwords_update) {
+NN_ENGINE_SERVICE(nn_passwords_update, PasswordsUpdate) {
   NN_PASSWORDS_OPEN();
   bay::WithList(
       std::move(*session), call.TakeReply(),
       base::BindOnce(
           [](std::string origin, std::string username,
              std::optional<std::string> new_username,
-             std::optional<std::u16string> new_password, Session session,
-             Reply reply, const Entries& entries) {
+             std::optional<std::string> new_password, Session session,
+             ReplyOf<Done> reply, const Entries& entries) {
             const auto* entry = bay::Find(entries, origin, username);
             if (!entry) {
               return reply.Error("No such password");
@@ -450,8 +456,8 @@ NN_ENGINE_CALL(nn_passwords_update) {
                 password_manager::constants::kPasswordManagerAuthValidity,
                 base::BindOnce(
                     [](int id, std::string origin, std::string username,
-                       std::optional<std::u16string> new_password,
-                       Session session, Reply reply, bool authenticated) {
+                       std::optional<std::string> new_password,
+                       Session session, ReplyOf<Done> reply, bool authenticated) {
                       if (!authenticated) {
                         return reply.Error("Not authenticated");
                       }
@@ -462,33 +468,34 @@ NN_ENGINE_CALL(nn_passwords_update) {
                       change.id = id;
                       change.username = username;
                       if (new_password) {
-                        change.password = base::UTF16ToUTF8(*new_password);
+                        change.password = *new_password;
                       }
                       if (!session.delegate->ChangeCredential(change)) {
                         return reply.Error("Couldn’t change the password");
                       }
                       bay::Settle(
                           std::move(session), std::move(reply),
-                          bay::Saved(origin, username, new_password),
+                          bay::Saved(
+                              origin, username,
+                              new_password ? std::optional(base::UTF8ToUTF16(
+                                                 *new_password))
+                                           : std::nullopt),
                           bay::kSettleChecks);
                     },
                     entry->id, origin, new_username.value_or(username),
                     new_password));
           },
-          call.String("origin"), call.String("username"),
-          call.args().FindString("newUsername")
-              ? std::optional<std::string>(call.String("newUsername"))
-              : std::nullopt,
-          bay::OptionalUTF16(call.args().FindString("newPassword"))));
+          std::move(call->origin), std::move(call->username),
+          std::move(call->new_username), std::move(call->new_password)));
 }
 
-NN_ENGINE_CALL(nn_passwords_remove) {
+NN_ENGINE_SERVICE(nn_passwords_remove, PasswordsRemove) {
   NN_PASSWORDS_OPEN();
   bay::WithList(
       std::move(*session), call.TakeReply(),
       base::BindOnce(
           [](std::string origin, std::string username, Session session,
-             Reply reply, const Entries& entries) {
+             ReplyOf<Done> reply, const Entries& entries) {
             const auto* entry = bay::Find(entries, origin, username);
             if (!entry) {
               return reply.Ok();
@@ -498,35 +505,35 @@ NN_ENGINE_CALL(nn_passwords_remove) {
                               bay::Gone(origin, username),
                               bay::kSettleChecks);
           },
-          call.String("origin"), call.String("username")));
+          std::move(call->origin), std::move(call->username)));
 }
 
-NN_ENGINE_CALL(nn_passwords_exceptions) {
+NN_ENGINE_SERVICE(nn_passwords_exceptions, PasswordsExceptions) {
   NN_PASSWORDS_OPEN();
   base::WeakPtr<extensions::PasswordsPrivateDelegate> delegate =
       session->delegate;
   delegate->GetPasswordExceptionsList(base::BindOnce(
-      [](Session, Reply reply,
+      [](Session, ReplyOf<Origins> reply,
          const extensions::PasswordsPrivateDelegate::ExceptionEntries&
              exceptions) {
-        base::ListValue origins;
+        Origins answer;
         for (const auto& exception : exceptions) {
           std::string origin = bay::ExceptionOrigin(exception);
           if (!origin.empty()) {
-            origins.Append(std::move(origin));
+            answer.origins.push_back(std::move(origin));
           }
         }
-        reply.Send(base::DictValue().Set("origins", std::move(origins)));
+        reply.Send(std::move(answer));
       },
       std::move(*session), call.TakeReply()));
 }
 
-NN_ENGINE_CALL(nn_passwords_allow) {
+NN_ENGINE_SERVICE(nn_passwords_allow, PasswordsAllow) {
   NN_PASSWORDS_OPEN();
   base::WeakPtr<extensions::PasswordsPrivateDelegate> delegate =
       session->delegate;
   delegate->GetPasswordExceptionsList(base::BindOnce(
-      [](std::string origin, Session session, Reply reply,
+      [](std::string origin, Session session, ReplyOf<Done> reply,
          const extensions::PasswordsPrivateDelegate::ExceptionEntries&
              exceptions) {
         std::vector<int> ids;
@@ -542,30 +549,30 @@ NN_ENGINE_CALL(nn_passwords_allow) {
         }
         reply.Ok();
       },
-      call.String("origin"), std::move(*session), call.TakeReply()));
+      std::move(call->origin), std::move(*session), call.TakeReply()));
 }
 
-NN_ENGINE_CALL(nn_passwords_export) {
+NN_ENGINE_SERVICE(nn_passwords_export, PasswordsExport) {
   NN_PASSWORDS_OPEN();
-  const std::string path = call.String("path");
-  if (!base::FilePath::FromUTF8Unsafe(path).IsAbsolute()) {
+  if (!base::FilePath::FromUTF8Unsafe(call->path).IsAbsolute()) {
     return call.TakeReply().Error("an absolute path required");
   }
   bay::WithList(
       std::move(*session), call.TakeReply(),
       base::BindOnce(
-          [](std::string path, Session session, Reply reply, const Entries&) {
+          [](std::string path, Session session, ReplyOf<ExportEnded> reply, const Entries&) {
             // As Chrome's export: a reauth every time (no validity window).
             bay::Reauthenticate(
                 std::move(session), std::move(reply),
                 IDS_PASSWORDS_PAGE_EXPORT_AUTHENTICATION_PROMPT_BIOMETRIC_SUFFIX,
                 base::TimeDelta(),
                 base::BindOnce(
-                    [](std::string path, Session session, Reply reply,
+                    [](std::string path, Session session, ReplyOf<ExportEnded> reply,
                        bool authenticated) {
                       if (!authenticated) {
-                        return reply.Send(
-                            base::DictValue().Set("status", "reauthFailed"));
+                        ExportEnded answer;
+                        answer.status = "reauthFailed";
+                        return reply.Send(std::move(answer));
                       }
                       session.state->Export(session.delegate.get(),
                                             base::FilePath::FromUTF8Unsafe(path),
@@ -574,5 +581,5 @@ NN_ENGINE_CALL(nn_passwords_export) {
                     },
                     path));
           },
-          path));
+          std::move(call->path)));
 }

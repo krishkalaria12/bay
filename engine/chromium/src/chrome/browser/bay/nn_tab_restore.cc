@@ -191,7 +191,7 @@ std::string NavigationState(const Tab& tab) {
 
 void Take(sessions::TabRestoreService* service,
           const std::string& key,
-          Reply reply) {
+          ReplyOf<calls::ClosedTabState> reply) {
   std::vector<Candidate> candidates;
   for (const auto& entry : service->entries()) {
     Collect(*entry, &candidates);
@@ -204,14 +204,15 @@ void Take(sessions::TabRestoreService* service,
       best = &candidate;
     }
   }
+  calls::ClosedTabState answer;
   if (!best) {
-    return reply.Send(base::DictValue().Set("state", base::Value()));
+    return reply.Send(std::move(answer));
   }
-  std::string state = NavigationState(*best->tab);
+  answer.state = NavigationState(*best->tab);
   if (best->top_level) {
     service->RemoveEntryById(best->tab->id);
   }
-  reply.Send(base::DictValue().Set("state", std::move(state)));
+  reply.Send(std::move(answer));
 }
 
 // Runs |then| once the service has the last session's entries.
@@ -263,28 +264,20 @@ sessions::TabRestoreService* ServiceFor(Profile* profile) {
 
 }  // namespace bay
 
-using bay::Call;
-using bay::Reply;
-
-NN_ENGINE_CALL(nn_tab_restore_take) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_tab_restore_take, TabRestoreTake) {
   sessions::TabRestoreService* service =
       bay::ServiceFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no tab restore service");
   }
-  const std::string key = call.String("key");
-  if (key.empty()) {
+  if (call->key.empty()) {
     return call.TakeReply().Error("no key");
   }
   base::WeakPtr<Profile> profile = call.profile()->GetWeakPtr();
   bay::WhenLoaded::Run(
       service, base::BindOnce(
                    [](base::WeakPtr<Profile> profile, std::string key,
-                      Reply reply) {
+                      bay::ReplyOf<bay::calls::ClosedTabState> reply) {
                      auto* service =
                          profile ? bay::ServiceFor(profile.get()) : nullptr;
                      if (!service) {
@@ -292,39 +285,32 @@ NN_ENGINE_CALL(nn_tab_restore_take) {
                      }
                      bay::Take(service, key, std::move(reply));
                    },
-                   profile, key, call.TakeReply()));
+                   profile, std::move(call->key), call.TakeReply()));
 }
 
-NN_ENGINE_CALL(nn_tab_restore_load) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_tab_restore_load, TabRestoreLoad) {
   sessions::TabRestoreService* service =
       bay::ServiceFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no tab restore service");
   }
   bay::WhenLoaded::Run(
-      service, base::BindOnce([](Reply reply) { reply.Ok(); }, call.TakeReply()));
+      service,
+      base::BindOnce([](bay::ReplyOf<bay::calls::Done> reply) { reply.Ok(); },
+                     call.TakeReply()));
 }
 
-NN_ENGINE_CALL(nn_tab_restore_tag) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  const std::string key = call.String("key");
+NN_ENGINE_SERVICE(nn_tab_restore_tag, TabRestoreTag) {
   content::WebContents* contents = nullptr;
-  if (key.empty() ||
-      !extensions::ExtensionTabUtil::GetTabById(
-          static_cast<int>(call.Double("tab", -1)), call.profile(),
-          /*include_incognito=*/false, &contents) ||
+  if (call->key.empty() ||
+      !extensions::ExtensionTabUtil::GetTabById(call->tab, call.profile(),
+                                                /*include_incognito=*/false,
+                                                &contents) ||
       !contents) {
     return call.TakeReply().Error("no such tab");
   }
   bay::RegisterTabKey();
   bay::TabKeyBinding::CreateForWebContents(contents);
-  bay::TabKeyBinding::FromWebContents(contents)->Bind(key);
+  bay::TabKeyBinding::FromWebContents(contents)->Bind(call->key);
   call.TakeReply().Ok();
 }

@@ -187,28 +187,26 @@ class DownloadsState : public ProfileState {
     }
   }
 
-  void List(Reply reply) const {
-    base::ListValue downloads;
+  void List(ReplyOf<calls::Downloads> reply) const {
+    calls::Downloads answer;
     for (DownloadItem* item : All()) {
-      downloads.Append(Describe(item));
+      answer.downloads.Append(Describe(item));
     }
-    reply.Send(base::DictValue().Set("downloads", std::move(downloads)));
+    reply.Send(std::move(answer));
   }
 
-  void Remove(base::ListValue ids, Reply reply) {
-    base::ListValue missing;
-    for (const base::Value& id : ids) {
-      if (!id.is_string()) {
-        continue;
-      }
-      DownloadItem* item = Find(id.GetString());
+  void Remove(std::vector<std::string> ids,
+              ReplyOf<calls::DownloadsMissing> reply) {
+    calls::DownloadsMissing answer;
+    for (std::string& id : ids) {
+      DownloadItem* item = Find(id);
       if (!item) {
-        missing.Append(id.GetString());
+        answer.missing.push_back(std::move(id));
       } else if (item->GetState() != DownloadItem::IN_PROGRESS) {
         item->Remove();
       }
     }
-    reply.Send(base::DictValue().Set("missing", std::move(missing)));
+    reply.Send(std::move(answer));
   }
 
   std::vector<DownloadItem*> All() const {
@@ -469,9 +467,9 @@ void Watch::OnProfileWillBeDestroyed(Profile* profile) {
 }
 
 // The call's download, or replies with an error.
-DownloadItem* DownloadFor(Call& call) {
-  DownloadItem* item =
-      StateFor<DownloadsState>(call.profile()).Find(call.String("id"));
+template <typename Args>
+DownloadItem* DownloadFor(ServiceCall<Args>& call) {
+  DownloadItem* item = StateFor<DownloadsState>(call.profile()).Find(call->id);
   if (!item) {
     call.TakeReply().Error("no such download");
   }
@@ -481,43 +479,27 @@ DownloadItem* DownloadFor(Call& call) {
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_downloads_list) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_downloads_list, DownloadsList) {
   auto& state = bay::StateFor<bay::DownloadsState>(call.profile());
   state.WhenLoaded(base::BindOnce(&bay::DownloadsState::List,
                                   base::Unretained(&state), call.TakeReply()));
 }
 
-NN_ENGINE_CALL(nn_downloads_cancel) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_downloads_cancel, DownloadsCancel) {
   if (download::DownloadItem* item = bay::DownloadFor(call)) {
     item->Cancel(/*user_cancel=*/true);
     call.TakeReply().Ok();
   }
 }
 
-NN_ENGINE_CALL(nn_downloads_pause) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_downloads_pause, DownloadsPause) {
   if (download::DownloadItem* item = bay::DownloadFor(call)) {
     item->Pause();
     call.TakeReply().Ok();
   }
 }
 
-NN_ENGINE_CALL(nn_downloads_resume) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_downloads_resume, DownloadsResume) {
   if (download::DownloadItem* item = bay::DownloadFor(call)) {
     if (!item->CanResume()) {
       return call.TakeReply().Error("can't resume");
@@ -527,17 +509,9 @@ NN_ENGINE_CALL(nn_downloads_resume) {
   }
 }
 
-NN_ENGINE_CALL(nn_downloads_remove) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  const base::ListValue* ids = call.args().FindList("ids");
-  if (!ids) {
-    return call.TakeReply().Error("no ids");
-  }
+NN_ENGINE_SERVICE(nn_downloads_remove, DownloadsRemove) {
   auto& state = bay::StateFor<bay::DownloadsState>(call.profile());
   state.WhenLoaded(base::BindOnce(&bay::DownloadsState::Remove,
-                                  base::Unretained(&state), ids->Clone(),
-                                  call.TakeReply()));
+                                  base::Unretained(&state),
+                                  std::move(call->ids), call.TakeReply()));
 }

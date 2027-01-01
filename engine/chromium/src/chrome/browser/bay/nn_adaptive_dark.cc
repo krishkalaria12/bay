@@ -43,18 +43,14 @@ bool AdaptsWebContents(content::WebContents* contents) {
   return adaptive_dark::Adapts(CurrentPolicy(), url.scheme(), url.host());
 }
 
-// The call's policy: booleans only, and at most kMaxSites hosts.
-adaptive_dark::Policy PolicyFrom(const base::DictValue& args) {
+// The call's policy, with at most kMaxSites hosts.
+adaptive_dark::Policy PolicyFrom(const calls::AdaptiveDarkSet& args) {
   adaptive_dark::Policy policy;
-  policy.dark = args.FindBool("dark").value_or(false);
-  policy.everywhere = args.FindBool("everywhere").value_or(false);
-  const base::DictValue* sites = args.FindDict("sites");
-  if (!sites) {
-    return policy;
-  }
-  for (const auto [host, value] : *sites) {
-    if (value.is_bool() && adaptive_dark::TakesSite(policy, host)) {
-      policy.sites.emplace(host, value.GetBool());
+  policy.dark = args.dark;
+  policy.everywhere = args.everywhere;
+  for (const auto& [host, dark] : args.sites) {
+    if (adaptive_dark::TakesSite(policy, host)) {
+      policy.sites.emplace(host, dark);
     }
   }
   return policy;
@@ -81,28 +77,20 @@ std::vector<content::WebContents*> LivePages() {
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_adaptive_dark_set) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  bay::CurrentPolicy() = bay::PolicyFrom(call.args());
+NN_ENGINE_SERVICE(nn_adaptive_dark_set, AdaptiveDarkSet) {
+  bay::CurrentPolicy() = bay::PolicyFrom(*call);
   g_bay_adaptive_dark_web_content = &bay::AdaptsWebContents;
   // Only the pages whose answer changed get their preferences again.
-  int adapted = 0;
-  int changed = 0;
+  bay::calls::AdaptiveDarkApplied answer;
   for (content::WebContents* contents : bay::LivePages()) {
     const bool adapts = bay::AdaptsWebContents(contents);
-    adapted += adapts ? 1 : 0;
+    answer.adapted += adapts ? 1 : 0;
     if (contents->GetOrCreateWebPreferences().force_dark_mode_enabled !=
         adapts) {
       contents->OnWebPreferencesChanged();
-      ++changed;
+      ++answer.changed;
     }
   }
-  call.TakeReply().Send(
-      base::DictValue()
-          .Set("adapted", adapted)
-          .Set("changed", changed)
-          .Set("sites", static_cast<int>(bay::CurrentPolicy().sites.size())));
+  answer.sites = static_cast<int>(bay::CurrentPolicy().sites.size());
+  call.TakeReply().Send(std::move(answer));
 }

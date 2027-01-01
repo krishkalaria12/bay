@@ -6,7 +6,7 @@
 //
 //   nn_autofill_addresses     {} -> {addresses: [{id, name, organization,
 //       street, city, state, postalCode, country, phone, email}]} (empty
-//       fields left out)
+//       fields null)
 //   nn_autofill_save_address  {address: {id?, <fields above>}} -> {id}
 //   nn_autofill_cards         {} -> {cards: [{id, name?, network, last4,
 //       expMonth?, expYear?}]}; network: visa, mastercard, amex, discover,

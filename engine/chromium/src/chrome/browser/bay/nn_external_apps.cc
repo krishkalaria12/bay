@@ -1,7 +1,9 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/nn_external_apps.h"
 
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "build/build_config.h"
 #include "chrome/browser/bay/nn_external_apps_platform.h"
@@ -18,30 +20,38 @@ namespace bay {
 namespace {
 const char* const kPairs = prefs::kProtocolHandlerPerOriginAllowedProtocols;
 
-base::ListValue ResolveAllowances(base::ListValue allowances) {
-  for (auto& allowance : allowances) {
-    auto& entry = allowance.GetDict();
-    entry.Merge(AppForScheme(*entry.FindString("scheme")));
+using Allowances = std::vector<calls::ExternalApp>;
+
+Allowances ResolveAllowances(Allowances allowances) {
+  for (calls::ExternalApp& allowance : allowances) {
+    const base::DictValue found = AppForScheme(allowance.scheme);
+    if (const std::string* app = found.FindString("app")) {
+      allowance.app = *app;
+    }
+    if (const std::string* icon = found.FindString("icon")) {
+      allowance.icon = *icon;
+    }
   }
   return allowances;
 }
 
-void SendAllowances(Reply reply, base::ListValue allowances) {
-  reply.Send(base::DictValue().Set("allowances", std::move(allowances)));
+void SendAllowances(ReplyOf<calls::ExternalApps> reply, Allowances allowances) {
+  calls::ExternalApps answer;
+  answer.allowances = std::move(allowances);
+  reply.Send(std::move(answer));
 }
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_external_apps_allowances) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) return;
-  base::ListValue allowances;
+NN_ENGINE_SERVICE(nn_external_apps_allowances, ExternalAppsAllowances) {
+  bay::Allowances allowances;
   for (const auto [origin, schemes] : call.profile()->GetPrefs()->GetDict(bay::kPairs)) {
     if (!schemes.is_dict()) continue;
     for (const auto [scheme, allowed] : schemes.GetDict()) {
       if (allowed.is_bool() && allowed.GetBool()) {
-        allowances.Append(base::DictValue().Set("origin", origin)
-                              .Set("scheme", scheme));
+        bay::calls::ExternalApp& allowance = allowances.emplace_back();
+        allowance.origin = origin;
+        allowance.scheme = scheme;
       }
     }
   }
@@ -58,11 +68,9 @@ NN_ENGINE_CALL(nn_external_apps_allowances) {
 #endif
 }
 
-NN_ENGINE_CALL(nn_external_apps_remove) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) return;
-  const std::string origin = call.String("origin");
-  const std::string scheme = call.String("scheme");
+NN_ENGINE_SERVICE(nn_external_apps_remove, ExternalAppsRemove) {
+  const std::string& origin = call->origin;
+  const std::string& scheme = call->scheme;
   if (origin.empty() || scheme.empty()) {
     return call.TakeReply().Error("origin and scheme required");
   }

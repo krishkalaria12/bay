@@ -238,8 +238,9 @@ class SiteSettingsState : public ProfileState,
 };
 
 // The call's site, or replies with an error.
-GURL SiteFor(Call& call) {
-  GURL site = SiteOf(call.String("origin"));
+template <typename Args>
+GURL SiteFor(ServiceCall<Args>& call) {
+  GURL site = SiteOf(call->origin);
   if (!site.is_valid()) {
     call.TakeReply().Error("origin must be an http(s) origin");
   }
@@ -268,33 +269,30 @@ bool OfSite(const net::CanonicalCookie& cookie, const GURL& site) {
 // The origin's storage, through an origin filter: with a storage key alone the
 // partition filters only some kinds, and ends every device-bound session in the
 // profile (Google's sign-in among them) whatever the site.
-void ClearSiteStorage(Reply reply,
+void ClearSiteStorage(ReplyOf<calls::SiteDataCleared> reply,
                       base::WeakPtr<Profile> profile,
                       const GURL& site,
                       int cookies) {
   if (!profile) {
-    return reply.Send(
-        base::DictValue().Set("cookies", cookies).Set("storage", false));
+    return reply.Send({.cookies = cookies, .storage = false});
   }
   profile->GetDefaultStoragePartition()->ClearDataForOrigin(
       kSiteStorage, site,
       base::BindOnce(
-          [](Reply reply, int cookies) {
-            reply.Send(
-                base::DictValue().Set("cookies", cookies).Set("storage", true));
+          [](ReplyOf<calls::SiteDataCleared> reply, int cookies) {
+            reply.Send({.cookies = cookies, .storage = true});
           },
           std::move(reply), cookies));
 }
 
 // Deletes the site's cookies one by one: Chrome's deletion filters take a
 // host's own cookies only (host_name) or those of one path (url).
-void ClearSiteCookies(Reply reply,
+void ClearSiteCookies(ReplyOf<calls::SiteDataCleared> reply,
                       base::WeakPtr<Profile> profile,
                       const GURL& site,
                       const std::vector<net::CanonicalCookie>& cookies) {
   if (!profile) {
-    return reply.Send(
-        base::DictValue().Set("cookies", false).Set("storage", false));
+    return reply.Send({});
   }
   std::vector<const net::CanonicalCookie*> doomed;
   for (const net::CanonicalCookie& cookie : cookies) {
@@ -308,7 +306,8 @@ void ClearSiteCookies(Reply reply,
   base::RepeatingCallback<void(bool)> barrier = base::BarrierCallback<bool>(
       doomed.size(),
       base::BindOnce(
-          [](Reply reply, base::WeakPtr<Profile> profile, const GURL& site,
+          [](ReplyOf<calls::SiteDataCleared> reply,
+             base::WeakPtr<Profile> profile, const GURL& site,
              std::vector<bool> deleted) {
             const auto count = std::ranges::count(deleted, true);
             ClearSiteStorage(std::move(reply), profile, site,
@@ -326,11 +325,7 @@ void ClearSiteCookies(Reply reply,
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_site_settings_get) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_site_settings_get, SiteSettingsGet) {
   bay::StateFor<bay::SiteSettingsState>(call.profile());
   const GURL site = bay::SiteFor(call);
   if (!site.is_valid()) {
@@ -338,22 +333,18 @@ NN_ENGINE_CALL(nn_site_settings_get) {
   }
   HostContentSettingsMap* map = bay::MapFor(call.profile());
   const std::string origin = bay::Serialize(site);
-  const std::string requested_type = call.String("type");
-  base::DictValue settings;
+  bay::calls::SiteSettings answer;
   auto add = [&](const bay::SettingType& type) {
     if (!bay::Registered(type.type)) {
       return;
     }
-    settings.Set(
-        type.name,
-        base::DictValue()
-            .Set("value", bay::ValueName(
-                              map->GetContentSetting(site, site, type.type)))
-            .Set("isDefault",
-                 !bay::HasExceptionOrigin(map, type.type, origin)));
+    bay::calls::SiteSetting& setting = answer.settings[type.name];
+    setting.value =
+        bay::ValueName(map->GetContentSetting(site, site, type.type));
+    setting.is_default = !bay::HasExceptionOrigin(map, type.type, origin);
   };
-  if (!requested_type.empty()) {
-    const bay::SettingType* only = bay::TypeNamed(requested_type);
+  if (call->kind && !call->kind->empty()) {
+    const bay::SettingType* only = bay::TypeNamed(*call->kind);
     if (!only) {
       return call.TakeReply().Error("unknown type");
     }
@@ -363,26 +354,20 @@ NN_ENGINE_CALL(nn_site_settings_get) {
       add(type);
     }
   }
-  call.TakeReply().Send(base::DictValue().Set("settings", std::move(settings)));
+  call.TakeReply().Send(std::move(answer));
 }
 
-NN_ENGINE_CALL(nn_site_settings_set) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_site_settings_set, SiteSettingsSet) {
   bay::StateFor<bay::SiteSettingsState>(call.profile());
   const GURL site = bay::SiteFor(call);
   if (!site.is_valid()) {
     return;
   }
-  const bay::SettingType* type =
-      bay::TypeNamed(call.String("type"));
+  const bay::SettingType* type = bay::TypeNamed(call->kind);
   if (!type) {
     return call.TakeReply().Error("unknown type");
   }
-  const std::optional<ContentSetting> value =
-      bay::ValueNamed(call.String("value"));
+  const std::optional<ContentSetting> value = bay::ValueNamed(call->value);
   if (!value) {
     return call.TakeReply().Error("unknown value");
   }
@@ -400,11 +385,7 @@ NN_ENGINE_CALL(nn_site_settings_set) {
   call.TakeReply().Ok();
 }
 
-NN_ENGINE_CALL(nn_site_settings_reset) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_site_settings_reset, SiteSettingsReset) {
   bay::StateFor<bay::SiteSettingsState>(call.profile());
   const GURL site = bay::SiteFor(call);
   if (!site.is_valid()) {
@@ -420,33 +401,22 @@ NN_ENGINE_CALL(nn_site_settings_reset) {
   call.TakeReply().Ok();
 }
 
-NN_ENGINE_CALL(nn_site_settings_origins) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_site_settings_origins, SiteSettingsOrigins) {
   bay::StateFor<bay::SiteSettingsState>(call.profile());
   HostContentSettingsMap* map = bay::MapFor(call.profile());
   std::set<std::string> origins;
   for (const bay::SettingType& type : bay::kTypes) {
     origins.merge(bay::ExceptionOrigins(map, type.type));
   }
-  base::ListValue list;
-  for (const std::string& origin : origins) {
-    list.Append(origin);
-  }
-  call.TakeReply().Send(base::DictValue().Set("origins", std::move(list)));
+  bay::calls::Origins answer;
+  answer.origins.assign(origins.begin(), origins.end());
+  call.TakeReply().Send(std::move(answer));
 }
 
-NN_ENGINE_CALL(nn_site_data_clear) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  const GURL site = bay::SiteOf(call.String("origin"));
+NN_ENGINE_SERVICE(nn_site_data_clear, SiteDataClear) {
+  const GURL site = bay::SiteOf(call->origin);
   if (!site.is_valid()) {
-    return call.TakeReply().Send(
-        base::DictValue().Set("cookies", false).Set("storage", false));
+    return call.TakeReply().Send({});
   }
   // The site's cookies, then the origin's storage; nothing of another site's.
   call.profile()

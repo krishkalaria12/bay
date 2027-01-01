@@ -43,7 +43,7 @@ uint64_t MaskFor(std::string_view type) {
 // first it never replies (public/nn_engine.h allows that at shutdown).
 class Done : public content::BrowsingDataRemover::Observer {
  public:
-  Done(content::BrowsingDataRemover* remover, Reply reply)
+  Done(content::BrowsingDataRemover* remover, ReplyOf<calls::Done> reply)
       : reply_(std::move(reply)) {
     observation_.Observe(remover);
   }
@@ -54,15 +54,15 @@ class Done : public content::BrowsingDataRemover::Observer {
     observation_.Reset();
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
-                       [](Reply reply, bool ok) {
-                         reply.Send(base::DictValue().Set("ok", ok));
+                       [](ReplyOf<calls::Done> reply, bool ok) {
+                         reply.Send({.ok = ok});
                        },
                        std::move(reply_), failed_data_types == 0));
     delete this;
   }
 
  private:
-  Reply reply_;
+  ReplyOf<calls::Done> reply_;
   base::ScopedObservation<content::BrowsingDataRemover,
                           content::BrowsingDataRemover::Observer>
       observation_{this};
@@ -71,27 +71,20 @@ class Done : public content::BrowsingDataRemover::Observer {
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_browsing_data_clear) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_browsing_data_clear, BrowsingDataClear) {
   uint64_t mask = 0;
-  if (const base::ListValue* types = call.args().FindList("types")) {
-    for (const base::Value& type : *types) {
-      const uint64_t bits =
-          type.is_string() ? bay::MaskFor(type.GetString()) : 0;
-      if (!bits) {
-        return call.TakeReply().Error("unknown type");
-      }
-      mask |= bits;
+  for (const std::string& type : call->types) {
+    const uint64_t bits = bay::MaskFor(type);
+    if (!bits) {
+      return call.TakeReply().Error("unknown type");
     }
+    mask |= bits;
   }
   if (!mask) {
     return call.TakeReply().Error("types required");
   }
   base::Time begin;  // the beginning of time
-  const double since = call.Double("since");
+  const double since = call->since.value_or(0);
   if (std::isfinite(since) && since > 0) {
     begin = base::Time::FromMillisecondsSinceUnixEpoch(since);
   }
