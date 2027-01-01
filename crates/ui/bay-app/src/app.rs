@@ -24,6 +24,7 @@ use std::time::Duration;
 use bay_engine::api::calls::{AdaptiveDarkSet, DownloadsCancel};
 use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
 use bay_runtime::saver::LaunchProblem;
+use bay_runtime::window_requests::WindowRequests;
 use bay_runtime::{PageEvent, PageOp, PageSpec, Pages, Saver, WindowOp, WindowSpec, Windows};
 use bay_state::store::CreateWindow;
 use bay_state::{Browser, DataDir};
@@ -574,21 +575,12 @@ pub struct Shell {
     cleanup: cleanup::Queue,
     /// The recent tabs still to reopen at launch, and when the next one does.
     reopening: (Vec<String>, f64),
-    /// A window ⌃⇥ asked to show the tab switcher in, and whether it goes backward.
-    pub switcher_request: Option<(String, bool)>,
-    /// Window that requested the All Spaces overview.
-    pub overview_request: Option<String>,
-    /// A window ⌘. gave the sidebar to, for it to take the keyboard.
-    pub focus_sidebar_request: Option<(String, Option<bool>)>,
-    pub expand_tab_search: Option<String>,
-    /// A row a menu asked to rename, for its window to start: (window, row key).
-    pub rename_request: Option<(String, String)>,
+    /// What menus and commands asked of the windows, for each to act on.
+    pub requests: WindowRequests,
     /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
     pub edit_space: Option<(String, String, bool)>,
     /// The bookmark sheet or panel a window shows.
     pub bookmark_dialog: Option<bay_runtime::bookmark_dialog::DialogRequest>,
-    /// ⇧⌘⌫: the window whose History shows Clear Browsing Data.
-    pub clear_data_request: Option<String>,
     /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
     pub settings_request: Option<Option<String>>,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
@@ -647,11 +639,7 @@ impl Shell {
             next_token: 1,
             engine: crate::engine::EngineLink::new(sender.clone()),
             anchors: HashMap::new(),
-            rename_request: None,
-            overview_request: None,
-            focus_sidebar_request: None,
-            expand_tab_search: None,
-            switcher_request: None,
+            requests: Default::default(),
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
             media: Default::default(),
             little_bay: Default::default(),
@@ -662,7 +650,6 @@ impl Shell {
             reopening: (Vec::new(), 0.),
             edit_space: None,
             bookmark_dialog: None,
-            clear_data_request: None,
             settings_request: None,
             appearance: String::new(),
             adaptive_dark_sent: None,
@@ -1508,6 +1495,8 @@ impl Shell {
                 open.chrome.close();
             }
         }
+        self.requests
+            .retain(|window| self.store.windows.contains_key(window));
         self.sync_visibility(cx);
         self.engine.follow_battery_saver(&self.store);
         self.forget_closed(cx);

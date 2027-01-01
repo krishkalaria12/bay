@@ -4,6 +4,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use bay_runtime::sidebar_motion::PEEK_INSET;
+use bay_runtime::window_requests::WindowRequest;
 use bay_theme::design::{Depth, Ground, TextRole, corner};
 use bay_theme::{LookInputs, Theme, theme_for_rc, theme_key};
 use bay_widgets::WindowBackdrop;
@@ -362,53 +363,45 @@ impl BrowserWindow {
         }
     }
 
+    /// Takes what was asked of this window, if it's `wanted`.
+    fn take_request(
+        &self,
+        cx: &mut Context<Self>,
+        wanted: impl Fn(&WindowRequest) -> bool,
+    ) -> Option<WindowRequest> {
+        self.shell
+            .update(cx, |shell, _| shell.requests.take(&self.id, wanted))
+    }
+
     /// The keyboard follows the store: an opened command bar or Find takes it, and a tab switched to gives it to its
     /// page (as in Chrome, so Space reaches the page rather than the row that was clicked). A blank tab switched to opens
     /// the command bar (BlankTabSurface), unless the window opened showing it.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shell.update(cx, |shell, _| {
-            shell
-                .overview_request
-                .take_if(|id| *id == self.id)
-                .is_some()
-        }) {
+        if self
+            .take_request(cx, |r| matches!(r, WindowRequest::Overview))
+            .is_some()
+        {
             self.show_overview(window, cx);
         }
         self.refresh_hints(cx);
         crate::ask::follow(self, window, cx);
         self.follow_closed_find(window, cx);
-        // What a menu or command asked of this window's sidebar: a rename, or the keyboard.
-        let (rename, focus, expand) = self.shell.update(cx, |shell, _| {
-            let rename = shell
-                .rename_request
-                .take_if(|(w, _)| *w == self.id)
-                .map(|(_, key)| key);
-            let focus = shell
-                .focus_sidebar_request
-                .take_if(|(w, _)| *w == self.id)
-                .map(|(_, direction)| direction);
-            let expand = shell
-                .expand_tab_search
-                .take_if(|id| *id == self.id)
-                .is_some();
-            (rename, focus, expand)
-        });
-        if expand {
+        // The rename is taken here, though it starts last: one a region change or an open dialog keeps from starting is
+        // dropped.
+        let rename = self.take_request(cx, |r| matches!(r, WindowRequest::Rename(_)));
+        let expand = self.take_request(cx, |r| matches!(r, WindowRequest::ExpandTabSearch));
+        let focus = self.take_request(cx, |r| matches!(r, WindowRequest::FocusSidebar(_)));
+        if expand.is_some() {
             self.command_bar.update(cx, |bar, cx| bar.expand_tabs(cx));
         }
-        if let Some(direction) = focus {
+        if let Some(WindowRequest::FocusSidebar(direction)) = focus {
             if let Some(reverse) = direction {
                 return self.cycle_region(reverse, window, cx);
             }
             self.focus_tabs(window, cx);
         }
-        let switch = self.shell.update(cx, |shell, _| {
-            shell
-                .switcher_request
-                .take_if(|(w, _)| *w == self.id)
-                .map(|(_, back)| back)
-        });
-        if let Some(backward) = switch {
+        let switch = self.take_request(cx, |r| matches!(r, WindowRequest::SwitchTabs { .. }));
+        if let Some(WindowRequest::SwitchTabs { backward }) = switch {
             self.step_switcher(backward, window, cx);
         }
         self.follow_switcher(window, cx);
@@ -471,7 +464,7 @@ impl BrowserWindow {
         if self.bookmark_dialog.is_some() || self.live_icon.is_some() {
             return;
         }
-        if let Some(key) = rename {
+        if let Some(WindowRequest::Rename(key)) = rename {
             return self.begin_rename(&key, window, cx);
         }
         if self.sidebar.renaming.is_some() || self.sidebar.keyboard_row.is_some() {

@@ -2,6 +2,7 @@
 //! a group's, a folder's, the space's, the sidebar's own and the + menu. Native menus at the pointer; the choice runs
 //! on the store as one sidebar edit, so ⌘Z takes it back.
 
+use bay_runtime::window_requests::WindowRequest;
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, GroupPatch, OpenPane, TabPlacement};
 use bay_widgets::MenuItem;
@@ -1053,7 +1054,7 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
             }
             if choice == "overview" {
                 return shell.update(cx, |shell, cx| {
-                    shell.overview_request = Some(window_id.to_owned());
+                    shell.requests.ask(window_id, WindowRequest::Overview);
                     shell.changed(cx);
                 });
             }
@@ -1276,7 +1277,9 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
 /// Renaming a row from a menu: the window's view starts it.
 fn begin_rename_in(shell: &Entity<Shell>, window_id: &str, key: &str, cx: &mut App) {
     shell.update(cx, |shell, cx| {
-        shell.rename_request = Some((window_id.to_owned(), key.to_owned()));
+        shell
+            .requests
+            .ask(window_id, WindowRequest::Rename(key.to_owned()));
         shell.changed(cx);
     });
 }

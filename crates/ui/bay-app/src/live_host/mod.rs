@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use bay_live::{FolderKind, LiveError, LiveErrorKind, LiveItem};
 use bay_live_ui::{Host, LiveHost, LiveWindow, now};
+use bay_runtime::window_requests::WindowRequest;
 use futures::future::LocalBoxFuture;
 use gpui::{App, AsyncApp, Context, Entity};
 
@@ -41,7 +42,7 @@ impl LiveHost for ShellHost {
 
     fn rename(&self, window: String, key: String, cx: &mut App) {
         self.0.update(cx, |shell, cx| {
-            shell.rename_request = Some((window, key));
+            shell.requests.ask(&window, WindowRequest::Rename(key));
             shell.changed(cx);
         });
     }

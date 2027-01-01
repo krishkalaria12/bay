@@ -2,7 +2,7 @@
 use crate::{app::Shell, host::ShellHost};
 use bay_core::tidy_downloads::TidyName;
 use bay_parts::page::{Host, PagesHost};
-use bay_runtime::bookmark_dialog::DialogRequest;
+use bay_runtime::{bookmark_dialog::DialogRequest, window_requests::WindowRequest};
 use bay_state::model::Download;
 use gpui::{AnyView, App, AppContext, Entity, Window};
 use std::rc::Rc;
@@ -69,8 +69,8 @@ impl PagesHost for ShellHost {
     fn take_clear_request(&self, window_id: &str, cx: &mut App) -> bool {
         self.0.update(cx, |shell, _| {
             shell
-                .clear_data_request
-                .take_if(|r| r == window_id)
+                .requests
+                .take(window_id, |r| matches!(r, WindowRequest::ClearBrowsingData))
                 .is_some()
         })
     }

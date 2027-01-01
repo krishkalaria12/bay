@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use bay_runtime::window_requests::WindowRequest;
 use gpui::{App, AppContext, Entity, Global};
 use serde_json::{Value, json};
 
@@ -124,7 +125,9 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
                         }
                         if switcher_trace && (frame == 0 || frame == 3) {
                             shell.update(cx, |shell, cx| {
-                                shell.switcher_request = Some((id.clone(), false));
+                                shell
+                                    .requests
+                                    .ask(&id, WindowRequest::SwitchTabs { backward: false });
                                 shell.changed(cx);
                             });
                         }

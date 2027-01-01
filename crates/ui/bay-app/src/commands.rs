@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use bay_runtime::window_requests::WindowRequest;
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, NewTab};
 use bay_widgets::MenuState;
@@ -345,7 +346,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
     if command == "clearBrowsingData" {
         if let Some(w) = shell.store.resolve_window_id(owner) {
             open_internal_page(&mut shell.store, &w, "history");
-            shell.clear_data_request = Some(w);
+            shell.requests.ask(&w, WindowRequest::ClearBrowsingData);
         }
         return;
     }
@@ -828,24 +829,32 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                 Some("nextRegion") => Some(false),
                 _ => None,
             };
-            shell.focus_sidebar_request = Some((window_id.clone(), reverse));
+            shell
+                .requests
+                .ask(&window_id, WindowRequest::FocusSidebar(reverse));
         }
         "renameTab" => {
             if let Some(t) = &tab {
-                shell.rename_request = Some((window_id.clone(), format!("t:{}", t.id)));
+                let key = format!("t:{}", t.id);
+                shell.requests.ask(&window_id, WindowRequest::Rename(key));
             }
         }
         "newSpace" => shell.edit_space = Some((window_id.clone(), String::new(), false)),
         "searchTabs" if b.window_ui.get(&window_id).is_some_and(|ui| ui.panel.open) => {
             // Keep the existing panel and its new-tab group destination intact.
-            shell.expand_tab_search = Some(window_id.clone());
+            shell
+                .requests
+                .ask(&window_id, WindowRequest::ExpandTabSearch);
         }
         "searchTabs" => b.open_search_tabs(&window_id),
         "tabSwitcher" => {
-            shell.switcher_request = Some((window_id.clone(), arg == Some("backward")))
+            let backward = arg == Some("backward");
+            shell
+                .requests
+                .ask(&window_id, WindowRequest::SwitchTabs { backward });
         }
         "openSpaceMenu" => space_menu(shell, &window_id),
-        "showSpaceOverview" => shell.overview_request = Some(window_id.clone()),
+        "showSpaceOverview" => shell.requests.ask(&window_id, WindowRequest::Overview),
         "changeTabIcon" => {
             if let Some(t) = &tab {
                 icon_menu(shell, &window_id, &t.id);
@@ -1330,7 +1339,7 @@ impl PopupReply {
         }
         match self.action {
             PopupAction::Space { current } => match self.choice.as_str() {
-                "overview" => shell.overview_request = Some(self.window),
+                "overview" => shell.requests.ask(&self.window, WindowRequest::Overview),
                 "new" => shell.edit_space = Some((self.window, String::new(), false)),
                 "theme" if shell.store.spaces.contains_key(&current) => {
                     shell.edit_space = Some((self.window, current, true));
