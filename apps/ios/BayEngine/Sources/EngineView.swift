@@ -2,6 +2,26 @@ import BayCore
 import UIKit
 import WebKit
 
+/// What is installed in one WKUserContentController. A new controller starts with no lists or scripts.
+struct AppliedPageContent {
+  private var identifiers: [String] = []
+  private var scriptlets: String?
+
+  mutating func updateRules(_ next: [String]) -> Bool {
+    guard identifiers != next else { return false }
+    identifiers = next
+    return true
+  }
+
+  mutating func updateScriptlets(_ next: String?) -> Bool {
+    // An empty payload still installs the static scripts once. Compare the exact JavaScript bytes.
+    let payload = next ?? ""
+    if let scriptlets, scriptlets.utf8.elementsEqual(payload.utf8) { return false }
+    scriptlets = payload
+    return true
+  }
+}
+
 /// One page view: a `WKWebView` with Bay's navigation policy, content blocking, page requests, swipes, snapshots and
 /// saved tab state. Keep it in the view tree while a tab is open; navigate through its methods. Everything it reports
 /// arrives through `onEvent`.
@@ -240,9 +260,12 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     return "Version/\(version) Mobile/15E148 Safari/604.1"
   }()
 
-  /// The page's scriptlets (`##+js`), set before WebKit creates its document so they run in the page's own world ahead
-  /// of its scripts. Replaced on every main-frame navigation.
+  private var applied = AppliedPageContent()
+
+  /// Set scriptlets before WebKit creates its document so they run ahead of the page's own scripts.
   func applyScriptlets(for url: URL) {
+    let script = BayContentBlocker.shared.scriptlets(for: url)
+    guard applied.updateScriptlets(script) else { return }
     let controller = webView.configuration.userContentController
     controller.removeAllUserScripts()
     if let activity = try? PageScript.watchActivity.source() {
@@ -253,12 +276,13 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     if let backdrop = try? PageScript.imageBackdrop.source() {
       controller.addUserScript(WKUserScript(source: backdrop, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     }
-    guard let script = BayContentBlocker.shared.scriptlets(for: url) else { return }
+    guard let script else { return }
     NSLog("BayContentBlocker: scriptlets for %@: %d chars", url.host ?? "", script.count)
     controller.addUserScript(WKUserScript(source: "try{\(script)}catch(e){}", injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
   }
 
   func setUpWebView() {
+    applied = AppliedPageContent()
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.allowsBackForwardNavigationGestures = swipeMode != .off
@@ -321,9 +345,11 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   func applyContentRules(for url: URL?) {
+    let lists = BayContentBlocker.shared.rules(for: url)
+    guard applied.updateRules(lists.map(\.identifier)) else { return }
     let controller = webView.configuration.userContentController
     controller.removeAllContentRuleLists()
-    for list in BayContentBlocker.shared.rules(for: url) { controller.add(list) }
+    for list in lists { controller.add(list) }
   }
 
   deinit {
