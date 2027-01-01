@@ -198,7 +198,7 @@ impl bay_engine_api::Engine for NativeEngine {
         unsafe {
             host.engine_call.unwrap()(
                 host.host,
-                ffi::Str::new(&call.name),
+                ffi::Str::new(call.name),
                 ffi::Str::new(&call.profile),
                 ffi::Str::new(&args),
                 done,

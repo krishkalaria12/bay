@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use bay_host::{AppHost, HostExt, Toast};
-use bay_platform::services;
+use bay_platform::services::{self, Verb};
 use bay_runtime::translate::{
     self as model, ApplyReply, FollowSchedule, FollowWait, NextReply, Outcome, Sample, Status,
     Translations,
@@ -72,7 +72,8 @@ fn fake() -> bool {
 pub fn available() -> bool {
     *AVAILABLE.get_or_init(|| {
         bay_platform::capabilities::CURRENT.on_device_translation
-            && (fake() || services::ask("translate.available", &json!({})).as_bool() == Some(true))
+            && (fake()
+                || services::ask(Verb::TranslateAvailable, &json!({})).as_bool() == Some(true))
     })
 }
 
@@ -84,10 +85,13 @@ pub fn language_name(language: &str) -> String {
     if let Some(cached) = STATE.with_borrow(|s| s.language_names.get(language).cloned()) {
         return cached;
     }
-    let name = services::ask("translate.languageName", &json!({ "language": language }))
-        .as_str()
-        .unwrap_or(language)
-        .to_owned();
+    let name = services::ask(
+        Verb::TranslateLanguageName,
+        &json!({ "language": language }),
+    )
+    .as_str()
+    .unwrap_or(language)
+    .to_owned();
     STATE.with_borrow_mut(|s| {
         if s.language_names.len() >= 64 {
             s.language_names.clear();
@@ -98,7 +102,7 @@ pub fn language_name(language: &str) -> String {
 }
 
 fn user_languages() -> Vec<String> {
-    strings(&services::ask("translate.userLanguages", &json!({})))
+    strings(&services::ask(Verb::TranslateUserLanguages, &json!({})))
 }
 
 fn strings(value: &Value) -> Vec<String> {
@@ -209,7 +213,7 @@ pub fn wake(tab: &str) {
 
 async fn language(sample: &Sample) -> Option<String> {
     let detected = if let Some(text) = sample.detectable() {
-        bay_platform::services::answer("translate.detect", json!({ "text": text })).await
+        bay_platform::services::answer(Verb::TranslateDetect, json!({ "text": text })).await
     } else {
         Value::Null
     };
@@ -501,7 +505,7 @@ async fn pair_status(source: &str, target: &str) -> String {
         return "installed".to_owned();
     }
     bay_platform::services::answer(
-        "translate.status",
+        Verb::TranslateStatus,
         json!({ "source": source, "target": target }),
     )
     .await
@@ -673,7 +677,7 @@ async fn drain(host: &Host, job: &mut Job, progress: bool, cx: &mut AsyncApp) ->
                     .collect()
             } else {
                 let answer = bay_platform::services::answer(
-                    "translate.blocks",
+                    Verb::TranslateBlocks,
                     json!({ "source": job.source, "target": job.target, "blocks": batch.blocks() }),
                 )
                 .await;
@@ -683,7 +687,7 @@ async fn drain(host: &Host, job: &mut Job, progress: bool, cx: &mut AsyncApp) ->
             if !loose.is_empty() {
                 let texts: Vec<_> = loose.iter().map(|(_, t)| t).collect();
                 let answer = bay_platform::services::answer(
-                    "translate.texts",
+                    Verb::TranslateTexts,
                     json!({ "source": job.source, "target": job.target, "texts": texts }),
                 )
                 .await;
@@ -947,7 +951,7 @@ async fn run(
     }
     if !auto && status == "supported" {
         let answer = bay_platform::services::answer(
-            "translate.prepare",
+            Verb::TranslatePrepare,
             json!({ "source": source, "target": target }),
         )
         .await;

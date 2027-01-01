@@ -10,6 +10,7 @@ mod note;
 mod panes;
 mod search;
 
+use bay_platform::services::{self, Event, Verb};
 use bay_runtime::settings_nav::{Found, Nav, Page, SECTIONS, Setting, moved};
 use bay_runtime::settings_panes::{awake_sites, widevine::Widevine};
 use bay_theme::Theme;
@@ -274,14 +275,14 @@ impl SettingsWindow {
     fn follow_blocker(cx: &mut Context<Self>) {
         use futures::StreamExt;
         let (to, mut changes) = futures::channel::mpsc::unbounded::<bool>();
-        bay_platform::services::subscribe("settings", move |name, _| {
-            if name == "settings.blockerChanged" {
-                let _ = to.unbounded_send(true);
-            } else if name == "settings.colorsChanged" {
-                let _ = to.unbounded_send(false);
-            }
+        let blocker = to.clone();
+        services::subscribe(Event::SettingsBlockerChanged, move |_| {
+            let _ = blocker.unbounded_send(true);
         });
-        bay_platform::services::call("settings.watch", &serde_json::json!({}), |_| ());
+        services::subscribe(Event::SettingsColorsChanged, move |_| {
+            let _ = to.unbounded_send(false);
+        });
+        services::call(Verb::SettingsWatch, &serde_json::json!({}), |_| ());
         cx.spawn(async move |this, cx| {
             while let Some(blocker) = changes.next().await {
                 if this
@@ -323,7 +324,7 @@ impl SettingsWindow {
         .detach();
         Self::follow_blocker(cx);
         bay_runtime::settings_panes::set_local_grouping(|n| {
-            bay_platform::services::ask("settings.grouped", &serde_json::json!({ "n": n }))
+            services::ask(Verb::SettingsGrouped, &serde_json::json!({ "n": n }))
                 .as_str()
                 .map(str::to_owned)
         });

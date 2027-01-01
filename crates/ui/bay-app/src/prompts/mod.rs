@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::platform::prompts as engine;
+use bay_engine::api::calls::{SiteSettingsGet, SiteSettingsSet};
 use bay_runtime::prompts::{
     AutofillAnswer, BlockedPopup, ChooserEvent, DeviceChooser, DialogAnswer, Dialogs,
     ExternalAppAnswer, ExternalAppRequest, Navigated, PagePrompts, PasswordAnswer, PasswordPrompt,
@@ -282,23 +283,19 @@ fn ask_for_popups(
         return;
     };
     let profile = shell.store.engine_profile(&space);
-    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    shell.engine.send(
-        "nn_site_settings_get",
-        &profile,
-        json!({ "origin": origin }),
-        move |answer| {
-            let _ = tx.send(answer);
-        },
-    );
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let service = SiteSettingsGet {
+        origin: origin.to_owned(),
+        kind: None,
+    };
+    shell.engine.ask(&profile, service, move |answer| {
+        let _ = tx.send(answer);
+    });
     let tab = tab_id.to_owned();
     let popup = popup_id.to_owned();
     cx.spawn(async move |shell, cx| {
-        let answer = rx.await.unwrap_or_default();
-        let default = answer
-            .pointer("/settings/popups/isDefault")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
+        let site = rx.await.ok().and_then(Result::ok).unwrap_or_default();
+        let default = (site.settings.get("popups")).is_none_or(|popups| popups.is_default);
         let _ = shell.update(cx, |_, cx| {
             with_state(cx, |s| s.prompts.popup_setting(&tab, &popup, default));
             cx.notify();
@@ -560,12 +557,12 @@ pub fn answer_popups(tab_id: &str, choice: &str, cx: &mut App) {
         if choice == "deny" {
             if let Some(tab) = shell.store.tabs.get(tab_id) {
                 let profile = shell.store.engine_profile(&tab.space_id);
-                shell.engine.send(
-                    "nn_site_settings_set",
-                    &profile,
-                    json!({ "origin": first.origin, "type": "popups", "value": "block" }),
-                    |_| {},
-                );
+                let service = SiteSettingsSet {
+                    origin: first.origin.clone(),
+                    kind: "popups".to_owned(),
+                    value: "block".to_owned(),
+                };
+                shell.engine.ask(&profile, service, |_| {});
             }
         } else if let Some(live) = shell.live(tab_id) {
             for popup in &popups {

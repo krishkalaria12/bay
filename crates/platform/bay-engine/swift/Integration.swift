@@ -10,22 +10,22 @@ public final class BayScripting: NSObject {
 }
 
 func registerIntegrationServices() {
-  MacServices.on("integration.start") { _, reply in
-    ShellScripting.send = { MacServices.emit("integration.command", $0) }
-    ShellScripting.requestState = { MacServices.emit("integration.readScripts") }
+  MacServices.on(.integrationStart) { _, reply in
+    ShellScripting.send = { MacServices.emit(.integrationCommand, $0) }
+    ShellScripting.requestState = { MacServices.emit(.integrationReadScripts) }
     reply(["dockRepaired": !TestInstance.isOne && DockTile.update(add: false)])
   }
-  MacServices.on("integration.scripts") { args, reply in
+  MacServices.on(.integrationScripts) { args, reply in
     ShellScripting.setState(args)
     if TestInstance.isOne { IntegrationStandIn.state["scripts"] = args }
     reply(true)
   }
-  MacServices.on("integration.invalidateScripts") { _, reply in
+  MacServices.on(.integrationInvalidateScripts) { _, reply in
     ShellScripting.invalidateState()
     if TestInstance.isOne { IntegrationStandIn.state["scripts"] = nil }
     reply(true)
   }
-  MacServices.on("integration.publish") { args, reply in
+  MacServices.on(.integrationPublish) { args, reply in
     BayDockMenu.shared.update(args)
     if TestInstance.isOne {
       IntegrationStandIn.state = args
@@ -37,13 +37,13 @@ func registerIntegrationServices() {
     }
     reply(true)
   }
-  MacServices.on("integration.reply") { args, reply in
+  MacServices.on(.integrationReply) { args, reply in
     let id = args["id"] as? String ?? ""
     ShellScripting.reply(id, result: args["result"], error: args["error"] as? String)
     if TestInstance.isOne { IntegrationStandIn.replies[id] = args }
     reply(true)
   }
-  MacServices.on("integration.inspect") { _, reply in
+  MacServices.on(.integrationInspect) { _, reply in
     guard TestInstance.isOne else { return reply(nil) }
     reply([
       "state": IntegrationStandIn.state, "replies": IntegrationStandIn.replies,
@@ -52,7 +52,7 @@ func registerIntegrationServices() {
       "version": BayScripting.scriptVersion,
     ])
   }
-  MacServices.on("integration.iconChanged") { args, reply in
+  MacServices.on(.integrationIconChanged) { args, reply in
     guard !TestInstance.isOne, let id = args["icon"] as? String, let bundle = Bundle.main.bundleIdentifier else { return reply(false) }
     DistributedNotificationCenter.default().postNotificationName(
       .init("\(bundle).AppIconChanged"), object: nil, userInfo: ["icon": id], deliverImmediately: true)
@@ -108,7 +108,7 @@ public final class BayDockMenu: NSObject {
     guard let command = sender.representedObject as? String else { return }
     guard !TestInstance.isOne else { return }
     NSApp.activate()
-    MacServices.emit("integration.dock", ["command": command])
+    MacServices.emit(.integrationDock, ["command": command])
   }
 
   @objc private func selectWindow(_ sender: NSMenuItem) {
@@ -117,7 +117,7 @@ public final class BayDockMenu: NSObject {
     NSApp.activate()
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)
-    MacServices.emit("integration.dock", ["command": "selected"])
+    MacServices.emit(.integrationDock, ["command": "selected"])
   }
 
   @objc private func showAll() {
@@ -131,6 +131,6 @@ public final class BayDockMenu: NSObject {
       window.orderFront(nil)
     }
     current?.makeKeyAndOrderFront(nil)
-    MacServices.emit("integration.dock", ["command": "showAll"])
+    MacServices.emit(.integrationDock, ["command": "showAll"])
   }
 }

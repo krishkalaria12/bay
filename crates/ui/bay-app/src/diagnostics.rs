@@ -1,6 +1,8 @@
 //! Main-thread instrumentation. Delayed work is tied to its original consent
 //! period by replacing the receiver when sharing or the install ID changes.
+use crate::platform::service_engine;
 use crate::{app, platform::diagnostics as native, telemetry};
+use bay_engine::api::calls::{TelemetrySetPeriod, TelemetryTake};
 use bay_runtime::lifecycle::{Pressure, System};
 use bay_telemetry::{
     crash,
@@ -442,11 +444,11 @@ pub fn period_changed(epoch: Option<u64>, cursor: f64) {
         }
     }
     let now = chrono::Utc::now().timestamp_millis() as f64;
-    engine_call(
-        "nn_telemetry_set_period",
-        json!({"epoch":epoch.unwrap_or(0).to_string(),"since_ms":now}),
-        |_| {},
-    );
+    let period = TelemetrySetPeriod {
+        epoch: epoch.unwrap_or(0).to_string(),
+        since_ms: now,
+    };
+    bay_engine::api::ask(&service_engine(), "", period, |_| {});
     // Never ingest an incident from before an opt-in. A restart with the same
     // consent epoch continues scanning from its saved cursor.
     if initial && epoch.is_some() && cursor > 0. && cursor < now {
@@ -524,17 +526,6 @@ fn app_report_fixture() -> Option<std::path::PathBuf> {
     std::env::var_os("BAY_DATA_DIR").map(|p| std::path::PathBuf::from(p).join("DiagnosticReports"))
 }
 
-fn engine_call(name: &str, args: Value, reply: impl FnOnce(Value) + 'static) {
-    bay_engine::api::call(
-        &crate::platform::service_engine(),
-        bay_engine::api::Call {
-            name: name.to_owned(),
-            profile: String::new(),
-            args,
-        },
-        Box::new(reply),
-    );
-}
 fn take_engine(force: bool) {
     let Some(epoch) = STATE.with_borrow_mut(|s| {
         let epoch = s.epoch?;
@@ -546,32 +537,32 @@ fn take_engine(force: bool) {
     }) else {
         return;
     };
-    engine_call(
-        "nn_telemetry_take",
-        json!({"epoch":epoch.to_string()}),
-        move |values| {
-            STATE.with_borrow_mut(|s| {
-                if s.epoch != Some(epoch) {
-                    return;
+    let service = TelemetryTake {
+        epoch: epoch.to_string(),
+    };
+    bay_engine::api::ask(&service_engine(), "", service, move |counts| {
+        let Ok(counts) = counts else {
+            return;
+        };
+        STATE.with_borrow_mut(|s| {
+            if s.epoch != Some(epoch) {
+                return;
+            }
+            let counter = |n: f64| {
+                if n > 0. && n <= u32::MAX as f64 {
+                    n as u64
+                } else {
+                    0
                 }
-                let counter = |key: &str| {
-                    values[key]
-                        .as_f64()
-                        .filter(|n| *n > 0. && *n <= u32::MAX as f64)
-                        .unwrap_or_default() as u64
-                };
-                s.history_queries += counter("history_queries");
-                s.history_query_us += counter("history_query_us");
-                let field = "engine_process_gone";
-                if let Some(n) = values[field]
-                    .as_f64()
-                    .filter(|n| *n > 0. && *n <= u32::MAX as f64)
-                {
-                    s.counts.add(field, n as u64);
-                }
-            });
-        },
-    );
+            };
+            s.history_queries += counter(counts.history_queries);
+            s.history_query_us += counter(counts.history_query_us);
+            let gone = counter(counts.engine_process_gone);
+            if gone > 0 {
+                s.counts.add("engine_process_gone", gone);
+            }
+        });
+    });
 }
 pub fn tick() {
     take_engine(false);

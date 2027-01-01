@@ -315,6 +315,11 @@ pub fn kind_of(d: &Download) -> Option<Filter> {
     } else {
         &d.filename
     };
+    kind_named(name)
+}
+
+/// The kind of file a name's extension says it is.
+pub fn kind_named(name: &str) -> Option<Filter> {
     let ext = name
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())

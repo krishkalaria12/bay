@@ -65,7 +65,7 @@ impl Chrome {
         self.sent.push(job.clone());
         match job {
             Job::Read { .. } => {
-                let tree = self.json(profile);
+                let tree = serde_json::from_value(self.json(profile)).unwrap();
                 if let Some(next) = sync.read_done(b, profile, Some(&tree)) {
                     self.answer(sync, b, profile, next);
                 }

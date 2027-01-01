@@ -20,37 +20,24 @@ SpellcheckCustomDictionary* DictionaryOf(Profile* profile) {
 
 }  // namespace
 
-NN_ENGINE_CALL(nn_spell_words) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_spell_words, SpellWords) {
   SpellcheckCustomDictionary* dictionary = DictionaryOf(call.profile());
   if (!dictionary) {
     return call.TakeReply().Error(
         "Spell checking isn’t available in this profile");
   }
-  base::ListValue words;
-  for (const std::string& word : dictionary->GetWords()) {
-    words.Append(word);
-  }
-  call.TakeReply().Send(base::DictValue()
-                            .Set("words", std::move(words))
-                            .Set("loaded", dictionary->IsLoaded()));
+  const auto& words = dictionary->GetWords();
+  bay::calls::SpellingWords answer;
+  answer.words.assign(words.begin(), words.end());
+  answer.loaded = dictionary->IsLoaded();
+  call.TakeReply().Send(std::move(answer));
 }
 
-NN_ENGINE_CALL(nn_spell_word) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
-  const std::string* raw = call.args().FindString("word");
-  const std::optional<bool> add = call.args().FindBool("add");
-  const std::string word =
-      raw ? std::string(base::TrimWhitespaceASCII(*raw, base::TRIM_ALL))
-          : std::string();
+NN_ENGINE_SERVICE(nn_spell_word, SpellWord) {
+  const std::string word(
+      base::TrimWhitespaceASCII(call->word, base::TRIM_ALL));
   // The dictionary's own limits: one word, no spaces, short enough to keep.
-  if (word.empty() || !add.has_value() ||
+  if (word.empty() ||
       word.size() > spellcheck::kMaxCustomDictionaryWordBytes ||
       !base::IsStringUTF8(word) ||
       word.find_first_of(" \t\r\n") != std::string::npos) {
@@ -61,6 +48,6 @@ NN_ENGINE_CALL(nn_spell_word) {
     return call.TakeReply().Error("The dictionary isn’t loaded yet");
   }
   const bool changed =
-      *add ? dictionary->AddWord(word) : dictionary->RemoveWord(word);
-  call.TakeReply().Send(base::DictValue().Set("changed", changed));
+      call->add ? dictionary->AddWord(word) : dictionary->RemoveWord(word);
+  call.TakeReply().Send({.changed = changed});
 }

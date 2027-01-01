@@ -1,10 +1,12 @@
-//! The app's service verbs ("area.method", as the Swift services name them) on the Chromium host: the host module,
-//! method and positional arguments each verb becomes (engine/chromium/src/chrome/browser/bay/desktop/
-//! native_contracts.g.h), and the host events each area hears back. Portable, so macOS tests check the table.
+//! The app's service verbs (bay-engine-api's verbs.rs) on the Chromium host: the host module, method and positional
+//! arguments each verb becomes (engine/chromium/src/chrome/browser/bay/desktop/native_contracts.g.h), and the host
+//! events that come back as the app's. Portable, so macOS tests check the table.
 //!
 //! A verb with no Windows/Linux backend is [`Route::Unsupported`]: its caller gets null, which every caller already
-//! treats as failure, and `platform::capabilities` turns the matching controls off.
+//! treats as failure, and `platform::capabilities` turns the matching controls off. What's declared for Windows and
+//! Linux has to agree (tests/integration/service_routes.rs).
 
+use bay_engine_api::verbs::{Event, Verb};
 use serde_json::{Value, json};
 
 /// Native reconnect grants a descriptor under the original root alias; null is cancellation.
@@ -98,62 +100,65 @@ fn updater_action(args: &Value) -> Route {
 }
 
 /// The route for `verb` with its Swift-shaped `args` object.
-pub fn route(verb: &str, args: &Value) -> Route {
+pub fn route(verb: Verb, args: &Value) -> Route {
     match verb {
-        "import.begin" | "import.list" | "import.read" | "import.write" | "import.unlock"
-        | "import.forget" | "import.extensions" | "import.extension" | "import.debug" => {
-            Route::Import
-        }
-        "accessibility.start" => host("BayShell", "accessibilityPreferences", json!([])),
+        Verb::ImportBegin
+        | Verb::ImportList
+        | Verb::ImportRead
+        | Verb::ImportWrite
+        | Verb::ImportUnlock
+        | Verb::ImportForget
+        | Verb::ImportExtensions
+        | Verb::ImportExtension
+        | Verb::ImportDebug => Route::Import,
+        Verb::AccessibilityStart => host("BayShell", "accessibilityPreferences", json!([])),
 
-        // Registering a native notification sink still needs extraction from NativeHost.
-        "notifications.start" => Route::Unsupported,
-        "notifications.permission" => host("BayApp", "notificationPermission", json!([])),
-        "notifications.request" => host("BayApp", "requestNotificationPermission", json!([])),
-        "notifications.post" => host("BayApp", "postNotification", json!([args])),
-        "notifications.remove" => host(
+        Verb::NotificationsPermission => host("BayApp", "notificationPermission", json!([])),
+        Verb::NotificationsRequest => host("BayApp", "requestNotificationPermission", json!([])),
+        Verb::NotificationsPost => host("BayApp", "postNotification", json!([args])),
+        Verb::NotificationsRemove => host(
             "BayApp",
             "removeNotifications",
             json!([args["ids"].as_array().cloned().unwrap_or_default()]),
         ),
-        "notifications.openSettings" => Route::Host {
+        Verb::NotificationsOpenSettings => Route::Host {
             call: HostCall::new("BayApp", "openNotificationSettings", json!([])),
             reply: Reply::Fixed(Value::Bool(true)),
         },
 
         // The host starts its updater with the browser; both read the shared state.
-        "updater.state" | "updater.start" => Route::Host {
+        Verb::UpdaterState | Verb::UpdaterStart => Route::Host {
             call: updater_state(),
             reply: Reply::Answer,
         },
-        "updater.action" => updater_action(args),
-        "engine.tabStrips" => host("BayCEF", "tabStrips", json!([])),
-        "engine.tabStripCommand" => host(
+        Verb::UpdaterAction => updater_action(args),
+        Verb::EngineTabStrips => host("BayCEF", "tabStrips", json!([])),
+        Verb::EngineTabStripCommand => host(
             "BayCEF",
             "tabStripCommand",
             json!([args["id"], args["command"]]),
         ),
-        "profiles.deleteData" => host(
+        Verb::ProfilesDeleteData => host(
             "BayCEF",
             "deleteProfileData",
             json!([text(args, "profile")]),
         ),
 
-        "localFiles.inspect" | "localFiles.list" | "localFiles.open" => host(
+        Verb::LocalFilesInspect | Verb::LocalFilesList | Verb::LocalFilesOpen => host(
             "BayLocalFiles",
             match verb {
-                "localFiles.inspect" => "inspect",
-                "localFiles.list" => "list",
+                Verb::LocalFilesInspect => "inspect",
+                Verb::LocalFilesList => "list",
                 _ => "open",
             },
             json!([text(args, "root"), text(args, "relative")]),
         ),
-        "localFiles.reconnect" => host(
+        Verb::LocalFilesReconnect => host(
             "BayLocalFiles",
             "reconnect",
             json!([text(args, "root"), text(args, "kind")]),
         ),
-        "localFiles.drag" => host(
+        Verb::LocalFilesDrag => host(
             "BayLocalFiles",
             "startDrag",
             json!([
@@ -165,27 +170,101 @@ pub fn route(verb: &str, args: &Value) -> Route {
                 }
             ]),
         ),
-        "localFiles.devDrop" => host(
+        Verb::LocalFilesDevDrop => host(
             "BayLocalFiles",
             "devDrop",
             json!([text(args, "window"), args["paths"].clone()]),
         ),
 
-        "sharing.saveText" => host(
+        Verb::SharingSaveText => host(
             "BayShell",
             "saveTextFile",
             json!([text(args, "name"), text(args, "text")]),
         ),
-        "sharing.openText" => host(
+        Verb::SharingOpenText => host(
             "BayShell",
             "openTextFile",
             json!([args["extensions"].as_array().cloned().unwrap_or_default()]),
         ),
-        "sharing.watch" => Route::WatchFolders(strings(&args["paths"])),
+        Verb::SharingWatch => Route::WatchFolders(strings(&args["paths"])),
 
-        "sync.readPasswords" => host("BaySync", "readPasswords", json!([text(args, "profile")])),
+        Verb::SyncReadPasswords => host("BaySync", "readPasswords", json!([text(args, "profile")])),
 
-        _ => Route::Unsupported,
+        // What the app does without, or doesn't ask for: the declaration says why.
+        Verb::AskPageAsk
+        | Verb::AskPageStatus
+        | Verb::CalendarShortDate
+        | Verb::ImportSafariAccess
+        | Verb::ImportSafari
+        | Verb::ImportDiaStatus
+        | Verb::ImportDiaTabs
+        | Verb::ImportOpenDia
+        | Verb::ImportSettings
+        | Verb::IntegrationStart
+        | Verb::IntegrationPublish
+        | Verb::IntegrationScripts
+        | Verb::IntegrationInvalidateScripts
+        | Verb::IntegrationReply
+        | Verb::IntegrationInspect
+        | Verb::IntegrationIconChanged
+        | Verb::LocalFilesGrant
+        | Verb::LocalFilesWatch
+        | Verb::LocalFilesScreenshots
+        | Verb::NotificationsStart
+        | Verb::NotificationsStandIn
+        | Verb::OnboardingReduceMotion
+        | Verb::OnboardingIntro
+        | Verb::OnboardingMute
+        | Verb::OnboardingIntroSkip
+        | Verb::OnboardingIntroStop
+        | Verb::OnboardingSystem
+        | Verb::PagesDateText
+        | Verb::PinnedTileRender
+        | Verb::PluginsStart
+        | Verb::PluginsStop
+        | Verb::PluginsPost
+        | Verb::SettingsIcon
+        | Verb::SettingsGrouped
+        | Verb::SettingsWatch
+        | Verb::SharingFile
+        | Verb::SharingLink
+        | Verb::SharingFolder
+        | Verb::SwitcherCapture
+        | Verb::SwitcherFixture
+        | Verb::SyncKitPdf
+        | Verb::SyncKitPreview
+        | Verb::TidyNamesAvailable
+        | Verb::TidyNamesSuggest
+        | Verb::TidyTabsStatus
+        | Verb::TidyTabsGroup
+        | Verb::TranslateAvailable
+        | Verb::TranslateUserLanguages
+        | Verb::TranslateLanguageName
+        | Verb::TranslateDetect
+        | Verb::TranslateStatus
+        | Verb::TranslateSupportedLanguages
+        | Verb::TranslatePrepare
+        | Verb::TranslateBlocks
+        | Verb::TranslateTexts
+        | Verb::UpdaterLastCheck
+        | Verb::UpdaterFixture
+        | Verb::UpdaterActions
+        | Verb::WebkitStart
+        | Verb::WebkitResolvePermission
+        | Verb::WebkitDownloadCommand
+        | Verb::WebkitResolveExternalApp
+        | Verb::WebkitExternalAppAllowances
+        | Verb::WebkitRemoveExternalAppAllowance
+        | Verb::WebkitEndPrivateSession
+        | Verb::WebkitSitePermissions
+        | Verb::WebkitSetSitePermission
+        | Verb::WebkitClearBrowsingData
+        | Verb::WebkitSetFraudWarnings
+        | Verb::WebkitSetZoom
+        | Verb::WebkitPasskeyAccess
+        | Verb::WebkitRequestPasskeyAccess
+        | Verb::WebkitSiteCookies
+        | Verb::WebkitApplySiteCookies => Route::Unsupported,
     }
 }
 
@@ -425,45 +504,54 @@ pub fn extension_call(method: &str, profile: &str, args: &Value) -> Option<HostC
     Some(HostCall::new("BayExtensions", method, call_args))
 }
 
-/// The host modules whose events an app area hears.
-pub fn event_modules(area: &str) -> &'static [&'static str] {
-    match area {
-        "accessibility" => &["BayShell"],
-        "notifications" | "updater" => &["BayApp"],
-        "sharing" => &["BaySharedFolders"],
-        "engine" => &["BayCEF"],
-        _ => &[],
+/// The host module that sends `event`.
+pub fn event_module(event: Event) -> Option<&'static str> {
+    match event {
+        Event::AccessibilityChanged => Some("BayShell"),
+        Event::EngineTabStrip => Some("BayCEF"),
+        Event::NotificationsResponse | Event::UpdaterChanged => Some("BayApp"),
+        Event::SharingFolderChanged => Some("BaySharedFolders"),
+        Event::IntegrationCommand
+        | Event::IntegrationDock
+        | Event::IntegrationReadScripts
+        | Event::LocalFilesChanged
+        | Event::PluginsExit
+        | Event::PluginsMessage
+        | Event::SettingsBlockerChanged
+        | Event::SettingsColorsChanged
+        | Event::SwitcherInput
+        | Event::UpdaterOpenUrls
+        | Event::WebkitOnDownload
+        | Event::WebkitOnPermission
+        | Event::WebkitOnPermissionDismissed => None,
     }
 }
 
 /// What a host event becomes for the app.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostEvent {
-    /// Deliver this app event ("area.event") with its payload.
-    Deliver(&'static str, Value),
+    /// Deliver this app event with its payload.
+    Deliver(Event, Value),
     /// Ask the host, then deliver its answer as this app event (the updater's pending flag means its state changed).
-    Refresh(HostCall, &'static str),
+    Refresh(HostCall, Event),
 }
 
-/// Translates the host's `event` from `module`; None for events no app area hears.
+/// Translates the host's `event` from `module`; None for events the app doesn't hear.
 pub fn host_event(module: &str, event: &str, payload: Value) -> Option<HostEvent> {
     Some(match (module, event) {
         ("BayShell", "onAppEvent") if payload["type"] == "accessibility" => {
-            HostEvent::Deliver("accessibility.changed", payload)
+            HostEvent::Deliver(Event::AccessibilityChanged, payload)
         }
-        ("BayCEF", "onTabStrip") => HostEvent::Deliver("engine.tabStrip", payload),
+        ("BayCEF", "onTabStrip") => HostEvent::Deliver(Event::EngineTabStrip, payload),
         ("BayApp", "onNotificationResponse") => {
-            HostEvent::Deliver("notifications.response", payload)
+            HostEvent::Deliver(Event::NotificationsResponse, payload)
         }
-        ("BayApp", "onUpdatePending") => HostEvent::Refresh(updater_state(), "updater.changed"),
-        ("BaySharedFolders", "onChange") => HostEvent::Deliver("sharing.folderChanged", payload),
+        ("BayApp", "onUpdatePending") => HostEvent::Refresh(updater_state(), Event::UpdaterChanged),
+        ("BaySharedFolders", "onChange") => {
+            HostEvent::Deliver(Event::SharingFolderChanged, payload)
+        }
         _ => return None,
     })
-}
-
-/// The area an app event belongs to ("updater" for "updater.changed").
-pub fn area(name: &str) -> &str {
-    name.split('.').next().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -481,11 +569,15 @@ mod tests {
     fn notification_posts_pass_the_swift_options_whole() {
         let options = json!({"id": "n1", "title": "Hi", "tabId": "t"});
         assert_eq!(
-            call(route("notifications.post", &options)),
+            call(route(Verb::NotificationsPost, &options)),
             HostCall::new("BayApp", "postNotification", json!([options]))
         );
         assert_eq!(
-            call(route("notifications.remove", &json!({"ids": ["a", "b"]}))).args,
+            call(route(
+                Verb::NotificationsRemove,
+                &json!({"ids": ["a", "b"]})
+            ))
+            .args,
             json!([["a", "b"]])
         );
     }
@@ -493,7 +585,7 @@ mod tests {
     #[test]
     fn opening_notification_settings_answers_true_like_swift() {
         assert_eq!(
-            route("notifications.openSettings", &json!({})),
+            route(Verb::NotificationsOpenSettings, &json!({})),
             Route::Host {
                 call: HostCall::new("BayApp", "openNotificationSettings", json!([])),
                 reply: Reply::Fixed(Value::Bool(true)),
@@ -527,7 +619,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                route("updater.action", &args),
+                route(Verb::UpdaterAction, &args),
                 Route::Host {
                     call: HostCall::new("BayApp", method, call_args),
                     reply: Reply::Then(updater_state()),
@@ -535,7 +627,7 @@ mod tests {
             );
         }
         assert_eq!(
-            route("updater.action", &json!({"action": "?"})),
+            route(Verb::UpdaterAction, &json!({"action": "?"})),
             Route::Unsupported
         );
     }
@@ -544,52 +636,18 @@ mod tests {
     fn local_file_verbs_become_positional_arguments() {
         let args = json!({"root": "/r", "relative": "a/b", "kind": "folder", "pinned": true});
         assert_eq!(
-            call(route("localFiles.list", &args)).args,
+            call(route(Verb::LocalFilesList, &args)).args,
             json!(["/r", "a/b"])
         );
         assert_eq!(
-            call(route("localFiles.reconnect", &args)).args,
+            call(route(Verb::LocalFilesReconnect, &args)).args,
             json!(["/r", "folder"])
         );
-        assert_eq!(call(route("localFiles.drag", &args)).method, "startDrag");
+        assert_eq!(call(route(Verb::LocalFilesDrag, &args)).method, "startDrag");
         assert_eq!(
-            call(route("localFiles.drag", &args)).args,
+            call(route(Verb::LocalFilesDrag, &args)).args,
             json!(["/r", "a/b"])
         );
-    }
-
-    #[test]
-    fn apple_only_verbs_are_unsupported() {
-        for verb in [
-            "translate.available",
-            "tidyTabs.status",
-            "askPage.status",
-            "import.safariAccess",
-            "integration.start",
-            "pinnedTile.render",
-            "plugins.start",
-            "webkit.start",
-            "no.suchVerb",
-        ] {
-            assert_eq!(route(verb, &json!({})), Route::Unsupported, "{verb}");
-        }
-    }
-
-    #[test]
-    fn import_verbs_stay_in_process() {
-        for verb in [
-            "import.begin",
-            "import.list",
-            "import.read",
-            "import.write",
-            "import.unlock",
-            "import.forget",
-            "import.extensions",
-            "import.extension",
-            "import.debug",
-        ] {
-            assert_eq!(route(verb, &json!({})), Route::Import, "{verb}");
-        }
     }
 
     #[test]
@@ -604,7 +662,7 @@ mod tests {
         );
         assert!(watch_folders(std::slice::from_ref(&b), std::slice::from_ref(&b)).is_empty());
         assert_eq!(
-            route("sharing.watch", &json!({"paths": ["/a", 3, "/c"]})),
+            route(Verb::SharingWatch, &json!({"paths": ["/a", 3, "/c"]})),
             Route::WatchFolders(vec![a, c])
         );
     }
@@ -747,28 +805,24 @@ mod tests {
         let payload = json!({"path": "/shared"});
         assert_eq!(
             host_event("BaySharedFolders", "onChange", payload.clone()),
-            Some(HostEvent::Deliver("sharing.folderChanged", payload))
+            Some(HostEvent::Deliver(Event::SharingFolderChanged, payload))
         );
         assert_eq!(
             host_event("BayApp", "onUpdatePending", json!({"pending": null})),
-            Some(HostEvent::Refresh(updater_state(), "updater.changed"))
+            Some(HostEvent::Refresh(updater_state(), Event::UpdaterChanged))
         );
         assert_eq!(host_event("BayApp", "onSomethingElse", Value::Null), None);
-        assert_eq!(area("notifications.response"), "notifications");
-        assert_eq!(event_modules("updater"), ["BayApp"]);
-        assert!(event_modules("translate").is_empty());
     }
 
     #[test]
     fn accessibility_preferences_route_and_adapt_app_events() {
         assert_eq!(
-            route("accessibility.start", &json!({})),
+            route(Verb::AccessibilityStart, &json!({})),
             Route::Host {
                 call: HostCall::new("BayShell", "accessibilityPreferences", json!([])),
                 reply: Reply::Answer,
             }
         );
-        assert_eq!(event_modules("accessibility"), ["BayShell"]);
         let prefs = json!({
             "type": "accessibility",
             "reduceMotion": true,
@@ -776,7 +830,7 @@ mod tests {
         });
         assert_eq!(
             host_event("BayShell", "onAppEvent", prefs.clone()),
-            Some(HostEvent::Deliver("accessibility.changed", prefs))
+            Some(HostEvent::Deliver(Event::AccessibilityChanged, prefs))
         );
         assert_eq!(
             host_event(
@@ -786,7 +840,6 @@ mod tests {
             ),
             None
         );
-        assert_eq!(area("accessibility.changed"), "accessibility");
     }
     #[test]
     fn reconnect_distinguishes_native_grants_cancellation_and_invalid_replies() {

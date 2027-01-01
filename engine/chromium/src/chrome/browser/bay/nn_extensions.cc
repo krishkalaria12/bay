@@ -63,56 +63,47 @@ const extensions::ManagementAPIDelegate* ManagementDelegate(Profile* profile) {
       ->GetDelegate();
 }
 
-base::DictValue Entry(const developer::ExtensionInfo& info) {
-  base::ListValue permissions;
+calls::InstalledExtension Entry(const developer::ExtensionInfo& info) {
+  calls::InstalledExtension entry;
+  entry.id = info.id;
+  entry.name = info.name;
+  entry.version = info.version;
+  entry.description = info.description;
+  entry.enabled = info.state == developer::ExtensionState::kEnabled;
+  entry.blocked_by_policy = info.disable_reasons.blocked_by_policy;
+  entry.state = developer::ToString(info.state);
+  entry.icon = info.icon_url;
   for (const auto& permission : info.permissions.simple_permissions) {
-    permissions.Append(permission.message);
+    entry.permissions.push_back(permission.message);
   }
-  base::ListValue sites;
-  base::Value site_access;
   if (const auto& hosts = info.permissions.runtime_host_permissions) {
-    site_access = base::Value(developer::ToString(hosts->host_access));
+    entry.site_access = developer::ToString(hosts->host_access);
     for (const auto& host : hosts->hosts) {
       if (host.granted) {
-        sites.Append(host.host);
+        entry.sites.push_back(host.host);
       }
     }
   }
-  base::ListValue errors;
+  if (info.options_page) {
+    entry.options_url = info.options_page->url;
+  }
+  entry.location = developer::ToString(info.location);
+  entry.path = info.path;
+  if (!info.home_page.url.empty()) {
+    entry.homepage_url = info.home_page.url;
+  }
+  entry.incognito = info.incognito_access.is_active;
+  entry.incognito_allowed = info.incognito_access.is_enabled;
+  entry.file_access = info.file_access.is_active;
+  entry.pinned = info.pinned_to_toolbar.value_or(false);
+  entry.may_modify = info.user_may_modify;
   for (const auto& error : info.manifest_errors) {
-    errors.Append(error.message);
+    entry.errors.push_back(error.message);
   }
   for (const auto& error : info.runtime_errors) {
-    errors.Append(error.message);
+    entry.errors.push_back(error.message);
   }
-  auto optional = [](const std::optional<std::string>& value) {
-    return value ? base::Value(*value) : base::Value();
-  };
-  return base::DictValue()
-      .Set("id", info.id)
-      .Set("name", info.name)
-      .Set("version", info.version)
-      .Set("description", info.description)
-      .Set("enabled", info.state == developer::ExtensionState::kEnabled)
-      .Set("blockedByPolicy", info.disable_reasons.blocked_by_policy)
-      .Set("state", developer::ToString(info.state))
-      .Set("icon", info.icon_url)
-      .Set("permissions", std::move(permissions))
-      .Set("siteAccess", std::move(site_access))
-      .Set("sites", std::move(sites))
-      .Set("optionsUrl", info.options_page ? base::Value(info.options_page->url)
-                                           : base::Value())
-      .Set("location", developer::ToString(info.location))
-      .Set("path", optional(info.path))
-      .Set("homepageUrl", info.home_page.url.empty()
-                              ? base::Value()
-                              : base::Value(info.home_page.url))
-      .Set("incognito", info.incognito_access.is_active)
-      .Set("incognitoAllowed", info.incognito_access.is_enabled)
-      .Set("fileAccess", info.file_access.is_active)
-      .Set("pinned", info.pinned_to_toolbar.value_or(false))
-      .Set("mayModify", info.user_may_modify)
-      .Set("errors", std::move(errors));
+  return entry;
 }
 
 // The tab Chrome's prompts for this profile hang from: the active tab of its
@@ -136,7 +127,7 @@ class ExtensionsState : public ProfileState {
  public:
   explicit ExtensionsState(Profile* profile) : ProfileState(profile) {}
 
-  void List(Reply reply) {
+  void List(ReplyOf<calls::Extensions> reply) {
     auto generator =
         std::make_unique<extensions::ExtensionInfoGenerator>(profile());
     extensions::ExtensionInfoGenerator* raw = generator.get();
@@ -148,7 +139,7 @@ class ExtensionsState : public ProfileState {
   }
 
   // The management API's enable steps after its policy checks.
-  void Enable(const Extension* extension, Reply reply) {
+  void Enable(const Extension* extension, ReplyOf<calls::Done> reply) {
     const std::string id = extension->id();
     if (extensions::ExtensionPrefs::Get(profile())->HasDisableReason(
             id, extensions::disable_reason::DISABLE_UNSUPPORTED_REQUIREMENT)) {
@@ -193,30 +184,30 @@ class ExtensionsState : public ProfileState {
   }
 
   void Listed(int key,
-              Reply reply,
+              ReplyOf<calls::Extensions> reply,
               extensions::ExtensionInfoGenerator::ExtensionInfoList infos) {
     Drop(key);
-    base::ListValue list;
+    calls::Extensions answer;
     for (const auto& info : infos) {
       if (info.type == developer::ExtensionType::kExtension) {
-        base::DictValue entry = Entry(info);
+        calls::InstalledExtension entry = Entry(info);
         const Extension* extension = Find(profile(), info.id);
         if (extension && !info.disable_reasons.blocked_by_policy &&
             info.state != developer::ExtensionState::kEnabled &&
             extensions::ExtensionSystem::Get(profile())
                 ->management_policy()
                 ->MustRemainDisabled(extension, nullptr)) {
-          entry.Set("blockedByPolicy", true);
+          entry.blocked_by_policy = true;
         }
-        list.Append(std::move(entry));
+        answer.extensions.push_back(std::move(entry));
       }
     }
-    reply.Send(base::DictValue().Set("extensions", std::move(list)));
+    reply.Send(std::move(answer));
   }
 
   void RequirementsChecked(int key,
                            std::string id,
-                           Reply reply,
+                           ReplyOf<calls::Done> reply,
                            const extensions::PreloadCheck::Errors& errors) {
     if (!errors.empty()) {
       Drop(key);
@@ -226,7 +217,8 @@ class ExtensionsState : public ProfileState {
     CheckPermissionsIncrease(id, std::move(reply));
   }
 
-  void CheckPermissionsIncrease(const std::string& id, Reply reply) {
+  void CheckPermissionsIncrease(const std::string& id,
+                                ReplyOf<calls::Done> reply) {
     const Extension* extension = Find(profile(), id);
     if (!extension) {
       return reply.Error("No such extension");
@@ -257,7 +249,10 @@ class ExtensionsState : public ProfileState {
     }
   }
 
-  void Prompted(int key, std::string id, Reply reply, bool allowed) {
+  void Prompted(int key,
+                std::string id,
+                ReplyOf<calls::Done> reply,
+                bool allowed) {
     if (kept_.count(key)) {
       Drop(key);
     } else {
@@ -266,7 +261,9 @@ class ExtensionsState : public ProfileState {
     Finish(id, std::move(reply), allowed);
   }
 
-  void Finish(const std::string& id, Reply reply, bool allowed) {
+  void Finish(const std::string& id,
+              ReplyOf<calls::Done> reply,
+              bool allowed) {
     if (!allowed) {
       return reply.Error("The user didn’t re-enable the extension");
     }
@@ -315,24 +312,13 @@ void LiftPolicyBlockIfAllowed(Profile* profile, const std::string& id) {
 }  // namespace
 }  // namespace bay
 
-using bay::Call;
-using bay::Reply;
-
-#define NN_EXTENSIONS_CALL()                         \
-  Call call(profile_dir, args_json, reply, context); \
-  if (!call) {                                       \
-    return;                                          \
-  }
-
-NN_ENGINE_CALL(nn_extensions_list) {
-  NN_EXTENSIONS_CALL();
+NN_ENGINE_SERVICE(nn_extensions_list, ExtensionsList) {
   bay::StateFor<bay::ExtensionsState>(call.profile())
       .List(call.TakeReply());
 }
 
-NN_ENGINE_CALL(nn_extensions_install) {
-  NN_EXTENSIONS_CALL();
-  const std::string path = call.String("path");
+NN_ENGINE_SERVICE(nn_extensions_install, ExtensionsInstall) {
+  const std::string& path = call->path;
   if (!base::FilePath::FromUTF8Unsafe(path).IsAbsolute()) {
     return call.TakeReply().Error("an absolute path required");
   }
@@ -360,7 +346,7 @@ NN_ENGINE_CALL(nn_extensions_install) {
   installer->set_completion_callback(base::BindOnce(
       [](base::WeakPtr<Profile> profile,
          bool scripts, base::ScopedClosureRunner scripts_install,
-         Reply reply,
+         bay::ReplyOf<bay::calls::ExtensionInstalled> reply,
          const extensions::Extension* extension, const base::FilePath&,
          const std::u16string& error) {
         scripts_install.RunAndReset();
@@ -385,7 +371,9 @@ NN_ENGINE_CALL(nn_extensions_install) {
               "installing");
         }
         bay::LiftPolicyBlockIfAllowed(profile.get(), id);
-        reply.Send(base::DictValue().Set("id", id));
+        bay::calls::ExtensionInstalled answer;
+        answer.id = id;
+        reply.Send(std::move(answer));
       },
       profile->GetWeakPtr(),
       scripts, std::move(scripts_install),
@@ -393,11 +381,10 @@ NN_ENGINE_CALL(nn_extensions_install) {
   installer->Load(load_path);
 }
 
-NN_ENGINE_CALL(nn_extensions_set_enabled) {
-  NN_EXTENSIONS_CALL();
+NN_ENGINE_SERVICE(nn_extensions_set_enabled, ExtensionsSetEnabled) {
   Profile* profile = call.profile();
-  const std::string id = call.String("id");
-  const bool enable = call.Bool("enabled");
+  const std::string& id = call->id;
+  const bool enable = call->enabled;
   const extensions::Extension* extension = bay::Find(profile, id);
   if (!extension) {
     return call.TakeReply().Error("No such extension");
@@ -427,10 +414,9 @@ NN_ENGINE_CALL(nn_extensions_set_enabled) {
       extension, call.TakeReply());
 }
 
-NN_ENGINE_CALL(nn_extensions_uninstall) {
-  NN_EXTENSIONS_CALL();
+NN_ENGINE_SERVICE(nn_extensions_uninstall, ExtensionsUninstall) {
   Profile* profile = call.profile();
-  const std::string id = call.String("id");
+  const std::string& id = call->id;
   const extensions::Extension* extension = bay::Find(profile, id);
   if (!extension) {
     return call.TakeReply().Error("No such extension");
@@ -452,9 +438,8 @@ NN_ENGINE_CALL(nn_extensions_uninstall) {
   call.TakeReply().Ok();
 }
 
-NN_ENGINE_CALL(nn_extensions_reload) {
-  NN_EXTENSIONS_CALL();
-  const std::string id = call.String("id");
+NN_ENGINE_SERVICE(nn_extensions_reload, ExtensionsReload) {
+  const std::string& id = call->id;
   if (!bay::Find(call.profile(), id)) {
     return call.TakeReply().Error("No such extension");
   }
@@ -463,15 +448,14 @@ NN_ENGINE_CALL(nn_extensions_reload) {
   call.TakeReply().Ok();
 }
 
-NN_ENGINE_CALL(nn_extensions_configure) {
-  NN_EXTENSIONS_CALL();
+NN_ENGINE_SERVICE(nn_extensions_configure, ExtensionsConfigure) {
   Profile* profile = call.profile();
-  const std::string id = call.String("id");
+  const std::string& id = call->id;
   const extensions::Extension* extension = bay::Find(profile, id);
   if (!extension) {
     return call.TakeReply().Error("No such extension");
   }
-  if (call.args().FindBool("incognito")) {
+  if (call->incognito) {
     if (!bay::UserMayModify(profile, extension)) {
       return call.TakeReply().Error("The extension can’t be changed");
     }
@@ -483,42 +467,45 @@ NN_ENGINE_CALL(nn_extensions_configure) {
   // Pinning first: it needs the extension loaded, and file access and
   // incognito below may reload it (pinning is kept by id across a reload).
   // The rest in developerPrivate.updateExtensionConfiguration's order.
-  if (std::optional<bool> pinned = call.args().FindBool("pinned")) {
+  if (call->pinned) {
     ToolbarActionsModel* model = ToolbarActionsModel::Get(profile);
     if (!model->HasAction(id)) {
       return call.TakeReply().Error(
           "Can’t pin an extension without an action");
     }
-    if (model->IsActionPinned(id) != *pinned) {
-      model->SetActionVisibility(id, *pinned);
+    if (model->IsActionPinned(id) != *call->pinned) {
+      model->SetActionVisibility(id, *call->pinned);
     }
   }
-  if (std::optional<bool> allow = call.args().FindBool("fileAccess")) {
-    extensions::util::SetAllowFileAccess(id, profile, *allow);
+  if (call->file_access) {
+    extensions::util::SetAllowFileAccess(id, profile, *call->file_access);
   }
-  if (std::optional<bool> allow = call.args().FindBool("incognito")) {
-    extensions::util::SetIsIncognitoEnabled(id, profile, *allow);
+  if (call->incognito) {
+    extensions::util::SetIsIncognitoEnabled(id, profile, *call->incognito);
   }
-  if (const std::string* access = call.args().FindString("siteAccess")) {
-    const extensions::Extension* extension = bay::Find(profile, id);
+  if (call->site_access) {
+    // A reload above made it anew.
+    extension = bay::Find(profile, id);
     extensions::PermissionsManager* manager =
         extensions::PermissionsManager::Get(profile);
     if (!extension || !manager->CanAffectExtension(*extension)) {
       return call.TakeReply().Error("Can’t change this extension’s site access");
     }
     extensions::ScriptingPermissionsModifier modifier(profile, extension);
-    if (*access == "onClick") {
-      modifier.SetWithholdHostPermissions(true);
-      modifier.RemoveAllGrantedHostPermissions();
-    } else if (*access == "specificSites") {
-      if (manager->HasBroadGrantedHostPermissions(*extension)) {
-        modifier.RemoveBroadGrantedHostPermissions();
-      }
-      modifier.SetWithholdHostPermissions(true);
-    } else if (*access == "allSites") {
-      modifier.SetWithholdHostPermissions(false);
-    } else {
-      return call.TakeReply().Error("unknown site access");
+    switch (*call->site_access) {
+      case bay::calls::SiteAccess::kOnClick:
+        modifier.SetWithholdHostPermissions(true);
+        modifier.RemoveAllGrantedHostPermissions();
+        break;
+      case bay::calls::SiteAccess::kSpecificSites:
+        if (manager->HasBroadGrantedHostPermissions(*extension)) {
+          modifier.RemoveBroadGrantedHostPermissions();
+        }
+        modifier.SetWithholdHostPermissions(true);
+        break;
+      case bay::calls::SiteAccess::kAllSites:
+        modifier.SetWithholdHostPermissions(false);
+        break;
     }
   }
   call.TakeReply().Ok();

@@ -64,7 +64,7 @@ struct Snapshot {
   base::DictValue local;
   base::DictValue sync;
   base::DictValue grants;
-  base::ListValue warnings;
+  std::vector<std::string> warnings;
   std::string error;
 };
 
@@ -88,13 +88,13 @@ bool ContainsLinks(const base::FilePath& path) {
 
 base::DictValue ReadSnapshot(const base::FilePath& source,
                              const base::FilePath& profile_root,
-                             base::ListValue& warnings) {
+                             std::vector<std::string>& warnings) {
   if (!base::DirectoryExists(source))
     return {};
   const auto canonical = base::MakeAbsoluteFilePath(source);
   if (canonical.empty() || !profile_root.IsParent(canonical) ||
       ContainsLinks(source)) {
-    warnings.Append(
+    warnings.push_back(
         "Settings snapshot skipped: database must stay inside the source "
         "profile without symlinks");
     return {};
@@ -106,7 +106,7 @@ base::DictValue ReadSnapshot(const base::FilePath& source,
                       base::File::FLAG_WRITE | base::File::FLAG_NO_FOLLOW);
   if (!lock.IsValid() ||
       lock.Lock(base::File::LockMode::kExclusive) != base::File::FILE_OK) {
-    warnings.Append(
+    warnings.push_back(
         "Close the source browser and import again to copy its settings");
     return {};
   }
@@ -116,7 +116,7 @@ base::DictValue ReadSnapshot(const base::FilePath& source,
       base::CopyDirectory(source, temp.GetPath().AppendASCII("settings"), true);
   lock.Unlock();
   if (!copied) {
-    warnings.Append("Couldn’t snapshot extension settings");
+    warnings.push_back("Couldn’t snapshot extension settings");
     return {};
   }
   value_store::LeveldbValueStore store("Extensions",
@@ -124,7 +124,7 @@ base::DictValue ReadSnapshot(const base::FilePath& source,
   auto result = store.Get();
   if (!result.status().ok() ||
       result.status().restore_status != value_store::ValueStore::RESTORE_NONE) {
-    warnings.Append(
+    warnings.push_back(
         "Settings snapshot was unreadable or required recovery; skipped");
     return {};
   }
@@ -183,7 +183,7 @@ Snapshot Stage(std::string id,
     result.id = extension->id();
   }
   if (firefox || !crx_file::id_util::IdIsValid(source_id)) {
-    result.warnings.Append(
+    result.warnings.push_back(
         "Firefox settings use a different storage format and were not copied");
     return result;
   }
@@ -223,7 +223,7 @@ Snapshot Stage(std::string id,
 }
 
 struct Job {
-  Job(Reply response,
+  Job(ReplyOf<calls::ExtensionImported> response,
       base::FilePath local_path,
       bool from_store,
       bool originally_enabled,
@@ -233,7 +233,7 @@ struct Job {
         store(from_store),
         enabled(originally_enabled),
         pinned(originally_pinned) {}
-  Reply reply;
+  ReplyOf<calls::ExtensionImported> reply;
   base::FilePath path;
   bool store;
   bool enabled;
@@ -259,7 +259,7 @@ class ImportState : public ProfileState {
              bool enabled,
              bool pinned,
              bool firefox,
-             Reply reply) {
+             ReplyOf<calls::ExtensionImported> reply) {
     for (const auto& [other_key, other] : jobs_) {
       if ((!id.empty() && other->snapshot.id == id) ||
           (other->source_id == source_id && other->source_profile == source)) {
@@ -419,7 +419,7 @@ class ImportState : public ProfileState {
     auto* storage = extensions::StorageFrontend::Get(profile());
     if (!storage->IsStorageEnabled(
             extensions::StorageAreaToSettingsNamespace(area))) {
-      job.snapshot.warnings.Append(
+      job.snapshot.warnings.push_back(
           "This browser has no storage.sync backend; sync settings were not "
           "copied");
       return Next(key, area);
@@ -504,7 +504,7 @@ class ImportState : public ProfileState {
     if (prefs->HasDisableReason(
             job.snapshot.id,
             extensions::disable_reason::DISABLE_PERMISSIONS_INCREASE)) {
-      job.snapshot.warnings.Append(
+      job.snapshot.warnings.push_back(
           "Extension permissions changed or original grants couldn’t be "
           "verified; re-enable it to review permissions");
     }
@@ -522,20 +522,22 @@ class ImportState : public ProfileState {
   }
   void Done(int key, bool installed) {
     Job& job = *jobs_.at(key);
-    auto result = base::DictValue()
-                      .Set("id", job.snapshot.id)
-                      .Set("installed", installed)
-                      .Set("storageImported", job.imported)
-                      .Set("warnings", std::move(job.snapshot.warnings))
-                      .Set("updateMode", job.store ? "store" : "local");
+    bool from_store = job.store;
     if (!installed) {
       const auto* existing =
           extensions::ExtensionRegistry::Get(profile())->GetExtensionById(
               job.snapshot.id, extensions::ExtensionRegistry::EVERYTHING);
       if (existing)
-        result.Set("updateMode", existing->from_webstore() ? "store" : "local");
+        from_store = existing->from_webstore();
     }
-    job.reply.Send(std::move(result));
+    calls::ExtensionImported answer;
+    answer.id = job.snapshot.id;
+    answer.installed = installed;
+    answer.storage_imported = job.imported;
+    answer.warnings = std::move(job.snapshot.warnings);
+    answer.update_mode =
+        from_store ? calls::UpdateMode::kStore : calls::UpdateMode::kLocal;
+    job.reply.Send(std::move(answer));
     jobs_.erase(key);
   }
   void Fail(int key, std::string error) {
@@ -550,10 +552,11 @@ class ImportState : public ProfileState {
       prefs->UpdateExtensionPref(job.snapshot.id, kPending, std::nullopt);
       prefs->UpdateExtensionPref(job.snapshot.id, kProvenance, std::nullopt);
     }
-    job.reply.Send(base::DictValue()
-                       .Set("error", error)
-                       .Set("retainsPath", registered && !job.store &&
-                                               registered->path() == job.path));
+    job.reply.TakeUntyped().Send(
+        base::DictValue()
+            .Set("error", error)
+            .Set("retainsPath", registered && !job.store &&
+                                    registered->path() == job.path));
     jobs_.erase(key);
   }
   std::map<int, std::unique_ptr<Job>> jobs_;
@@ -564,18 +567,15 @@ class ImportState : public ProfileState {
 
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_extensions_import) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call)
-    return;
-  const bool store = call.Bool("store");
-  const bool firefox = call.String("source") == "firefox";
-  const std::string id = call.String("id");
-  const std::string source_id = call.String("sourceId");
+NN_ENGINE_SERVICE(nn_extensions_import, ExtensionsImport) {
+  const bool store = call->store;
+  const bool firefox = call->source == bay::calls::ExtensionSource::kFirefox;
+  const std::string id = call->id.value_or("");
+  const std::string& source_id = call->source_id;
   const base::FilePath source =
-      base::FilePath::FromUTF8Unsafe(call.String("sourceProfilePath"));
+      base::FilePath::FromUTF8Unsafe(call->source_profile_path);
   const base::FilePath path =
-      base::FilePath::FromUTF8Unsafe(call.String("path"));
+      base::FilePath::FromUTF8Unsafe(call->path.value_or(""));
   if (!source.IsAbsolute() || (!store && !path.IsAbsolute()) ||
       (store &&
        (!crx_file::id_util::IdIsValid(id) || (!firefox && id != source_id)))) {
@@ -586,6 +586,6 @@ NN_ENGINE_CALL(nn_extensions_import) {
         "Close the source profile before importing its extensions");
   }
   bay::StateFor<bay::ImportState>(call.profile())
-      .Start(id, source_id, source, path, store, call.Bool("enabled", true),
-             call.Bool("pinned"), firefox, call.TakeReply());
+      .Start(id, source_id, source, path, store, call->enabled, call->pinned,
+             firefox, call.TakeReply());
 }

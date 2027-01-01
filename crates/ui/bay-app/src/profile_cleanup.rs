@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use crate::platform::services;
+use crate::platform::services::{self, Verb};
 use bay_runtime::profile_cleanup::{self as logic, Next};
 use gpui::{Context, Global};
 
@@ -45,7 +45,7 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
                     let (to, answer) = futures::channel::oneshot::channel();
                     cx.update(|_| {
                         services::call(
-                            "profiles.deleteData",
+                            Verb::ProfilesDeleteData,
                             &serde_json::json!({ "profile": profile }),
                             move |value| {
                                 let _ = to.send(value);

@@ -15,6 +15,7 @@ use gpui::{
 
 use super::BrowserWindow;
 use crate::app::{Inbound, Shell, update_store};
+use crate::platform::services::{self, Event, Verb};
 use crate::sidebar;
 
 const WIDTH: f32 = 400.;
@@ -141,7 +142,7 @@ impl RecentRow {
 
 pub(crate) fn start_switcher_capture(shell: &Entity<Shell>, cx: &App) {
     let queue = shell.read(cx).queue();
-    crate::platform::services::subscribe("switcher", move |_, value| {
+    services::subscribe(Event::SwitcherInput, move |value| {
         if let Some(input) = value.as_str() {
             let _ = queue.unbounded_send(Inbound::Switcher(input.to_owned()));
         }
@@ -149,8 +150,8 @@ pub(crate) fn start_switcher_capture(shell: &Entity<Shell>, cx: &App) {
 }
 
 pub(super) fn capture(enabled: bool) {
-    crate::platform::services::call(
-        "switcher.capture",
+    services::call(
+        Verb::SwitcherCapture,
         &serde_json::json!({"enabled": enabled}),
         |_| {},
     );

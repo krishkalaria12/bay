@@ -805,7 +805,7 @@ fn details(
                 continue;
             }
             let (shell, tab) = (shell.clone(), tab_id.to_owned());
-            let current = settings.map(|s| s.value(p.kind).to_owned());
+            let current = settings.map(|s| model::setting_value(s, p.kind).to_owned());
             let choices = p
                 .choices
                 .iter()

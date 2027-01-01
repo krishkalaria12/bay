@@ -1,6 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use bay_core::sync::scope::Adapter;
+use bay_engine_api::calls::{HistoryAdd, HistoryDeleteUrls, PasswordsRemove};
+use bay_engine_api::{Call, Service};
 use bay_state::store::{CreateWindow, HistoryEntry, NewTab};
 use bay_state::{Browser, DataDir, JsNumber};
 use indexmap::{IndexMap, IndexSet};
@@ -10,13 +12,14 @@ use super::devices::device_tabs;
 use super::{
     BookmarksAdapter, BoostsAdapter, HistoryAdapter, PasswordsAdapter, PasswordsState, SavedLogin,
 };
+use crate::tests::engine_answer;
 use crate::{BoostsWork, Host, StoreWork};
 
 struct TestHost {
     store: Mutex<Browser>,
     boosts: Mutex<Map<String, Value>>,
     dir: DataDir,
-    calls: Mutex<Vec<String>>,
+    calls: Mutex<Vec<&'static str>>,
 }
 
 impl TestHost {
@@ -54,9 +57,10 @@ impl Host for TestHost {
         true
     }
 
-    fn engine(&self, name: &str, _profile: &str, _args: Value) -> Value {
-        self.calls.lock().unwrap().push(name.into());
-        json!({})
+    fn engine(&self, call: Call) -> Value {
+        let answer = engine_answer(&call);
+        self.calls.lock().unwrap().push(call.name);
+        answer
     }
 
     fn logins(&self, _profile: &str) -> Option<Vec<SavedLogin>> {
@@ -206,20 +210,20 @@ impl Host for PasswordsHost {
         false
     }
 
-    fn engine(&self, name: &str, _profile: &str, args: Value) -> Value {
-        let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
+    fn engine(&self, call: Call) -> Value {
+        let text = |key: &str| call.args[key].as_str().unwrap_or_default().to_owned();
         let login = (text("origin"), text("username"));
         let mut saved = self.saved.lock().unwrap();
-        if name == "nn_passwords_remove" {
+        if call.name == PasswordsRemove::NAME {
             saved.shift_remove(&login);
-            return json!({});
+            return engine_answer(&call);
         }
         let password = text("password");
         if password.is_empty() || password == self.refused || saved.contains_key(&login) {
             return json!({ "error": "refused" });
         }
         saved.insert(login, password);
-        json!({})
+        engine_answer(&call)
     }
 
     fn logins(&self, _profile: &str) -> Option<Vec<SavedLogin>> {
@@ -365,7 +369,7 @@ fn spaces_sharing_a_profile_sync_one_history() {
     assert!(adapter.apply(&remote, &changed, &|key| sent.get(key).cloned()));
     assert_eq!(
         *host.calls.lock().unwrap(),
-        ["nn_history_add", "nn_history_delete_urls"]
+        [HistoryAdd::NAME, HistoryDeleteUrls::NAME]
     );
     let b = host.store.lock().unwrap();
     for space in ["default", &work] {

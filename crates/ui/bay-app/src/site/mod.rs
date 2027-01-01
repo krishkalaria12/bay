@@ -14,7 +14,9 @@ mod zoom;
 
 use std::time::Duration;
 
-use bay_runtime::site::controls::{self as model, Blocker, SecurityInfo, SiteSettings, origin_of};
+use bay_engine::api::calls::{SiteDataClear, SiteSettings, SiteSettingsGet, SiteSettingsSet};
+use bay_engine::api::{Refused, Service};
+use bay_runtime::site::controls::{self as model, Blocker, Cleared, SecurityInfo, origin_of};
 use bay_runtime::site::{Popover, Reaction, SiteTabs};
 use bay_theme::Theme;
 use gpui::{AnyElement, App, Context, Entity, Global, Window};
@@ -228,22 +230,21 @@ fn when_answered<T: 'static>(
 }
 
 /// Asks the engine (a service call) and hands its answer to `then`.
-fn ask(
+fn ask<S: Service>(
     shell: &Entity<Shell>,
-    name: &str,
     profile: &str,
-    args: Value,
+    service: S,
     cx: &mut App,
-    then: impl FnOnce(Value, &mut App) + 'static,
+    then: impl FnOnce(Result<S::Answer, Refused>, &mut App) + 'static,
 ) {
-    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+    let (tx, rx) = futures::channel::oneshot::channel();
     shell.update(cx, |shell, _| {
-        shell.engine.send(name, profile, args, move |answer| {
+        shell.engine.ask(profile, service, move |answer| {
             let _ = tx.send(answer);
         })
     });
     when_answered(rx, cx, move |a, cx| {
-        then(a.unwrap_or_else(|| json!({ "error": "no answer" })), cx)
+        then(a.unwrap_or_else(|| Err(Refused::unanswered())), cx)
     });
 }
 
@@ -300,25 +301,22 @@ fn read_settings(shell: &Entity<Shell>, tab_id: &str, profile: &str, origin: &st
     let (id, o) = (tab_id.to_owned(), origin.to_owned());
     if shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT {
         let settings = crate::platform::webkit::site_settings(profile, origin);
-        if settings.is_object() {
-            state(cx).tabs.tab(&id).settings = Some((o, SiteSettings(settings)));
+        if let Ok(settings) = serde_json::from_value(settings) {
+            state(cx).tabs.tab(&id).settings = Some((o, SiteSettings { settings }));
             cx.refresh_windows();
         }
         return;
     }
-    ask(
-        shell,
-        "nn_site_settings_get",
-        profile,
-        json!({ "origin": origin }),
-        cx,
-        move |a, cx| {
-            if let Some(settings) = SiteSettings::from_answer(&a) {
-                state(cx).tabs.tab(&id).settings = Some((o, settings));
-                cx.refresh_windows();
-            }
-        },
-    );
+    let service = SiteSettingsGet {
+        origin: origin.to_owned(),
+        kind: None,
+    };
+    ask(shell, profile, service, cx, move |a, cx| {
+        if let Ok(settings) = a {
+            state(cx).tabs.tab(&id).settings = Some((o, settings));
+            cx.refresh_windows();
+        }
+    });
 }
 
 /// A permission chosen (setPermission): written for the site, read back; Sound mutes or unmutes the tab too.
@@ -332,18 +330,15 @@ pub fn set_permission(shell: &Entity<Shell>, tab_id: &str, kind: &str, value: &s
         read_settings(shell, tab_id, &profile, &origin, cx);
         return;
     }
-    let args = json!({ "origin": origin, "type": kind, "value": value });
+    let service = SiteSettingsSet {
+        origin: origin.clone(),
+        kind: kind.to_owned(),
+        value: value.to_owned(),
+    };
     let (shell2, id, p) = (shell.clone(), tab_id.to_owned(), profile.clone());
-    ask(
-        shell,
-        "nn_site_settings_set",
-        &profile,
-        args,
-        cx,
-        move |_, cx| {
-            read_settings(&shell2, &id, &p, &origin, cx);
-        },
-    );
+    ask(shell, &profile, service, cx, move |_, cx| {
+        read_settings(&shell2, &id, &p, &origin, cx);
+    });
     if kind == "sound" {
         let (id, muted) = (tab_id.to_owned(), value == "block");
         crate::app::update_store(shell, cx, |b| b.set_muted(&[id], muted));
@@ -432,7 +427,8 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
             if !target.current(shell2.read(cx)) {
                 return;
             }
-            state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(&a.unwrap_or(Value::Null)));
+            let cleared = Cleared::parse(&a.unwrap_or(Value::Null));
+            state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(cleared));
             shell2.read(cx).tab_command(&id, "reload");
             cx.refresh_windows();
         });
@@ -440,15 +436,15 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
     }
     ask(
         shell,
-        "nn_site_data_clear",
         &profile,
-        json!({ "origin": origin }),
+        SiteDataClear { origin },
         cx,
         move |a, cx| {
             if !target.current(shell2.read(cx)) {
                 return;
             }
-            state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(&a));
+            let cleared = a.map(Cleared::from).unwrap_or_default();
+            state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(cleared));
             shell2.read(cx).tab_command(&id, "reload");
             cx.refresh_windows();
         },
@@ -483,7 +479,8 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
             live.page().clear_site_data_and_cache(json_reply(to));
         }
         when_answered(answer, cx, move |a, cx| {
-            cache_cleared(&shell, &id, &window, &host, &a.unwrap_or(Value::Null), cx);
+            let cleared = Cleared::parse(&a.unwrap_or(Value::Null));
+            cache_cleared(&shell, &id, &window, &host, cleared, cx);
         });
         return;
     }
@@ -492,20 +489,18 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
         let _ = cleared.send(failed.is_empty());
     });
     let (shell2, id) = (shell.clone(), tab_id.to_owned());
-    let args = json!({ "origin": origin });
     ask(
         shell,
-        "nn_site_data_clear",
         &profile,
-        args,
+        SiteDataClear { origin },
         cx,
-        move |answer, cx| {
+        move |a, cx| {
             when_answered(cache, cx, move |cache_done, cx| {
-                let mut answer = answer;
-                if let Some(fields) = answer.as_object_mut() {
-                    fields.insert("cache".to_owned(), json!(cache_done == Some(true)));
-                }
-                cache_cleared(&shell2, &id, &window, &host, &answer, cx);
+                let cleared = Cleared {
+                    cache: Some(cache_done == Some(true)),
+                    ..a.map(Cleared::from).unwrap_or_default()
+                };
+                cache_cleared(&shell2, &id, &window, &host, cleared, cx);
             });
         },
     );
@@ -529,10 +524,10 @@ fn cache_cleared(
     tab_id: &str,
     window: &str,
     host: &str,
-    answer: &Value,
+    cleared: Cleared,
     cx: &mut App,
 ) {
-    let (done, title, message) = model::clear_cache_toast(host, answer);
+    let (done, title, message) = model::clear_cache_toast(host, cleared);
     let icon = if done {
         "trash"
     } else {
@@ -764,7 +759,10 @@ fn describe(tab_id: &str, cx: &App) -> Value {
         "certificate": t.certificate_open,
         "cleared": t.cleared,
         "security": t.security.as_ref().map(|s| format!("{:?}", s.level)),
-        "settings": t.settings.as_ref().map(|(o, s)| json!({ "origin": o, "values": s.0 })),
+        "settings": t.settings.as_ref().map(|(o, s)| {
+            let values = s.settings.iter().map(|(k, v)| (k.clone(), json!(v.value)));
+            json!({ "origin": o, "values": values.collect::<serde_json::Map<_, _>>() })
+        }),
         "blocker": t.blocker.map(|b| json!({ "enabled": b.enabled, "allowed": b.allowed })),
         "selection": t.shown_selection().map(|s| s.text.clone()),
         "quoting": t.quoting,

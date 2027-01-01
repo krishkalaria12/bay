@@ -9,7 +9,7 @@ pub mod preview;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use crate::platform::services;
+use crate::platform::services::{self, Verb};
 use crate::platform::tidy::model_status;
 use bay_runtime::tidy_tabs::{self, MINIMUM_RUN_MS, ModelStatus, Outcome, TidyTabs};
 use gpui::{App, AsyncApp, Entity};
@@ -88,7 +88,7 @@ fn run(shell: Entity<Shell>, window_id: &str, cx: &mut App) {
             && model_status() == ModelStatus::Available
         {
             let started = Instant::now();
-            answer = Some(services::answer("tidyTabs.group", json!({ "prompt": prompt })).await);
+            answer = Some(services::answer(Verb::TidyTabsGroup, json!({ "prompt": prompt })).await);
             let left =
                 Duration::from_millis(MINIMUM_RUN_MS as u64).saturating_sub(started.elapsed());
             cx.background_executor().timer(left).await;

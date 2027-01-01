@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use bay_platform::services::{self, Verb};
 use bay_runtime::onboarding::intro as timing;
 use bay_theme::design::{Roles, TextRole};
 use bay_widgets::color;
@@ -60,7 +61,7 @@ impl Intro {
 impl Drop for Intro {
     fn drop(&mut self) {
         if music() {
-            bay_platform::services::call("onboarding.introStop", &json!({"id": self.id}), |_| {});
+            services::call(Verb::OnboardingIntroStop, &json!({"id": self.id}), |_| {});
         }
     }
 }
@@ -75,7 +76,7 @@ pub(super) fn skip(view: &mut OnboardingView, cx: &mut Context<OnboardingView>) 
     let elapsed = bay_widgets::clock::now() - intro.at;
     intro.skip = Some((elapsed, timing::frame(elapsed, None).exit));
     if music() {
-        bay_platform::services::call("onboarding.introSkip", &json!({}), |_| {});
+        services::call(Verb::OnboardingIntroSkip, &json!({}), |_| {});
     }
     cx.notify();
 }
@@ -99,8 +100,8 @@ pub(super) fn render(
     if !intro.started {
         intro.started = true;
         if music() {
-            bay_platform::services::call(
-                "onboarding.intro",
+            services::call(
+                Verb::OnboardingIntro,
                 &json!({"id": intro.id, "muted": intro.muted}),
                 |_| {},
             );
@@ -195,10 +196,7 @@ pub(super) fn render(
                                 this.host.data_dir(),
                                 json!({"introMusicMuted":intro.muted}),
                             );
-                            bay_platform::services::ask(
-                                "onboarding.mute",
-                                &json!({"muted":intro.muted}),
-                            );
+                            services::ask(Verb::OnboardingMute, &json!({"muted":intro.muted}));
                             cx.notify();
                         }
                     })),

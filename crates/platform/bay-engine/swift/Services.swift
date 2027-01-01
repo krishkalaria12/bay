@@ -1,34 +1,35 @@
 import AppKit
 
-/// The Mac services only Swift can reach (Apple's Swift-only frameworks, WebKit's tabs), asked from Rust by name with
-/// JSON in and out (src/macos/swift.rs). Each area registers its own in `register…Services` (Registry.swift).
+/// The Mac services only Swift can reach (Apple's Swift-only frameworks, WebKit's tabs), asked from Rust with JSON in and
+/// out (src/macos/swift.rs). Each area registers its own in `register…Services` (Registry.swift), by the names
+/// bay-engine-api's verbs.rs declares (ServiceNames.g.swift).
 enum MacServices {
   typealias Reply = (Any?) -> Void
   typealias Handler = (_ args: [String: Any], _ reply: @escaping Reply) -> Void
   typealias CReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
   typealias CEvent = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
 
-  private static var handlers: [String: Handler] = [:]
+  private static var handlers: [MacVerb: Handler] = [:]
   fileprivate static var events: CEvent?
 
   /// A service: called on the main thread; `reply` once, from any thread, with a JSON value or nil.
-  static func on(_ name: String, _ handler: @escaping Handler) {
-    handlers[name] = handler
+  static func on(_ verb: MacVerb, _ handler: @escaping Handler) {
+    handlers[verb] = handler
   }
 
   /// A service that answers once its async work is done.
-  static func onAsync(_ name: String, _ handler: @escaping (_ args: [String: Any]) async -> Any?) {
-    on(name) { args, reply in Task { reply(await handler(args)) } }
+  static func onAsync(_ verb: MacVerb, _ handler: @escaping (_ args: [String: Any]) async -> Any?) {
+    on(verb) { args, reply in Task { reply(await handler(args)) } }
   }
 
-  /// Tells Rust something happened: `area.event`, heard by the area's subscriber (swift.rs subscribe).
-  static func emit(_ name: String, _ payload: Any? = nil) {
-    onMain { events?(name, json(payload)) }
+  /// Tells Rust something happened, heard by the event's subscriber (swift.rs subscribe).
+  static func emit(_ event: MacEvent, _ payload: Any? = nil) {
+    onMain { events?(event.rawValue, json(payload)) }
   }
 
   fileprivate static func call(_ name: String, _ args: [String: Any], _ reply: @escaping Reply) {
     if handlers.isEmpty { registerMacServices() }
-    guard let handler = handlers[name] else {
+    guard let verb = MacVerb(rawValue: name), let handler = handlers[verb] else {
       NSLog("[Bay] no Swift service named %@", name)
       return reply(nil)
     }

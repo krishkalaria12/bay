@@ -1,7 +1,7 @@
 //! The app's side of Settings: the browser state, engine, dialogs and services Settings reaches through
 //! [`SettingsHost`], and the pages and rows the app's own features add (sync, live folders, plugins, Boosts, automation).
 
-use crate::app::Shell;
+use crate::app::{Shell, SpaceEdit};
 use crate::extensions::SETTINGS_WINDOW;
 use crate::host::ShellHost;
 use crate::prompts::SETTINGS;
@@ -72,10 +72,14 @@ impl SettingsHost for ShellHost {
     }
 
     fn edit_space(&self, space: &str, at_look: bool, cx: &mut App) {
-        let space = space.to_owned();
+        let space = (!space.is_empty()).then(|| space.to_owned());
         self.0.update(cx, |shell, cx| {
-            if let Some(w) = shell.store.resolve_window_id(None) {
-                shell.edit_space = Some((w, space, at_look));
+            if let Some(window) = shell.store.resolve_window_id(None) {
+                shell.sheets.space = Some(SpaceEdit {
+                    window,
+                    space,
+                    at_look,
+                });
                 cx.notify();
             }
         });

@@ -4,8 +4,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::platform::services;
 pub(super) use crate::platform::services::answer as ask;
+use crate::platform::services::{self, Event, Verb};
 use bay_runtime::local_files::{
     self as files, Access, Ask, FileRow, FileRowKind, FileTree, Listing, NoteAction, Peeked, Status,
 };
@@ -40,7 +40,7 @@ const DRAG_DISTANCE: f32 = 4.;
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let (to, mut changes) = mpsc::unbounded::<()>();
-    services::subscribe("localFiles", move |_, _| {
+    services::subscribe(Event::LocalFilesChanged, move |_| {
         let _ = to.unbounded_send(());
     });
     let shell = shell.clone();
@@ -62,7 +62,11 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
     }
     if WATCHED.with_borrow(|w| *w != watched) {
         let folders: Vec<[&str; 2]> = watched.iter().map(|(p, r)| [p.as_str(), r]).collect();
-        services::call("localFiles.watch", &json!({ "folders": folders }), |_| ());
+        services::call(
+            Verb::LocalFilesWatch,
+            &json!({ "folders": folders }),
+            |_| (),
+        );
         WATCHED.set(watched);
     }
 }
@@ -79,12 +83,12 @@ fn send(shell: &Entity<Shell>, what: Ask, cx: &mut App) {
     cx.spawn(async move |cx| {
         match &what {
             Ask::Inspect { path } => {
-                let answer = ask("localFiles.inspect", json!({ "root": path })).await;
+                let answer = ask(Verb::LocalFilesInspect, json!({ "root": path })).await;
                 TREE.with_borrow_mut(|t| t.inspected(path, Access::read(&answer)));
             }
             Ask::List { path, relative } => {
                 let args = json!({ "root": path, "relative": relative });
-                let answer = ask("localFiles.list", args).await;
+                let answer = ask(Verb::LocalFilesList, args).await;
                 TREE.with_borrow_mut(|t| t.listed(path, relative, Listing::read(&answer)));
             }
         }
@@ -147,7 +151,7 @@ fn open(place: &Place, pin_id: &str, relative: &str, cx: &mut App) {
     let (place, pin, relative) = (place.clone(), pin_id.to_owned(), relative.to_owned());
     cx.spawn(async move |cx| {
         let args = json!({ "root": path, "relative": relative });
-        let access = Access::read(&ask("localFiles.open", args).await);
+        let access = Access::read(&ask(Verb::LocalFilesOpen, args).await);
         cx.update(|cx| {
             let mut status = access.status;
             update_store(&place.shell, cx, |b| {
@@ -167,7 +171,7 @@ fn peek(place: &Place, pin_id: &str, relative: &str, cx: &mut App) {
     let (place, pin, relative) = (place.clone(), pin_id.to_owned(), relative.to_owned());
     cx.spawn(async move |cx| {
         let args = json!({ "root": path, "relative": relative });
-        let access = Access::read(&ask("localFiles.inspect", args).await);
+        let access = Access::read(&ask(Verb::LocalFilesInspect, args).await);
         cx.update(|cx| {
             let mut peeked = Peeked::Open;
             update_store(&place.shell, cx, |b| {
@@ -190,7 +194,7 @@ fn close(place: &Place, pin_id: &str, relative: &str, cx: &mut App) {
     let (place, pin, relative) = (place.clone(), pin_id.to_owned(), relative.to_owned());
     cx.spawn(async move |cx| {
         let args = json!({ "root": path, "relative": relative });
-        let access = Access::read(&ask("localFiles.inspect", args).await);
+        let access = Access::read(&ask(Verb::LocalFilesInspect, args).await);
         cx.update(|cx| {
             let w = place.window_id.clone();
             edit(&place, cx, |b| files::close(b, &w, &pin, &path, &access));
@@ -438,7 +442,7 @@ pub fn dropped(shell: &Entity<Shell>, window_id: &str, paths: Vec<String>, cx: &
 /// A file pulled out of the window: the pin's (or one under it), or a file of the app's own (a download's).
 pub fn drag_out(window_id: &str, path: &str, relative: Option<&str>) {
     let args = json!({ "window": window_id, "root": path, "relative": relative.unwrap_or_default(), "pinned": relative.is_some() });
-    services::call("localFiles.drag", &args, |_| ());
+    services::call(Verb::LocalFilesDrag, &args, |_| ());
 }
 
 fn pressed(event: &MouseDownEvent) {
@@ -692,7 +696,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
                 serde_json::from_value(command["paths"].clone()).unwrap_or_default();
             let (shell, view) = (shell.clone(), place.view.clone());
             cx.spawn(async move |cx| {
-                let answer = ask("localFiles.devDrop", args).await;
+                let answer = ask(Verb::LocalFilesDevDrop, args).await;
                 eprintln!("bay-dev mac drop: {answer}");
                 cx.update(|cx| {
                     let over = view
@@ -710,7 +714,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
         ("locate", Some(row)) => {
             let path = pin_path(shell, &row.pin_id, cx);
             let args = json!({ "paths": [text("path")], "alias": path });
-            services::call("localFiles.grant", &args, |answer| {
+            services::call(Verb::LocalFilesGrant, &args, |answer| {
                 eprintln!("bay-dev mac locate: {answer}")
             });
             retry(shell, &row.pin_id, cx);

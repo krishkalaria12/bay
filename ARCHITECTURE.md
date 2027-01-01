@@ -131,9 +131,19 @@ shared controls with them. A screen uses those controls and names; it types no v
   declaration of Rust.
 - **UniFFI** (phones): `bay-core` builds as a staticlib for iOS (`apps/ios/scripts/build-core.sh`) and as a cdylib for
   Android (Gradle's cargo-ndk task). `uniffi-bindgen` generates the bindings at the same UniFFI version.
-- **Engine ABI**: BayEngine's stable `nn_*` services, versioned in `engine/nncore/src/bay/core/public/nncore_engine.h`. The
-  app may call only the services in `bay_engine_api::SERVICES`, and `scripts/windows/generate-engine-calls.py`
-  generates the Windows/Linux call table from that list.
+- **Engine ABI**: BayEngine's stable `nn_*` services, versioned in `engine/nncore/src/bay/core/public/nncore_engine.h`.
+  `crates/platform/bay-engine-api/src/calls.rs` declares each call once, with what it takes and answers. The app makes
+  one with its Rust type (`ZoomSet { host, factor }.to(profile)`), and the engine reads and answers it through the C++
+  types `cargo xtask engine-calls --update` writes from the same declaration (`nn_calls.g.h`, and the call table in
+  `nn_dispatch.cc`). `cargo xtask check` fails when they're stale, when a declared call has no definition, or when the
+  host glue names one that doesn't exist.
+- **Service bus** (each desktop's own services): `crates/platform/bay-engine-api/src/verbs.rs` declares each verb and
+  event once, with what answers it on macOS, Windows and Linux, or why nothing does. The app calls
+  `bay_platform::services` with the verb and JSON. On macOS that reaches the Swift service or the importer in this
+  process, and on Windows and Linux `services/routes.rs` turns each verb into the host's call.
+  `cargo xtask service-verbs --update` writes the names Swift registers and sends (`ServiceNames.g.swift`) and the
+  tables in bay-platform's `SERVICES.md`. `cargo xtask check` fails when they're stale or when nothing on macOS answers
+  a declared verb. A bay-platform test compares the routes with the declaration.
 
 ## Checks
 
@@ -144,7 +154,7 @@ cargo fmt --check --all
 cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
 cargo clippy --locked -p bay-app --all-targets --features harness -- -D warnings
 cargo test --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app
-cargo xtask check        # layers, no dev harness in what ships, C headers and typed-in design values
+cargo xtask check        # layers, no dev harness in what ships, C headers, engine calls, service verbs and design values
 ```
 
 The desktop UI libraries that link the engine framework disable library tests because the framework loads

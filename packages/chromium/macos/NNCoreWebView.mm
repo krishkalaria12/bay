@@ -753,6 +753,7 @@ const char kPageReportsKey = 0;
   _tab = tab;
   tab.delegate = self;
   [NNCoreTabs setView:self forTab:tab];
+  [self bindRestoreKey];
   [self takePageReports];
   // From where the last view left it: a tab that comes into sight in this one leaves Picture in Picture.
   [self userSightChanged];
@@ -796,6 +797,15 @@ const char kPageReportsKey = 0;
   // The strip names the tab by this view's key from now on (re-sent as Chrome's report, cmd null).
   if (NNCoreWindowController *controller = self.controller)
     [NNCoreTabStrip changedInWindow:controller profile:tab.profile cause:NSNull.null];
+}
+
+// Chrome's TabRestoreService entry for the tab carries the app's id for it, so ⇧⌘T finds this one. Bound while the tab
+// lives (the engine stamps each navigation it makes after): Chrome records a tab that closes before the app hears of it
+// (its window closed at once, an extension's chrome.tabs.remove, a page's window.close()).
+- (void)bindRestoreKey {
+  if (_tab && _transferKey.length && !nncore_host::IsIncognito(_profile) && NNCoreHost.isStarted)
+    [NNCoreServices call:@"nn_tab_restore_tag" profile:_profile args:@{@"tab" : @(_tab.tabId), @"key" : _transferKey}
+              completion:^(NSDictionary *) {}];
 }
 
 - (void)detach {
@@ -881,6 +891,8 @@ const char kPageReportsKey = 0;
     return;
   }
   _closing = YES;
+  // Again as it closes, for a key that changed since.
+  [self bindRestoreKey];
   [[NNCoreWindowController holding:tab] noteClosing:tab];
   [self detach];
   CloseTabLater(tab);

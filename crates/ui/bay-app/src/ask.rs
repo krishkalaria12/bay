@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::platform::services;
+use crate::platform::services::{self, Verb};
 use bay_runtime::ask_page::{self, AskState, FOOTER, PLACEHOLDER};
 use bay_state::Browser;
 use bay_theme::Theme;
@@ -97,7 +97,7 @@ fn model_status() -> String {
         {
             return status.clone();
         }
-        let status = services::ask("askPage.status", &json!({}))
+        let status = services::ask(Verb::AskPageStatus, &json!({}))
             .as_str()
             .unwrap_or("unavailable")
             .to_owned();
@@ -228,7 +228,7 @@ fn ask(shell: Entity<Shell>, tab_id: &str, question: &str, cx: &mut App) {
         }
         let text = ask_page::page_text(read.as_deref());
         let args = json!({ "title": title, "url": url, "text": text, "question": asked });
-        let answer = services::answer("askPage.ask", args).await;
+        let answer = services::answer(Verb::AskPageAsk, args).await;
         let answer = answer.as_str().map(str::to_owned);
         cx.update(|cx| {
             if !current(cx) {

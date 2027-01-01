@@ -86,20 +86,22 @@ constexpr size_t kMaxStringBytes = 4096;
 constexpr size_t kMaxListItems = 64;
 
 // The prefs a pref of |scope| lives in.
-PrefService* PrefsFor(Call& call, Scope scope) {
+PrefService* PrefsFor(Profile* profile, Scope scope) {
   return scope == Scope::kLocal ? g_browser_process->local_state()
-                                : call.profile()->GetPrefs();
+                                : profile->GetPrefs();
 }
 
 // The allowed, registered pref the call names, or replies with an error.
 // |prefs| gets the service it's in.
-const PrefService::Preference* PrefFor(Call& call, PrefService** prefs) {
-  const std::string name = call.String("name");
+template <typename Args>
+const PrefService::Preference* PrefFor(ServiceCall<Args>& call,
+                                       PrefService** prefs) {
+  const std::string& name = call->name;
   for (const auto& allowed : kAllowed) {
     if (name != allowed.name) {
       continue;
     }
-    *prefs = PrefsFor(call, allowed.scope);
+    *prefs = PrefsFor(call.profile(), allowed.scope);
     const PrefService::Preference* pref =
         *prefs ? (*prefs)->FindPreference(name) : nullptr;
     if (!pref || pref->GetType() != allowed.type) {
@@ -115,47 +117,36 @@ const PrefService::Preference* PrefFor(Call& call, PrefService** prefs) {
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_prefs_get) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_prefs_get, PrefsGet) {
   PrefService* prefs = nullptr;
   if (const PrefService::Preference* pref = bay::PrefFor(call, &prefs)) {
-    base::DictValue result;
-    result.Set("value", pref->GetValue()->Clone());
-    result.Set("managed", pref->IsManaged());
+    bay::calls::Pref answer;
+    answer.value = pref->GetValue()->Clone();
+    answer.managed = pref->IsManaged();
     if (pref->name() == "credentials_enable_service" &&
         pref->IsExtensionControlled()) {
-      result.Set("extensionControlled", true);
+      answer.extension_controlled = true;
       auto* map = ExtensionPrefValueMapFactory::GetForBrowserContext(call.profile());
       auto* registry = extensions::ExtensionRegistry::Get(call.profile());
       if (map && registry) {
         const auto* extension = registry->enabled_extensions().GetByID(
             map->GetExtensionControllingPref(pref->name()));
         if (extension) {
-          result.Set("extensionName", extension->name());
+          answer.extension_name = extension->name();
         }
       }
     }
-    call.TakeReply().Send(std::move(result));
+    call.TakeReply().Send(std::move(answer));
   }
 }
 
-NN_ENGINE_CALL(nn_prefs_set) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_prefs_set, PrefsSet) {
   PrefService* prefs = nullptr;
   const PrefService::Preference* pref = bay::PrefFor(call, &prefs);
   if (!pref) {
     return;
   }
-  const base::Value* value = call.args().Find("value");
-  if (!value) {
-    return call.TakeReply().Error("value required");
-  }
+  const base::Value* value = call->value;
   if (!pref->IsUserModifiable()) {
     if (pref->name() == bay::kBatterySaverModeState) {
       bay::BatterySaverWatch::Start();

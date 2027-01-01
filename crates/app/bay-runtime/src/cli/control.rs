@@ -3,9 +3,10 @@
 //! the server, its token and BayControl.json, and keeps every connection to web page tabs (nn_cli_control.cc,
 //! nn_cli_token_policy.cc).
 
+use bay_engine_api::calls::CliControl;
 use bay_state::Browser;
 use bay_state::store::CHROMIUM;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::PageFacts;
 
@@ -63,10 +64,10 @@ impl ControlStatus {
 }
 
 /// A call of nn_cli_control to make: its arguments, and the request its answer belongs to.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Ask {
     pub request: u64,
-    pub args: Value,
+    pub args: CliControl,
 }
 
 /// The server as the app last heard of it, and what it was last told.
@@ -79,7 +80,7 @@ pub struct Control {
     in_flight: usize,
     generation: u64,
     /// The active tab last sent: None when it isn't known to the engine.
-    sent: Option<Option<i64>>,
+    sent: Option<Option<i32>>,
 }
 
 impl Control {
@@ -98,13 +99,19 @@ impl Control {
         self.request += 1;
         self.in_flight += 1;
         let args = if first && !on {
-            json!({})
+            CliControl::default()
         } else if cfg!(target_os = "macos") && on {
             // An older engine ignores this field. Never send it the old
             // enable command, which would publish a reusable token on disk.
-            json!({"approvedControl":true})
+            CliControl {
+                approved_control: Some(true),
+                ..Default::default()
+            }
         } else {
-            json!({ "on": on })
+            CliControl {
+                on: Some(on),
+                ..Default::default()
+            }
         };
         Some(Ask {
             request: self.request,
@@ -158,7 +165,7 @@ impl Control {
     }
 
     /// The active tab to tell the engine, when the server runs and it changed (pushActive): nn_cli_control's arguments.
-    pub fn push_active(&mut self, active: Option<i64>) -> Option<Value> {
+    pub fn push_active(&mut self, active: Option<i32>) -> Option<CliControl> {
         if !self.server.as_ref().is_some_and(ControlStatus::serving) {
             self.sent = None;
             return None;
@@ -167,7 +174,10 @@ impl Control {
             return None;
         }
         self.sent = Some(active);
-        Some(json!({ "active": active }))
+        Some(CliControl {
+            active: Some(active.unwrap_or(-1)),
+            ..Default::default()
+        })
     }
 
     /// The engine didn't take the active tab: the next push tries again.
@@ -178,7 +188,7 @@ impl Control {
 
 /// Chrome's id of the tab the bay command's `tab` is: the shown pane of the window in use, or the Peek over it, once its
 /// Chromium page exists (shownCliTab).
-pub fn shown_cli_tab<'a>(b: &Browser, facts: &dyn Fn(&str) -> &'a PageFacts) -> Option<i64> {
+pub fn shown_cli_tab<'a>(b: &Browser, facts: &dyn Fn(&str) -> &'a PageFacts) -> Option<i32> {
     let window_id =
         b.ui.focused_window_id
             .as_deref()
@@ -194,7 +204,9 @@ pub fn shown_cli_tab<'a>(b: &Browser, facts: &dyn Fn(&str) -> &'a PageFacts) -> 
     if !web || !has_page || tab.new_tab_history.is_some() || b.tab_engine_str(id) != CHROMIUM {
         return None;
     }
-    Some(facts(id).chrome_tab).filter(|tab| *tab > 0)
+    i32::try_from(facts(id).chrome_tab)
+        .ok()
+        .filter(|tab| *tab > 0)
 }
 
 /// The control's row in Settings (describeCliControl).

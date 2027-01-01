@@ -9,8 +9,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use bay_engine::api::calls::{
+    AutofillImport, CookiesImport, ExtensionSource, ExtensionsImport, ExtensionsList, UpdateMode,
+};
+use bay_engine::api::{Refused, Service};
 use bay_import::desktop::{self, Sensitive, Source, Unlocked};
 use bay_import::{Cancel, Failure};
+use bay_platform::services::Verb;
 use gpui::{BackgroundExecutor, ForegroundExecutor};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -39,15 +44,6 @@ thread_local! {
     static SESSIONS: RefCell<HashMap<String, Session>> = RefCell::default();
     static EXECUTORS: RefCell<Option<(ForegroundExecutor, BackgroundExecutor)>> = const { RefCell::new(None) };
     static NEXT_TOKEN: Cell<u64> = const { Cell::new(0) };
-}
-
-/// The verbs answered here rather than by Swift on macOS: all of import's but Dia's and the settings panes.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn handles(verb: &str) -> bool {
-    verb == "sync.readPasswords"
-        || verb
-            .strip_prefix("import.")
-            .is_some_and(|rest| !matches!(rest, "diaStatus" | "diaTabs" | "openDia" | "settings"))
 }
 
 /// Where reads run and their answers land; before this, they run in place.
@@ -188,9 +184,9 @@ fn kept(job: &str, cancel: &Arc<AtomicBool>, result: Result<(Value, Sensitive), 
 }
 
 /// What a verb answers at once: `import.begin`, `import.debug` and `import.safariAccess`.
-pub fn ask(verb: &str, args: &Value) -> Value {
+pub fn ask(verb: Verb, args: &Value) -> Value {
     match verb {
-        "import.begin" => {
+        Verb::ImportBegin => {
             let Some(job) = args["job"].as_str().filter(|j| !j.is_empty()) else {
                 return Value::Bool(false);
             };
@@ -198,12 +194,12 @@ pub fn ask(verb: &str, args: &Value) -> Value {
                 !all.contains_key(job) && all.insert(job.to_owned(), Session::default()).is_none()
             }))
         }
-        "import.debug" => {
+        Verb::ImportDebug => {
             let mut jobs: Vec<String> = SESSIONS.with_borrow(|all| all.keys().cloned().collect());
             jobs.sort();
             json!({"jobs": jobs})
         }
-        "import.safariAccess" => {
+        Verb::ImportSafariAccess => {
             Value::Bool(safari_home().is_some_and(|home| bay_import::safari::has_access(&home)))
         }
         _ => {
@@ -213,16 +209,18 @@ pub fn ask(verb: &str, args: &Value) -> Value {
 }
 
 /// Answers an import verb; `done` hears it here.
-pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
+pub fn call(verb: Verb, args: &Value, done: impl FnOnce(Value) + 'static) {
     let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
     let job = text("job");
     match verb {
-        "import.begin" | "import.debug" | "import.safariAccess" => return done(ask(verb, args)),
+        Verb::ImportBegin | Verb::ImportDebug | Verb::ImportSafariAccess => {
+            return done(ask(verb, args));
+        }
         #[cfg(not(target_os = "macos"))]
-        "import.list" => return on_worker(|| Value::Array(desktop::list(&sources())), done),
+        Verb::ImportList => return on_worker(|| Value::Array(desktop::list(&sources())), done),
         #[cfg(target_os = "macos")]
-        "sync.readPasswords" => return engine_passwords(&text("profile"), done),
-        "import.forget" => {
+        Verb::SyncReadPasswords => return engine_passwords(&text("profile"), done),
+        Verb::ImportForget => {
             if let Some(session) = SESSIONS.with_borrow_mut(|all| all.remove(&job)) {
                 session.cancel.store(true, Ordering::Relaxed);
             }
@@ -234,7 +232,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
         return done(cancelled());
     };
     match verb {
-        "import.unlock" => {
+        Verb::ImportUnlock => {
             let (browser, password) = (text("browser"), Zeroizing::new(text("password")));
             // Safari and Dia's tabs have nothing to unlock.
             let plain = bay_import::browsers::find(&browser)
@@ -274,7 +272,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 },
             );
         }
-        "import.read" => {
+        Verb::ImportRead => {
             let (browser, profile) = (text("browser"), text("profile"));
             let kinds: Vec<String> =
                 serde_json::from_value(args["kinds"].clone()).unwrap_or_default();
@@ -302,7 +300,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 move |result| done(kept(&job, &cancel, result)),
             );
         }
-        "import.safari" => {
+        Verb::ImportSafari => {
             let path = text("path");
             let flag = cancel.clone();
             on_worker(
@@ -317,7 +315,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 move |result| done(kept(&job, &cancel, result)),
             );
         }
-        "import.write" => {
+        Verb::ImportWrite => {
             let token = text("token");
             let expired =
                 || json!({"error": "The import took too long. Run it again", "code": "notFound"});
@@ -342,7 +340,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 done(written);
             });
         }
-        "import.extensions" => {
+        Verb::ImportExtensions => {
             let (browser, profile) = (text("browser"), text("profile"));
             on_worker(
                 move || {
@@ -362,7 +360,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 },
             );
         }
-        "import.extension" => extension(args, job, cancel, Box::new(done)),
+        Verb::ImportExtension => extension(args, job, cancel, Box::new(done)),
         _ => done(
             json!({"error": "Bay can’t do this import step on this device", "code": "unsupported"}),
         ),
@@ -523,44 +521,37 @@ async fn install(profile: &str, selection: Selection) -> Result<Value, Failure> 
             .and_then(|json| serde_json::from_str::<Value>(&json).ok())
             .and_then(|v| v["id"].as_str().map(String::from));
     }
-    let mut args = json!({
-        "sourceId": info["id"], "sourceProfilePath": source_path.to_string_lossy(), "source": info["source"],
-        "store": store, "enabled": info["enabled"], "pinned": info["pinned"],
-    });
-    if let Some(expected) = &expected {
-        args["id"] = json!(expected);
-    }
-    if let Some(path) = &prepared {
-        args["path"] = json!(path.to_string_lossy());
-    }
-    let reply = engine("nn_extensions_import", profile, args).await;
-    let unreadable = |message: &str| Failure::new("unreadable", message);
-    if let Some(message) = reply["error"].as_str() {
-        if let Some(path) = &prepared
-            && reply["retainsPath"] != true
-            && removable(path, profile).await
-        {
-            let _ = std::fs::remove_dir_all(path);
-        }
-        return Err(unreadable(message));
-    }
-    let installed_id = reply["id"]
-        .as_str()
-        .filter(|id| bay_import::extensions::is_extension_id(id));
-    let (Some(installed_id), Some(installed), Some(mode @ ("store" | "local"))) = (
-        installed_id,
-        reply["installed"].as_bool(),
-        reply["updateMode"].as_str(),
-    ) else {
-        if let Some(path) = &prepared
-            && removable(path, profile).await
-        {
-            let _ = std::fs::remove_dir_all(path);
-        }
-        return Err(unreadable(
-            "Couldn’t tell whether the extension was imported",
-        ));
+    let text = |key: &str| info[key].as_str().unwrap_or_default();
+    let source = ExtensionSource::named(text("source")).unwrap_or_default();
+    let import = ExtensionsImport {
+        id: expected,
+        source,
+        source_id: text("id").to_owned(),
+        source_profile_path: source_path.to_string_lossy().into_owned(),
+        path: prepared
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        store,
+        enabled: info["enabled"] == true,
+        pinned: info["pinned"] == true,
     };
+    let imported = match engine(profile, import).await {
+        Ok(imported) if bay_import::extensions::is_extension_id(&imported.id) => imported,
+        unclear => {
+            let said = unclear.err().map_or(Value::Null, |refused| refused.answer);
+            if let Some(path) = &prepared
+                && said["retainsPath"] != true
+                && removable(path, profile).await
+            {
+                let _ = std::fs::remove_dir_all(path);
+            }
+            let message = said["error"]
+                .as_str()
+                .unwrap_or("Couldn’t tell whether the extension was imported");
+            return Err(Failure::new("unreadable", message));
+        }
+    };
+    let installed = imported.installed;
     if !installed && let Some(path) = &prepared {
         let _ = std::fs::remove_dir_all(path);
     }
@@ -569,45 +560,45 @@ async fn install(profile: &str, selection: Selection) -> Result<Value, Failure> 
     } else {
         Vec::new()
     };
-    let more = reply["warnings"].as_array().cloned().unwrap_or_default();
-    let local = match (mode, store, installed) {
-        ("local", true, false) => {
+    let local = match (imported.update_mode, store, installed) {
+        (UpdateMode::Local, true, false) => {
             Some("Kept the copy of this extension you already have. It doesn’t update on its own.")
         }
-        ("local", _, true) if info["source"] != "firefox" => {
+        (UpdateMode::Local, _, true) if source != ExtensionSource::Firefox => {
             Some("Imported as a copy. It doesn’t update on its own.")
         }
         _ => None,
     };
-    for warning in more.into_iter().chain(local.map(|w| json!(w))) {
-        if warning.is_string() && !warnings.contains(&warning) {
+    for warning in imported
+        .warnings
+        .into_iter()
+        .chain(local.map(str::to_owned))
+    {
+        let warning = Value::String(warning);
+        if !warnings.contains(&warning) {
             warnings.push(warning);
         }
     }
     #[cfg(target_os = "macos")]
     {
         let event = if installed { "installed" } else { "configured" };
-        let changed = json!({"profile": profile, "id": installed_id, "event": event});
+        let changed = json!({"profile": profile, "id": imported.id, "event": event});
         bay_engine::macos::extensions::report("changed", &changed.to_string());
     }
     Ok(json!({
-        "id": installed_id, "installed": installed, "storageImported": reply["storageImported"].as_i64().unwrap_or(0),
-        "warnings": warnings, "updateMode": mode,
+        "id": imported.id, "installed": installed, "storageImported": imported.storage_imported,
+        "warnings": warnings, "updateMode": imported.update_mode.as_str(),
     }))
 }
 
 /// Whether no installed extension still loads from `prepared`: after an unclear failure, the engine may keep it.
 async fn removable(prepared: &Path, profile: &str) -> bool {
-    let list = engine("nn_extensions_list", profile, json!({})).await;
-    let Some(extensions) = list["extensions"]
-        .as_array()
-        .filter(|_| list.get("error").is_none())
-    else {
+    let Ok(list) = engine(profile, ExtensionsList {}).await else {
         return false;
     };
-    !extensions.iter().any(|e| {
-        e["path"]
-            .as_str()
+    !list.extensions.iter().any(|e| {
+        e.path
+            .as_ref()
             .is_some_and(|path| Path::new(path).starts_with(prepared))
     })
 }
@@ -731,27 +722,32 @@ fn spawn(future: impl std::future::Future<Output = ()> + 'static) {
 }
 
 /// An engine call, answered here.
-async fn engine(name: &str, profile: &str, args: Value) -> Value {
+async fn engine<S: Service>(profile: &str, service: S) -> Result<S::Answer, Refused> {
     #[cfg(target_os = "macos")]
     let native = bay_engine::macos::NativeEngine;
     #[cfg(not(target_os = "macos"))]
     let native = bay_engine::chromium::NativeEngine;
     let (answer, answered) = futures::channel::oneshot::channel();
-    let call = bay_engine::api::Call {
-        name: name.into(),
-        profile: profile.into(),
-        args,
-    };
-    bay_engine::api::call(
-        &native,
-        call,
-        Box::new(move |value| {
-            let _ = answer.send(value);
-        }),
-    );
+    bay_engine::api::ask(&native, profile, service, move |read| {
+        let _ = answer.send(read);
+    });
     answered
         .await
-        .unwrap_or_else(|_| json!({"error": "host stopped"}))
+        .unwrap_or_else(|_| Err(Refused::unanswered()))
+}
+
+/// Marks a kind failed in what `write` came to ("cookiesFailed"). The first refusal is the one to tell.
+fn refuse(totals: &mut Value, failed: &str, refused: &Refused) {
+    totals[failed] = json!(1);
+    if totals.get("error").is_none() {
+        let message = match &refused.answer {
+            Value::Null => "Bay couldn’t finish saving this data",
+            answer => answer["error"]
+                .as_str()
+                .unwrap_or("Bay couldn’t save this data"),
+        };
+        totals["error"] = json!(message);
+    }
 }
 
 /// The kept cookies, addresses and cards written into `profile` in batches, with what each kind came to. A refused
@@ -764,25 +760,34 @@ async fn write(
     cancel: &Arc<AtomicBool>,
 ) -> Value {
     let mut totals = json!({"cookies": 0, "cookiesRejected": 0, "cookiesReplaced": 0, "addresses": 0, "cards": 0});
-    let add = |totals: &mut Value, to: &str, reply: &Value, from: &str| {
-        totals[to] = json!(totals[to].as_i64().unwrap_or(0) + reply[from].as_i64().unwrap_or(0));
+    let add = |totals: &mut Value, to: &str, more: u32| {
+        totals[to] = json!(totals[to].as_i64().unwrap_or(0) + i64::from(more));
     };
-    let mut batches: Vec<(&str, &str, Value)> = Vec::new();
     if kinds.iter().any(|k| k == "cookies") {
         totals["cookiesRejected"] = json!(data.dropped_cookies);
-        match desktop::cookie_batches(&data.cookies, COOKIE_BATCH) {
-            Ok(cookies) => {
-                for batch in cookies {
-                    batches.push((
-                        "nn_cookies_import",
-                        "cookiesFailed",
-                        json!({"cookies": batch}),
-                    ));
-                }
-            }
-            Err(error) => {
+        let batches =
+            desktop::cookie_batches(&data.cookies, COOKIE_BATCH).unwrap_or_else(|error| {
                 totals["cookiesFailed"] = json!(1);
                 totals["error"] = json!(error.message);
+                Vec::new()
+            });
+        for batch in batches {
+            if !alive(job, cancel) {
+                break;
+            }
+            let cookies = batch.into_iter().cloned().collect();
+            let answer = engine(profile, CookiesImport { cookies }).await;
+            let counts = match &answer {
+                Ok(counts) => counts.clone(),
+                // What it did before it stopped counts too.
+                Err(refused) => serde_json::from_value(refused.answer.clone()).unwrap_or_default(),
+            };
+            add(&mut totals, "cookies", counts.imported);
+            add(&mut totals, "cookiesRejected", counts.rejected);
+            add(&mut totals, "cookiesReplaced", counts.replaced);
+            if let Err(refused) = answer {
+                refuse(&mut totals, "cookiesFailed", &refused);
+                break;
             }
         }
     }
@@ -793,45 +798,23 @@ async fn write(
                 .to_vec()
         };
         for at in (0..data.addresses.len().max(data.cards.len())).step_by(BATCH) {
-            let args =
-                json!({"addresses": slice(&data.addresses, at), "cards": slice(&data.cards, at)});
-            batches.push(("nn_autofill_import", "autofillFailed", args));
-        }
-    }
-    let mut failed: Option<&str> = None;
-    for (name, failure, args) in batches {
-        if failed == Some(failure) {
-            continue;
-        }
-        if !alive(job, cancel) {
-            break;
-        }
-        let reply = engine(name, profile, args).await;
-        if name == "nn_cookies_import" && reply.is_object() {
-            for (to, from) in [
-                ("cookies", "imported"),
-                ("cookiesRejected", "rejected"),
-                ("cookiesReplaced", "replaced"),
-            ] {
-                add(&mut totals, to, &reply, from);
+            if !alive(job, cancel) {
+                break;
             }
-        }
-        if !reply.is_object() || reply.get("error").is_some() {
-            failed = Some(failure);
-            totals[failure] = json!(1);
-            // The first refusal is the one to tell.
-            if totals.get("error").is_none() {
-                totals["error"] = match &reply["error"] {
-                    Value::String(error) => json!(error),
-                    _ if reply.is_object() => json!("Bay couldn’t save this data"),
-                    _ => json!("Bay couldn’t finish saving this data"),
-                };
+            let import = AutofillImport {
+                addresses: slice(&data.addresses, at),
+                cards: slice(&data.cards, at),
+            };
+            match engine(profile, import).await {
+                Ok(counts) => {
+                    add(&mut totals, "addresses", counts.addresses);
+                    add(&mut totals, "cards", counts.cards);
+                }
+                Err(refused) => {
+                    refuse(&mut totals, "autofillFailed", &refused);
+                    break;
+                }
             }
-            continue;
-        }
-        if name == "nn_autofill_import" {
-            add(&mut totals, "addresses", &reply, "addresses");
-            add(&mut totals, "cards", &reply, "cards");
         }
     }
     totals
@@ -841,7 +824,7 @@ async fn write(
 mod tests {
     use super::*;
 
-    fn answer_of(verb: &str, args: Value) -> Value {
+    fn answer_of(verb: Verb, args: Value) -> Value {
         let got = std::rc::Rc::new(RefCell::new(Value::Null));
         let slot = got.clone();
         call(verb, &args, move |value| *slot.borrow_mut() = value);
@@ -850,38 +833,38 @@ mod tests {
 
     #[test]
     fn a_job_is_owned_once_and_ends_with_forget() {
-        assert_eq!(ask("import.begin", &json!({"job": ""})), false);
-        assert_eq!(ask("import.begin", &json!({"job": "b"})), true);
-        assert_eq!(ask("import.begin", &json!({"job": "a"})), true);
-        assert_eq!(ask("import.begin", &json!({"job": "a"})), false);
-        assert_eq!(ask("import.debug", &json!({})), json!({"jobs": ["a", "b"]}));
-        assert_eq!(answer_of("import.forget", json!({"job": "a"})), true);
-        assert_eq!(answer_of("import.forget", json!({"job": "a"})), true);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": ""})), false);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": "b"})), true);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": "a"})), true);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": "a"})), false);
         assert_eq!(
-            answer_of("import.read", json!({"job": "a", "kinds": []}))["code"],
+            ask(Verb::ImportDebug, &json!({})),
+            json!({"jobs": ["a", "b"]})
+        );
+        assert_eq!(answer_of(Verb::ImportForget, json!({"job": "a"})), true);
+        assert_eq!(answer_of(Verb::ImportForget, json!({"job": "a"})), true);
+        assert_eq!(
+            answer_of(Verb::ImportRead, json!({"job": "a", "kinds": []}))["code"],
             "cancelled"
         );
         assert_eq!(
-            answer_of("import.write", json!({"job": "b", "token": "none"}))["code"],
+            answer_of(Verb::ImportWrite, json!({"job": "b", "token": "none"}))["code"],
             "notFound"
         );
         assert_eq!(
-            answer_of("import.chooseFile", json!({"job": "b"}))["code"],
+            answer_of(Verb::ImportDiaTabs, json!({"job": "b"}))["code"],
             "unsupported"
         );
         assert_eq!(
-            answer_of("import.unlock", json!({"job": "b", "browser": "safari"})),
+            answer_of(Verb::ImportUnlock, json!({"job": "b", "browser": "safari"})),
             json!({"unlocked": true})
         );
-        answer_of("import.forget", json!({"job": "b"}));
-        assert!(
-            handles("import.safari") && handles("sync.readPasswords") && !handles("import.diaTabs")
-        );
+        answer_of(Verb::ImportForget, json!({"job": "b"}));
     }
 
     #[test]
     fn a_refused_write_keeps_the_data_under_a_successor_token() {
-        assert_eq!(ask("import.begin", &json!({"job": "w"})), true);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": "w"})), true);
         let mut data = Sensitive::default();
         data.cookies.push(json!({"name": "a", "value": "secret"}));
         data.dropped_cookies = 2;
@@ -889,7 +872,7 @@ mod tests {
         assert!(keep("w", Sensitive::default(), Instant::now()).is_none());
         // No engine here: the engine call fails, the cookies stay for another try.
         let written = answer_of(
-            "import.write",
+            Verb::ImportWrite,
             json!({"job": "w", "token": token, "profile": "p", "kinds": ["cookies"]}),
         );
         assert_eq!(written["cookiesFailed"], 1);
@@ -898,15 +881,15 @@ mod tests {
         let next = written["token"].as_str().unwrap().to_owned();
         assert_ne!(next, token);
         assert_eq!(
-            answer_of("import.write", json!({"job": "w", "token": token}))["code"],
+            answer_of(Verb::ImportWrite, json!({"job": "w", "token": token}))["code"],
             "notFound"
         );
         let nothing = answer_of(
-            "import.write",
+            Verb::ImportWrite,
             json!({"job": "w", "token": next, "kinds": ["autofill"]}),
         );
         assert_eq!(nothing["cookies"], 0);
         assert!(nothing.get("error").is_none());
-        answer_of("import.forget", json!({"job": "w"}));
+        answer_of(Verb::ImportForget, json!({"job": "w"}));
     }
 }

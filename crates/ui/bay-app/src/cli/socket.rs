@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(target_os = "macos")]
+use bay_engine::api::{Service, calls::CliControl};
 use bay_runtime::control::{
     ALL_EVENT_NAMES, CallerInfo, CallerKind, ControlError, ControlEvent, ControlPillState,
     ControlReply, ControlServer, Driving, EventBus, InboundRequest, LifecycleEvent, PillDisplay,
@@ -341,16 +343,18 @@ fn handle_request(inbound: InboundRequest, cx: &mut App) {
             Ok(None) => {}
         }
         if inbound.request.method == "control.devtoolsEndpoint" {
+            let endpoint = CliControl {
+                endpoint: Some(true),
+                ..Default::default()
+            };
             shell.read(cx).engine.send(
-                "nn_cli_control",
-                "",
-                json!({"endpoint":true}),
-                move |answer| {
+                endpoint.to(""),
+                Box::new(move |answer| {
                     if inbound.reply.is_closed() {
                         return;
                     }
                     let _ = inbound.reply.try_send(reply_ok(inbound.request.id, answer));
-                },
+                }),
             );
             return;
         }

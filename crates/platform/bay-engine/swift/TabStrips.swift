@@ -17,9 +17,9 @@ func registerTabStripServices() {
     }
     return transaction
   }
-  NNCoreTabStrip.setHandler { MacServices.emit("engine.tabStrip", withWindowIds($0)) }
-  MacServices.on("engine.tabStrips") { _, reply in reply(withWindowIds(NNCoreTabStrip.allStrips)) }
-  MacServices.on("engine.tabStripCommand") { args, reply in
+  NNCoreTabStrip.setHandler { MacServices.emit(.engineTabStrip, withWindowIds($0)) }
+  MacServices.on(.engineTabStrips) { _, reply in reply(withWindowIds(NNCoreTabStrip.allStrips)) }
+  MacServices.on(.engineTabStripCommand) { args, reply in
     guard let id = args["id"] as? Int, let command = args["command"] as? [String: Any] else { return reply(false) }
     NNCoreTabStrip.command(id, command: command)
     reply(true)

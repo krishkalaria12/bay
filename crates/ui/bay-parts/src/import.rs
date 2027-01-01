@@ -58,7 +58,11 @@ pub(super) async fn list_browsers(
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let _ = cx;
-        let answer = bay_platform::services::answer("import.list", serde_json::json!({})).await;
+        let answer = bay_platform::services::answer(
+            bay_platform::services::Verb::ImportList,
+            serde_json::json!({}),
+        )
+        .await;
         serde_json::from_value(answer).map_err(|_| {
             "Couldn’t look for other browsers on this device. Close this window and open it again."
                 .to_owned()

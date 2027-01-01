@@ -36,7 +36,9 @@ class SuggestionsState : public ProfileState {
  public:
   explicit SuggestionsState(Profile* profile) : ProfileState(profile) {}
 
-  void Fetch(std::string client, GURL url, Reply reply) {
+  void Fetch(std::string client,
+             GURL url,
+             ReplyOf<calls::Suggestions> reply) {
     Cancel(client, "suggestion request superseded");
     if (requests_.size() >= 8) {
       bay::EngineMetrics().Count(
@@ -67,12 +69,12 @@ class SuggestionsState : public ProfileState {
 
  private:
   struct Request {
-    Request(GURL address, Reply callback)
+    Request(GURL address, ReplyOf<calls::Suggestions> callback)
         : url(std::move(address)), reply(std::move(callback)) {}
     const uint64_t ticket = EngineMetrics().Ticket(
         base::Time::Now().InMillisecondsSinceUnixEpoch());
     GURL url;
-    Reply reply;
+    ReplyOf<calls::Suggestions> reply;
     base::OneShotTimer timeout;
     std::unique_ptr<network::SimpleURLLoader> loader;
   };
@@ -167,7 +169,9 @@ class SuggestionsState : public ProfileState {
       return;
     }
     EngineMetrics().Count(entry.mapped()->ticket, &EngineTotals::suggest_ok);
-    entry.mapped()->reply.Send(base::DictValue().Set("body", std::move(*body)));
+    calls::Suggestions answer;
+    answer.body = *std::move(body);
+    entry.mapped()->reply.Send(std::move(answer));
   }
 
   base::CallbackListSubscription subscription_;
@@ -177,12 +181,9 @@ class SuggestionsState : public ProfileState {
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_search_suggestions) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call)
-    return;
-  const auto client = call.String("client");
-  const auto url = call.String("url");
+NN_ENGINE_SERVICE(nn_search_suggestions, SearchSuggestions) {
+  const std::string& client = call->client;
+  const std::string& url = call->url;
   if (call.args().size() != 2 || client.empty() || client.size() > 128 ||
       client.find_first_not_of(
           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_:") !=

@@ -4,12 +4,14 @@
 
 use std::collections::HashMap;
 
+use bay_runtime::window_requests::WindowRequest;
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, NewTab};
 use bay_widgets::MenuState;
+use gpui::Context;
 use serde_json::json;
 
-use crate::app::Shell;
+use crate::app::{Shell, SpaceEdit};
 use crate::prompts::PromptOptions;
 
 /// The commands this build runs.
@@ -179,13 +181,13 @@ fn window_of(b: &Browser) -> Option<String> {
         .or_else(|| b.resolve_window_id(None))
 }
 
-pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
+pub fn run(shell: &mut Shell, id: &str, cx: &mut Context<Shell>) {
     run_in(shell, id, None, cx);
 }
 
 /// Runs in a captured owning window, as a native window's own menu bar does. A closed origin runs nothing; it never
 /// resolves to the focused or front window. A Little Bay origin keeps its usual routing to the main window.
-pub fn run_for_window(shell: &mut Shell, window: &str, id: &str, cx: &mut gpui::App) {
+pub fn run_for_window(shell: &mut Shell, window: &str, id: &str, cx: &mut Context<Shell>) {
     if shell.store.windows.contains_key(window) {
         run_in(shell, id, Some(window), cx);
     }
@@ -195,7 +197,7 @@ pub fn run_control(
     shell: &mut Shell,
     window: &str,
     command: bay_runtime::control::commands_policy::Command,
-    cx: &mut gpui::App,
+    cx: &mut Context<Shell>,
 ) -> Result<(), bay_runtime::control::ControlError> {
     use bay_runtime::control::commands_policy::Command;
     match command {
@@ -227,7 +229,7 @@ fn open_split(
 }
 
 /// `owner` None is the focused-window path the Mac bar and keys use, unchanged.
-fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) {
+fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<Shell>) {
     let target = owner.map(str::to_owned).or_else(|| window_of(&shell.store));
     let (command, arg) = split(id);
     if matches!(command, "closeTab" | "closeWindow")
@@ -282,12 +284,10 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         } else {
             arg
         };
-        shell.settings_request = Some(pane.map(str::to_owned));
-        return;
+        return shell.open_settings(pane, cx);
     }
     if command == "manageExtensions" {
-        shell.settings_request = Some(Some("extensions".to_owned()));
-        return;
+        return shell.open_settings(Some("extensions"), cx);
     }
     if command == "importBrowserData" {
         return crate::import::open(arg.map(str::to_owned), cx);
@@ -345,7 +345,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
     if command == "clearBrowsingData" {
         if let Some(w) = shell.store.resolve_window_id(owner) {
             open_internal_page(&mut shell.store, &w, "history");
-            shell.clear_data_request = Some(w);
+            shell.requests.ask(&w, WindowRequest::ClearBrowsingData);
         }
         return;
     }
@@ -358,7 +358,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             bay_runtime::bookmark_dialog::bookmark_all_tabs(b, owner)
         };
         if request.is_some() {
-            shell.bookmark_dialog = request;
+            shell.sheets.bookmark = request;
         }
         return;
     }
@@ -828,24 +828,32 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                 Some("nextRegion") => Some(false),
                 _ => None,
             };
-            shell.focus_sidebar_request = Some((window_id.clone(), reverse));
+            shell
+                .requests
+                .ask(&window_id, WindowRequest::FocusSidebar(reverse));
         }
         "renameTab" => {
             if let Some(t) = &tab {
-                shell.rename_request = Some((window_id.clone(), format!("t:{}", t.id)));
+                let key = format!("t:{}", t.id);
+                shell.requests.ask(&window_id, WindowRequest::Rename(key));
             }
         }
-        "newSpace" => shell.edit_space = Some((window_id.clone(), String::new(), false)),
+        "newSpace" => shell.sheets.space = Some(SpaceEdit::new_space(window_id)),
         "searchTabs" if b.window_ui.get(&window_id).is_some_and(|ui| ui.panel.open) => {
             // Keep the existing panel and its new-tab group destination intact.
-            shell.expand_tab_search = Some(window_id.clone());
+            shell
+                .requests
+                .ask(&window_id, WindowRequest::ExpandTabSearch);
         }
         "searchTabs" => b.open_search_tabs(&window_id),
         "tabSwitcher" => {
-            shell.switcher_request = Some((window_id.clone(), arg == Some("backward")))
+            let backward = arg == Some("backward");
+            shell
+                .requests
+                .ask(&window_id, WindowRequest::SwitchTabs { backward });
         }
         "openSpaceMenu" => space_menu(shell, &window_id),
-        "showSpaceOverview" => shell.overview_request = Some(window_id.clone()),
+        "showSpaceOverview" => shell.requests.ask(&window_id, WindowRequest::Overview),
         "changeTabIcon" => {
             if let Some(t) = &tab {
                 icon_menu(shell, &window_id, &t.id);
@@ -1330,10 +1338,14 @@ impl PopupReply {
         }
         match self.action {
             PopupAction::Space { current } => match self.choice.as_str() {
-                "overview" => shell.overview_request = Some(self.window),
-                "new" => shell.edit_space = Some((self.window, String::new(), false)),
+                "overview" => shell.requests.ask(&self.window, WindowRequest::Overview),
+                "new" => shell.sheets.space = Some(SpaceEdit::new_space(self.window)),
                 "theme" if shell.store.spaces.contains_key(&current) => {
-                    shell.edit_space = Some((self.window, current, true));
+                    shell.sheets.space = Some(SpaceEdit {
+                        window: self.window,
+                        space: Some(current),
+                        at_look: true,
+                    });
                 }
                 other => {
                     if let Some(space) = other.strip_prefix("space:")

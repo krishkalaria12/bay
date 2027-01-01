@@ -13,6 +13,7 @@ mod ui;
 use std::rc::Rc;
 
 use bay_host::{AppHost, HostExt, Toast, host};
+use bay_platform::services::{self, Verb};
 use bay_runtime::onboarding::{self as logic, AtLaunch, Onboarding, Step};
 use bay_state::DataDir;
 use bay_theme::Theme;
@@ -337,8 +338,7 @@ impl OnboardingView {
         let handoff = handoff::Handoff::new(cx);
         let steps = steps::StepState::new(host.store(cx), &state, host.sharing());
         let reduced = cx.reduce_motion()
-            || bay_platform::services::ask("onboarding.reduceMotion", &serde_json::json!({}))
-                == true;
+            || services::ask(Verb::OnboardingReduceMotion, &serde_json::json!({})) == true;
         let intro = logic::intro_music_muted(
             host.data_dir().as_ref().and_then(read_saved).as_deref(),
             state.step,

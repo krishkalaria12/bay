@@ -293,7 +293,7 @@ impl MenuBar {
     pub fn run_reply(
         shell: &mut crate::app::Shell,
         reply: crate::platform::menu_bar::MenuReply,
-        cx: &mut gpui::App,
+        cx: &mut gpui::Context<crate::app::Shell>,
     ) {
         let origin = shell.window_handle(&reply.window);
         let current = shell

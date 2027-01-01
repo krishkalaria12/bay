@@ -1,5 +1,6 @@
 //! Site recovery. Keep a confirmation and any asynchronous reload tied to the
 //! document that opened it, even if its tab moves to another profile.
+use bay_engine::api::calls::SiteSettingsReset;
 use bay_runtime::site::TabSite;
 use bay_runtime::site::controls::{self as model, boost_site};
 use bay_theme::design::Roles;
@@ -108,15 +109,16 @@ impl Target {
         let handle = shell.clone();
         ask(
             shell,
-            "nn_site_settings_reset",
             &self.profile,
-            json!({"origin": self.origin}),
+            SiteSettingsReset {
+                origin: self.origin.clone(),
+            },
             cx,
             move |reply, cx| {
                 if !target.current(handle.read(cx)) {
                     return;
                 }
-                if reply.get("error").is_some() {
+                if reply.is_err() {
                     if let Some(tab) = handle.read(cx).store.tabs.get(&target.id) {
                         let window = tab.window_id.clone();
                         crate::toast::show(

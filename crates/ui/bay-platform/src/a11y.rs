@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use crate::services;
+use crate::services::{self, Event, Verb};
 use futures::{StreamExt, channel::mpsc};
 use gpui::App;
 use serde_json::{Value, json};
@@ -32,14 +32,14 @@ fn publish(value: &Value, cx: &mut App) {
 pub fn start(cx: &mut App) {
     let (to, mut changes) = mpsc::unbounded();
     let initial_to = to.clone();
-    services::subscribe("accessibility", move |_, value| {
+    services::subscribe(Event::AccessibilityChanged, move |value| {
         let _ = to.unbounded_send(value);
     });
-    let initial = services::ask("accessibility.start", &json!({}));
+    let initial = services::ask(Verb::AccessibilityStart, &json!({}));
     if !initial.is_null() {
         publish(&initial, cx);
     } else {
-        services::call("accessibility.start", &json!({}), move |value| {
+        services::call(Verb::AccessibilityStart, &json!({}), move |value| {
             if !value.is_null() {
                 let _ = initial_to.unbounded_send(value);
             }
@@ -67,12 +67,12 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
         }
         Some("resetPreferences") => {
             OVERRIDE.with(|overridden| overridden.set(false));
-            let value = services::ask("accessibility.start", &json!({}));
+            let value = services::ask(Verb::AccessibilityStart, &json!({}));
             if !value.is_null() {
                 publish(&value, cx);
             } else {
                 let async_cx = cx.to_async();
-                services::call("accessibility.start", &json!({}), move |value| {
+                services::call(Verb::AccessibilityStart, &json!({}), move |value| {
                     if !value.is_null() && !OVERRIDE.with(Cell::get) {
                         async_cx.update(|cx| publish(&value, cx));
                     }

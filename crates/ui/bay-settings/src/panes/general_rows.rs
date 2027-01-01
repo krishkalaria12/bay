@@ -4,10 +4,10 @@
 use super::kit;
 use crate::controls::{Choice, group, row, section_header, switch_row};
 use crate::{Host, SettingsWindow};
+use bay_engine_api::calls::{PrefsGet, PrefsSet};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::Roles;
 use gpui::{AnyElement, Context, prelude::*};
-use serde_json::json;
 
 const SPELL_PREF: &str = "browser.enable_spellchecking";
 
@@ -134,17 +134,10 @@ pub(super) fn spelling(
     if !view.pane_state.asked_spelling {
         view.pane_state.asked_spelling = true;
         let first = profiles(view, cx).into_iter().next().unwrap_or_default();
-        super::data::ask(
-            view,
-            "nn_prefs_get",
-            &first,
-            json!({"name":SPELL_PREF}),
-            cx,
-            |view, answer, _| {
-                view.pane_state.spell_check =
-                    bay_runtime::settings_panes::SwitchPref::read(&answer);
-            },
-        );
+        let name = SPELL_PREF.to_owned();
+        super::data::ask(view, &first, PrefsGet { name }, cx, |view, answer, _| {
+            view.pane_state.spell_check = bay_runtime::settings_panes::SwitchPref::read(answer);
+        });
     }
     let Some(state) = view.pane_state.spell_check else {
         return Some(row(
@@ -157,18 +150,15 @@ pub(super) fn spelling(
     let on = state.on;
     let click = cx.listener(move |view: &mut SettingsWindow, _, _, cx| {
         for (index, profile) in profiles(view, cx).into_iter().enumerate() {
-            super::data::ask(
-                view,
-                "nn_prefs_set",
-                &profile,
-                json!({"name":SPELL_PREF,"value":!on}),
-                cx,
-                move |view, _, _| {
-                    if index == 0 {
-                        view.pane_state.asked_spelling = false;
-                    }
-                },
-            );
+            let set = PrefsSet {
+                name: SPELL_PREF.to_owned(),
+                value: (!on).into(),
+            };
+            super::data::ask(view, &profile, set, cx, move |view, _, _| {
+                if index == 0 {
+                    view.pane_state.asked_spelling = false;
+                }
+            });
         }
     });
     Some(switch_row(

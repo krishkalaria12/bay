@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use bay_engine_api::calls::SiteSettings;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -112,11 +113,8 @@ pub fn carried(
 }
 
 /// A site's blocked-cookie setting prevents copying its sign-ins to the other engine.
-pub fn cookies_may_carry(settings: &Value) -> bool {
-    settings
-        .pointer("/settings/cookies/value")
-        .and_then(Value::as_str)
-        != Some("block")
+pub fn cookies_may_carry(site: &SiteSettings) -> bool {
+    (site.settings.get("cookies")).is_none_or(|cookies| cookies.value != "block")
 }
 
 /// The cookies an engine answered, or None when it couldn't read them.

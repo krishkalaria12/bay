@@ -8,14 +8,14 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::scope::{Adapter, BaseToken, Extraction, PublishPlan};
+use bay_engine_api::calls::{HistoryAdd, HistoryDeleteUrls, VisitedPage};
 use bay_state::JsNumber;
 use bay_state::store::{HistoryEntry, MAX_HISTORY, MAX_VISIT_TIMES, shown_in_history};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::number;
-use crate::host::{Host, on_store};
+use crate::host::{Host, ask, on_store};
 
 const PREFIX: &str = "h:";
 
@@ -449,7 +449,11 @@ impl Adapter for HistoryAdapter {
                         .copied()
                         .collect();
                     if !fresh.is_empty() {
-                        add.push(json!({ "u": url, "t": record.t, "v": fresh }));
+                        add.push(VisitedPage {
+                            url: url.to_owned(),
+                            title: record.t.clone(),
+                            visits: fresh.iter().map(|time| time.0).collect(),
+                        });
                     }
                     let times = newest(have.into_iter().chain(fresh).collect());
                     let Some(last) = times.last().copied() else {
@@ -481,25 +485,18 @@ impl Adapter for HistoryAdapter {
         if updates.is_empty() {
             return true;
         }
-        let asks = [
-            (
-                "nn_history_add",
-                add.is_empty(),
-                json!({ "pages": add, "toleranceMs": number(SAME_VISIT_MS) }),
-            ),
-            (
-                "nn_history_delete_urls",
-                remove.is_empty(),
-                json!({ "urls": remove }),
-            ),
-        ];
-        for (name, _, args) in asks.into_iter().filter(|(_, nothing, _)| !nothing) {
-            if self
-                .host
-                .engine(name, &profile, args)
-                .get("error")
-                .is_some()
-            {
+        if !add.is_empty() {
+            let add = HistoryAdd {
+                pages: add,
+                tolerance_ms: Some(SAME_VISIT_MS),
+            };
+            if ask(&self.host, &profile, add).is_err() {
+                return false;
+            }
+        }
+        if !remove.is_empty() {
+            let delete = HistoryDeleteUrls { urls: remove };
+            if ask(&self.host, &profile, delete).is_err() {
                 return false;
             }
         }

@@ -6,7 +6,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::platform::{notifications as engine, services};
+use crate::platform::notifications as engine;
+use crate::platform::services::{self, Event, Verb};
 use bay_runtime::notifications::{
     MeetingNotes, Permission, PermissionStep, Response, Show, Shown, WebNotification,
     permission_step, post_options, settings_question,
@@ -31,12 +32,10 @@ thread_local! {
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
-    services::call("notifications.start", &json!({}), |_| {});
+    services::call(Verb::NotificationsStart, &json!({}), |_| {});
     let (to, mut responses) = mpsc::unbounded::<Value>();
-    services::subscribe("notifications", move |name, payload| {
-        if name == "notifications.response" {
-            let _ = to.unbounded_send(payload);
-        }
+    services::subscribe(Event::NotificationsResponse, move |payload| {
+        let _ = to.unbounded_send(payload);
     });
     let shell = shell.clone();
     cx.spawn(async move |cx| {
@@ -83,7 +82,7 @@ pub fn page_event(
                             return;
                         }
                         let options = post_options(&n, &id, &tab_id, &window_id);
-                        ask("notifications.post", options).await;
+                        ask(Verb::NotificationsPost, options).await;
                     })
                     .detach();
                 }
@@ -93,7 +92,7 @@ pub fn page_event(
             let engine_id = payload["id"].as_str().unwrap_or_default();
             let ids = SHOWN.with_borrow_mut(|s| s.close(engine_id));
             if !ids.is_empty() {
-                services::call("notifications.remove", &json!({ "ids": ids }), |_| {});
+                services::call(Verb::NotificationsRemove, &json!({ "ids": ids }), |_| {});
             }
         }
         _ => {}
@@ -106,13 +105,13 @@ pub async fn ensure_permission(window_id: Option<String>, cx: &mut AsyncApp) -> 
     if cfg!(target_os = "linux") {
         return true;
     }
-    let status = ask("notifications.permission", json!({})).await;
+    let status = ask(Verb::NotificationsPermission, json!({})).await;
     let status = Permission::parse(status.as_str().unwrap_or_default());
     match SHOWN.with_borrow_mut(|s| permission_step(status, &mut s.asked)) {
         PermissionStep::Allowed => true,
         PermissionStep::Refused => false,
         PermissionStep::Request => {
-            ask("notifications.request", json!({})).await == Value::Bool(true)
+            ask(Verb::NotificationsRequest, json!({})).await == Value::Bool(true)
         }
         PermissionStep::AskOnce => {
             let (tx, rx) = oneshot::channel();
@@ -122,7 +121,7 @@ pub async fn ensure_permission(window_id: Option<String>, cx: &mut AsyncApp) -> 
                 })
             });
             if rx.await == Ok(true) {
-                ask("notifications.openSettings", json!({})).await;
+                ask(Verb::NotificationsOpenSettings, json!({})).await;
             }
             false
         }
@@ -188,7 +187,7 @@ pub fn tick() {
         .with_borrow_mut(|m| m.due(alert.as_ref(), ACTIVE.get(), &settings.alert_condition, now));
     if let (Some(options), Some(event)) = (due, alert) {
         POSTED_MEETINGS.with_borrow_mut(|p| p.push((event.occurrence, event.end)));
-        services::call("notifications.post", &options, |_| {});
+        services::call(Verb::NotificationsPost, &options, |_| {});
     }
     let dismissed = bay_runtime::live_doc::dismissed_alerts(doc.as_deref());
     let gone: Vec<String> = POSTED_MEETINGS.with_borrow_mut(|p| {
@@ -203,7 +202,7 @@ pub fn tick() {
             .iter()
             .map(|o| bay_runtime::notifications::meeting_id(o))
             .collect();
-        services::call("notifications.remove", &json!({ "ids": ids }), |_| {});
+        services::call(Verb::NotificationsRemove, &json!({ "ids": ids }), |_| {});
     }
 }
 
@@ -236,7 +235,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     }
     let store = &shell.read(cx).store;
     json!({
-        "standIn": services::ask("notifications.standIn", &json!({})),
+        "standIn": services::ask(Verb::NotificationsStandIn, &json!({})),
         "active": ACTIVE.get(),
         "focusedWindow": store.ui.focused_window_id,
     })

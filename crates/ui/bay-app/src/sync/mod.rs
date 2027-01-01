@@ -18,6 +18,7 @@ use std::time::Duration;
 use bay_core::sync::http::{
     DEFAULT_RELAY, HttpClient, HttpError, HttpRequest, HttpResponse, Relay,
 };
+use bay_engine::api::Call;
 use bay_runtime::dispatch;
 use bay_state::Browser;
 use bay_sync_engine::{
@@ -31,6 +32,7 @@ use gpui::{App, Entity};
 use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
+use crate::platform::services::{self, Verb};
 
 /// Work sync's thread hands the main thread.
 type MainWork = Box<dyn FnOnce(&Entity<Shell>, &mut App) + Send>;
@@ -149,16 +151,13 @@ impl Host for AppHost {
         wait_for(&answered).unwrap_or(false)
     }
 
-    fn engine(&self, name: &str, profile: &str, args: Value) -> Value {
+    fn engine(&self, call: Call) -> Value {
         let (answer, answered) = channel();
-        let (name, profile) = (name.to_owned(), profile.to_owned());
         let sent = self.on_main(move |shell, cx| {
-            shell
-                .read(cx)
-                .engine
-                .send(&name, &profile, args, move |value| {
-                    let _ = answer.send(value);
-                });
+            let reply = Box::new(move |value| {
+                let _ = answer.send(value);
+            });
+            shell.read(cx).engine.send(call, reply);
         });
         if !sent {
             return json!({ "error": "Bay is quitting" });
@@ -170,8 +169,8 @@ impl Host for AppHost {
         let (tx, rx) = channel();
         let profile = profile.to_owned();
         if !self.on_main(move |_, _| {
-            crate::platform::services::call(
-                "sync.readPasswords",
+            services::call(
+                Verb::SyncReadPasswords,
                 &json!({"profile": profile}),
                 move |v| {
                     let _ = tx.send(v);

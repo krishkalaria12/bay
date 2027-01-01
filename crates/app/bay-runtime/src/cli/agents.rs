@@ -4,45 +4,11 @@
 
 use std::collections::HashSet;
 
+use bay_engine_api::calls::{CliAgent, CliAgentAnswer, CliAgents};
 use bay_state::Browser;
 use bay_state::store::is_incognito_space;
-use serde::Deserialize;
-use serde_json::{Value, json};
 
 use crate::prompts::dialog::ConfirmOptions;
-
-/// An agent with access: the profiles it reaches, by directory name (None: every one).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub struct Agent {
-    pub id: String,
-    pub name: String,
-    pub created: f64,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub profiles: Option<Vec<String>>,
-}
-
-/// An agent waiting for the person's answer.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub struct Request {
-    pub agent: String,
-    pub name: String,
-    pub at: f64,
-}
-
-/// What the engine says of the agents (nn_cli_agents, and its "cliAgents" event).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub struct Agents {
-    pub agents: Vec<Agent>,
-    pub requests: Vec<Request>,
-    pub loaded: bool,
-}
-
-impl Agents {
-    /// None when the engine's answer isn't one.
-    pub fn parse(payload: &Value) -> Option<Self> {
-        Self::deserialize(payload).ok()
-    }
-}
 
 /// An engine profile id ("" the default) as the directory name the engine keeps a grant under.
 pub fn profile_dir(profile: &str) -> String {
@@ -70,7 +36,7 @@ pub fn spaces(b: &Browser) -> Vec<(String, String)> {
 }
 
 /// The spaces whose pages an agent reaches, of `ids`; None for every one.
-pub fn agent_spaces(b: &Browser, agent: &Agent, ids: &[String]) -> Option<Vec<String>> {
+pub fn agent_spaces(b: &Browser, agent: &CliAgent, ids: &[String]) -> Option<Vec<String>> {
     let dirs = agent.profiles.as_ref()?;
     Some(
         ids.iter()
@@ -94,7 +60,7 @@ pub fn space_profiles(b: &Browser, space_ids: Option<&[String]>) -> Option<Vec<S
 }
 
 /// Where an agent reaches, as its row in Settings says it.
-pub fn reach(b: &Browser, agent: &Agent) -> String {
+pub fn reach(b: &Browser, agent: &CliAgent) -> String {
     let spaces = spaces(b);
     let ids: Vec<String> = spaces.iter().map(|(id, _)| id.clone()).collect();
     match agent_spaces(b, agent, &ids) {
@@ -109,14 +75,22 @@ pub fn reach(b: &Browser, agent: &Agent) -> String {
     }
 }
 
-/// nn_cli_agent_answer's arguments allowing an agent in these spaces (None: every one).
-pub fn allow_args(b: &Browser, agent: &str, space_ids: Option<&[String]>) -> Value {
-    json!({ "agent": agent, "allow": true, "profiles": space_profiles(b, space_ids) })
+/// The answer allowing an agent in these spaces (None: every one).
+pub fn allow(b: &Browser, agent: &str, space_ids: Option<&[String]>) -> CliAgentAnswer {
+    CliAgentAnswer {
+        agent: agent.to_owned(),
+        allow: true,
+        profiles: space_profiles(b, space_ids),
+    }
 }
 
-/// nn_cli_agent_answer's arguments refusing one.
-pub fn refuse_args(agent: &str) -> Value {
-    json!({ "agent": agent, "allow": false })
+/// The answer refusing one.
+pub fn refuse(agent: &str) -> CliAgentAnswer {
+    CliAgentAnswer {
+        agent: agent.to_owned(),
+        allow: false,
+        profiles: None,
+    }
 }
 
 /// The question about one agent, asked in the window in use, and the space it's allowed in.
@@ -134,7 +108,7 @@ pub struct Asked(HashSet<String>);
 impl Asked {
     /// The questions for the agents newly waiting. One asked about with no window open is asked later; one that stopped
     /// waiting can ask again.
-    pub fn questions(&mut self, b: &Browser, agents: &Agents) -> Vec<Question> {
+    pub fn questions(&mut self, b: &Browser, agents: &CliAgents) -> Vec<Question> {
         self.0
             .retain(|agent| agents.requests.iter().any(|r| r.agent == *agent));
         let Some((window_id, space_id, space)) = asking_window(b) else {

@@ -1003,7 +1003,9 @@ dependencies = [
 name = "bay-engine-api"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -1026,6 +1028,7 @@ dependencies = [
 name = "bay-host"
 version = "0.1.0"
 dependencies = [
+ "bay-engine-api",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1204,6 +1207,7 @@ name = "bay-pages"
 version = "0.1.0"
 dependencies = [
  "bay-core",
+ "bay-engine-api",
  "bay-host",
  "bay-parts",
  "bay-platform",
@@ -1221,6 +1225,7 @@ name = "bay-parts"
 version = "0.1.0"
 dependencies = [
  "bay-core",
+ "bay-engine-api",
  "bay-host",
  "bay-import",
  "bay-platform",
@@ -1242,6 +1247,7 @@ dependencies = [
  "base64 0.22.1",
  "bay-core",
  "bay-engine",
+ "bay-engine-api",
  "bay-runtime",
  "bay-secrets",
  "bay-state",
@@ -1404,6 +1410,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bay-core",
+ "bay-engine-api",
  "bay-host",
  "bay-import",
  "bay-platform",
@@ -1474,6 +1481,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bay-core",
+ "bay-engine-api",
  "bay-import",
  "bay-secrets",
  "bay-state",
@@ -9892,6 +9900,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "bay-engine-api",
  "cbindgen",
  "proc-macro2",
  "regex",

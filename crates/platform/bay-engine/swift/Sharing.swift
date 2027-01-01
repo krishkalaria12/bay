@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 func registerSharingServices() {
   if !TestInstance.isOne { SharedCopy.removeLeftovers() }
   // ShellModule.openTextFile: one UTF-8 file, up to a megabyte; cancellation has no result.
-  MacServices.on("sharing.openText") { args, reply in
+  MacServices.on(.sharingOpenText) { args, reply in
     func read(_ url: URL) {
       guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_000_000,
         let text = try? String(contentsOf: url, encoding: .utf8) else { return reply(NSNull()) }
@@ -26,7 +26,7 @@ func registerSharingServices() {
       read(url)
     }
   }
-  MacServices.on("sharing.saveText") { args, reply in
+  MacServices.on(.sharingSaveText) { args, reply in
     guard let name = args["name"] as? String, let text = args["text"] as? String else { return reply(false) }
     let leaf = URL(fileURLWithPath: name).lastPathComponent
     let target: URL
@@ -55,7 +55,7 @@ func registerSharingServices() {
   }
   // A file under its own name (a capture, an Easel's PNG, a quote card with its link): {path, name, url?, windowId,
   // anchor?: [x, y, width, height] in the window's content from its top-left}.
-  MacServices.on("sharing.file") { args, reply in
+  MacServices.on(.sharingFile) { args, reply in
     guard let path = args["path"] as? String, path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else {
       return reply(false)
     }
@@ -69,7 +69,7 @@ func registerSharingServices() {
   }
   // A page's link under its title, wherever its tab is and whether or not it's loaded: {url, title, windowId, anchor?}
   // as for a file. The sheet opens once the event that asked is over.
-  MacServices.on("sharing.link") { args, reply in
+  MacServices.on(.sharingLink) { args, reply in
     guard let link = (args["url"] as? String).flatMap({ URL(string: $0) }), let host = link.host else { return reply(false) }
     let title = (args["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? host
     if TestInstance.isOne {
@@ -85,7 +85,7 @@ func registerSharingServices() {
     reply(true)
   }
   // A folder, where iCloud Drive's Collaborate invites people to it (Invite People…): {path, windowId}.
-  MacServices.on("sharing.folder") { args, reply in
+  MacServices.on(.sharingFolder) { args, reply in
     guard let path = args["path"] as? String, path.hasPrefix("/") else { return reply(false) }
     var directory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else { return reply(false) }
@@ -96,7 +96,7 @@ func registerSharingServices() {
     reply(SharingSheet.show([URL(fileURLWithPath: path) as NSURL], windowId: args["windowId"] as? String, anchor: nil))
   }
   // The folders to watch, all at once: {paths}. Each change is "sharing.folderChanged" {path}.
-  MacServices.on("sharing.watch") { args, reply in
+  MacServices.on(.sharingWatch) { args, reply in
     SharedFolderWatch.follow(args["paths"] as? [String] ?? [])
     reply(true)
   }

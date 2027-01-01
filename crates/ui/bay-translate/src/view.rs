@@ -1,5 +1,6 @@
 //! Translate button, its menus and Site Controls rows (TranslateControls.tsx).
 
+use bay_platform::services::{self, Verb};
 use bay_runtime::translate::{Status, never_translate_tab};
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles};
@@ -156,9 +157,8 @@ fn choose(host: &Host, tab: &str, origin: bay_platform::menus::MenuParent, cx: &
     let (window_id, original_url) = (t.window_id.clone(), t.url.clone());
     let (weak, tab) = (host.downgrade(), tab.to_owned());
     cx.spawn(async move |cx| {
-        let ids = super::strings(
-            &bay_platform::services::answer("translate.supportedLanguages", json!({})).await,
-        );
+        let ids =
+            super::strings(&services::answer(Verb::TranslateSupportedLanguages, json!({})).await);
         let languages = bay_runtime::translate::language_options(&ids, super::language_name);
         cx.update(|cx| {
             let Some(host) = weak() else { return };

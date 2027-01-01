@@ -9,7 +9,12 @@ use crate::controls::{
     section_header, status_row, text_in,
 };
 use crate::{Host, SettingsWindow};
-use bay_host::FeatureOutcome;
+use bay_engine_api::calls::{
+    Done, PasswordsAdd, PasswordsAllow, PasswordsExceptions, PasswordsList, PasswordsRemove,
+    PasswordsReveal, PasswordsUnlock, PasswordsUpdate, PrefsGet, PrefsSet,
+};
+use bay_engine_api::{Refused, Service};
+use bay_host::{FeatureOutcome, HostExt};
 use bay_runtime::history_page::host_label;
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
@@ -18,10 +23,13 @@ use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::text_input::{self, TextInput};
 use bay_widgets::ui::{Button, LongRows, Notice, Row};
 use gpui::{AnyElement, App, AsyncApp, Context, Entity, SharedString, div, prelude::*, px};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
 use zeroize::Zeroizing;
+
+/// Chrome's preference for saving and filling logins.
+const MANAGER_PREF: &str = "credentials_enable_service";
 
 /// A profile's logins and never-saved sites, with what the last search found in them.
 pub struct Saved {
@@ -62,7 +70,7 @@ pub struct PasswordSheet {
     identity: Rc<()>,
     profile: String,
     login: Login,
-    secret: Secret<Zeroizing<String>>,
+    secret: Secret,
     pub(super) editing: Option<(Entity<TextInput>, Entity<TextInput>)>,
     /// A save or a delete the engine hasn't answered.
     changing: bool,
@@ -149,10 +157,11 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
     super::data::fetch(
         view,
         |d| &mut d.password_autofill,
-        "nn_prefs_get",
         profile,
-        json!({ "name": "credentials_enable_service" }),
-        model::Manager::parse,
+        PrefsGet {
+            name: MANAGER_PREF.to_owned(),
+        },
+        model::Manager::read,
         cx,
     );
     // The list is behind Touch ID: a profile that isn't unlocked shows nothing.
@@ -161,32 +170,22 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
         let key = profile.to_owned();
         ask(
             view,
-            "nn_passwords_list",
             profile,
-            json!({}),
+            PasswordsList {},
             cx,
             move |this, list, cx| {
-                let Some(logins) = model::logins(&list) else {
+                let Ok(list) = list else {
                     return this.data.logins.answer(&key, None);
                 };
-                let profile = key.clone();
-                ask(
-                    this,
-                    "nn_passwords_exceptions",
-                    &profile,
-                    json!({}),
-                    cx,
-                    move |this, never, _| {
-                        this.data.logins.answer(
-                            &key,
-                            Some(Rc::new(Saved {
-                                logins,
-                                never: model::never_saved(&never),
-                                found: RefCell::default(),
-                            })),
-                        );
-                    },
-                );
+                let exceptions = PasswordsExceptions {};
+                ask(this, &key.clone(), exceptions, cx, move |this, never, _| {
+                    let saved = Saved {
+                        logins: list.passwords,
+                        never: never.map(|never| never.origins).unwrap_or_default(),
+                        found: RefCell::default(),
+                    };
+                    this.data.logins.answer(&key, Some(Rc::new(saved)));
+                });
             },
         );
     }
@@ -194,18 +193,11 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
 
 fn unlock(this: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
     let key = profile.to_owned();
-    ask(
-        this,
-        "nn_passwords_unlock",
-        profile,
-        json!({}),
-        cx,
-        move |this, a, cx| {
-            if a.get("unlocked").and_then(Value::as_bool) == Some(true) {
-                unlock_until(this, &key, now_ms() + model::UNLOCK_MS, cx);
-            }
-        },
-    );
+    ask(this, profile, PasswordsUnlock {}, cx, move |this, a, cx| {
+        if a.is_ok_and(|a| a.unlocked) {
+            unlock_until(this, &key, now_ms() + model::UNLOCK_MS, cx);
+        }
+    });
 }
 
 fn in_applications() -> bool {
@@ -293,31 +285,34 @@ async fn save_rows(
     rows: Vec<(String, String, String)>,
     cx: &mut AsyncApp,
 ) -> Import {
-    let existing = answer_of(host, "nn_passwords_list", profile, json!({}), cx).await;
-    let mut import = Import::new(model::logins(&existing).unwrap_or_default());
+    let existing = answer_of(host, profile, PasswordsList {}, cx).await;
+    let mut import = Import::new(existing.map(|list| list.passwords).unwrap_or_default());
     for (origin, username, password) in rows {
-        let args = json!({ "origin": origin, "username": username, "password": password });
-        let answer = answer_of(host, "nn_passwords_add", profile, args, cx).await;
-        import.count(Login { origin, username }, &answer);
+        let add = PasswordsAdd {
+            origin: origin.clone(),
+            username: username.clone(),
+            password: password.into(),
+        };
+        let answer = answer_of(host, profile, add, cx).await;
+        import.count(Login { origin, username }, answer);
     }
     import
 }
 
 /// An engine call's answer, which comes whether or not Settings is still open.
-async fn answer_of(
+async fn answer_of<S: Service>(
     host: &Host,
-    name: &str,
     profile: &str,
-    args: Value,
+    service: S,
     cx: &mut AsyncApp,
-) -> Value {
-    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+) -> Result<S::Answer, Refused> {
+    let (tx, rx) = futures::channel::oneshot::channel();
     cx.update(|cx| {
-        host.engine_call(name, profile, args, cx, move |answer| {
+        host.ask_engine(profile, service, cx, move |answer| {
             let _ = tx.send(answer);
         })
     });
-    rx.await.unwrap_or_else(|_| json!({ "error": "no answer" }))
+    rx.await.unwrap_or_else(|_| Err(Refused::unanswered()))
 }
 
 fn export_csv(
@@ -389,23 +384,18 @@ pub(super) fn pane(
                 &model::MANAGERS,
                 if autofill { "bay" } else { "none" },
                 move |choice, cx| {
-                    let on = choice == "bay";
-                    let args = json!({ "name": "credentials_enable_service", "value": on });
+                    let set = PrefsSet {
+                        name: MANAGER_PREF.to_owned(),
+                        value: (choice == "bay").into(),
+                    };
                     let key = p.clone();
                     let _ = this.update(cx, |this, cx| {
-                        ask(
-                            this,
-                            "nn_prefs_set",
-                            &key.clone(),
-                            args,
-                            cx,
-                            move |this, _, _| {
-                                // Read the effective preference even if the engine rejected the write.
-                                if this.data.password_autofill.is_for(&key) {
-                                    this.data.password_autofill.reset();
-                                }
-                            },
-                        );
+                        ask(this, &key.clone(), set, cx, move |this, _, _| {
+                            // Read the effective preference even if the engine rejected the write.
+                            if this.data.password_autofill.is_for(&key) {
+                                this.data.password_autofill.reset();
+                            }
+                        });
                     });
                 },
             )
@@ -655,14 +645,14 @@ fn allow(this: &mut SettingsWindow, profile: &str, origin: &str, cx: &mut Contex
     if !click_unlocked(this, profile, cx) {
         return;
     }
+    let origin = origin.to_owned();
     ask(
         this,
-        "nn_passwords_allow",
         profile,
-        json!({ "origin": origin }),
+        PasswordsAllow { origin },
         cx,
-        |this, answer, _| match model::changed(&answer) {
-            Ok(()) => this.data.logins.reset(),
+        |this, answer, _| match answer {
+            Ok(_) => this.data.logins.reset(),
             Err(_) => this.data.never_saved_problem = Some(model::ALLOW_FAILED),
         },
     );
@@ -708,18 +698,18 @@ fn reveal(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(sheet) = open_sheet(this) else {
         return;
     };
-    let args = json!({ "origin": sheet.login.origin, "username": sheet.login.username });
+    let Login { origin, username } = sheet.login.clone();
     let profile = sheet.profile.clone();
     let identity = sheet.identity.clone();
+    let asked = PasswordsReveal { origin, username };
     ask(
         this,
-        "nn_passwords_reveal",
         &profile.clone(),
-        args,
+        asked,
         cx,
-        move |this, mut answer, cx| {
+        move |this, answer, cx| {
             let Some(sheet) = sheet_of(this, &identity) else {
-                return bay_import::wipe(&mut answer);
+                return;
             };
             let next = sheet.secret.answered(answer);
             if sheet.secret.password().is_some() {
@@ -761,7 +751,7 @@ fn follow(this: &mut SettingsWindow, next: Next, cx: &mut Context<SettingsWindow
 /// A press of the eye or of Edit. One that finds the unlock ended only shows that it has.
 fn press(
     this: &mut SettingsWindow,
-    pressed: fn(&mut Secret<Zeroizing<String>>) -> Next,
+    pressed: fn(&mut Secret) -> Next,
     cx: &mut Context<SettingsWindow>,
 ) {
     cx.notify();
@@ -822,28 +812,21 @@ fn save(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     };
     let new_user = username.read(cx).text().to_owned();
     let new_password = password.read(cx).text().to_owned();
-    let mut args = json!({ "origin": sheet.login.origin, "username": sheet.login.username });
-    if new_user != sheet.login.username {
-        args["newUsername"] = json!(new_user);
-    }
-    if !new_password.is_empty() {
-        args["newPassword"] = Value::String(new_password);
-    }
-    change(
-        this,
-        "nn_passwords_update",
-        args,
-        model::Refusal::save_line,
-        cx,
-    );
+    let Login { origin, username } = sheet.login.clone();
+    let update = PasswordsUpdate {
+        new_username: (new_user != username).then_some(new_user),
+        new_password: (!new_password.is_empty()).then(|| new_password.into()),
+        origin,
+        username,
+    };
+    change(this, update, model::Refusal::save_line, cx);
 }
 
 /// Has the engine change the sheet's login. The sheet closes once it's done; until then, and with `problem`'s line when
 /// it wasn't, it stays as it is.
 fn change(
     this: &mut SettingsWindow,
-    name: &str,
-    args: Value,
+    service: impl Service<Answer = Done>,
     problem: fn(model::Refusal) -> &'static str,
     cx: &mut Context<SettingsWindow>,
 ) {
@@ -855,10 +838,10 @@ fn change(
     let profile = sheet.profile.clone();
     let identity = sheet.identity.clone();
     let period = this.host.sharing_period();
-    ask(this, name, &profile, args, cx, move |this, answer, _| {
+    ask(this, &profile, service, cx, move |this, answer, _| {
         this.data.logins.reset();
-        let changed = model::changed(&answer);
-        if changed.is_err_and(|refusal| refusal != model::Refusal::Cancelled) {
+        let changed = answer.map_err(model::Refusal::from);
+        if matches!(changed, Err(refusal) if refusal != model::Refusal::Cancelled) {
             this.host
                 .finished(period, FeatureOutcome::PasswordChangeFailed);
         }
@@ -866,7 +849,7 @@ fn change(
             return;
         };
         match changed {
-            Ok(()) => this.data.sheet = None,
+            Ok(_) => this.data.sheet = None,
             Err(refusal) => {
                 sheet.changing = false;
                 sheet.problem = Some(problem(refusal));
@@ -892,7 +875,7 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         "Delete",
     )
     .destructive();
-    let args = json!({ "origin": sheet.login.origin, "username": sheet.login.username });
+    let Login { origin, username } = sheet.login.clone();
     let profile = sheet.profile.clone();
     let identity = sheet.identity.clone();
     this.host.confirm_in(options, cx, move |this, cx| {
@@ -901,13 +884,8 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
             return;
         };
         if still {
-            change(
-                this,
-                "nn_passwords_remove",
-                args,
-                |_| model::DELETE_FAILED,
-                cx,
-            );
+            let remove = PasswordsRemove { origin, username };
+            change(this, remove, |_| model::DELETE_FAILED, cx);
         } else {
             sheet.problem = Some(model::DELETE_LOCKED);
         }

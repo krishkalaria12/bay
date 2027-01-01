@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use crate::app::data_dir;
 use crate::platform::webkit;
+use bay_engine::api::calls::{HistoryAdd, SiteSettings, SiteSettingsGet, VisitedPage, ZoomSet};
 use bay_runtime::PageEvent;
 use bay_runtime::page_engines::sign_ins::{self, Ledger};
 use bay_runtime::page_engines::visits::WebKitPage;
@@ -309,11 +310,16 @@ pub fn tick(shell: &mut Shell, cx: &mut Context<Shell>) {
         return;
     }
     for visit in state(cx).engines.visits.take(now) {
-        let page = json!({ "u": visit.url, "t": visit.title, "v": [visit.at] });
-        let args = json!({ "pages": [page], "toleranceMs": 1000 });
-        shell
-            .engine
-            .send("nn_history_add", &visit.profile, args, |_| {});
+        let page = VisitedPage {
+            url: visit.url,
+            title: visit.title,
+            visits: vec![visit.at],
+        };
+        let service = HistoryAdd {
+            pages: vec![page],
+            tolerance_ms: Some(1000.),
+        };
+        shell.engine.ask(&visit.profile, service, |_| {});
     }
 }
 
@@ -598,10 +604,12 @@ async fn carry_page(shell: &Entity<Shell>, tab_id: &str, engine: &str, cx: &mut 
         if engine == WEBKIT {
             webkit::set_zoom(&profile, &host, zoom);
         } else {
-            let args = json!({ "host": host, "level": zoom.ln() / 1.2f64.ln() });
-            shell.update(cx, |s, _| {
-                s.engine.send("nn_zoom_set", &profile, args, |_| {})
-            });
+            let service = ZoomSet {
+                host,
+                level: zoom.ln() / 1.2f64.ln(),
+                tab: None,
+            };
+            shell.update(cx, |s, _| s.engine.ask(&profile, service, |_| {}));
         }
     }
     let storage = match &carry {
@@ -634,30 +642,30 @@ async fn carry_page(shell: &Entity<Shell>, tab_id: &str, engine: &str, cx: &mut 
     });
 }
 
-async fn shell_settings(profile: &str, origin: &str, cx: &mut AsyncApp) -> Value {
+/// The site's settings in Chrome, none when it doesn't say.
+async fn chrome_settings(profile: &str, origin: &str, cx: &mut AsyncApp) -> SiteSettings {
     let (to, answer) = oneshot::channel();
     cx.update(|cx| {
         let Some(shell) = state(cx).shell.clone() else {
             return;
         };
+        let service = SiteSettingsGet {
+            origin: origin.to_owned(),
+            kind: None,
+        };
         shell.update(cx, |s, _| {
-            s.engine.send(
-                "nn_site_settings_get",
-                profile,
-                json!({ "origin": origin }),
-                move |a| {
-                    let _ = to.send(a);
-                },
-            )
+            s.engine.ask(profile, service, move |a| {
+                let _ = to.send(a);
+            })
         });
     });
-    answer.await.unwrap_or(Value::Null)
+    answer.await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
 /// The site's cookies go from the engine the page leaves to the one it opens in; the ledger remembers which both had,
 /// so a sign-out carries too (carrySignIns).
 async fn carry_sign_ins(carry: &engines::Carry, cx: &mut AsyncApp) {
-    let settings = shell_settings(&carry.profile, &carry.origin, cx).await;
+    let settings = chrome_settings(&carry.profile, &carry.origin, cx).await;
     if !sign_ins::cookies_may_carry(&settings) {
         return;
     }

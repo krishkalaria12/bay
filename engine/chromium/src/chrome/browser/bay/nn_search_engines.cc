@@ -17,10 +17,10 @@
 namespace bay {
 namespace {
 
-base::DictValue List(Profile* profile, TemplateURLService* service) {
+calls::SearchEngines List(Profile* profile, TemplateURLService* service) {
   const TemplateURL* fallback = service->GetDefaultSearchProvider();
   UIThreadSearchTermsData terms;
-  base::ListValue engines;
+  calls::SearchEngines answer;
   for (TemplateURL* turl : service->GetTemplateURLs()) {
     base::DictValue engine;
     engine.Set("name", turl->short_name());
@@ -41,9 +41,9 @@ base::DictValue List(Profile* profile, TemplateURLService* service) {
                                     .Set("name", extension->name()));
       }
     }
-    engines.Append(std::move(engine));
+    answer.engines.Append(std::move(engine));
   }
-  return base::DictValue().Set("engines", std::move(engines));
+  return answer;
 }
 
 // Replies that wait for the service to load.
@@ -51,7 +51,8 @@ class SearchEnginesState : public ProfileState {
  public:
   explicit SearchEnginesState(Profile* profile) : ProfileState(profile) {}
 
-  void WhenLoaded(TemplateURLService* service, Reply reply) {
+  void WhenLoaded(TemplateURLService* service,
+                  ReplyOf<calls::SearchEngines> reply) {
     waiting_.push_back(std::move(reply));
     if (!subscription_) {
       subscription_ = service->RegisterOnLoadedCallback(base::BindOnce(
@@ -68,23 +69,19 @@ class SearchEnginesState : public ProfileState {
 
   void Loaded(TemplateURLService* service) {
     subscription_ = {};
-    for (Reply& reply : std::exchange(waiting_, {})) {
+    for (ReplyOf<calls::SearchEngines>& reply : std::exchange(waiting_, {})) {
       reply.Send(List(profile(), service));
     }
   }
 
   base::CallbackListSubscription subscription_;
-  std::vector<Reply> waiting_;
+  std::vector<ReplyOf<calls::SearchEngines>> waiting_;
 };
 
 }  // namespace
 }  // namespace bay
 
-NN_ENGINE_CALL(nn_search_engines_list) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_search_engines_list, SearchEnginesList) {
   TemplateURLService* service =
       TemplateURLServiceFactory::GetForProfile(call.profile());
   if (!service) {

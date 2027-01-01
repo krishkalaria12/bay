@@ -756,7 +756,7 @@ fn edit(
             *at = index;
         }
         if request.is_some() {
-            shell.bookmark_dialog = request;
+            shell.sheets.bookmark = request;
             cx.notify();
         }
     });

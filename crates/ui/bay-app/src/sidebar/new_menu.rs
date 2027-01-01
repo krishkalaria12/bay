@@ -14,7 +14,7 @@ use gpui::{
 #[cfg(feature = "harness")]
 use serde_json::{Value, json};
 
-use crate::app::{Shell, update_store};
+use crate::app::{Shell, SpaceEdit, update_store};
 use crate::window::BrowserWindow;
 
 const WIDTH: f32 = 230.;
@@ -171,7 +171,7 @@ impl Panel {
                     crate::updates::action(crate::updates::Action::InstallPending, parent, cx)
                 }
                 Some("space") => shell.update(cx, |shell, cx| {
-                    shell.edit_space = Some((id, String::new(), false));
+                    shell.sheets.space = Some(SpaceEdit::new_space(id));
                     shell.changed(cx);
                 }),
                 Some("easel") => {

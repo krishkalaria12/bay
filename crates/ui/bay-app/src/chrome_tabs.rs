@@ -1,7 +1,7 @@
 //! Follows Chrome's strips through the shared host bridge. Events enter the shell's queue, so a synchronous engine
 //! answer cannot mutate the store while it is already being read or changed.
 
-use crate::platform::services;
+use crate::platform::services::{self, Event, Verb};
 use gpui::{App, BorrowAppContext, Context, Entity, Global};
 use serde_json::{Value, json};
 
@@ -13,13 +13,11 @@ impl Global for State {}
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let queue = shell.read(cx).queue();
-    services::subscribe("engine", move |name, value| {
-        if name == "engine.tabStrip" {
-            let _ = queue.unbounded_send(Inbound::TabStrip(value));
-        }
+    services::subscribe(Event::EngineTabStrip, move |value| {
+        let _ = queue.unbounded_send(Inbound::TabStrip(value));
     });
     let queue = shell.read(cx).queue();
-    services::call("engine.tabStrips", &json!({}), move |mut value| {
+    services::call(Verb::EngineTabStrips, &json!({}), move |mut value| {
         if value.is_object() {
             value["cmd"] = json!(-1);
         }
@@ -33,7 +31,7 @@ pub fn send_commands(shell: Entity<Shell>, cx: &mut App) {
         cx.update_default_global(|state: &mut State, cx| state.0.commands(&shell.read(cx).store));
     for (id, command) in commands {
         services::call(
-            "engine.tabStripCommand",
+            Verb::EngineTabStripCommand,
             &json!({ "id":id, "command":command }),
             |_| {},
         );

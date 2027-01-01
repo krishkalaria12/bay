@@ -380,14 +380,9 @@ Result Apply(BookmarkModel* model, const base::DictValue& op) {
 
 }  // namespace bay
 
-using bay::Call;
-using bay::Reply;
+using bay::ReplyOf;
 
-NN_ENGINE_CALL(nn_bookmarks_tree) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_bookmarks_tree, BookmarksTree) {
   bookmarks::BookmarkModel* model = bay::ModelFor(call.profile());
   if (!model) {
     return call.TakeReply().Error("no bookmarks");
@@ -395,7 +390,8 @@ NN_ENGINE_CALL(nn_bookmarks_tree) {
   bay::WhenLoaded::Run(
       model,
       base::BindOnce(
-          [](base::WeakPtr<Profile> profile, Reply reply) {
+          [](base::WeakPtr<Profile> profile,
+             ReplyOf<bay::calls::Bookmarks> reply) {
             auto* model = profile ? bay::ModelFor(profile.get()) : nullptr;
             if (!model) {
               return reply.Error("profile went away");
@@ -405,28 +401,24 @@ NN_ENGINE_CALL(nn_bookmarks_tree) {
             if (!bar || !other) {
               return reply.Error("bookmarks nested too deep");
             }
-            reply.Send(base::DictValue()
-                           .Set("bar", std::move(*bar))
-                           .Set("other", std::move(*other)));
+            bay::calls::Bookmarks answer;
+            answer.bar = base::Value(*std::move(bar));
+            answer.other = base::Value(*std::move(other));
+            reply.Send(std::move(answer));
           },
           call.profile()->GetWeakPtr(), call.TakeReply()));
 }
 
-NN_ENGINE_CALL(nn_bookmarks_apply) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_bookmarks_apply, BookmarksApply) {
   bookmarks::BookmarkModel* model = bay::ModelFor(call.profile());
   if (!model) {
     return call.TakeReply().Error("no bookmarks");
   }
-  const base::ListValue* ops = call.args().FindList("ops");
-  base::ListValue list = ops ? ops->Clone() : base::ListValue();
   bay::WhenLoaded::Run(
       model,
       base::BindOnce(
-          [](base::WeakPtr<Profile> profile, base::ListValue ops, Reply reply) {
+          [](base::WeakPtr<Profile> profile, base::ListValue ops,
+             ReplyOf<bay::calls::BookmarksApplied> reply) {
             auto* model = profile ? bay::ModelFor(profile.get()) : nullptr;
             if (!model) {
               return reply.Error("profile went away");
@@ -438,8 +430,7 @@ NN_ENGINE_CALL(nn_bookmarks_apply) {
             if (watcher) {
               watcher->set_applying(true);
             }
-            int applied = 0, skipped = 0;
-            base::ListValue invalid;
+            bay::calls::BookmarksApplied answer;
             {
               bookmarks::ScopedGroupBookmarkActions group(model);
               for (const base::Value& op : ops) {
@@ -447,32 +438,25 @@ NN_ENGINE_CALL(nn_bookmarks_apply) {
                     op.is_dict() ? bay::Apply(model, op.GetDict())
                                  : bay::Result::kFailed;
                 if (result == bay::Result::kApplied) {
-                  applied++;
+                  answer.applied++;
                 } else if (result == bay::Result::kInvalid) {
-                  invalid.Append(*op.GetDict().FindString("id"));
+                  answer.invalid.push_back(*op.GetDict().FindString("id"));
                 } else {
                   break;
                 }
               }
-              skipped = static_cast<int>(ops.size()) - applied -
-                        static_cast<int>(invalid.size());
+              answer.skipped = static_cast<int>(
+                  ops.size() - answer.applied - answer.invalid.size());
             }
             if (watcher) {
               watcher->set_applying(false);
             }
-            reply.Send(base::DictValue()
-                           .Set("applied", applied)
-                           .Set("skipped", skipped)
-                           .Set("invalid", std::move(invalid)));
+            reply.Send(std::move(answer));
           },
-          call.profile()->GetWeakPtr(), std::move(list), call.TakeReply()));
+          call.profile()->GetWeakPtr(), call->ops->Clone(), call.TakeReply()));
 }
 
-NN_ENGINE_CALL(nn_bookmarks_watch) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_bookmarks_watch, BookmarksWatch) {
   bookmarks::BookmarkModel* model = bay::ModelFor(call.profile());
   if (!model) {
     return call.TakeReply().Error("no bookmarks");

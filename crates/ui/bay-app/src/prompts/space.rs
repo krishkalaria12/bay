@@ -1,7 +1,7 @@
 //! The same Delete Space question for Settings, the sidebar and the Library.
 
+use bay_engine::api::calls::ExtensionsList;
 use gpui::{App, Entity};
-use serde_json::{Value, json};
 
 use super::{ConfirmOptions, when_confirmed};
 use crate::app::{Shell, update_store};
@@ -17,12 +17,12 @@ pub fn delete_space(shell: &Entity<Shell>, window: &str, space: &str, cx: &mut A
     if !original {
         return ask(shell, window, space, "", cx);
     }
-    let (sent, answer) = futures::channel::oneshot::channel::<Value>();
+    let (sent, answer) = futures::channel::oneshot::channel();
     shell
         .read(cx)
         .engine
-        .send("nn_extensions_list", "", json!({}), move |value| {
-            let _ = sent.send(value);
+        .ask("", ExtensionsList {}, move |answer| {
+            let _ = sent.send(answer);
         });
     let (shell, window, space) = (shell.clone(), window.to_owned(), space.to_owned());
     cx.spawn(async move |cx| {
@@ -30,13 +30,13 @@ pub fn delete_space(shell: &Entity<Shell>, window: &str, space: &str, cx: &mut A
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5)),
         );
-        let answer = match futures::future::select(answer, timeout).await {
-            futures::future::Either::Left((answer, _)) => answer.unwrap_or(Value::Null),
-            futures::future::Either::Right(_) => Value::Null,
+        let installed = match futures::future::select(answer, timeout).await {
+            futures::future::Either::Left((Ok(Ok(answer)), _)) => Some(answer.extensions),
+            _ => None,
         };
-        let note = match bay_runtime::settings_panes::extensions::Extension::parse_list(&answer) {
-            Some(list) => {
-                let names: Vec<_> = list
+        let note = match installed {
+            Some(extensions) => {
+                let names: Vec<_> = extensions
                     .into_iter()
                     .filter(|e| e.may_modify)
                     .map(|e| e.name)

@@ -293,16 +293,16 @@ void EngineFinished(std::string method,
 class BrowserServices::FolderPicker final
     : public ui::SelectFileDialog::Listener {
  public:
-  FolderPicker(Response response, base::OnceClosure done)
-      : response_(std::move(response)),
+  FolderPicker(std::u16string title, Response response, base::OnceClosure done)
+      : title_(std::move(title)),
+        response_(std::move(response)),
         done_(std::move(done)),
         dialog_(ui::SelectFileDialog::Create(this, nullptr)) {}
   ~FolderPicker() override { dialog_->ListenerDestroyed(); }
   void Show(gfx::NativeWindow parent) {
-    dialog_->SelectFile(ui::SelectFileDialog::SELECT_FOLDER,
-                        u"Choose an Extension Folder", base::FilePath(),
-                        nullptr, 0, base::FilePath::StringType(), parent,
-                        nullptr);
+    dialog_->SelectFile(ui::SelectFileDialog::SELECT_FOLDER, title_,
+                        base::FilePath(), nullptr, 0,
+                        base::FilePath::StringType(), parent, nullptr);
   }
   void FileSelected(const ui::SelectedFileInfo& file, int) override {
     Complete(base::Value(file.path().AsUTF8Unsafe()));
@@ -316,6 +316,7 @@ class BrowserServices::FolderPicker final
     if (response_)
       std::move(response_).Run(Success(std::move(result)));
   }
+  std::u16string title_;
   Response response_;
   base::OnceClosure done_;
   scoped_refptr<ui::SelectFileDialog> dialog_;
@@ -408,15 +409,18 @@ bool BrowserServices::DispatchExtensions(const std::string& method,
   if (method == "chooseFolder") {
     if (!context_.window()) {
       std::move(response).Run(Failure(
-          "window_required", "An extension picker requires a window host"));
+          "window_required", "A folder picker requires a window host"));
       return true;
     }
     if (folder_picker_) {
       std::move(response).Run(
-          Failure("dialog_busy", "An extension picker is already open"));
+          Failure("dialog_busy", "A folder picker is already open"));
       return true;
     }
+    // Without a title it's an unpacked extension's.
+    const auto* title = Text(args, 0);
     folder_picker_ = std::make_unique<FolderPicker>(
+        title ? base::UTF8ToUTF16(*title) : u"Choose an Extension Folder",
         std::move(response),
         base::BindOnce(&BrowserServices::FolderPickerFinished,
                        weak_factory_.GetWeakPtr()));

@@ -1674,8 +1674,8 @@ mod perf_regression_tests {
         fn change_boosts(&self, _work: crate::BoostsWork) -> bool {
             false
         }
-        fn engine(&self, _name: &str, _profile: &str, _args: Value) -> Value {
-            serde_json::json!({})
+        fn engine(&self, call: bay_engine_api::Call) -> Value {
+            crate::tests::engine_answer(&call)
         }
         fn logins(&self, _profile: &str) -> Option<Vec<crate::adapters::SavedLogin>> {
             Some(Vec::new())

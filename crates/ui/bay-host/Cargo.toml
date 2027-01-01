@@ -11,6 +11,7 @@ test = false
 doctest = false
 
 [dependencies]
+bay-engine-api.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
 bay-state.workspace = true

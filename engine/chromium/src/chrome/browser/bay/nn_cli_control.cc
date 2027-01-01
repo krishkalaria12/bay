@@ -538,51 +538,38 @@ class ControlServer {
 }
 }
 
-NN_ENGINE_CALL(nn_cli_control) {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  bay::Reply out(reply, context);
-  base::DictValue args;
-  if (args_json && *args_json) {
-    std::optional<base::Value> parsed = base::JSONReader::Read(
-        args_json, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
-    if (!parsed || !parsed->is_dict()) {
-      return out.Error("arguments are not a JSON object");
-    }
-    args = std::move(*parsed).TakeDict();
-  }
+NN_ENGINE_PROCESS_SERVICE(nn_cli_control, CliControl) {
   bay::ControlServer& server = bay::ControlServer::Get();
 #if BUILDFLAG(IS_MAC)
-  if (args.FindBool("endpoint").value_or(false)) {
-    return out.Send(server.Endpoint());
+  if (call->endpoint.value_or(false)) {
+    return call.TakeReply().Send(server.Endpoint());
   }
 #endif
-  if (args.Find("plugin")) {
+  if (call->plugin) {
     if (!server.Running()) {
-      return out.Error("Terminal control is off");
+      return call.TakeReply().Error("Terminal control is off");
     }
-    return out.Send(bay::cli_token_policy_internal::TokenClient::PluginExchange(
-        args));
+    return call.TakeReply().Send(
+        bay::cli_token_policy_internal::TokenClient::PluginExchange(
+            call.args()));
   }
-  if (const base::Value* active = args.Find("active")) {
-    server.SetActiveTab(active->is_int() && active->GetInt() >= 0
-                            ? std::optional<int>(active->GetInt())
-                            : std::nullopt);
+  if (call->active) {
+    server.SetActiveTab(*call->active >= 0 ? call->active : std::nullopt);
   }
-  std::optional<bool> on = args.FindBool("on");
 #if BUILDFLAG(IS_MAC)
-  if (args.FindBool("approvedControl").value_or(false)) {
-    return server.Enable(std::move(out));
+  if (call->approved_control.value_or(false)) {
+    return server.Enable(call.TakeReply().TakeUntyped());
   }
-  if (on.value_or(false)) {
-    return out.Error("Update the desktop to use approved terminal clients.");
+  if (call->on.value_or(false)) {
+    return call.TakeReply().Error("Update the desktop to use approved terminal clients.");
   }
 #else
-  if (on.value_or(false)) {
-    return server.Enable(std::move(out));
+  if (call->on.value_or(false)) {
+    return server.Enable(call.TakeReply().TakeUntyped());
   }
 #endif
-  if (on.has_value()) {
+  if (call->on) {
     server.Disable();
   }
-  out.Send(server.Status());
+  call.TakeReply().Send(server.Status());
 }

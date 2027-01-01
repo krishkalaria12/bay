@@ -1,24 +1,7 @@
 //! Settings › Autofill (Autofill.tsx, @bay/chromium autofill.ts): saved addresses and cards as the pane lists them,
 //! and the sheets' fields.
 
-use serde_json::{Map, Value, json};
-
-use super::{optional_text, text};
-
-/// A saved address (SavedAddress).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Address {
-    pub id: String,
-    pub name: Option<String>,
-    pub organization: Option<String>,
-    pub street: Option<String>,
-    pub city: Option<String>,
-    pub state: Option<String>,
-    pub postal_code: Option<String>,
-    pub country: Option<String>,
-    pub phone: Option<String>,
-    pub email: Option<String>,
-}
+use bay_engine_api::calls::{AddressToSave, CardToSave, SavedAddress, SavedCard};
 
 /// The address sheet's fields, by key, with their titles (ADDRESS_FIELDS); line1 and line2 make the street.
 pub const ADDRESS_FIELDS: [(&str, &str); 10] = [
@@ -38,117 +21,85 @@ fn first_line(street: Option<&str>) -> &str {
     street.and_then(|s| s.split('\n').next()).unwrap_or("")
 }
 
-impl Address {
-    /// The addresses nn_autofill_addresses answers.
-    pub fn parse_list(answer: &Value) -> Option<Vec<Self>> {
-        let list = answer.get("addresses")?.as_array()?;
-        Some(
-            list.iter()
-                .map(|a| Self {
-                    id: text(a, "id"),
-                    name: optional_text(a, "name"),
-                    organization: optional_text(a, "organization"),
-                    street: optional_text(a, "street"),
-                    city: optional_text(a, "city"),
-                    state: optional_text(a, "state"),
-                    postal_code: optional_text(a, "postalCode"),
-                    country: optional_text(a, "country"),
-                    phone: optional_text(a, "phone"),
-                    email: optional_text(a, "email"),
-                })
-                .collect(),
-        )
-    }
-
-    /// The row's title: the name, else the street's first line, else the email.
-    pub fn title(&self) -> String {
-        self.name
-            .clone()
-            .or_else(|| {
-                Some(first_line(self.street.as_deref()).to_owned()).filter(|s| !s.is_empty())
-            })
-            .or_else(|| self.email.clone())
-            .unwrap_or_else(|| "Address".to_owned())
-    }
-
-    /// The row's line: the street (when the name is the title), the place, the email (addressSummary).
-    pub fn summary(&self) -> String {
-        let place = [&self.city, &self.state, &self.postal_code]
-            .iter()
-            .filter_map(|p| p.as_deref())
-            .collect::<Vec<_>>()
-            .join(" ");
-        let street = if self.name.is_some() {
-            first_line(self.street.as_deref())
-        } else {
-            ""
-        };
-        [street, place.as_str(), self.email.as_deref().unwrap_or("")]
-            .iter()
-            .filter(|s| !s.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    /// The sheet's starting values, by ADDRESS_FIELDS key: the street's first line, and the rest joined.
-    pub fn field_values(&self) -> Vec<(&'static str, String)> {
-        let street = self.street.as_deref().unwrap_or_default();
-        let mut lines = street.split('\n');
-        let line1 = lines.next().unwrap_or("").to_owned();
-        let line2 = lines.collect::<Vec<_>>().join(", ");
-        let v = |o: &Option<String>| o.clone().unwrap_or_default();
-        vec![
-            ("name", v(&self.name)),
-            ("organization", v(&self.organization)),
-            ("line1", line1),
-            ("line2", line2),
-            ("city", v(&self.city)),
-            ("state", v(&self.state)),
-            ("postalCode", v(&self.postal_code)),
-            ("country", v(&self.country)),
-            ("phone", v(&self.phone)),
-            ("email", v(&self.email)),
-        ]
-    }
+/// An address's row title: the name, else the street's first line, else the email.
+pub fn address_title(address: &SavedAddress) -> String {
+    let street = Some(first_line(address.street.as_deref())).filter(|s| !s.is_empty());
+    (address.name.as_deref())
+        .or(street)
+        .or(address.email.as_deref())
+        .unwrap_or("Address")
+        .to_owned()
 }
 
-/// The address the sheet saves (nn_autofill_save_address's `address`): its fields, the two street lines as one
-/// street, the id when it edits one. None when every field is empty (Save is off).
-pub fn address_to_save(values: &[(&str, String)], id: Option<&str>) -> Option<Value> {
+/// Its row's line: the street (when the name is the title), the place, the email (addressSummary).
+pub fn address_summary(address: &SavedAddress) -> String {
+    let place = [&address.city, &address.state, &address.postal_code]
+        .iter()
+        .filter_map(|p| p.as_deref())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let street = if address.name.is_some() {
+        first_line(address.street.as_deref())
+    } else {
+        ""
+    };
+    [
+        street,
+        place.as_str(),
+        address.email.as_deref().unwrap_or(""),
+    ]
+    .iter()
+    .filter(|s| !s.is_empty())
+    .copied()
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
+/// The sheet's starting values, by ADDRESS_FIELDS key: the street's first line, and the rest joined.
+pub fn address_fields(address: &SavedAddress) -> Vec<(&'static str, String)> {
+    let street = address.street.as_deref().unwrap_or_default();
+    let mut lines = street.split('\n');
+    let line1 = lines.next().unwrap_or("").to_owned();
+    let line2 = lines.collect::<Vec<_>>().join(", ");
+    let v = |o: &Option<String>| o.clone().unwrap_or_default();
+    vec![
+        ("name", v(&address.name)),
+        ("organization", v(&address.organization)),
+        ("line1", line1),
+        ("line2", line2),
+        ("city", v(&address.city)),
+        ("state", v(&address.state)),
+        ("postalCode", v(&address.postal_code)),
+        ("country", v(&address.country)),
+        ("phone", v(&address.phone)),
+        ("email", v(&address.email)),
+    ]
+}
+
+/// The address the sheet saves: its fields, the two street lines as one street, the id when it edits one. None when
+/// every field is empty (Save is off).
+pub fn address_to_save(values: &[(&str, String)], id: Option<&str>) -> Option<AddressToSave> {
     if values.iter().all(|(_, v)| v.trim().is_empty()) {
         return None;
     }
-    let mut out = Map::new();
-    let mut street = Vec::new();
-    for (key, value) in values {
-        match *key {
-            "line1" | "line2" => {
-                if !value.trim().is_empty() {
-                    street.push(value.trim().to_owned());
-                }
-            }
-            _ => {
-                out.insert((*key).to_owned(), json!(value));
-            }
-        }
-    }
-    out.insert("street".to_owned(), json!(street.join("\n")));
-    if let Some(id) = id {
-        out.insert("id".to_owned(), json!(id));
-    }
-    Some(Value::Object(out))
-}
-
-/// A saved card, its number kept by the engine (SavedCard).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Card {
-    pub id: String,
-    pub name: Option<String>,
-    pub network: String,
-    pub last4: String,
-    pub exp_month: Option<u32>,
-    pub exp_year: Option<i32>,
+    let value = |key| (values.iter().find(|(k, _)| *k == key)).map(|(_, v)| v.clone());
+    let street: Vec<String> = ["line1", "line2"]
+        .into_iter()
+        .filter_map(|key| Some(value(key)?.trim().to_owned()))
+        .filter(|line| !line.is_empty())
+        .collect();
+    Some(AddressToSave {
+        id: id.map(str::to_owned),
+        name: value("name"),
+        organization: value("organization"),
+        street: Some(street.join("\n")),
+        city: value("city"),
+        state: value("state"),
+        postal_code: value("postalCode"),
+        country: value("country"),
+        phone: value("phone"),
+        email: value("email"),
+    })
 }
 
 /// A card network's name (cardNetworkName).
@@ -165,64 +116,39 @@ pub fn network_name(network: &str) -> &'static str {
     }
 }
 
-fn number(v: &Value, key: &str) -> Option<f64> {
-    v.get(key)
-        .and_then(|n| n.as_f64().or_else(|| n.as_str()?.parse().ok()))
-        .filter(|n| *n > 0.)
+/// "Visa •••• 4242".
+pub fn card_title(card: &SavedCard) -> String {
+    format!("{} •••• {}", network_name(&card.network), card.last4)
 }
 
-impl Card {
-    /// The cards nn_autofill_cards answers.
-    pub fn parse_list(answer: &Value) -> Option<Vec<Self>> {
-        let list = answer.get("cards")?.as_array()?;
-        Some(
-            list.iter()
-                .map(|c| Self {
-                    id: text(c, "id"),
-                    name: optional_text(c, "name"),
-                    network: optional_text(c, "network").unwrap_or_else(|| "card".to_owned()),
-                    last4: text(c, "last4"),
-                    exp_month: number(c, "expMonth").map(|n| n as u32),
-                    exp_year: number(c, "expYear").map(|n| n as i32),
-                })
-                .collect(),
-        )
+/// Whether it expired before this month (isExpired); `today` is (year, month).
+pub fn is_expired(card: &SavedCard, today: (i32, u32)) -> bool {
+    match (card.exp_month, card.exp_year) {
+        (Some(m), Some(y)) => y < today.0 || (y == today.0 && m < today.1),
+        _ => false,
     }
+}
 
-    /// "Visa •••• 4242".
-    pub fn title(&self) -> String {
-        format!("{} •••• {}", network_name(&self.network), self.last4)
-    }
-
-    /// Whether it expired before this month (isExpired); `today` is (year, month).
-    pub fn is_expired(&self, today: (i32, u32)) -> bool {
-        match (self.exp_month, self.exp_year) {
-            (Some(m), Some(y)) => y < today.0 || (y == today.0 && m < today.1),
-            _ => false,
-        }
-    }
-
-    /// The row's line: its expiry and the name on it (cardSummary).
-    pub fn summary(&self, today: (i32, u32)) -> String {
-        let expiry = match (self.exp_month, self.exp_year) {
-            (Some(m), Some(y)) => format!(
-                "{} {m:02}/{:02}",
-                if self.is_expired(today) {
-                    "Expired"
-                } else {
-                    "Expires"
-                },
-                y.rem_euclid(100)
-            ),
-            _ => String::new(),
-        };
-        [expiry.as_str(), self.name.as_deref().unwrap_or("")]
-            .iter()
-            .filter(|s| !s.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" · ")
-    }
+/// Its row's line: its expiry and the name on it (cardSummary).
+pub fn card_summary(card: &SavedCard, today: (i32, u32)) -> String {
+    let expiry = match (card.exp_month, card.exp_year) {
+        (Some(m), Some(y)) => format!(
+            "{} {m:02}/{:02}",
+            if is_expired(card, today) {
+                "Expired"
+            } else {
+                "Expires"
+            },
+            y.rem_euclid(100)
+        ),
+        _ => String::new(),
+    };
+    [expiry.as_str(), card.name.as_deref().unwrap_or("")]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// A card network's badge (NetworkBadge): its label (none: a card symbol, or Mastercard's circles) and fill.
@@ -291,49 +217,49 @@ pub fn year_options(this_year: i32, current: Option<i32>) -> Vec<(String, String
         .collect()
 }
 
-/// The card the sheet saves (nn_autofill_save_card's `card`).
-pub fn card_to_save(id: Option<&str>, name: &str, month: &str, year: &str) -> Value {
-    let mut card = Map::new();
-    if let Some(id) = id {
-        card.insert("id".into(), json!(id));
+/// The card the sheet saves, an expiry it has none of left as it was.
+pub fn card_to_save(id: Option<&str>, name: &str, month: &str, year: &str) -> CardToSave {
+    CardToSave {
+        id: id.map(str::to_owned),
+        name: Some(name.trim().to_owned()),
+        exp_month: month.parse().ok(),
+        exp_year: year.parse().ok(),
     }
-    card.insert("name".into(), json!(name.trim()));
-    if let Ok(m) = month.parse::<u32>() {
-        card.insert("expMonth".into(), json!(m));
-    }
-    if let Ok(y) = year.parse::<i32>() {
-        card.insert("expYear".into(), json!(y));
-    }
-    Value::Object(card)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bay_engine_api::Service;
+    use bay_engine_api::calls::{AutofillAddresses, AutofillCards};
+    use serde_json::json;
 
     #[test]
     fn addresses() {
-        let list = Address::parse_list(&json!({"addresses": [
+        let list = AutofillAddresses::read(json!({"addresses": [
             {"id": "1", "name": "Ada", "street": "1 Main St\nApt 2", "city": "Springfield", "state": "IL", "postalCode": "62701", "email": "a@x.test"},
             {"id": "2", "street": "9 Elm"},
             {"id": "3"}
         ]}))
-        .unwrap();
-        assert_eq!(list[0].title(), "Ada");
+        .unwrap()
+        .addresses;
+        assert_eq!(address_title(&list[0]), "Ada");
         assert_eq!(
-            list[0].summary(),
+            address_summary(&list[0]),
             "1 Main St, Springfield IL 62701, a@x.test"
         );
-        assert_eq!(list[1].title(), "9 Elm");
-        assert_eq!(list[1].summary(), "");
-        assert_eq!(list[2].title(), "Address");
-        let values = list[0].field_values();
+        assert_eq!(address_title(&list[1]), "9 Elm");
+        assert_eq!(address_summary(&list[1]), "");
+        assert_eq!(address_title(&list[2]), "Address");
+        let values = address_fields(&list[0]);
         assert_eq!(values[2], ("line1", "1 Main St".to_owned()));
         assert_eq!(values[3], ("line2", "Apt 2".to_owned()));
         let saved = address_to_save(&values, Some("1")).unwrap();
-        assert_eq!(saved["street"], "1 Main St\nApt 2");
-        assert_eq!(saved["id"], "1");
-        assert!(saved.get("line1").is_none());
+        assert_eq!(saved.street.as_deref(), Some("1 Main St\nApt 2"));
+        assert_eq!(saved.id.as_deref(), Some("1"));
+        assert_eq!(saved.name.as_deref(), Some("Ada"));
+        // An emptied field is sent empty, so that the saved one goes.
+        assert_eq!(saved.phone.as_deref(), Some(""));
         let empty: Vec<(&str, String)> = ADDRESS_FIELDS
             .iter()
             .map(|(k, _)| (*k, " ".to_owned()))
@@ -343,16 +269,17 @@ mod tests {
 
     #[test]
     fn cards() {
-        let cards = Card::parse_list(&json!({"cards": [
+        let cards = AutofillCards::read(json!({"cards": [
             {"id": "c", "network": "visa", "last4": "4242", "expMonth": 3, "expYear": 2026, "name": "Ada"},
             {"id": "d", "network": "weird", "last4": "1111"}
         ]}))
-        .unwrap();
-        assert_eq!(cards[0].title(), "Visa •••• 4242");
-        assert_eq!(cards[0].summary((2026, 11)), "Expired 03/26 · Ada");
-        assert_eq!(cards[0].summary((2026, 3)), "Expires 03/26 · Ada");
-        assert_eq!(cards[1].title(), "Card •••• 1111");
-        assert_eq!(cards[1].summary((2026, 1)), "");
+        .unwrap()
+        .cards;
+        assert_eq!(card_title(&cards[0]), "Visa •••• 4242");
+        assert_eq!(card_summary(&cards[0], (2026, 11)), "Expired 03/26 · Ada");
+        assert_eq!(card_summary(&cards[0], (2026, 3)), "Expires 03/26 · Ada");
+        assert_eq!(card_title(&cards[1]), "Card •••• 1111");
+        assert_eq!(card_summary(&cards[1], (2026, 1)), "");
     }
 
     #[test]
@@ -376,6 +303,9 @@ mod tests {
         assert_eq!(years.len(), 18);
         assert_eq!(year_options(2026, Some(2030)).len(), 17);
         let card = card_to_save(Some("c"), " Ada ", "3", "");
-        assert_eq!(card, json!({"id": "c", "name": "Ada", "expMonth": 3}));
+        assert_eq!(
+            (card.name.as_deref(), card.exp_month, card.exp_year),
+            (Some("Ada"), Some(3), None)
+        );
     }
 }

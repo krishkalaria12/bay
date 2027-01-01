@@ -1,6 +1,8 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/desktop/tab_broker.h"
 
+#include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -12,6 +14,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/desktop/display_media_picker.h"
@@ -19,12 +22,14 @@
 #include "chrome/browser/bay/desktop/page_observer.h"
 #include "chrome/browser/bay/desktop/tab_strip_mirror.h"
 #include "chrome/browser/bay/desktop/window_registry.h"
+#include "chrome/browser/bay/nn_tab_restore.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/browser_close_manager.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_tabrestore.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
@@ -32,10 +37,14 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "components/guest_contents/browser/guest_contents_handle.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/serialized_user_agent_override.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/base_window.h"
@@ -45,6 +54,10 @@
 namespace bay {
 namespace {
 constexpr size_t kMaximumParkedTabs = 1024;
+// What a reopened tab adopts: the closed tab with this key.
+constexpr std::string_view kReopenPrefix = "restore:";
+// What a duplicated tab adopts: a copy of the open tab with this key.
+constexpr std::string_view kDuplicatePrefix = "clone:";
 BrowserWindowInterface* BrowserFor(content::WebContents* contents) {
   return GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
 }
@@ -68,6 +81,48 @@ content::WebContents* TabWithId(int id) {
         return true;
       });
   return found;
+}
+// The closed tab named `key` in a tab of its own, with its back and forward
+// list, or null when Chrome no longer has it.
+content::WebContents* ReopenClosedTab(BrowserWindowInterface* browser,
+                                      const std::string& key,
+                                      bool visible) {
+  const auto closed = TakeClosedTab(browser->GetProfile(), key);
+  if (!closed)
+    return nullptr;
+  auto* strip = browser->GetTabStripModel();
+  // Chrome also brings the window to the front for a tab it selects itself.
+  auto* contents = chrome::AddRestoredTab(
+      browser, closed->navigations, strip->count(), closed->selected,
+      /*extension_app_id=*/std::string(), /*group=*/std::nullopt,
+      /*select=*/false, /*pin=*/false, base::TimeTicks::Now(),
+      base::Time::Now(), /*storage_namespace=*/nullptr,
+      sessions::SerializedUserAgentOverride(), /*extra_data=*/{},
+      /*from_session_restore=*/false, /*is_active_browser=*/std::nullopt);
+  if (!contents)
+    return nullptr;
+  if (visible)
+    strip->ActivateTabAt(strip->GetIndexOfWebContents(contents));
+  // A hidden page loads too, as one mounted from its address does.
+  contents->GetController().LoadIfNecessary();
+  return contents;
+}
+// A copy of `source` in a tab of its own, with its back and forward list, or
+// null when `source` has no page of this profile to copy.
+content::WebContents* DuplicateOpenTab(BrowserWindowInterface* browser,
+                                       content::WebContents* source,
+                                       bool visible) {
+  if (source->GetBrowserContext() != browser->GetProfile() ||
+      source->GetController().GetLastCommittedEntry()->IsInitialEntry())
+    return nullptr;
+  auto* strip = browser->GetTabStripModel();
+  auto copy = source->Clone();
+  auto* contents = copy.get();
+  strip->InsertWebContentsAt(strip->count(), std::move(copy),
+                             visible ? ADD_ACTIVE : ADD_NONE);
+  // A hidden page loads too, as one mounted from its address does.
+  contents->GetController().LoadIfNecessary();
+  return contents;
 }
 }  // namespace
 
@@ -160,6 +215,8 @@ class TabBroker::Entry final : public content::WebContentsObserver {
       facts = std::make_unique<TabObserver>(
           contents,
           base::BindRepeating(&Entry::EmitFact, base::Unretained(this)));
+    if (!profile->IsOffTheRecord())
+      NameTab(contents, key);
     facts->State();
     facts->Media();
   }
@@ -324,6 +381,10 @@ void TabBroker::Attach(Entry& entry, BrowserWindowInterface* browser) {
   entry.profile_keep_alive.reset();
   entry.process_keep_alive.reset();
 }
+bool TabBroker::ReopensClosedTab(const base::DictValue& props) {
+  const auto* adopt_id = props.FindString("adoptId");
+  return adopt_id && adopt_id->starts_with(kReopenPrefix);
+}
 TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
                                    const base::DictValue& props,
                                    base::WeakPtr<HostSession> session) {
@@ -392,12 +453,17 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
       return {.error =
                   "The tab key does not belong to this window and profile"};
   }
+  // A tab to reopen may still be open, or no longer in Chrome's list, and a tab
+  // to copy may be asleep or closed: then the page is mounted as any other.
+  const bool reopens = ReopensClosedTab(props);
+  const bool duplicates = adopt_id.starts_with(kDuplicatePrefix);
+  const bool adopts = !adopt_id.empty() && !reopens && !duplicates;
   Entry* entry = ByKey(key);
-  if (entry && !adopt_id.empty() && adopt_id != entry->adopted_from &&
+  if (entry && adopts && adopt_id != entry->adopted_from &&
       adopt_id != entry->offer) {
     return {.error = "The transfer key belongs to a different adopted page"};
   }
-  if (!entry && !adopt_id.empty()) {
+  if (!entry && adopts) {
     entry = ByOffer(adopt_id);
     if (!entry && adopt_id.starts_with("tab:")) {
       int id = 0;
@@ -426,8 +492,17 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
     if (!target.is_valid() || target.SchemeIs("javascript") ||
         target.SchemeIs("bay"))
       return {.error = "Navigation URL is not allowed"};
-    auto* contents = chrome::AddAndReturnTabAt(
-        browser, target, -1, props.FindBool("visible").value_or(true));
+    const bool visible = props.FindBool("visible").value_or(true);
+    content::WebContents* contents = nullptr;
+    if (reopens) {
+      contents = ReopenClosedTab(browser, adopt_id.substr(kReopenPrefix.size()),
+                                 visible);
+    } else if (duplicates) {
+      if (const auto* source = ByKey(adopt_id.substr(kDuplicatePrefix.size())))
+        contents = DuplicateOpenTab(browser, source->contents, visible);
+    }
+    if (!contents)
+      contents = chrome::AddAndReturnTabAt(browser, target, -1, visible);
     if (!contents)
       return {.error = "Chrome could not create the tab"};
     auto owned = std::make_unique<Entry>(contents);
@@ -495,8 +570,10 @@ void TabBroker::Unmount(content::WebContents* contents, uint64_t lease) {
   DisplayMediaPicker::CancelForContents(contents);
   it->second->lease = 0;
   it->second->session.reset();
-  if (!it->second->prepared)
+  if (!it->second->prepared) {
+    RecordClosed(*it->second);
     Close(*it->second);
+  }
 }
 content::WebContents* TabBroker::ContentsForSessionLease(
     const HostSession& session,
@@ -648,6 +725,15 @@ void TabBroker::ReleaseOffer(const std::string& adopt_id) {
   PruneDestroyed();
   if (auto* entry = ByOffer(adopt_id))
     Close(*entry);
+}
+void TabBroker::RecordClosed(const Entry& entry) {
+  auto* browser = BrowserFor(entry.contents);
+  auto* committed = entry.contents->GetController().GetLastCommittedEntry();
+  // Not a private tab, nor a page that never loaded.
+  if (!browser || browser->GetProfile()->IsOffTheRecord() || !committed ||
+      committed->IsInitialEntry())
+    return;
+  browser->GetTabStripModel()->delegate()->CreateHistoricalTab(entry.contents);
 }
 void TabBroker::Close(Entry& entry) {
   auto profile = entry.profile;

@@ -15,7 +15,7 @@
 //   nn_site_settings_reset   {origin} -> {ok}: removes every type's exception.
 //   nn_site_settings_origins {} -> {origins: [origin…]}: the sites with an
 //       exception of their own, sorted.
-//   nn_site_data_clear       {origin} -> {cookies: <count> | false,
+//   nn_site_data_clear       {origin} -> {cookies: <count> | null,
 //       storage: bool}: deletes the cookies the host receives (its own and its
 //       parent domains') and those kept under it, then the origin's storage
 //       (local and session storage, IndexedDB, caches, service workers,

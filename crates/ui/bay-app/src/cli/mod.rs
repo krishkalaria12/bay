@@ -22,9 +22,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bay_engine::api::Event;
+use bay_engine::api::calls::{CliAgentRevoke, CliAgents, CliAgentsList, Done};
+use bay_engine::api::{Event, Refused, Service};
 use bay_runtime::cli::INSTALL_DOC;
-use bay_runtime::cli::agents::{self, Agents, Asked};
+use bay_runtime::cli::agents::{self, Asked};
 use bay_runtime::cli::control::{Control, describe_control, shown_cli_tab};
 use bay_runtime::cli::install::{InstallResult, InstallState, Installer, bundle_resources};
 use futures::StreamExt;
@@ -62,12 +63,12 @@ enum Msg {
         request: u64,
         answer: Value,
     },
-    Active(Value),
-    Agents(Value),
+    Active(Result<Value, Refused>),
+    Agents(Result<CliAgents, Refused>),
     /// An answer about an agent went through, or didn't (it's asked about again).
     Answered {
         agent: String,
-        answer: Value,
+        answer: Result<Done, Refused>,
     },
     Line(String),
     Installed(InstallResult),
@@ -87,7 +88,7 @@ struct CliState {
     shell: Entity<Shell>,
     sender: UnboundedSender<Msg>,
     control: Control,
-    agents: Agents,
+    agents: CliAgents,
     asked: Asked,
     install: InstallState,
     installer: Installer,
@@ -143,7 +144,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         shell: shell.clone(),
         sender,
         control: Control::default(),
-        agents: Agents::default(),
+        agents: CliAgents::default(),
         asked: Asked::default(),
         install,
         installer,
@@ -217,16 +218,20 @@ pub fn emit_control_event(event: &str, payload: Value, cx: &mut App) {
 }
 
 /// An engine service call; `reply` gets its answer on the app's queue.
-fn call(cx: &App, name: &str, args: Value, reply: impl FnOnce(Value) -> Msg + 'static) {
+fn call<S: Service>(
+    cx: &App,
+    service: S,
+    reply: impl FnOnce(Result<S::Answer, Refused>) -> Msg + 'static,
+) {
     let Some(s) = state(cx) else { return };
     let sender = s.sender.clone();
-    s.shell.read(cx).engine.send(name, "", args, move |answer| {
+    s.shell.read(cx).engine.ask("", service, move |answer| {
         let _ = sender.unbounded_send(reply(answer));
     });
 }
 
 fn read_agents(cx: &App) {
-    call(cx, "nn_cli_agents", json!({}), Msg::Agents);
+    call(cx, CliAgentsList {}, Msg::Agents);
 }
 
 /// The setting followed, the tab in use told, and the scripts applied again when the spaces or the setting changed.
@@ -242,7 +247,7 @@ fn tick(cx: &mut App) {
         shown_cli_tab(&shell.store, &|id| shell.page_facts(id))
     };
     if let Some(args) = with(cx, |s| s.control.push_active(active)).flatten() {
-        call(cx, "nn_cli_control", args, Msg::Active);
+        call(cx, args, Msg::Active);
     }
     ask_waiting(cx);
     // A same-account write to Scripts/ must not trigger an install or reload
@@ -260,7 +265,11 @@ fn handle(msg: Msg, cx: &mut App) {
     };
     let on = control_on(&shell, cx);
     match msg {
-        Msg::Event(topic, payload) if topic == "cliAgents" => agents_changed(&payload, cx),
+        Msg::Event(topic, payload) if topic == "cliAgents" => {
+            if let Ok(agents) = serde_json::from_value(payload) {
+                agents_changed(agents, cx);
+            }
+        }
         Msg::Event(_, payload) => {
             if let Some(key) = payload["plugin"].as_str() {
                 return plugins::claim(key, cx);
@@ -289,14 +298,22 @@ fn handle(msg: Msg, cx: &mut App) {
             tick(cx);
         }
         Msg::Active(answer) => {
-            if answer.get("state").is_none() {
+            if !answer.is_ok_and(|status| status.get("state").is_some()) {
                 with(cx, |s| s.control.push_failed());
             }
         }
-        Msg::Agents(payload) => agents_changed(&payload, cx),
+        Msg::Agents(answer) => {
+            if let Ok(agents) = answer {
+                agents_changed(agents, cx);
+            }
+        }
         Msg::Answered { agent, answer } => {
-            if answer.get("error").is_some() || answer.get("ok") == Some(&json!(false)) {
-                eprintln!("bay: the answer about {agent} didn't go through: {answer}");
+            let refused = match answer {
+                Ok(done) => (!done.ok).then(|| "refused".to_owned()),
+                Err(refused) => Some(refused.message),
+            };
+            if let Some(why) = refused {
+                eprintln!("bay: the answer about {agent} didn't go through: {why}");
                 with(cx, |s| s.asked.failed(&agent));
             }
             read_agents(cx);
@@ -318,10 +335,7 @@ fn handle(msg: Msg, cx: &mut App) {
 }
 
 /// The engine's agents: kept for Settings, and the ones newly waiting asked about in the window in use.
-fn agents_changed(payload: &Value, cx: &mut App) {
-    let Some(agents) = Agents::parse(payload) else {
-        return;
-    };
+fn agents_changed(agents: CliAgents, cx: &mut App) {
     with(cx, |s| {
         // A sheet about an agent that's gone closes.
         if let Some(sheet) = &s.sheet
@@ -369,31 +383,31 @@ pub fn answer_agent(agent: &str, space_ids: Option<Vec<String>>, cx: &mut App) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
-    let args = agents::allow_args(&shell.read(cx).store, agent, space_ids.as_deref());
-    call_about(cx, "nn_cli_agent_answer", args, agent);
+    let allow = agents::allow(&shell.read(cx).store, agent, space_ids.as_deref());
+    call_about(cx, allow, agent);
 }
 
 /// Don't Allow: the agent waiting is refused.
 pub fn refuse_agent(agent: &str, cx: &mut App) {
-    call_about(cx, "nn_cli_agent_answer", agents::refuse_args(agent), agent);
+    call_about(cx, agents::refuse(agent), agent);
 }
 
 /// Remove: the agent's access is taken back, and its connections end.
 pub fn remove_agent(agent: &str, cx: &mut App) {
-    call_about(cx, "nn_cli_agent_revoke", json!({ "agent": agent }), agent);
+    let revoke = CliAgentRevoke {
+        agent: agent.to_owned(),
+    };
+    call_about(cx, revoke, agent);
 }
 
 /// A call about one agent: its answer comes back as [`Msg::Answered`].
-fn call_about(cx: &App, name: &str, args: Value, agent: &str) {
+fn call_about(cx: &App, service: impl Service<Answer = Done>, agent: &str) {
     let agent = agent.to_owned();
-    call(cx, name, args, move |answer| Msg::Answered {
-        agent,
-        answer,
-    });
+    call(cx, service, move |answer| Msg::Answered { agent, answer });
 }
 
 /// The engine's agents as last heard.
-pub fn agents(cx: &App) -> Agents {
+pub fn agents(cx: &App) -> CliAgents {
     state(cx).map(|s| s.agents.clone()).unwrap_or_default()
 }
 
@@ -519,9 +533,9 @@ pub(crate) fn decide_access(
 fn follow_engine(on: bool, cx: &mut App) {
     if let Some(ask) = with(cx, |s| s.control.follow(on)).flatten() {
         let request = ask.request;
-        call(cx, "nn_cli_control", ask.args, move |answer| Msg::Control {
+        call(cx, ask.args, move |answer| Msg::Control {
             request,
-            answer,
+            answer: answer.unwrap_or_else(|refused| refused.answer),
         });
     }
 }

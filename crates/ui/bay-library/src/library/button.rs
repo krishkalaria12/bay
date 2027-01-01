@@ -117,9 +117,19 @@ pub fn library_button(
 fn preferences(host: &Host, window_id: &str, cx: &mut App) {
     let in_page = host.store(cx).settings.str("libraryIn") == Some("page");
     let types = recent::types(window_id, cx);
-    let mut items = vec![
+    let screenshots = super::screenshots::enabled(cx);
+    let items = vec![
         MenuItem::action("media", "Show Recent Media").checked(types.media),
         MenuItem::action("downloads", "Show Recent Downloads").checked(types.downloads),
+        MenuItem::action(
+            "screenshots",
+            if screenshots {
+                "Show Recent Screenshots"
+            } else {
+                "Show Recent Screenshots…"
+            },
+        )
+        .checked(screenshots),
         MenuItem::separator(),
         MenuItem::action("library", "Open Library"),
         MenuItem::action("libraryPage", "Open Library as Page"),
@@ -131,21 +141,6 @@ fn preferences(host: &Host, window_id: &str, cx: &mut App) {
             ],
         ),
     ];
-    if bay_platform::capabilities::CURRENT.mac_integration {
-        let enabled = super::screenshots::enabled(cx);
-        items.insert(
-            2,
-            MenuItem::action(
-                "screenshots",
-                if enabled {
-                    "Show Recent Screenshots"
-                } else {
-                    "Show Recent Screenshots…"
-                },
-            )
-            .checked(enabled),
-        );
-    }
     crate::window_menu(
         host,
         window_id,

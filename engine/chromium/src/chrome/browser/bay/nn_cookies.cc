@@ -187,11 +187,8 @@ std::optional<Imported> ToCookie(const base::Value& entry, base::Time now) {
   return Imported{std::move(cookie), std::move(source_url)};
 }
 
-struct Counts {
-  int imported = 0;
-  int rejected = 0;
-  int replaced = 0;
-};
+using Counts = calls::CookiesImported;
+using CookiesReply = ReplyOf<calls::CookiesImported>;
 
 network::mojom::CookieManager* CookieManagerOf(Profile* profile) {
   return profile->GetDefaultStoragePartition()
@@ -201,7 +198,7 @@ network::mojom::CookieManager* CookieManagerOf(Profile* profile) {
 // Every write has run: flush them to disk, then reply.
 void Written(base::WeakPtr<Profile> profile,
              Counts counts,
-             Reply reply,
+             CookiesReply reply,
              const std::vector<bool>& results) {
   for (bool included : results) {
     ++(included ? counts.imported : counts.rejected);
@@ -211,12 +208,7 @@ void Written(base::WeakPtr<Profile> profile,
   }
   CookieManagerOf(profile.get())
       ->FlushCookieStore(base::BindOnce(
-          [](Reply reply, Counts counts) {
-            reply.Send(base::DictValue()
-                           .Set("imported", counts.imported)
-                           .Set("rejected", counts.rejected)
-                           .Set("replaced", counts.replaced));
-          },
+          [](CookiesReply reply, Counts counts) { reply.Send(counts); },
           std::move(reply), counts));
 }
 
@@ -225,7 +217,7 @@ void Written(base::WeakPtr<Profile> profile,
 void WriteImported(base::WeakPtr<Profile> profile,
                    std::vector<Imported> cookies,
                    Counts counts,
-                   Reply reply) {
+                   CookiesReply reply) {
   if (!profile) {
     return reply.Error("profile closed");
   }
@@ -268,7 +260,7 @@ void WriteImported(base::WeakPtr<Profile> profile,
 void CheckReplacement(base::WeakPtr<Profile> profile,
                       std::vector<Imported> cookies,
                       Counts counts,
-                      Reply reply,
+                      CookiesReply reply,
                       const std::vector<net::CanonicalCookie>& present) {
   if (!profile) {
     return reply.Error("profile closed");
@@ -277,12 +269,8 @@ void CheckReplacement(base::WeakPtr<Profile> profile,
     for (const Imported& imported : cookies) {
       if (cookie.Domain() == imported.cookie->Domain() &&
           cookie.PartitionKey() == imported.cookie->PartitionKey()) {
-        return reply.Send(base::DictValue()
-                              .Set("error",
-                                   "The browser couldn’t replace the site’s cookies")
-                              .Set("imported", counts.imported)
-                              .Set("rejected", counts.rejected)
-                              .Set("replaced", counts.replaced));
+        return reply.TakeUntyped().Send(std::move(counts).ToDict().Set(
+            "error", "The browser couldn’t replace the site’s cookies"));
       }
     }
   }
@@ -292,7 +280,7 @@ void CheckReplacement(base::WeakPtr<Profile> profile,
 void Deleted(base::WeakPtr<Profile> profile,
              std::vector<Imported> cookies,
              Counts counts,
-             Reply reply,
+             CookiesReply reply,
              const std::vector<bool>& deleted) {
   bool check = false;
   for (bool success : deleted) {
@@ -320,7 +308,7 @@ void Deleted(base::WeakPtr<Profile> profile,
 void Replace(base::WeakPtr<Profile> profile,
              std::vector<Imported> cookies,
              Counts counts,
-             Reply reply,
+             CookiesReply reply,
              const std::vector<net::CanonicalCookie>& present) {
   if (!profile) {
     return reply.Error("profile closed");
@@ -395,7 +383,7 @@ void EndBoundSessions(Profile* profile,
 void ReadPresent(base::WeakPtr<Profile> profile,
                  std::vector<Imported> cookies,
                  Counts counts,
-                 Reply reply) {
+                 CookiesReply reply) {
   if (!profile) {
     return reply.Error("profile closed");
   }
@@ -408,35 +396,38 @@ void ReadPresent(base::WeakPtr<Profile> profile,
 }  // namespace bay
 
 NN_ENGINE_CALL(nn_cookies_import) {
-  // Parsed here, not by Call, so this copy of the values is ours to zero.
+  // Parsed here, not by ServiceCall, so this copy of the values is ours to
+  // zero.
   bay::Call call(profile_dir, nullptr, reply, context);
   if (!call) {
     return;
   }
+  bay::CookiesReply out(call.TakeReply());
   if (call.profile()->IsOffTheRecord()) {
-    return call.TakeReply().Error("private profile");
+    return out.Error("private profile");
   }
 
   std::vector<bay::Imported> cookies;
   bay::Counts counts;
   {
     bay::SensitiveArgs args(args_json, bay::kMaxArgsBytes);
+    bay::calls::CookiesImport given;
+    std::string_view wrong;
     if (args.too_large()) {
-      return call.TakeReply().Error("arguments too large");
+      return out.Error("arguments too large");
     }
     if (!args.dict()) {
-      return call.TakeReply().Error("arguments are not a JSON object");
+      return out.Error("arguments are not a JSON object");
     }
-    const base::ListValue* list = args.dict()->FindList("cookies");
-    if (!list) {
-      return call.TakeReply().Error("cookies must be a list");
+    if (!bay::calls::CookiesImport::Read(*args.dict(), given, wrong)) {
+      return out.Error("cookies must be a list");
     }
-    if (list->size() > bay::kMaxCookies) {
-      return call.TakeReply().Error("too many cookies in one call");
+    if (given.cookies->size() > bay::kMaxCookies) {
+      return out.Error("too many cookies in one call");
     }
     const base::Time now = base::Time::Now();
-    cookies.reserve(list->size());
-    for (const base::Value& entry : *list) {
+    cookies.reserve(given.cookies->size());
+    for (const base::Value& entry : *given.cookies) {
       std::optional<bay::Imported> cookie =
           bay::ToCookie(entry, now);
       if (cookie) {
@@ -448,10 +439,7 @@ NN_ENGINE_CALL(nn_cookies_import) {
   }  // The parsed arguments are zeroed here.
 
   if (cookies.empty()) {
-    return call.TakeReply().Send(base::DictValue()
-                                     .Set("imported", 0)
-                                     .Set("rejected", counts.rejected)
-                                     .Set("replaced", 0));
+    return out.Send(counts);
   }
   Profile* profile = call.profile();
   // Read before |cookies| moves into the callback below.
@@ -459,6 +447,6 @@ NN_ENGINE_CALL(nn_cookies_import) {
   bay::EndBoundSessions(
       profile, std::move(sites),
       base::BindOnce(&bay::ReadPresent, profile->GetWeakPtr(),
-                     std::move(cookies), counts, call.TakeReply()));
+                     std::move(cookies), counts, std::move(out)));
 }
 

@@ -7,6 +7,10 @@
 mod caption;
 
 #[allow(dead_code)]
+#[path = "../src/capabilities.rs"]
+mod capabilities;
+
+#[allow(dead_code)]
 #[path = "../src/services/routes.rs"]
 pub mod routes;
 

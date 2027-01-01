@@ -130,5 +130,6 @@ pub use windows::{WindowOp, WindowSpec, Windows};
 
 pub mod telemetry;
 pub mod window_questions;
+pub mod window_requests;
 
 pub mod chrome_tabs;

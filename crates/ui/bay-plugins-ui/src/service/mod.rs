@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use bay_live::FolderKind;
 use bay_live::sources::{SourceInfo, set_plugin_sources};
-use bay_platform::services;
+use bay_platform::services::{self, Event, Verb};
 use bay_plugins::manifest::Manifest;
 use bay_plugins::protocol::{self, LinkDecision, Message};
 
@@ -189,7 +189,7 @@ fn change_saved<R>(edit: impl FnOnce(&mut Saved) -> Result<R, String>) -> Result
 
 fn post(id: &str, message: &Value) {
     services::call(
-        "plugins.post",
+        Verb::PluginsPost,
         &json!({ "id": id, "message": message.to_string() }),
         |_| {},
     );
@@ -232,7 +232,7 @@ fn stop_one(id: &str, status: Status, error: Option<&str>) {
             instance.resources.stop();
             instance.host.stop();
         } else {
-            services::call("plugins.stop", &json!({ "id": id }), |_| {});
+            services::call(Verb::PluginsStop, &json!({ "id": id }), |_| {});
         }
         for (_, run) in live.runs {
             let _ = run.send(Err(error.unwrap_or("The plugin stopped").to_owned()));
@@ -333,7 +333,7 @@ fn start_one(manifest: Manifest, cx: &mut App) {
     }
     let started = id.clone();
     services::call(
-        "plugins.start",
+        Verb::PluginsStart,
         &json!({ "id": id, "generation": generation }),
         move |answer| {
             if answer != Value::Bool(true) && current(&started, generation) {
@@ -475,12 +475,15 @@ pub fn start(
     });
     mods::start(mods_halted);
     let (to, mut events) = mpsc::unbounded();
-    services::subscribe("plugins", move |name, payload| {
-        let _ = to.unbounded_send((name.to_owned(), payload));
-    });
+    for event in [Event::PluginsMessage, Event::PluginsExit] {
+        let to = to.clone();
+        services::subscribe(event, move |payload| {
+            let _ = to.unbounded_send((event, payload));
+        });
+    }
     cx.spawn(async move |cx| {
-        while let Some((name, payload)) = events.next().await {
-            cx.update(|cx| event(&name, &payload, cx));
+        while let Some((event, payload)) = events.next().await {
+            cx.update(|cx| hear(event, &payload, cx));
         }
     })
     .detach();
@@ -501,7 +504,7 @@ pub fn set_halted(halted: bool, cx: &mut App) {
     }
 }
 
-fn event(name: &str, payload: &Value, cx: &mut App) {
+fn hear(event: Event, payload: &Value, cx: &mut App) {
     let Some(id) = payload.get("id").and_then(Value::as_str) else {
         return;
     };
@@ -512,8 +515,8 @@ fn event(name: &str, payload: &Value, cx: &mut App) {
     }) {
         return;
     }
-    match name {
-        "plugins.exit" => {
+    match event {
+        Event::PluginsExit => {
             let reason = payload
                 .get("reason")
                 .and_then(Value::as_str)
@@ -525,7 +528,7 @@ fn event(name: &str, payload: &Value, cx: &mut App) {
             );
             cx.refresh_windows();
         }
-        "plugins.message" => {
+        Event::PluginsMessage => {
             if let Some(message) = payload
                 .get("message")
                 .and_then(Value::as_str)

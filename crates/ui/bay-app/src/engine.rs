@@ -7,9 +7,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use bay_engine::api::{Call, Engine, Event, call};
+use bay_engine::api::calls::{
+    Bookmarks, BookmarksApplied, BookmarksApply, BookmarksTree, BookmarksWatch, Downloads,
+    DownloadsList, DownloadsMissing, DownloadsRemove, Favicons, FaviconsGet, HistoryEntries,
+    HistoryPage, HistoryQuery, HistoryWatch,
+};
+use bay_engine::api::{Call, Engine, Event, Refused, Reply, Service, call};
 use bay_runtime::bookmark_move::{KEPT_MS, LEGACY_FILE};
-use bay_runtime::bookmark_sync::{BookmarkSync, CACHE_FILE, Job};
+use bay_runtime::bookmark_sync::{BookmarkOp, BookmarkSync, CACHE_FILE, Job};
 use bay_runtime::engine_requests::dispatch;
 use bay_state::store::{Effect, HistoryChange, HistoryEntry};
 use bay_state::{Browser, DataDir, JsNumber};
@@ -27,32 +32,32 @@ pub mod duplicates;
 pub enum Answer {
     History {
         profile: String,
-        answer: Value,
+        answer: Result<HistoryEntries, Refused>,
     },
     Favicons {
         profile: String,
         pages: Vec<String>,
         icons: Vec<String>,
-        answer: Value,
+        answer: Result<Favicons, Refused>,
     },
     BookmarkTree {
         profile: String,
-        answer: Value,
+        answer: Result<Bookmarks, Refused>,
     },
     BookmarkApply {
         profile: String,
-        answer: Value,
+        answer: Result<BookmarksApplied, Refused>,
     },
     /// The old bookmarks.json's, added to Chrome.
     BookmarkMove {
         profile: String,
-        answer: Value,
+        answer: Result<BookmarksApplied, Refused>,
     },
     Downloads {
         profile: String,
-        answer: Value,
+        answer: Result<Downloads, Refused>,
     },
-    DownloadsErased(Value),
+    DownloadsErased(Result<DownloadsMissing, Refused>),
 }
 
 /// A page's icon as the app shows it: Chrome's, decoded once.
@@ -147,23 +152,19 @@ impl EngineLink {
         }
     }
 
-    /// One engine call, its answer to `reply`.
-    pub fn send(
+    /// One engine call; `reply` gets its answer as the engine sent it.
+    pub fn send(&self, request: Call, reply: Reply) {
+        call(&self.engine, request, reply);
+    }
+
+    /// One engine call for a profile ("" the default one); `reply` gets its answer.
+    pub fn ask<S: Service>(
         &self,
-        name: &str,
         profile: &str,
-        args: Value,
-        reply: impl FnOnce(Value) + 'static,
+        service: S,
+        reply: impl FnOnce(Result<S::Answer, Refused>) + 'static,
     ) {
-        call(
-            &self.engine,
-            Call {
-                name: name.to_owned(),
-                profile: profile.to_owned(),
-                args,
-            },
-            Box::new(reply),
-        );
+        bay_engine::api::ask(&self.engine, profile, service, reply);
     }
 
     /// Runs what the store asked of the engine; the requests only the app handles come back.
@@ -199,11 +200,11 @@ impl EngineLink {
         for profile in b.space_engine_profiles() {
             if !self.watched.contains(profile) {
                 self.watched.insert(profile.to_owned());
-                self.send("nn_history_watch", profile, json!({}), |_| {});
+                self.ask(profile, HistoryWatch {}, |_| {});
                 self.read_history(profile);
                 // The list starts the profile's download events, and reports what's in flight now.
                 let (to, owner) = (self.sender.clone(), profile.to_owned());
-                self.send("nn_downloads_list", profile, json!({}), move |answer| {
+                self.ask(profile, DownloadsList {}, move |answer| {
                     let _ = to.unbounded_send(Inbound::Answer(Answer::Downloads {
                         profile: owner,
                         answer,
@@ -281,9 +282,9 @@ impl EngineLink {
         let to = self.sender.clone();
         match job {
             Job::Read { profile } => {
-                self.send("nn_bookmarks_watch", &profile, json!({}), |_| {});
+                self.ask(&profile, BookmarksWatch {}, |_| {});
                 let owner = profile.clone();
-                self.send("nn_bookmarks_tree", &profile, json!({}), move |answer| {
+                self.ask(&profile, BookmarksTree {}, move |answer| {
                     let _ = to.unbounded_send(Inbound::Answer(Answer::BookmarkTree {
                         profile: owner,
                         answer,
@@ -292,8 +293,7 @@ impl EngineLink {
             }
             Job::Move { profile, ops } => {
                 let owner = profile.clone();
-                let args = json!({ "ops": ops });
-                self.send("nn_bookmarks_apply", &profile, args, move |answer| {
+                self.ask(&profile, bookmark_edits(&ops), move |answer| {
                     let _ = to.unbounded_send(Inbound::Answer(Answer::BookmarkMove {
                         profile: owner,
                         answer,
@@ -302,17 +302,12 @@ impl EngineLink {
             }
             Job::Apply { profile, ops } => {
                 let owner = profile.clone();
-                self.send(
-                    "nn_bookmarks_apply",
-                    &profile,
-                    json!({ "ops": ops }),
-                    move |answer| {
-                        let _ = to.unbounded_send(Inbound::Answer(Answer::BookmarkApply {
-                            profile: owner,
-                            answer,
-                        }));
-                    },
-                );
+                self.ask(&profile, bookmark_edits(&ops), move |answer| {
+                    let _ = to.unbounded_send(Inbound::Answer(Answer::BookmarkApply {
+                        profile: owner,
+                        answer,
+                    }));
+                });
             }
         }
     }
@@ -321,120 +316,84 @@ impl EngineLink {
     pub fn erase_downloads(&self, b: &mut Browser) {
         for (profile, ids) in b.take_downloads_to_erase(&self.listed_downloads) {
             let to = self.sender.clone();
-            self.send(
-                "nn_downloads_remove",
-                &profile,
-                json!({ "ids": ids }),
-                move |answer| {
-                    let _ = to.unbounded_send(Inbound::Answer(Answer::DownloadsErased(answer)));
-                },
-            );
+            self.ask(&profile, DownloadsRemove { ids }, move |answer| {
+                let _ = to.unbounded_send(Inbound::Answer(Answer::DownloadsErased(answer)));
+            });
         }
     }
 
     fn read_history(&self, profile: &str) {
         let to = self.sender.clone();
         let owner = profile.to_owned();
-        self.send(
-            "nn_history_query",
-            profile,
-            json!({ "maxUrls": bay_state::store::MAX_HISTORY, "maxVisits": 50 }),
-            move |answer| {
-                let _ = to.unbounded_send(Inbound::Answer(Answer::History {
-                    profile: owner,
-                    answer,
-                }));
-            },
-        );
+        let service = HistoryQuery {
+            max_urls: Some(bay_state::store::MAX_HISTORY as u32),
+            max_visits: Some(50),
+            since_ms: None,
+        };
+        self.ask(profile, service, move |answer| {
+            let _ = to.unbounded_send(Inbound::Answer(Answer::History {
+                profile: owner,
+                answer,
+            }));
+        });
     }
 
     /// An answer the queue brought back: into the store, or the icon cache.
     pub fn answered(&mut self, b: &mut Browser, pages: &bay_runtime::Pages, answer: Answer) {
         match answer {
             Answer::History { profile, answer } => {
-                let Some(entries) = answer.get("entries").and_then(Value::as_array) else {
-                    return;
-                };
-                let list = entries
-                    .iter()
-                    .filter_map(|e| {
-                        let times: Vec<f64> = e
-                            .get("v")
-                            .and_then(Value::as_array)
-                            .map(|v| v.iter().filter_map(Value::as_f64).collect())
-                            .unwrap_or_default();
-                        Some(HistoryEntry {
-                            url: e.get("u")?.as_str()?.to_owned(),
-                            title: e
-                                .get("t")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned(),
-                            favicon: None,
-                            visits: JsNumber(e.get("n").and_then(Value::as_f64).unwrap_or(0.)),
-                            last_visit: JsNumber(times.last().copied().unwrap_or(0.)),
-                            visit_times: Some(times.into_iter().map(JsNumber).collect()),
-                        })
-                    })
-                    .collect();
-                b.set_history_view(&profile, list);
+                if let Ok(history) = answer {
+                    let list = history.entries.into_iter().map(history_entry).collect();
+                    b.set_history_view(&profile, list);
+                }
             }
             Answer::Downloads { profile, answer } => {
-                for d in answer
-                    .get("downloads")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
+                let Ok(list) = answer else {
+                    return;
+                };
+                for d in &list.downloads {
                     if let Some(d) =
                         bay_runtime::downloads::parse_engine_download(d, &profile, b, pages)
                     {
                         b.upsert_download(d);
                     }
                 }
-                if answer.get("downloads").is_some() {
-                    self.listed_downloads.insert(profile);
-                }
+                self.listed_downloads.insert(profile);
             }
             Answer::DownloadsErased(answer) => {
-                let missing = answer.get("missing").and_then(Value::as_array);
-                b.downloads_erased(
-                    &missing
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .collect(),
-                );
+                if let Ok(erased) = answer {
+                    b.downloads_erased(&erased.missing.iter().map(String::as_str).collect());
+                }
             }
             Answer::BookmarkTree { profile, answer } => {
-                let tree = answer.get("bar").is_some().then_some(&answer);
-                if tree.is_none() {
-                    eprintln!("bay: Chrome's bookmarks for {profile:?} couldn't be read: {answer}");
+                if let Err(refused) = &answer {
+                    let why = &refused.message;
+                    eprintln!("bay: Chrome's bookmarks for {profile:?} couldn't be read: {why}");
                 }
-                if let Some(job) = self.bookmarks.read_done(b, &profile, tree) {
+                if let Some(job) = self.bookmarks.read_done(b, &profile, answer.ok().as_ref()) {
                     self.run_bookmark_job(job);
                 }
             }
             Answer::BookmarkApply { profile, answer } => {
-                let skipped = answer.get("skipped").and_then(Value::as_u64);
-                let invalid = answer
-                    .get("invalid")
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-                if skipped.is_none() {
-                    eprintln!("bay: Chrome refused bookmark changes for {profile:?}: {answer}");
+                if let Err(refused) = &answer {
+                    let why = &refused.message;
+                    eprintln!("bay: Chrome refused bookmark changes for {profile:?}: {why}");
                 }
-                self.bookmarks
-                    .apply_done(&profile, skipped == Some(0) && invalid == 0);
+                let ok = answer.is_ok_and(|done| done.skipped == 0 && done.invalid.is_empty());
+                self.bookmarks.apply_done(&profile, ok);
             }
             Answer::BookmarkMove { profile, answer } => {
-                let ok = answer.get("skipped").and_then(Value::as_u64) == Some(0);
-                if !ok {
+                let failure = match answer {
+                    Ok(done) if done.skipped == 0 => None,
+                    Ok(done) => Some(format!("{} edits didn’t apply", done.skipped)),
+                    Err(refused) => Some(refused.message),
+                };
+                if let Some(why) = &failure {
                     eprintln!(
-                        "bay: the old {LEGACY_FILE} couldn't move to {profile:?}, and stays: {answer}"
+                        "bay: the old {LEGACY_FILE} couldn't move to {profile:?}, and stays: {why}"
                     );
                 }
-                self.bookmarks.move_done(ok);
+                self.bookmarks.move_done(failure.is_none());
             }
             Answer::Favicons {
                 profile,
@@ -442,17 +401,16 @@ impl EngineLink {
                 icons,
                 answer,
             } => {
-                for (key, list) in [("pages", &pages), ("icons", &icons)] {
-                    for url in list {
-                        if !self.favicons.finish(&profile, url) {
-                            continue;
-                        }
-                        let image = answer
-                            .get(key)
-                            .and_then(|m| m.get(url))
-                            .and_then(|r| r.get("png"))
-                            .and_then(Value::as_str)
-                            .and_then(png_icon);
+                let found = answer.unwrap_or_default();
+                let pages = pages
+                    .iter()
+                    .map(|url| (url, found.pages.get(url).map(|page| &page.png)));
+                let icons = icons
+                    .iter()
+                    .map(|url| (url, found.icons.get(url).map(|icon| &icon.png)));
+                for (url, png) in pages.chain(icons) {
+                    if self.favicons.finish(&profile, url) {
+                        let image = png.and_then(|png| png_icon(png));
                         self.keep_favicon(&profile, url, image);
                     }
                 }
@@ -702,21 +660,37 @@ impl EngineLink {
                 }
                 let to = self.sender.clone();
                 let owner = profile.clone();
-                self.send(
-                    "nn_favicons_get",
-                    &profile,
-                    json!({ "pages": pages, "icons": icons, "size": 32 }),
-                    move |answer| {
-                        let _ = to.unbounded_send(Inbound::Answer(Answer::Favicons {
-                            profile: owner,
-                            pages,
-                            icons,
-                            answer,
-                        }));
-                    },
-                );
+                let service = FaviconsGet {
+                    pages: pages.clone(),
+                    icons: icons.clone(),
+                    size: Some(32),
+                };
+                self.ask(&profile, service, move |answer| {
+                    let _ = to.unbounded_send(Inbound::Answer(Answer::Favicons {
+                        profile: owner,
+                        pages,
+                        icons,
+                        answer,
+                    }));
+                });
             }
         }
+    }
+}
+
+fn bookmark_edits(ops: &[BookmarkOp]) -> BookmarksApply {
+    let ops = ops.iter().map(|op| json!(op)).collect();
+    BookmarksApply { ops }
+}
+
+fn history_entry(page: HistoryPage) -> HistoryEntry {
+    HistoryEntry {
+        url: page.url,
+        title: page.title,
+        favicon: None,
+        visits: JsNumber(f64::from(page.count)),
+        last_visit: JsNumber(page.visits.last().copied().unwrap_or(0.)),
+        visit_times: Some(page.visits.into_iter().map(JsNumber).collect()),
     }
 }
 

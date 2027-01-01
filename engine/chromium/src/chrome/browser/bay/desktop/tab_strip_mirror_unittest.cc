@@ -13,15 +13,22 @@
 #include "chrome/browser/bay/desktop/host_session.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/bay/desktop/window_registry.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/sessions/tab_restore_service_factory.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/browser_with_test_window_test.h"
+#include "chrome/test/base/test_browser_window.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/web_contents.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace bay {
 class TabStripMirrorTest : public BrowserWithTestWindowTest {
@@ -31,6 +38,7 @@ class TabStripMirrorTest : public BrowserWithTestWindowTest {
   }
   void SetUp() override {
     BrowserWithTestWindowTest::SetUp();
+    browser_ = CreateTestBrowser();
     // The broker mounts only the pages the runtime gives this window.
     TabBroker::Get().SetPageRuntime(
         {.can_mount = base::BindRepeating(
@@ -52,7 +60,14 @@ class TabStripMirrorTest : public BrowserWithTestWindowTest {
   void TearDown() override {
     TabStripMirror::Get().Start(TabStripMirror::Sink());
     TabBroker::Get().SetPageRuntime({});
+    browser_->GetTabStripModel()->CloseAllTabs();
+    browser_.reset();
     BrowserWithTestWindowTest::TearDown();
+  }
+  BrowserWindowInterface* browser() { return browser_.get(); }
+  std::unique_ptr<BrowserWindowInterface> CreateTestBrowser() {
+    return CreateBrowserWithTestWindowForParams(BrowserWindowCreateParams(
+        BrowserWindowInterface::Type::TYPE_NORMAL, profile(), true));
   }
   void Mount(const std::string& key) {
     const auto result = TabBroker::Get().Mount(
@@ -95,6 +110,7 @@ class TabStripMirrorTest : public BrowserWithTestWindowTest {
   std::vector<base::DictValue> transactions_;
 
  private:
+  std::unique_ptr<BrowserWindowInterface> browser_;
   int next_command_ = 100;
 };
 
@@ -235,6 +251,118 @@ TEST_F(TabStripMirrorTest, MissingStripCommandsStillAcknowledgeOnce) {
   EXPECT_EQ(before + 1, transactions_.size());
 }
 
+class ReopenedTabTest : public TabStripMirrorTest {
+ protected:
+  TestingProfile::TestingFactories GetTestingFactories() override {
+    return {TestingProfile::TestingFactory{
+        TabRestoreServiceFactory::GetInstance(),
+        TabRestoreServiceFactory::GetDefaultFactory()}};
+  }
+  TabBroker::Result MountTab(const std::string& key, bool reopens) {
+    auto props = base::DictValue()
+                     .Set("transferKey", key)
+                     .Set("url", "https://example.test/address")
+                     .Set("visible", false);
+    if (reopens)
+      props.Set("adoptId", "restore:" + key);
+    return TabBroker::Get().Mount(browser(), props);
+  }
+};
+
+TEST_F(ReopenedTabTest, GetsItsBackAndForwardListBack) {
+  Mount("other");
+  auto open = MountTab("a", /*reopens=*/false);
+  ASSERT_TRUE(open.error.empty()) << open.error;
+  auto* page = open.contents.get();
+  NavigateAndCommit(page, GURL("https://example.test/first"));
+  NavigateAndCommit(page, GURL("https://example.test/second"));
+  const int pages = page->GetController().GetEntryCount();
+  ASSERT_GE(pages, 2);
+  open.contents = nullptr;
+  TabBroker::Get().Unmount(page, open.lease);
+  ASSERT_EQ((std::vector<std::string>{"other"}), Order());
+
+  const auto reopened = MountTab("a", /*reopens=*/true);
+  ASSERT_TRUE(reopened.error.empty()) << reopened.error;
+  EXPECT_FALSE(reopened.reused);
+  auto& controller = reopened.contents->GetController();
+  ASSERT_EQ(pages, controller.GetEntryCount());
+  EXPECT_EQ(pages - 1, controller.GetCurrentEntryIndex());
+  EXPECT_EQ(GURL("https://example.test/second"),
+            controller.GetEntryAtIndex(pages - 1)->GetURL());
+  EXPECT_EQ(GURL("https://example.test/first"),
+            controller.GetEntryAtIndex(pages - 2)->GetURL());
+  EXPECT_EQ((std::vector<std::string>{"other", "a"}), Order());
+}
+
+TEST_F(ReopenedTabTest, LoadsItsAddressWhenChromeHasNoneOfIt) {
+  const auto reopened = MountTab("gone", /*reopens=*/true);
+  ASSERT_TRUE(reopened.error.empty()) << reopened.error;
+  EXPECT_EQ(GURL("https://example.test/address"),
+            reopened.contents->GetVisibleURL());
+}
+
+TEST_F(ReopenedTabTest, TakesTheTabThatIsStillOpen) {
+  const auto open = MountTab("a", /*reopens=*/false);
+  ASSERT_TRUE(open.error.empty()) << open.error;
+  const auto again = MountTab("a", /*reopens=*/true);
+  ASSERT_TRUE(again.error.empty()) << again.error;
+  EXPECT_TRUE(again.reused);
+  EXPECT_EQ(open.contents, again.contents);
+}
+
+class DuplicatedTabTest : public TabStripMirrorTest {
+ protected:
+  TabBroker::Result Duplicate(const std::string& source,
+                              const std::string& key) {
+    return TabBroker::Get().Mount(
+        browser(), base::DictValue()
+                       .Set("transferKey", key)
+                       .Set("adoptId", "clone:" + source)
+                       .Set("url", "https://example.test/address")
+                       .Set("visible", false));
+  }
+};
+
+TEST_F(DuplicatedTabTest, CopiesTheBackAndForwardList) {
+  Mount("a");
+  auto* source = browser()->tab_strip_model()->GetWebContentsAt(0);
+  NavigateAndCommit(source, GURL("https://example.test/first"));
+  NavigateAndCommit(source, GURL("https://example.test/second"));
+  const int pages = source->GetController().GetEntryCount();
+  ASSERT_GE(pages, 2);
+
+  const auto copy = Duplicate("a", "b");
+  ASSERT_TRUE(copy.error.empty()) << copy.error;
+  EXPECT_FALSE(copy.reused);
+  EXPECT_NE(source, copy.contents);
+  auto& controller = copy.contents->GetController();
+  ASSERT_EQ(pages, controller.GetEntryCount());
+  EXPECT_EQ(pages - 1, controller.GetCurrentEntryIndex());
+  EXPECT_EQ(GURL("https://example.test/second"),
+            controller.GetEntryAtIndex(pages - 1)->GetURL());
+  EXPECT_EQ(GURL("https://example.test/first"),
+            controller.GetEntryAtIndex(pages - 2)->GetURL());
+  EXPECT_EQ((std::vector<std::string>{"a", "b"}), Order());
+}
+
+TEST_F(DuplicatedTabTest, KeepsItsPageWhenMountedAgain) {
+  Mount("a");
+  const auto copy = Duplicate("a", "b");
+  ASSERT_TRUE(copy.error.empty()) << copy.error;
+  const auto again = Duplicate("a", "b");
+  ASSERT_TRUE(again.error.empty()) << again.error;
+  EXPECT_TRUE(again.reused);
+  EXPECT_EQ(copy.contents, again.contents);
+}
+
+TEST_F(DuplicatedTabTest, LoadsItsAddressWhenTheOtherTabHasNoPage) {
+  const auto copy = Duplicate("asleep", "b");
+  ASSERT_TRUE(copy.error.empty()) << copy.error;
+  EXPECT_EQ(GURL("https://example.test/address"),
+            copy.contents->GetVisibleURL());
+}
+
 class HostSessionPageTest : public TabStripMirrorTest {
  protected:
   void SetUp() override {
@@ -337,7 +465,7 @@ TEST_F(HostSessionPageTest,
        OtherWindowsProfilesAndUnacceptedKeysStayForbidden) {
   const auto a = session_->MountPage(Props("a"));
   ASSERT_TRUE(a.error.empty()) << a.error;
-  auto other_browser = CreateBrowser(profile(), Browser::TYPE_NORMAL, false);
+  auto other_browser = CreateTestBrowser();
   HostSession other(HostContext::ForWindow(*other_browser));
   EXPECT_FALSE(other.PageForLease(a.lease));
   EXPECT_FALSE(other.FocusPage(a.lease));

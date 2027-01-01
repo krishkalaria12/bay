@@ -15,7 +15,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use controls::{Blocker, SecurityInfo, SiteSettings};
+use bay_engine_api::calls::SiteSettings;
+use controls::{Blocker, SecurityInfo};
 use selection::{LinkHeld, PageSelection, SHOW_DELAY_MS, parse};
 
 /// The popover a tab's address opens (pageState's popover).

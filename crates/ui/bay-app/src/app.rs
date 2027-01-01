@@ -14,15 +14,19 @@ mod page_interactions;
 mod portal;
 mod recovery;
 mod resources;
+mod sheets;
 use resources::SleepRequest;
+pub use sheets::{Sheets, SpaceEdit};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use bay_engine::api::calls::{AdaptiveDarkSet, DownloadsCancel};
 use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
 use bay_runtime::saver::LaunchProblem;
+use bay_runtime::window_requests::WindowRequests;
 use bay_runtime::{PageEvent, PageOp, PageSpec, Pages, Saver, WindowOp, WindowSpec, Windows};
 use bay_state::store::CreateWindow;
 use bay_state::{Browser, DataDir};
@@ -480,17 +484,16 @@ fn listen(sender: &UnboundedSender<Inbound>) -> Vec<(Vec<String>, Option<String>
 }
 
 fn check_engine() {
-    use bay_engine::api::{Call, Engine, call};
+    use bay_engine::api::calls::PrefsGet;
+    use bay_engine::api::{Engine, Service, call};
     let native = host::service_engine();
     eprintln!("bay: engine interface version {}", native.abi_version());
-    let ask = Call {
-        name: "nn_prefs_get".into(),
-        profile: String::new(),
-        args: serde_json::json!({ "name": "browser.enable_spellchecking" }),
+    let service = PrefsGet {
+        name: "browser.enable_spellchecking".to_owned(),
     };
     call(
         &native,
-        ask,
+        service.to(""),
         Box::new(|answer| {
             eprintln!("bay: nn_prefs_get answered {answer}");
             std::process::exit(if answer.get("error").is_some() { 1 } else { 0 });
@@ -503,6 +506,8 @@ struct Open {
     chrome: ChromeWindow,
     handle: WindowHandle<BrowserWindow>,
     private_moves: Vec<host::adoption::PrivateMove>,
+    /// Its traffic lights as last sent.
+    lights: Option<Lights>,
 }
 
 /// A tab's page view, and GPUI's element for it.
@@ -574,39 +579,24 @@ pub struct Shell {
     cleanup: cleanup::Queue,
     /// The recent tabs still to reopen at launch, and when the next one does.
     reopening: (Vec<String>, f64),
-    /// A window ⌃⇥ asked to show the tab switcher in, and whether it goes backward.
-    pub switcher_request: Option<(String, bool)>,
-    /// Window that requested the All Spaces overview.
-    pub overview_request: Option<String>,
-    /// A window ⌘. gave the sidebar to, for it to take the keyboard.
-    pub focus_sidebar_request: Option<(String, Option<bool>)>,
-    pub expand_tab_search: Option<String>,
-    /// A row a menu asked to rename, for its window to start: (window, row key).
-    pub rename_request: Option<(String, String)>,
-    /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
-    pub edit_space: Option<(String, String, bool)>,
-    /// The bookmark sheet or panel a window shows.
-    pub bookmark_dialog: Option<bay_runtime::bookmark_dialog::DialogRequest>,
-    /// ⇧⌘⌫: the window whose History shows Clear Browsing Data.
-    pub clear_data_request: Option<String>,
-    /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
-    pub settings_request: Option<Option<String>>,
+    /// What menus and commands asked of the windows, for each to act on.
+    pub requests: WindowRequests,
+    pub sheets: Sheets,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
     appearance: String,
     /// Adaptive Dark Mode's plan as the engine last heard it; None before it's first used.
-    pub adaptive_dark_sent: Option<crate::adaptive_dark::Plan>,
+    pub adaptive_dark_sent: Option<AdaptiveDarkSet>,
     swipe_generation: u64,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
     /// Windows a dragged tab opens, by id: where it was let go (screen points from the bottom-left), to grow from.
     pub grow_from: HashMap<String, (f64, f64)>,
-    /// Each window's traffic lights as last sent.
-    lights: HashMap<String, Lights>,
     /// The app is quitting: the session is saved, and what closes now stays in it.
     quitting: bool,
     sync_due: bool,
-    menu_installed: bool,
+    /// A refresh of the menu bar is queued.
     menu_dirty: bool,
+    /// `finish_deferred_start` has run: the menu bar is up, and the secondary features follow the store.
     deferred_started: bool,
     /// Counts the store's changes: caches of what's drawn from the store are kept while it stays the same.
     revision: u64,
@@ -647,11 +637,7 @@ impl Shell {
             next_token: 1,
             engine: crate::engine::EngineLink::new(sender.clone()),
             anchors: HashMap::new(),
-            rename_request: None,
-            overview_request: None,
-            focus_sidebar_request: None,
-            expand_tab_search: None,
-            switcher_request: None,
+            requests: Default::default(),
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
             media: Default::default(),
             little_bay: Default::default(),
@@ -660,20 +646,15 @@ impl Shell {
             next_clean_up: 0.,
             cleanup: Default::default(),
             reopening: (Vec::new(), 0.),
-            edit_space: None,
-            bookmark_dialog: None,
-            clear_data_request: None,
-            settings_request: None,
+            sheets: Default::default(),
             appearance: String::new(),
             adaptive_dark_sent: None,
-            lights: Default::default(),
             swipe_generation: 0,
             nav_swipes: Default::default(),
             grow_from: Default::default(),
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
-            menu_installed: false,
             menu_dirty: false,
             deferred_started: false,
             revision: 0,
@@ -734,8 +715,6 @@ impl Shell {
         self.menu.refresh(&self.store, &app, &|id| {
             open.get(id).map(|o| o.handle.into())
         });
-        self.menu_installed = true;
-        self.menu_dirty = false;
         self.follow_bookmarks(cx);
     }
 
@@ -832,6 +811,14 @@ impl Shell {
         self.sync_due = true;
         let shell = cx.entity();
         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.sync(cx)));
+    }
+
+    /// Opens Settings, at `pane` if there's one, outside this update: its window draws its first frame as it opens,
+    /// reading the shell. The windows follow the store first, so one they bring forward doesn't cover it.
+    pub fn open_settings(&mut self, pane: Option<&str>, cx: &mut Context<Self>) {
+        self.changed(cx);
+        let (shell, pane) = (cx.entity(), pane.map(str::to_owned));
+        cx.defer(move |cx| crate::settings_host::open(&shell, pane.as_deref(), None, cx));
     }
 
     /// The store's revision: it moves on every change of the store.
@@ -1501,13 +1488,14 @@ impl Shell {
         for id in closes {
             self.renderer_recovery.forget(&id);
             if let Some(open) = self.open.remove(&id) {
-                self.lights.remove(&id);
                 let _ = open
                     .handle
                     .update(cx, |_, window, _| window.remove_window());
                 open.chrome.close();
             }
         }
+        self.requests
+            .retain(|window| self.store.windows.contains_key(window));
         self.sync_visibility(cx);
         self.engine.follow_battery_saver(&self.store);
         self.forget_closed(cx);
@@ -1538,19 +1526,11 @@ impl Shell {
             self.follow_bookmarks(cx);
         }
         crate::adaptive_dark::follow(self, cx);
-        // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
-        if let Some(pane) = self.settings_request.take() {
-            let shell = cx.entity();
-            cx.defer(move |cx| crate::settings_host::open(&shell, pane.as_deref(), None, cx));
-        }
-        if self.menu_installed && !self.menu_dirty {
+        if self.deferred_started && !self.menu_dirty {
             self.menu_dirty = true;
             let shell = cx.entity();
             cx.defer(move |cx| {
                 shell.update(cx, |shell, cx| {
-                    if !shell.menu_dirty || !shell.menu_installed {
-                        return;
-                    }
                     shell.menu_dirty = false;
                     let (pages, open) = (&shell.pages, &shell.open);
                     let app = crate::commands::AppFacts {
@@ -1799,12 +1779,9 @@ impl Shell {
             Effect::CancelDownload { id, .. } if host::webkit::is_download(&id) => {
                 host::webkit::download_command("cancel", &id)
             }
-            Effect::CancelDownload { id, profile } => self.engine.send(
-                "nn_downloads_cancel",
-                &profile,
-                serde_json::json!({ "id": id }),
-                |_| {},
-            ),
+            Effect::CancelDownload { id, profile } => {
+                self.engine.ask(&profile, DownloadsCancel { id }, |_| {})
+            }
             Effect::EndPrivateSession { space_id } => {
                 self.engine.forget_profile_icons(&space_id);
                 crate::page_engines::end_private_session(self, &space_id)
@@ -1815,11 +1792,11 @@ impl Shell {
 
     /// The window's traffic lights, sent when they change (App.tsx trafficLightsMode, useSidebarLights).
     pub fn set_lights(&mut self, window_id: &str, lights: Lights) {
-        let Some(open) = self.open.get(window_id) else {
+        let Some(open) = self.open.get_mut(window_id) else {
             return;
         };
-        let before = self.lights.get(window_id);
-        if before == Some(&lights) {
+        let before = open.lights;
+        if before == Some(lights) {
             return;
         }
         if before.map(|b| b.center) != Some(lights.center) {
@@ -1827,7 +1804,7 @@ impl Shell {
         }
         open.chrome
             .set_lights_mode(lights.mode, lights.color, lights.opacity);
-        self.lights.insert(window_id.to_owned(), lights);
+        open.lights = Some(lights);
     }
 
     /// Suppress late playback as well as the session already active when its parent was left.
@@ -2655,7 +2632,6 @@ impl Shell {
                 self.renderer_recovery.forget(&id);
                 // Its pages close with it (the store unloads its tabs); its GPUI window goes now.
                 if let Some(open) = self.open.remove(&id) {
-                    self.lights.remove(&id);
                     let _ = open
                         .handle
                         .update(cx, |_, window, _| window.remove_window());
@@ -2669,7 +2645,6 @@ impl Shell {
                 let Some(open) = self.open.remove(&id) else {
                     return;
                 };
-                self.lights.remove(&id);
                 let recover = !self.quitting
                     && self.store.windows.contains_key(&id)
                     && self.renderer_recovery.allow(&id, std::time::Instant::now());
@@ -3159,6 +3134,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
                     chrome,
                     handle,
                     private_moves,
+                    lights: None,
                 },
             );
         } else {

@@ -67,13 +67,8 @@ namespace bay {
 
 namespace {
 
-const base::ListValue& EmptyList() {
-  static base::NoDestructor<base::ListValue> empty;
-  return *empty;
-}
-
-constexpr size_t kDefaultMaxUrls = 5000;
-constexpr size_t kDefaultMaxVisits = 50;
+constexpr int kDefaultMaxUrls = 5000;
+constexpr int kDefaultMaxVisits = 50;
 
 base::CancelableTaskTracker& Tracker() {
   static base::NoDestructor<base::CancelableTaskTracker> tracker;
@@ -337,89 +332,69 @@ class MissingVisitsTask : public history::HistoryDBTask {
 
 }  // namespace bay
 
-using bay::Call;
-using bay::Reply;
-
-NN_ENGINE_CALL(nn_history_query) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_history_query, HistoryQuery) {
   history::HistoryService* service = bay::HistoryFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no history");
   }
-  const size_t max_urls = static_cast<size_t>(
-      call.Double("maxUrls", bay::kDefaultMaxUrls));
-  const size_t max_visits = static_cast<size_t>(
-      call.Double("maxVisits", bay::kDefaultMaxVisits));
+  const size_t max_urls =
+      std::max(0, call->max_urls.value_or(bay::kDefaultMaxUrls));
+  const size_t max_visits =
+      std::max(0, call->max_visits.value_or(bay::kDefaultMaxVisits));
   std::optional<base::Time> since;
-  if (const std::optional<double> ms = call.args().FindDouble("sinceMs")) {
-    since = base::Time::FromMillisecondsSinceUnixEpoch(*ms);
+  if (call->since_ms) {
+    since = base::Time::FromMillisecondsSinceUnixEpoch(*call->since_ms);
   }
   service->ScheduleDBTask(
       FROM_HERE,
       std::make_unique<bay::RecentPagesTask>(
           since, max_urls, max_visits,
           base::BindOnce(
-              [](Reply reply, std::vector<bay::RecentPage> entries) {
-                base::ListValue list;
+              [](bay::ReplyOf<bay::calls::HistoryEntries> reply,
+                 std::vector<bay::RecentPage> entries) {
+                bay::calls::HistoryEntries answer;
+                answer.entries.reserve(entries.size());
                 for (const bay::RecentPage& entry : entries) {
-                  base::ListValue visits;
-                  for (auto t = entry.visits.rbegin();
-                       t != entry.visits.rend(); ++t) {
-                    visits.Append(bay::Ms(*t));
+                  bay::calls::HistoryPage& page = answer.entries.emplace_back();
+                  page.url = entry.row.url().spec();
+                  page.title = base::UTF16ToUTF8(entry.row.title());
+                  page.count = entry.row.visit_count();
+                  page.visits.reserve(entry.visits.size());
+                  for (const base::Time& at : base::Reversed(entry.visits)) {
+                    page.visits.push_back(bay::Ms(at));
                   }
-                  list.Append(bay::Row(entry.row).Set("v", std::move(visits)));
                 }
-                reply.Send(base::DictValue().Set("entries", std::move(list)));
+                reply.Send(std::move(answer));
               },
               call.TakeReply())),
       &bay::Tracker());
 }
 
-NN_ENGINE_CALL(nn_history_add) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_history_add, HistoryAdd) {
   history::HistoryService* service = bay::HistoryFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no history");
   }
   std::vector<bay::Page> pages;
-  const base::ListValue* list = call.args().FindList("pages");
-  for (const base::Value& value : list ? *list : bay::EmptyList()) {
-    if (!value.is_dict()) {
+  for (const bay::calls::VisitedPage& visited : call->pages) {
+    GURL url(visited.url);
+    if (!url.is_valid() || !CanAddURLToHistory(url) || visited.visits.empty()) {
       continue;
     }
-    const base::DictValue& dict = value.GetDict();
-    const std::string* url = dict.FindString("u");
-    const std::string* title = dict.FindString("t");
-    const base::ListValue* visits = dict.FindList("v");
-    GURL gurl(url ? *url : std::string());
-    if (!gurl.is_valid() || !CanAddURLToHistory(gurl) || !visits) {
-      continue;
-    }
-    bay::Page page{gurl, title ? base::UTF8ToUTF16(*title) : u"", {}};
-    for (const base::Value& at : *visits) {
-      if (at.is_double() || at.is_int()) {
-        page.visits.push_back(
-            base::Time::FromMillisecondsSinceUnixEpoch(at.GetDouble()));
-      }
-    }
-    if (!page.visits.empty()) {
-      pages.push_back(std::move(page));
+    bay::Page& page = pages.emplace_back(url, base::UTF8ToUTF16(visited.title));
+    for (const double at : visited.visits) {
+      page.visits.push_back(base::Time::FromMillisecondsSinceUnixEpoch(at));
     }
   }
   const base::TimeDelta tolerance =
-      base::Milliseconds(std::max(0.0, call.Double("toleranceMs", 1000)));
+      base::Milliseconds(std::max(0.0, call->tolerance_ms.value_or(1000)));
   service->ScheduleDBTask(
       FROM_HERE,
       std::make_unique<bay::MissingVisitsTask>(
           std::move(pages), tolerance,
           base::BindOnce(
-              [](Reply reply, base::WeakPtr<history::HistoryService> service,
+              [](bay::ReplyOf<bay::calls::HistoryAdded> reply,
+                 base::WeakPtr<history::HistoryService> service,
                  std::vector<bay::Page> pages) {
                 if (!service) {
                   return reply.Error("history went away");
@@ -446,60 +421,43 @@ NN_ENGINE_CALL(nn_history_add) {
                     added++;
                   }
                 }
-                reply.Send(base::DictValue().Set("added", added));
+                reply.Send({.added = added});
               },
               call.TakeReply(), service->AsWeakPtr())),
       &bay::Tracker());
 }
 
-NN_ENGINE_CALL(nn_history_import) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_history_import, HistoryImport) {
   history::HistoryService* service = bay::HistoryFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no history");
   }
   history::URLRows rows;
-  const base::ListValue* list = call.args().FindList("rows");
-  for (const base::Value& value : list ? *list : bay::EmptyList()) {
-    if (!value.is_dict()) {
+  for (const bay::calls::ImportedPage& page : call->rows) {
+    GURL url(page.url);
+    if (!url.is_valid() || !CanAddURLToHistory(url) || page.last_visit <= 0) {
       continue;
     }
-    const base::DictValue& dict = value.GetDict();
-    const std::string* url = dict.FindString("u");
-    GURL gurl(url ? *url : std::string());
-    const double last = dict.FindDouble("l").value_or(0);
-    if (!gurl.is_valid() || !CanAddURLToHistory(gurl) || last <= 0) {
-      continue;
-    }
-    history::URLRow row(gurl);
-    if (const std::string* title = dict.FindString("t")) {
-      row.set_title(base::UTF8ToUTF16(*title));
-    }
-    row.set_visit_count(std::max(1, dict.FindInt("n").value_or(1)));
-    row.set_last_visit(base::Time::FromMillisecondsSinceUnixEpoch(last));
+    history::URLRow row(url);
+    row.set_title(base::UTF8ToUTF16(page.title));
+    row.set_visit_count(std::max(1, page.visits));
+    row.set_last_visit(
+        base::Time::FromMillisecondsSinceUnixEpoch(page.last_visit));
     rows.push_back(std::move(row));
   }
   service->AddPagesWithDetails(rows, history::SOURCE_BROWSED);
   call.TakeReply().Ok();
 }
 
-NN_ENGINE_CALL(nn_history_delete_urls) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_history_delete_urls, HistoryDeleteUrls) {
   history::HistoryService* service = bay::HistoryFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no history");
   }
   std::vector<GURL> urls;
-  const base::ListValue* list = call.args().FindList("urls");
-  for (const base::Value& value : list ? *list : bay::EmptyList()) {
-    if (value.is_string() && GURL(value.GetString()).is_valid()) {
-      urls.emplace_back(value.GetString());
+  for (const std::string& url : call->urls) {
+    if (GURL(url).is_valid()) {
+      urls.emplace_back(url);
     }
   }
   // Chrome's own History page path: every visit, the URL row, its favicon
@@ -508,11 +466,7 @@ NN_ENGINE_CALL(nn_history_delete_urls) {
   call.TakeReply().Ok();
 }
 
-NN_ENGINE_CALL(nn_history_watch) {
-  Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_history_watch, HistoryWatch) {
   history::HistoryService* service = bay::HistoryFor(call.profile());
   if (!service) {
     return call.TakeReply().Error("no history");

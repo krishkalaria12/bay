@@ -1,6 +1,7 @@
 //! The quick Downloads panel: the window's downloads as a palette over the page, searched as typed and filtered by kind,
 //! ↩ for the selected file and ⌘K for everything else. Its rows and actions are the Library's.
 
+use bay_engine_api::calls::PrefsGet;
 use bay_host::HostExt;
 use bay_runtime::downloads::{
     FILTERS, Filter, Primary, is_finished, primary_of, primary_title, shown_in,
@@ -21,7 +22,6 @@ use gpui::{
     IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, actions, deferred, div, prelude::FluentBuilder, px,
 };
-use serde_json::{Value, json};
 
 mod menu;
 
@@ -201,21 +201,16 @@ impl DownloadsPanel {
 
     fn read_ask_where(&mut self, cx: &mut Context<Self>) {
         let profile = self.profile(cx);
-        let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-        self.host.call_engine(
-            "nn_prefs_get",
-            &profile,
-            json!({ "name": ASK_PREF }),
-            cx,
-            Box::new(move |answer| {
-                let _ = tx.send(answer);
-            }),
-        );
+        let name = ASK_PREF.to_owned();
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.host
+            .ask_engine(&profile, PrefsGet { name }, cx, move |answer| {
+                let _ = tx.send(answer.ok().and_then(|pref| pref.value.as_bool()));
+            });
         cx.spawn(async move |this, cx| {
-            if let Ok(answer) = rx.await {
-                let value = answer.get("value").and_then(Value::as_bool);
+            if let Ok(ask) = rx.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.ask_where = value;
+                    this.ask_where = ask;
                     cx.notify();
                 });
             }

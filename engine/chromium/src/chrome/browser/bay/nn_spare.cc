@@ -5,23 +5,18 @@
 #include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "content/public/browser/spare_render_process_host_manager.h"
 
-NN_ENGINE_CALL(nn_spare_warmup) {
-  bay::Call call(profile_dir, args_json, reply, context);
-  if (!call) {
-    return;
-  }
+NN_ENGINE_SERVICE(nn_spare_warmup, SpareWarmup) {
   using performance_manager::user_tuning::BatterySaverModeManager;
+  bay::calls::SpareWarmed answer;
   if (BatterySaverModeManager::HasInstance() &&
       BatterySaverModeManager::GetInstance()->IsBatterySaverActive()) {
-    return call.TakeReply().Send(
-        base::DictValue().Set("warmed", false).Set("reason", "batterySaver"));
+    answer.reason = "batterySaver";
+    return call.TakeReply().Send(std::move(answer));
   }
-  const bool warmed = content::SpareRenderProcessHostManager::Get().WarmupSpare(
-                          call.profile()) != nullptr;
-  base::DictValue result;
-  result.Set("warmed", warmed);
-  if (!warmed) {
-    result.Set("reason", "failed");
+  answer.warmed = content::SpareRenderProcessHostManager::Get().WarmupSpare(
+                      call.profile()) != nullptr;
+  if (!answer.warmed) {
+    answer.reason = "failed";
   }
-  call.TakeReply().Send(std::move(result));
+  call.TakeReply().Send(std::move(answer));
 }

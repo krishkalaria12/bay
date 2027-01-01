@@ -10,6 +10,7 @@
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
 #include "base/time/time.h"
 #include "bay/core/nn_telemetry.h"
 #include "chrome/browser/browser_process.h"
@@ -26,6 +27,13 @@ void* g_sink_context = nullptr;
 
 std::string ToJSON(const base::DictValue& dict) {
   return base::WriteJson(dict).value_or("{}");
+}
+
+void CountRejected() {
+  EngineMetrics().Count(
+      EngineMetrics().Ticket(
+          base::Time::Now().InMillisecondsSinceUnixEpoch()),
+      &EngineTotals::rejected);
 }
 
 }  // namespace
@@ -76,40 +84,39 @@ Call::Call(const char* profile_dir,
            const char* args_json,
            nn_engine_reply_t reply,
            void* context)
+    : Call(args_json, reply, context) {
+  if (!ready_) {
+    return;
+  }
+  profile_ = ProfileAt(profile_dir ? profile_dir : "");
+  if (!profile_) {
+    ready_ = false;
+    reply_.Error("profile not loaded");
+  }
+}
+
+Call::Call(const char* args_json, nn_engine_reply_t reply, void* context)
     : reply_(reply, context) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (args_json && *args_json) {
     std::optional<base::Value> parsed = base::JSONReader::Read(
         args_json, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
     if (!parsed || !parsed->is_dict()) {
-      bay::EngineMetrics().Count(
-          bay::EngineMetrics().Ticket(
-              base::Time::Now().InMillisecondsSinceUnixEpoch()),
-          &bay::EngineTotals::rejected);
+      CountRejected();
       reply_.Error("arguments are not a JSON object");
       return;
     }
     args_ = std::move(*parsed).TakeDict();
   }
-  profile_ = ProfileAt(profile_dir ? profile_dir : "");
-  if (!profile_) {
-    reply_.Error("profile not loaded");
-  }
+  ready_ = true;
 }
 
 Call::~Call() = default;
 
-std::string Call::String(std::string_view key) const {
-  const std::string* value = args_.FindString(key);
-  return value ? *value : std::string();
-}
-
-bool Call::Bool(std::string_view key, bool fallback) const {
-  return args_.FindBool(key).value_or(fallback);
-}
-
-double Call::Double(std::string_view key, double fallback) const {
-  return args_.FindDouble(key).value_or(fallback);
+void Call::Refuse(std::string_view key) {
+  CountRejected();
+  ready_ = false;
+  reply_.Error(base::StrCat({"missing or mistyped argument: ", key}));
 }
 
 ProfileState::ProfileState(Profile* profile) : profile_(profile) {

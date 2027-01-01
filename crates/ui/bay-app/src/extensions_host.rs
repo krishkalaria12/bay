@@ -25,10 +25,8 @@ impl ExtensionsHost for ShellHost {
     }
 
     fn manage_extensions(&self, cx: &mut App) {
-        self.0.update(cx, |shell, cx| {
-            shell.settings_request = Some(Some("extensions".to_owned()));
-            shell.changed(cx);
-        });
+        self.0
+            .update(cx, |shell, cx| shell.open_settings(Some("extensions"), cx));
     }
 
     fn action_requests(&self, count: usize) {

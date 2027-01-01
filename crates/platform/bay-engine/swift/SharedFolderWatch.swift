@@ -32,13 +32,13 @@ enum SharedFolderWatch {
           sources[path] = nil
           source.cancel()
         }
-        MacServices.emit("sharing.folderChanged", ["path": path])
+        MacServices.emit(.sharingFolderChanged, ["path": path])
         if gone { follow(Array(wanted)) }
       }
       source.setCancelHandler { close(fd) }
       sources[path] = source
       source.resume()
-      MacServices.emit("sharing.folderChanged", ["path": path])
+      MacServices.emit(.sharingFolderChanged, ["path": path])
     }
     // An offline or missing folder has no vnode to watch. Retry only those paths; content updates stay event driven.
     if wanted.contains(where: { sources[$0] == nil }) {
