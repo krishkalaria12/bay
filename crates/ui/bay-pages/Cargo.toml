@@ -13,6 +13,7 @@ doctest = false
 
 [dependencies]
 bay-core.workspace = true
+bay-engine-api.workspace = true
 bay-host.workspace = true
 bay-parts.workspace = true
 bay-platform.workspace = true

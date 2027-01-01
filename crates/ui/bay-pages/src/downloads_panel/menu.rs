@@ -1,6 +1,7 @@
 //! The downloads panel's menus: ⌘K's rises from its foot, ⌘P's drops from its filter. Each has its title, its actions
 //! with their shortcuts and ticks, and a search field at its foot that keeps the keyboard.
 
+use bay_engine_api::calls::PrefsSet;
 use bay_runtime::downloads::FILTERS;
 use bay_runtime::palette_menu::PaletteAction;
 use bay_theme::Theme;
@@ -18,7 +19,6 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, actions, div,
     prelude::FluentBuilder, px,
 };
-use serde_json::json;
 
 use super::{ASK_PREF, DownloadsPanel, HEAD};
 use bay_parts::downloads::actions::{self as download, Done};
@@ -185,8 +185,11 @@ impl DownloadsPanel {
                     }
                     done(result, cx);
                 });
-                let args = json!({ "name": ASK_PREF, "value": ask });
-                download::engine(&host, "nn_prefs_set", &self.profile(cx), args, cx, set);
+                let pref = PrefsSet {
+                    name: ASK_PREF.to_owned(),
+                    value: ask.into(),
+                };
+                download::engine(&host, &self.profile(cx), pref, cx, set);
             }
             "clear" => {
                 bay_parts::downloads::clear(&host, &self.window_id, "", cx);

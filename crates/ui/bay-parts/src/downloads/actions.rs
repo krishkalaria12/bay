@@ -1,6 +1,8 @@
 //! What can be done with a download, wherever it's listed: the quick panel, the Library's page and its sidebar offer
 //! the same actions and run them here.
 
+use bay_engine_api::Service;
+use bay_engine_api::calls::{self, DownloadsCancel, DownloadsPause, DownloadsResume};
 use bay_host::{HostExt, Toast};
 use bay_platform::files::{FileAction, file_action};
 use bay_runtime::downloads::is_finished;
@@ -8,7 +10,7 @@ use bay_runtime::palette_menu::{PaletteAction, download_actions};
 use bay_state::model::Download;
 use bay_widgets::MenuItem;
 use gpui::App;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::file_presence::download_there;
 use crate::page::{Host, window_menu};
@@ -46,40 +48,37 @@ pub fn command(host: &Host, d: &Download, command: &str, cx: &mut App, done: Don
         .and_then(Value::as_str)
         .or(d.profile.as_deref())
         .unwrap_or_default();
-    engine(
-        host,
-        &format!("nn_downloads_{command}"),
-        profile,
-        json!({ "id": d.id }),
-        cx,
-        done,
-    );
+    let id = d.id.clone();
+    match command {
+        "pause" => engine(host, profile, DownloadsPause { id }, cx, done),
+        "resume" => engine(host, profile, DownloadsResume { id }, cx, done),
+        "cancel" => engine(host, profile, DownloadsCancel { id }, cx, done),
+        _ => done(Err(FAILED.to_owned()), cx),
+    }
 }
 
 /// Told how it went: nothing, or what went wrong.
 pub type Done = Box<dyn FnOnce(Result<(), String>, &mut App)>;
 
-pub fn engine(host: &Host, name: &str, profile: &str, args: Value, cx: &mut App, done: Done) {
-    let (tell, told) = futures::channel::oneshot::channel::<Value>();
-    host.call_engine(
-        name,
-        profile,
-        args,
-        cx,
-        Box::new(move |answer| {
-            let _ = tell.send(answer);
-        }),
-    );
+pub fn engine(
+    host: &Host,
+    profile: &str,
+    service: impl Service<Answer = calls::Done>,
+    cx: &mut App,
+    done: Done,
+) {
+    let (tell, told) = futures::channel::oneshot::channel();
+    host.ask_engine(profile, service, cx, move |answer| {
+        let _ = tell.send(answer);
+    });
     cx.spawn(async move |cx| {
-        let answer = told.await.unwrap_or_default();
-        let error = answer.get("error");
-        let failed =
-            answer.is_null() || error.is_some() || answer.get("ok") == Some(&Value::Bool(false));
-        let result = if failed {
-            let message = error.and_then(Value::as_str).unwrap_or(FAILED);
-            Err(message.to_owned())
-        } else {
-            Ok(())
+        let result = match told.await {
+            Ok(Ok(answer)) if answer.ok => Ok(()),
+            Ok(Err(refused)) => {
+                let message = refused.answer["error"].as_str().unwrap_or(FAILED);
+                Err(message.to_owned())
+            }
+            _ => Err(FAILED.to_owned()),
         };
         cx.update(|cx| done(result, cx));
     })

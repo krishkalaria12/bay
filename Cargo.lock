@@ -1207,6 +1207,7 @@ name = "bay-pages"
 version = "0.1.0"
 dependencies = [
  "bay-core",
+ "bay-engine-api",
  "bay-host",
  "bay-parts",
  "bay-platform",
@@ -1224,6 +1225,7 @@ name = "bay-parts"
 version = "0.1.0"
 dependencies = [
  "bay-core",
+ "bay-engine-api",
  "bay-host",
  "bay-import",
  "bay-platform",
