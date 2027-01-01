@@ -164,23 +164,77 @@ const SITE_PARAMS: &[SiteParams] = &[
     },
 ];
 
-fn site_rules(hostname: &str) -> impl Iterator<Item = &'static SiteParams> {
-    let lower = hostname.to_lowercase();
-    let host = lower.strip_prefix("www.").unwrap_or(&lower).to_owned();
-    SITE_PARAMS.iter().filter(move |rule| {
-        rule.hosts
-            .iter()
-            .any(|h| host == *h || host.ends_with(&format!(".{h}")))
-    })
+#[inline]
+fn host_matches_ascii(bare_host: &str, rule_host: &str) -> bool {
+    let blen = bare_host.len();
+    let hlen = rule_host.len();
+    if blen == hlen {
+        bare_host.eq_ignore_ascii_case(rule_host)
+    } else if blen > hlen {
+        bare_host.as_bytes()[blen - hlen - 1] == b'.'
+            && bare_host.as_bytes()[blen - hlen..].eq_ignore_ascii_case(rule_host.as_bytes())
+    } else {
+        false
+    }
+}
+
+#[inline]
+fn host_matches_lower(bare_lower: &str, rule_host: &str) -> bool {
+    let blen = bare_lower.len();
+    let hlen = rule_host.len();
+    if blen == hlen {
+        bare_lower == rule_host
+    } else if blen > hlen {
+        bare_lower.as_bytes()[blen - hlen - 1] == b'.' && bare_lower.ends_with(rule_host)
+    } else {
+        false
+    }
+}
+
+#[inline]
+fn param_matches_ascii(name: &str, params: &[&str], prefixes: &[&str]) -> bool {
+    params.iter().any(|p| name.eq_ignore_ascii_case(p))
+        || prefixes.iter().any(|p| {
+            name.len() >= p.len() && name.as_bytes()[..p.len()].eq_ignore_ascii_case(p.as_bytes())
+        })
+}
+
+#[inline]
+fn param_matches_lower(key: &str, params: &[&str], prefixes: &[&str]) -> bool {
+    params.contains(&key) || prefixes.iter().any(|p| key.starts_with(p))
 }
 
 pub fn is_tracking_param(name: &str, hostname: &str) -> bool {
+    if name.is_ascii() {
+        if param_matches_ascii(name, GLOBAL_PARAMS, GLOBAL_PREFIXES) {
+            return true;
+        }
+        if hostname.is_ascii() {
+            let bare = hostname
+                .get(..4)
+                .filter(|p| p.eq_ignore_ascii_case("www."))
+                .map_or(hostname, |_| &hostname[4..]);
+            return SITE_PARAMS.iter().any(|rule| {
+                rule.hosts.iter().any(|h| host_matches_ascii(bare, h))
+                    && param_matches_ascii(name, rule.params, rule.prefixes)
+            });
+        }
+        let lower_host = hostname.to_lowercase();
+        let bare = lower_host.strip_prefix("www.").unwrap_or(&lower_host);
+        return SITE_PARAMS.iter().any(|rule| {
+            rule.hosts.iter().any(|h| host_matches_lower(bare, h))
+                && param_matches_ascii(name, rule.params, rule.prefixes)
+        });
+    }
     let key = name.to_lowercase();
-    if GLOBAL_PARAMS.contains(&key.as_str()) || GLOBAL_PREFIXES.iter().any(|p| key.starts_with(p)) {
+    if param_matches_lower(&key, GLOBAL_PARAMS, GLOBAL_PREFIXES) {
         return true;
     }
-    site_rules(hostname).any(|rule| {
-        rule.params.contains(&key.as_str()) || rule.prefixes.iter().any(|p| key.starts_with(p))
+    let lower_host = hostname.to_lowercase();
+    let bare = lower_host.strip_prefix("www.").unwrap_or(&lower_host);
+    SITE_PARAMS.iter().any(|rule| {
+        rule.hosts.iter().any(|h| host_matches_lower(bare, h))
+            && param_matches_lower(&key, rule.params, rule.prefixes)
     })
 }
 
@@ -234,5 +288,20 @@ mod tests {
             clean_url("https://youtu.be/clip?si=x&v=1&v=%2F&utm_source=sig#Signature"),
             "https://youtu.be/clip?v=1&v=%2F#Signature"
         );
+    }
+
+    #[test]
+    fn zero_alloc_tracking_param_matches_case_subdomains_and_unicode() {
+        assert!(is_tracking_param("UTM_SOURCE", "EXAMPLE.COM"));
+        assert!(is_tracking_param("FBCLID", "example.com"));
+        assert!(is_tracking_param("SI", "WWW.YOUTUBE.COM"));
+        assert!(is_tracking_param("si", "m.youtube.com"));
+        assert!(is_tracking_param("PD_RD_W", "smile.amazon.co.uk"));
+        assert!(!is_tracking_param("si", "notyoutube.com"));
+        assert!(!is_tracking_param("v", "youtube.com"));
+        assert!(!is_tracking_param("q", "www.google.com"));
+        assert!(is_tracking_param("si", "café.youtube.com"));
+        assert!(!is_tracking_param("café", "www.youtube.com"));
+        assert!(is_tracking_param("utm_café", "www.example.com"));
     }
 }

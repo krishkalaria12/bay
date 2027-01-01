@@ -2,9 +2,13 @@
 //! Recovery never infers approval from a candidate's presence in the Plugins folder.
 
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    time::SystemTime,
 };
 
 use bay_plugins::{
@@ -27,18 +31,124 @@ fn location(approvals: &Path, id: &str) -> Result<PathBuf, Refusal> {
     Ok(approvals.join(format!("{id}.json")))
 }
 
-fn read(approvals: &Path, id: &str) -> Result<Option<Record>, Refusal> {
-    let path = location(approvals, id)?;
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
-        Ok(_) => return Err(error("the grant journal must be a plain file")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(error(e)),
+const MAX_CACHED_JOURNALS: usize = 256;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct JournalFingerprint {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    nlink: u64,
+    #[cfg(unix)]
+    mode: u32,
+    #[cfg(unix)]
+    mtime_sec: i64,
+    #[cfg(unix)]
+    mtime_nsec: i64,
+    #[cfg(unix)]
+    ctime_sec: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+    #[cfg(not(unix))]
+    created: Option<SystemTime>,
+}
+
+impl JournalFingerprint {
+    fn from_meta(meta: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            dev: meta.dev(),
+            #[cfg(unix)]
+            ino: meta.ino(),
+            #[cfg(unix)]
+            nlink: meta.nlink(),
+            #[cfg(unix)]
+            mode: meta.mode(),
+            #[cfg(unix)]
+            mtime_sec: meta.mtime(),
+            #[cfg(unix)]
+            mtime_nsec: meta.mtime_nsec(),
+            #[cfg(unix)]
+            ctime_sec: meta.ctime(),
+            #[cfg(unix)]
+            ctime_nsec: meta.ctime_nsec(),
+            #[cfg(not(unix))]
+            created: meta.created().ok(),
+        }
     }
+}
+
+struct CachedJournal {
+    fingerprint: JournalFingerprint,
+    record: Record,
+    /// Last `Package` verified against `record.active` (with `record.pending.is_none()`).
+    verified_package: Option<Package>,
+}
+
+static JOURNAL_CACHE: OnceLock<RwLock<HashMap<PathBuf, CachedJournal>>> = OnceLock::new();
+
+fn journal_cache() -> &'static RwLock<HashMap<PathBuf, CachedJournal>> {
+    JOURNAL_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn cache_read() -> RwLockReadGuard<'static, HashMap<PathBuf, CachedJournal>> {
+    journal_cache()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn cache_write() -> RwLockWriteGuard<'static, HashMap<PathBuf, CachedJournal>> {
+    journal_cache()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn evict_cache(path: &Path) {
+    if cache_read().contains_key(path) {
+        cache_write().remove(path);
+    }
+}
+
+fn with_location<T>(
+    approvals: &Path,
+    id: &str,
+    f: impl FnOnce(&Path) -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
+    if !valid_id(id) {
+        return Err(error("invalid plugin identity"));
+    }
+    thread_local! {
+        static SCRATCH: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
+    }
+    SCRATCH.with(|cell| {
+        let mut path = cell.borrow_mut();
+        path.clear();
+        path.push(approvals);
+        path.push(id);
+        let mut os = std::mem::take(&mut *path).into_os_string();
+        os.push(".json");
+        *path = PathBuf::from(os);
+        f(path.as_path())
+    })
+}
+
+fn read_plain_file(path: &Path, id: &str) -> Result<(JournalFingerprint, Record), Refusal> {
+    let file = fs::File::open(path).map_err(error)?;
+    let meta = file.metadata().map_err(error)?;
+    if !meta.is_file() {
+        return Err(error("the grant journal must be a plain file"));
+    }
+    let fingerprint = JournalFingerprint::from_meta(&meta);
     let mut bytes = Vec::new();
-    fs::File::open(path)
-        .map_err(error)?
-        .take(256 * 1024 + 1)
+    file.take(256 * 1024 + 1)
         .read_to_end(&mut bytes)
         .map_err(error)?;
     if bytes.len() > 256 * 1024 {
@@ -46,7 +156,91 @@ fn read(approvals: &Path, id: &str) -> Result<Option<Record>, Refusal> {
     }
     let record: Record = serde_json::from_slice(&bytes).map_err(error)?;
     record.validate(id)?;
-    Ok(Some(record))
+    Ok((fingerprint, record))
+}
+
+fn read(approvals: &Path, id: &str) -> Result<Option<Record>, Refusal> {
+    let path = location(approvals, id)?;
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+        Ok(_) => {
+            evict_cache(&path);
+            return Err(error("the grant journal must be a plain file"));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            evict_cache(&path);
+            return Ok(None);
+        }
+        Err(e) => {
+            evict_cache(&path);
+            return Err(error(e));
+        }
+    }
+    match read_plain_file(&path, id) {
+        Ok((_, record)) => Ok(Some(record)),
+        Err(e) => {
+            evict_cache(&path);
+            Err(e)
+        }
+    }
+}
+
+/// Metadata-validated read for hot read-only callers (`still_approved`, `active_grant`,
+/// `active_source`). Always stats the journal via `symlink_metadata` so external
+/// revocation, modification, deletion, or symlink replacement is detected immediately.
+fn read_cached<T>(
+    approvals: &Path,
+    id: &str,
+    on_hit: impl FnOnce(&CachedJournal) -> Result<T, Refusal>,
+    on_miss: impl FnOnce(&Record) -> Result<(T, Option<Package>), Refusal>,
+) -> Result<Option<T>, Refusal> {
+    with_location(approvals, id, |path| {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => meta,
+            Ok(_) => {
+                evict_cache(path);
+                return Err(error("the grant journal must be a plain file"));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                evict_cache(path);
+                return Ok(None);
+            }
+            Err(e) => {
+                evict_cache(path);
+                return Err(error(e));
+            }
+        };
+        let fp = JournalFingerprint::from_meta(&meta);
+        {
+            let guard = cache_read();
+            if let Some(entry) = guard.get(path)
+                && entry.fingerprint == fp
+            {
+                return on_hit(entry).map(Some);
+            }
+        }
+        let (open_fp, record) = match read_plain_file(path, id) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                evict_cache(path);
+                return Err(e);
+            }
+        };
+        let (out, verified_package) = on_miss(&record)?;
+        let mut guard = cache_write();
+        if guard.len() >= MAX_CACHED_JOURNALS && !guard.contains_key(path) {
+            guard.clear();
+        }
+        guard.insert(
+            path.to_path_buf(),
+            CachedJournal {
+                fingerprint: open_fp,
+                record,
+                verified_package,
+            },
+        );
+        Ok(Some(out))
+    })
 }
 
 /// Holds a plugin's lock. Closing the file isn't enough to let go: a program being started at that moment
@@ -105,6 +299,7 @@ fn write(approvals: &Path, record: &Record) -> Result<(), Refusal> {
         .map_err(error)?;
     file.sync_all().map_err(error)?;
     fs::rename(&draft, &target).map_err(error)?;
+    evict_cache(&target);
     files::sync_directory(approvals).map_err(error)
 }
 
@@ -182,7 +377,9 @@ pub fn uninstall(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal>
         return Err(error("couldn’t remove the plugin folder"));
     }
     files::sync_directory(root).map_err(error)?;
-    fs::remove_file(location(approvals, id)?).map_err(error)?;
+    let target = location(approvals, id)?;
+    fs::remove_file(&target).map_err(error)?;
+    evict_cache(&target);
     files::sync_directory(approvals).map_err(error)
 }
 
@@ -233,11 +430,52 @@ pub fn executable(root: &Path, approvals: &Path, manifest: &Manifest) -> Result<
 
 /// Match the exact running package on every privileged request, including after revocation.
 pub fn still_approved(approvals: &Path, package: &Package) -> bool {
-    read(approvals, &package.manifest.id).is_ok_and(|record| {
-        record.is_some_and(|record| {
-            record.pending.is_none() && record.active.is_some_and(|grant| grant.matches(package))
-        })
-    })
+    let mut record_verified_hit = false;
+    let approved = read_cached(
+        approvals,
+        &package.manifest.id,
+        |entry| {
+            if entry.verified_package.as_ref() == Some(package) {
+                return Ok(true);
+            }
+            if entry.record.pending.is_some() {
+                return Ok(false);
+            }
+            let matched = entry
+                .record
+                .active
+                .as_ref()
+                .is_some_and(|grant| grant.matches(package));
+            record_verified_hit = matched;
+            Ok(matched)
+        },
+        |record| {
+            let matched = record.pending.is_none()
+                && record
+                    .active
+                    .as_ref()
+                    .is_some_and(|grant| grant.matches(package));
+            Ok((matched, matched.then(|| package.clone())))
+        },
+    )
+    .is_ok_and(|matched| matched.unwrap_or(false));
+    if record_verified_hit {
+        let _ = with_location(approvals, &package.manifest.id, |path| {
+            let mut guard = cache_write();
+            if let Some(entry) = guard.get_mut(path)
+                && entry.record.pending.is_none()
+                && entry
+                    .record
+                    .active
+                    .as_ref()
+                    .is_some_and(|grant| grant.matches(package))
+            {
+                entry.verified_package = Some(package.clone());
+            }
+            Ok(())
+        });
+    }
+    approved
 }
 
 /// The child gets only bytes captured while computing the approved digest.
@@ -365,15 +603,50 @@ impl Prepared {
 }
 
 pub(super) fn active_grant(approvals: &Path, id: &str) -> Result<Option<Approval>, Refusal> {
-    match read(approvals, id)? {
-        Some(record) if record.pending.is_some() => Err(error("installation recovery pending")),
-        Some(record) => Ok(record.active),
-        None => Ok(None),
-    }
+    let grant = read_cached(
+        approvals,
+        id,
+        |entry| {
+            if entry.record.pending.is_some() {
+                return Err(error("installation recovery pending"));
+            }
+            Ok(entry.record.active.clone())
+        },
+        |record| {
+            if record.pending.is_some() {
+                return Err(error("installation recovery pending"));
+            }
+            Ok((record.active.clone(), None))
+        },
+    )?;
+    Ok(grant.flatten())
 }
 
 pub fn active_source(approvals: &Path, id: &str) -> Result<Option<String>, Refusal> {
-    Ok(active_grant(approvals, id)?.map(|grant| grant.source))
+    let source = read_cached(
+        approvals,
+        id,
+        |entry| {
+            if entry.record.pending.is_some() {
+                return Err(error("installation recovery pending"));
+            }
+            Ok(entry
+                .record
+                .active
+                .as_ref()
+                .map(|grant| grant.source.clone()))
+        },
+        |record| {
+            if record.pending.is_some() {
+                return Err(error("installation recovery pending"));
+            }
+            Ok((
+                record.active.as_ref().map(|grant| grant.source.clone()),
+                None,
+            ))
+        },
+    )?;
+    Ok(source.flatten())
 }
 
 pub fn prepare(root: &Path, approvals: &Path, source: &Path) -> Result<Prepared, Refusal> {
@@ -899,5 +1172,69 @@ mod tests {
         f.executable().unwrap();
         fs::write(f.root.join("hello/main.js"), "changed").unwrap();
         assert!(prepare(&f.root, &f.grants, &f.source).is_err());
+    }
+
+    #[test]
+    fn approval_cache_hits_and_detects_external_revocation_tamper_and_symlink_swap() {
+        let f = Fixture::new();
+        f.install();
+        let package = files::check_package(&f.root.join("hello")).unwrap();
+        let journal = f.grants.join("hello.json");
+
+        // Warm cache via still_approved and active_source.
+        assert!(still_approved(&f.grants, &package));
+        assert!(active_source(&f.grants, "hello").unwrap().is_some());
+        {
+            let guard = cache_read();
+            let entry = guard.get(&journal).expect("journal should be cached");
+            assert_eq!(entry.verified_package.as_ref(), Some(&package));
+        }
+
+        // Subsequent calls hit the cache and match.
+        assert!(still_approved(&f.grants, &package));
+        assert!(active_grant(&f.grants, "hello").unwrap().is_some());
+
+        // External atomic revocation (active: null) is detected immediately.
+        let original = fs::read(&journal).unwrap();
+        let revoked = json!({"format": 1, "id": "hello", "active": null, "pending": null});
+        let tmp = f.grants.join("hello.ext");
+        fs::write(&tmp, serde_json::to_vec(&revoked).unwrap()).unwrap();
+        fs::rename(&tmp, &journal).unwrap();
+        assert!(!still_approved(&f.grants, &package));
+        assert!(active_source(&f.grants, "hello").unwrap().is_none());
+
+        // External corrupt journal fails closed and evicts cache.
+        fs::write(&journal, b"{broken").unwrap();
+        assert!(!still_approved(&f.grants, &package));
+        assert!(active_source(&f.grants, "hello").is_err());
+        assert!(!cache_read().contains_key(&journal));
+
+        // Restore valid journal via atomic rename and re-verify.
+        fs::write(&tmp, &original).unwrap();
+        fs::rename(&tmp, &journal).unwrap();
+        assert!(still_approved(&f.grants, &package));
+
+        // External deletion is detected immediately and evicts cache.
+        fs::remove_file(&journal).unwrap();
+        assert!(!still_approved(&f.grants, &package));
+        assert!(active_source(&f.grants, "hello").unwrap().is_none());
+        assert!(!cache_read().contains_key(&journal));
+
+        // External symlink swap to a valid journal elsewhere fails closed immediately.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let elsewhere = f.dir.path().join("other.json");
+            fs::write(&elsewhere, &original).unwrap();
+            // First populate cache with a real file at `journal`.
+            fs::write(&journal, &original).unwrap();
+            assert!(still_approved(&f.grants, &package));
+            // Swap `journal` with a symlink to `elsewhere`.
+            fs::remove_file(&journal).unwrap();
+            symlink(&elsewhere, &journal).unwrap();
+            assert!(!still_approved(&f.grants, &package));
+            assert!(active_source(&f.grants, "hello").is_err());
+            assert!(!cache_read().contains_key(&journal));
+        }
     }
 }

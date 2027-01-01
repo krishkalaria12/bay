@@ -37,12 +37,12 @@ On WebKit, Bay may only see a redirect destination after the server has received
 ### Diagnostics and problem reports
 
 Sharing starts off. The choice applies to this device. Turning it off clears pending diagnostics.
-With sharing on, the bay command queues usage reports separately and sends them in batches in the background.
-It drops reports older than seven days and does not retry a failed batch.
+The `bay` command does not record command usage or computer actions. Reports you send with
+`bay feedback` can include your desktop install ID.
 The daily count has its own switch next to sharing, on until you turn it off. Turning it off drops any count
 not sent yet, and later counts leave out the days it was off. With both switches off, Bay sends no usage data.
-Counts of tabs, pages and features leave out private windows. A few app-wide totals, such as window
-control clicks and blocker speed, don't tell private windows apart. Shared diagnostics use a random install ID, which stays the same when you
+Counts of tabs, pages and features leave out private windows. App-wide measurements such as
+memory and CPU use include private windows. Shared diagnostics use a random install ID, which stays the same when you
 turn sharing off and on again. **Reset my anonymous ID** starts a new identity and session, clears
 queued events and deletes the local copy. It does not remove previously submitted reports.
 

@@ -244,58 +244,19 @@ impl Review {
     }
 }
 
-/// An explicit batch restore or Restore All. Count only the remaining entries
-/// requested by this operation. Individual opens have no batch denominator.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Restored {
-    pub tabs: usize,
-    pub automatic_attempted: usize,
-    pub automatic_complete: usize,
-}
-
-pub fn restore(
-    b: &mut Browser,
-    window: &str,
-    batch: Option<(&str, &str)>,
-    measure: bool,
-) -> Restored {
+/// Returns the number of tabs restored from one batch or the whole archive.
+pub fn restore(b: &mut Browser, window: &str, batch: Option<(&str, &str)>) -> usize {
     let Some(w) = b.windows.get(window) else {
-        return Restored::default();
+        return 0;
     };
-    let public = !w.incognito;
-    let mut requested = HashSet::new();
-    if public && measure {
-        for entry in &b.cleaned_tabs {
-            if let Some(info) = &entry.batch
-                && info.version == 1
-                && info.source == CleanupSource::Automatic
-                && batch.is_none_or(|(space, id)| entry.tab.space_id == space && info.id == id)
-            {
-                requested.insert((entry.tab.space_id.clone(), info.id.clone()));
-            }
-        }
-    }
-    let tabs = match batch {
+    match batch {
         Some((space, id)) => b.restore_batch(window, space, id),
-        None if public => {
+        None if !w.incognito => {
             let before = b.cleaned_tabs.len();
             b.restore_cleaned(None, Some(window));
             before.saturating_sub(b.cleaned_tabs.len())
         }
         None => 0,
-    };
-    let automatic_attempted = requested.len();
-    if automatic_attempted > 0 {
-        for entry in &b.cleaned_tabs {
-            if let Some(info) = &entry.batch {
-                requested.remove(&(entry.tab.space_id.clone(), info.id.clone()));
-            }
-        }
-    }
-    Restored {
-        tabs,
-        automatic_attempted,
-        automatic_complete: requested.len(),
     }
 }
 
@@ -323,31 +284,14 @@ mod tests {
         (b, w, s, ids)
     }
     #[test]
-    fn only_consented_automatic_batch_restores_enter_the_denominator() {
+    fn restore_returns_the_number_of_tabs_reopened() {
         let (mut b, w, s, ids) = fixture();
         assert!(b.archive_checked(&w, &s, &ids, 0., CleanupSource::Automatic) > 0);
         let n = b.cleaned_tabs.len();
         let batch = b.cleaned_tabs[0].batch.as_ref().unwrap().id.clone();
-        let mut offline = b.clone();
-        assert_eq!(
-            restore(&mut offline, &w, None, false),
-            Restored {
-                tabs: n,
-                ..Default::default()
-            }
-        );
-        assert_eq!(
-            restore(&mut b, &w, Some((&s, &batch)), true),
-            Restored {
-                tabs: n,
-                automatic_attempted: 1,
-                automatic_complete: 1
-            }
-        );
-        assert_eq!(
-            restore(&mut b, &w, Some((&s, &batch)), true),
-            Restored::default()
-        );
+        assert_eq!(restore(&mut b.clone(), &w, None), n);
+        assert_eq!(restore(&mut b, &w, Some((&s, &batch))), n);
+        assert_eq!(restore(&mut b, &w, Some((&s, &batch))), 0);
     }
 
     #[test]
@@ -364,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_restore_does_not_count_as_a_complete_batch() {
+    fn partial_restore_leaves_conflicting_tabs_in_the_archive() {
         let (mut b, w, s, ids) = fixture();
         assert_eq!(
             b.archive_checked(&w, &s, &ids, 0., CleanupSource::Automatic),
@@ -376,16 +320,14 @@ mod tests {
             entries[0].tab_id = conflict;
             true
         });
-        let result = restore(&mut b, &w, None, true);
-        assert_eq!(result.tabs, ids.len() - 1);
-        assert_eq!(result.automatic_attempted, 1);
-        assert_eq!(result.automatic_complete, 0);
+        let result = restore(&mut b, &w, None);
+        assert_eq!(result, ids.len() - 1);
         assert_eq!(b.cleaned_tabs.len(), 1);
         b.cleaned_tabs.update(|entries| {
             entries[0].tab_id = original;
             true
         });
-        assert_eq!(restore(&mut b, &w, None, true).automatic_complete, 1);
+        assert_eq!(restore(&mut b, &w, None), 1);
     }
 
     #[test]

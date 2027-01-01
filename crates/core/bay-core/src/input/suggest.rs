@@ -241,10 +241,16 @@ struct PageText {
 impl PageText {
     fn new(url: &str, title: &str, key: String) -> Self {
         let shown = display_url(url);
+        let shown_lower = fold_for_match(&shown);
+        let host = if shown.is_ascii() {
+            host_part(&shown_lower).to_owned()
+        } else {
+            host_part(&shown).to_lowercase()
+        };
         Self {
             key,
-            shown_lower: fold_for_match(&shown),
-            host: host_part(&shown).to_lowercase(),
+            shown_lower,
+            host,
             origin: http_origin(url).map(str::to_owned),
             shown,
             title_lower: fold_for_match(title),
@@ -336,14 +342,28 @@ struct TabsOver {
     /// The tabs whose address has a fragment, by that whole address.
     tab_fragments: HashMap<String, String>,
     cleaned_ids: HashMap<String, String>,
+    /// Favicons from open or archived tabs that override a pooled candidate's icon, keyed by `text.key`.
+    icons: HashMap<String, String>,
     extra: Vec<Candidate>,
+}
+
+impl TabsOver {
+    #[inline]
+    fn favicon_of(&self, c: &Candidate) -> Option<String> {
+        if !self.icons.is_empty()
+            && let Some(icon) = self.icons.get(&c.text.key)
+        {
+            return Some(icon.clone());
+        }
+        c.favicon.clone()
+    }
 }
 
 // Open tabs, then archived ones, over the pool: a page open in a tab switches to it rather than restoring a copy.
 // A pooled page shows its open tab's icon, the one the page reported (its history or bookmark row may have none yet),
 // else an archived copy's when it has none.
 fn tabs_over(
-    pool: &mut Pool,
+    pool: &Pool,
     tabs: &[SuggestTab],
     cleaned: &[SuggestArchived],
     current_tab_id: Option<&str>,
@@ -354,6 +374,7 @@ fn tabs_over(
         tab_looks: HashMap::new(),
         tab_fragments: HashMap::new(),
         cleaned_ids: HashMap::new(),
+        icons: HashMap::new(),
         extra: Vec::new(),
     };
     for tab in tabs {
@@ -365,17 +386,20 @@ fn tabs_over(
                 .entry(tab.url.clone())
                 .or_insert_with(|| tab.id.clone());
         }
-        let text = PageText::new(&tab.url, &tab.title, key(&tab.url));
-        if over.tab_ids.contains_key(&text.key) {
+        let text_key = key(&tab.url);
+        if over.tab_ids.contains_key(&text_key) {
             continue;
         }
-        over.tab_ids.insert(text.key.clone(), tab.id.clone());
+        over.tab_ids.insert(text_key.clone(), tab.id.clone());
         over.tab_looks
             .entry(look_key(&tab.url))
             .or_insert_with(|| tab.id.clone());
-        if let Some(&i) = pool.by_key.get(&text.key) {
-            take_icon(&mut pool.list[i], &tab.favicon, true);
+        if pool.by_key.contains_key(&text_key) {
+            if let Some(icon) = tab.favicon.as_ref().filter(|i| !i.is_empty()) {
+                over.icons.insert(text_key, icon.clone());
+            }
         } else {
+            let text = PageText::new(&tab.url, &tab.title, text_key);
             over.extra.push(Candidate {
                 url: tab.url.clone(),
                 title: tab.title.clone(),
@@ -393,14 +417,20 @@ fn tabs_over(
         if row.url.is_empty() {
             continue;
         }
-        let text = PageText::new(&row.url, &row.title, key(&row.url));
-        if over.tab_ids.contains_key(&text.key) || over.cleaned_ids.contains_key(&text.key) {
+        let text_key = key(&row.url);
+        if over.tab_ids.contains_key(&text_key) || over.cleaned_ids.contains_key(&text_key) {
             continue;
         }
-        over.cleaned_ids.insert(text.key.clone(), row.id.clone());
-        if let Some(&i) = pool.by_key.get(&text.key) {
-            take_icon(&mut pool.list[i], &row.favicon, false);
+        over.cleaned_ids.insert(text_key.clone(), row.id.clone());
+        if let Some(&i) = pool.by_key.get(&text_key) {
+            if !over.icons.contains_key(&text_key)
+                && pool.list[i].favicon.as_ref().is_none_or(String::is_empty)
+                && let Some(icon) = row.favicon.as_ref().filter(|i| !i.is_empty())
+            {
+                over.icons.insert(text_key, icon.clone());
+            }
         } else {
+            let text = PageText::new(&row.url, &row.title, text_key);
             over.extra.push(Candidate {
                 url: row.url.clone(),
                 title: row.title.clone(),
@@ -415,15 +445,6 @@ fn tabs_over(
         }
     }
     over
-}
-
-fn take_icon(candidate: &mut Candidate, icon: &Option<String>, over_own: bool) {
-    if !over_own && candidate.favicon.as_ref().is_some_and(|i| !i.is_empty()) {
-        return;
-    }
-    if let Some(icon) = icon.as_ref().filter(|i| !i.is_empty()) {
-        candidate.favicon = Some(icon.clone());
-    }
 }
 
 // The tab a site's address goes to when none is on that very page: one pinned to the site, else the one used last.
@@ -469,9 +490,10 @@ fn word_starts_with(text: &str, word: &str) -> bool {
 
 struct Query {
     q: String,
+    long: bool,
     segment_starts: Option<(String, String)>,
     word: bool,
-    tokens: Vec<(String, bool)>,
+    tokens: Vec<(String, bool, bool)>,
     needle: String,
 }
 
@@ -482,11 +504,12 @@ fn is_word(text: &str) -> bool {
 fn parse_query(q: &str, tokens: &[String]) -> Query {
     Query {
         q: q.into(),
+        long: js::utf16_len(q) >= 2,
         segment_starts: (!q.contains(['.', '/'])).then(|| (format!(".{q}"), format!("/{q}"))),
         word: is_word(q),
         tokens: tokens
             .iter()
-            .map(|token| (token.clone(), is_word(token)))
+            .map(|token| (token.clone(), is_word(token), js::utf16_len(token) >= 3))
             .collect(),
         needle: tokens.iter().fold(String::new(), |a, b| {
             if js::utf16_len(b) > js::utf16_len(&a) {
@@ -500,42 +523,54 @@ fn parse_query(q: &str, tokens: &[String]) -> Query {
 
 fn match_score(text: &PageText, query: &Query) -> f64 {
     let (shown, title, q) = (&text.shown_lower, &text.title_lower, &query.q);
-    if !shown.contains(&query.needle) && !title.contains(&query.needle) {
+    let single_token = query.tokens.len() < 2;
+    let in_shown = shown.contains(query.needle.as_str());
+    let in_title = title.contains(query.needle.as_str());
+    if !in_shown && !in_title {
         return 0.0;
     }
-    let long = js::utf16_len(q) >= 2;
     let mut score = if shown.starts_with(q.as_str()) {
         100.0
-    } else if query
-        .segment_starts
-        .as_ref()
-        .is_some_and(|(dot, slash)| shown.contains(dot) || shown.contains(slash))
+    } else if (!single_token || in_shown)
+        && query
+            .segment_starts
+            .as_ref()
+            .is_some_and(|(dot, slash)| shown.contains(dot) || shown.contains(slash))
     {
         60.0
-    } else if long && shown.contains(q.as_str()) {
+    } else if query.long
+        && (if single_token {
+            in_shown
+        } else {
+            shown.contains(q.as_str())
+        })
+    {
         30.0
     } else {
         0.0
     };
     if title.starts_with(q.as_str()) {
         score += 40.0;
-    } else if if long {
-        title.contains(q.as_str())
+    } else if if query.long {
+        if single_token {
+            in_title
+        } else {
+            title.contains(q.as_str())
+        }
     } else {
-        query.word && word_starts_with(title, q)
+        query.word && (!single_token || in_title) && word_starts_with(title, q)
     } {
         score += 20.0;
     }
-    if score > 0.0 || query.tokens.len() < 2 {
+    if score > 0.0 || single_token {
         return score;
     }
-    for (token, word) in &query.tokens {
+    for (token, word, long_token) in &query.tokens {
         if *word && word_starts_with(title, token) {
             score += 15.0;
         } else if *word && word_starts_with(shown, token) {
             score += 10.0;
-        } else if js::utf16_len(token) >= 3
-            && (title.contains(token.as_str()) || shown.contains(token.as_str()))
+        } else if *long_token && (title.contains(token.as_str()) || shown.contains(token.as_str()))
         {
             score += 5.0;
         } else {
@@ -546,9 +581,13 @@ fn match_score(text: &PageText, query: &Query) -> f64 {
 }
 
 /// The visit contribution halves every 30 days, with no cutoff for older pages.
+#[inline]
 fn visit_score(visits: f64, last_visit: f64, now: f64) -> f64 {
+    if visits <= 0.0 {
+        return 0.0;
+    }
     let days = ((now - last_visit) / DAY).max(0.);
-    (1. + visits.max(0.)).log2() * 8. * (-days / 30.).exp2()
+    (1. + visits).log2() * 8. * (-days / 30.).exp2()
 }
 
 fn frecency(c: &Candidate, tab_id: bool, cleaned_id: bool, now: f64) -> f64 {
@@ -605,6 +644,7 @@ impl<'a> TopList<'a> {
 
 fn page_suggestion(
     c: &Candidate,
+    over: &TabsOver,
     tab_id: Option<String>,
     cleaned_id: Option<String>,
 ) -> Suggestion {
@@ -614,7 +654,7 @@ fn page_suggestion(
     Suggestion::Page {
         url: c.url.clone(),
         title: c.title.clone(),
-        favicon: c.favicon.clone(),
+        favicon: over.favicon_of(c),
         cleaned_id: if tab_id.is_some() { None } else { cleaned_id },
         tab_id,
         bookmarked: c.bookmarked,
@@ -709,7 +749,7 @@ fn host_part(shown: &str) -> &str {
 
 // A page counts toward its site when the query starts the site's address, or (three letters or more) one of its
 // names before the domain's end ("cloud" in dash.cloudflare.com, not "com").
-fn add_site(sites: &mut IndexMap<String, Site>, c: &Candidate, q: &str) {
+fn add_site(sites: &mut IndexMap<String, Site>, c: &Candidate, over: &TabsOver, q: &str) {
     let Some(origin) = c.text.origin.as_ref() else {
         return;
     };
@@ -730,7 +770,7 @@ fn add_site(sites: &mut IndexMap<String, Site>, c: &Candidate, q: &str) {
                     visits: c.visits,
                     last_visit: c.last_visit,
                     bookmarked: c.bookmarked,
-                    favicon: c.favicon.clone(),
+                    favicon: over.favicon_of(c),
                 },
             );
         }
@@ -739,7 +779,7 @@ fn add_site(sites: &mut IndexMap<String, Site>, c: &Candidate, q: &str) {
             site.last_visit = site.last_visit.max(c.last_visit);
             site.bookmarked |= c.bookmarked;
             if site.favicon.is_none() {
-                site.favicon = c.favicon.clone();
+                site.favicon = over.favicon_of(c);
             }
         }
     }
@@ -790,18 +830,18 @@ struct InlineTarget {
     favicon: Option<String>,
 }
 
-fn inline_target(q: &str, c: &Candidate) -> InlineTarget {
+fn inline_target(q: &str, c: &Candidate, over: &TabsOver) -> InlineTarget {
     let host = host_part(&c.text.shown);
     match c.text.origin.as_ref() {
         Some(origin) if host.to_lowercase().starts_with(q) => InlineTarget {
             text: host.to_owned(),
             url: format!("{origin}/"),
-            favicon: c.favicon.clone(),
+            favicon: over.favicon_of(c),
         },
         _ => InlineTarget {
             text: c.text.shown.clone(),
             url: c.url.clone(),
-            favicon: c.favicon.clone(),
+            favicon: over.favicon_of(c),
         },
     }
 }
@@ -868,20 +908,28 @@ impl SuggestionIndex {
         search_key: impl Fn(&str) -> Option<&'a str>,
     ) -> Self {
         let key = |url: &str| search_key(url).map_or_else(|| page_key(url), str::to_owned);
-        let mut pool = pool(&source.history, &source.bookmarks, &key);
-        let over = tabs_over(
-            &mut pool,
-            &source.tabs,
-            &source.cleaned,
-            current_tab_id,
-            &key,
-        );
+        let pool = pool(&source.history, &source.bookmarks, &key);
+        let over = tabs_over(&pool, &source.tabs, &source.cleaned, current_tab_id, &key);
         Self {
             pool,
             over,
             tabs: tabs_by_host(&source.tabs, current_tab_id),
             current_tab_id: current_tab_id.map(str::to_owned),
         }
+    }
+
+    /// Recompute only the lightweight open/archived tab overlay while preserving the history + bookmark pool.
+    pub fn refresh_tabs<'a>(
+        &mut self,
+        tabs: &[SuggestTab],
+        cleaned: &[SuggestArchived],
+        current_tab_id: Option<&str>,
+        search_key: impl Fn(&str) -> Option<&'a str>,
+    ) {
+        let key = |url: &str| search_key(url).map_or_else(|| page_key(url), str::to_owned);
+        self.over = tabs_over(&self.pool, tabs, cleaned, current_tab_id, &key);
+        self.tabs = tabs_by_host(tabs, current_tab_id);
+        self.current_tab_id = current_tab_id.map(str::to_owned);
     }
 
     pub fn current_tab_id(&self) -> Option<&str> {
@@ -959,6 +1007,7 @@ impl SuggestionIndex {
                 .or_else(|| over.extra.iter().find(|x| x.text.key == key))?;
             let mut row = page_suggestion(
                 c,
+                over,
                 over.tab_ids.get(&key).cloned(),
                 over.cleaned_ids.get(&key).cloned(),
             );
@@ -1020,7 +1069,7 @@ impl SuggestionIndex {
             row.unwrap_or_else(|| Suggestion::Page {
                 url: url.into(),
                 title: twin.map(|c| c.title.clone()).unwrap_or_default(),
-                favicon: favicon.or_else(|| twin.and_then(|c| c.favicon.clone())),
+                favicon: favicon.or_else(|| twin.and_then(|c| over.favicon_of(c))),
                 tab_id: None,
                 cleaned_id: None,
                 bookmarked: false,
@@ -1041,22 +1090,30 @@ impl SuggestionIndex {
             (one_word && !q.contains(['/', '?', '#', ':'])).then(IndexMap::new);
         let mut inline: Option<Ranked> = None;
 
+        let has_tab_ids = !over.tab_ids.is_empty();
+        let has_cleaned_ids = !over.cleaned_ids.is_empty();
         for c in pool.list.iter().chain(&over.extra) {
             let m = match_score(&c.text, &parsed);
             if m <= 0.0 {
                 continue;
             }
-            let tab_id = c
-                .tab_id
-                .as_deref()
-                .or_else(|| over.tab_ids.get(&c.text.key).map(String::as_str))
-                .or_else(|| over.tab_looks.get(look_key_ref(&c.url)).map(String::as_str));
+            let tab_id = c.tab_id.as_deref().or_else(|| {
+                if !has_tab_ids {
+                    return None;
+                }
+                over.tab_ids
+                    .get(&c.text.key)
+                    .map(String::as_str)
+                    .or_else(|| over.tab_looks.get(look_key_ref(&c.url)).map(String::as_str))
+            });
             let cleaned_id = if tab_id.is_some() {
                 None
             } else {
-                c.cleaned_id
-                    .as_deref()
-                    .or_else(|| over.cleaned_ids.get(&c.text.key).map(String::as_str))
+                c.cleaned_id.as_deref().or_else(|| {
+                    has_cleaned_ids
+                        .then(|| over.cleaned_ids.get(&c.text.key).map(String::as_str))
+                        .flatten()
+                })
             };
             let derank = if current_key.as_deref() == Some(c.text.key.as_str()) {
                 80.0
@@ -1072,7 +1129,7 @@ impl SuggestionIndex {
                 s,
             };
             if let Some(sites) = sites.as_mut() {
-                add_site(sites, c, &q);
+                add_site(sites, c, over, &q);
             }
             if completes
                 && inline.as_ref().is_none_or(|inline| ranked.s > inline.s)
@@ -1114,7 +1171,7 @@ impl SuggestionIndex {
                 });
                 best.confident(options.now, other)
             })
-            .map(|inline| inline_target(&q, inline.c));
+            .map(|inline| inline_target(&q, inline.c, over));
         let completion = target
             .as_ref()
             .and_then(|target| completion_suffix(raw, &target.text))
@@ -1134,6 +1191,7 @@ impl SuggestionIndex {
         {
             page_suggestion(
                 best.c,
+                over,
                 best.tab_id.map(str::to_owned),
                 best.cleaned_id.map(str::to_owned),
             )
@@ -1179,6 +1237,7 @@ impl SuggestionIndex {
             .map(|x| {
                 page_suggestion(
                     x.c,
+                    over,
                     x.tab_id.map(str::to_owned),
                     x.cleaned_id.map(str::to_owned),
                 )

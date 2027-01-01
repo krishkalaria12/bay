@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "base/apple/foundation_util.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
@@ -1100,6 +1101,10 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
 
 + (void)setCnameFilter:(NNCoreCnameFilter)filter {
   nncore::SetCnameFilter(filter);
+}
+
++ (void)setScriptletFilter:(NSData*)bits {
+  nncore::SetScriptletFilter(base::apple::NSDataToSpan(bits));
 }
 
 + (void)setScriptletSource:(NNCoreScriptletSource)source {

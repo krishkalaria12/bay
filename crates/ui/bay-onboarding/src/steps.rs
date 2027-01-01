@@ -139,7 +139,7 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             logic::pinned_titles(s.sites.len()).1
         }
         Step::Privacy => {
-            host.set_sharing(s.share, "onboarding", cx);
+            host.set_sharing(s.share, cx);
             host.dismiss_ask(cx);
             view.steps.share = host.sharing();
             if view.steps.share {
@@ -149,14 +149,6 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             }
         }
         Step::DefaultBrowser => {
-            host.finished(
-                host.sharing_period(),
-                bay_host::FeatureOutcome::SetupChoices {
-                    sidebar: s.look.tab_layout == "sidebar",
-                    system_appearance: s.look.appearance == "auto",
-                    check_in: s.set_default && !s.is_default && s.check_in,
-                },
-            );
             let apply = bay_platform::may_focus();
             if apply && s.login != s.login_was_on {
                 bay_platform::desktop::set_login_item(s.login);
@@ -178,10 +170,9 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                 });
                 view.default_request = Some(cx.spawn(async move |this, cx| {
                     let set = rx.await.unwrap_or(false);
-                    host.finished(
-                        period,
-                        bay_host::FeatureOutcome::DefaultBrowserConfirmed(set),
-                    );
+                    if set {
+                        host.finished(period, bay_host::FeatureOutcome::DefaultBrowserConfirmed);
+                    }
                     if let Some(patch) = logic::trial_patch(set, s.check_in, super::now()) {
                         super::save(host.data_dir(), patch);
                     }

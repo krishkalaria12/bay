@@ -1,15 +1,21 @@
 import AVFoundation
 import BayCore
 import Foundation
+import UIKit
 import WebKit
 
 /// What every page view shares: audio, content blocking, private browsing, spaces' website data, downloads, media
 /// controls, voice search and saved images. Call from the main thread.
 public enum Engine {
+  private static let tabStateFlush = NotificationCenter.default.addObserver(
+    forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+  ) { _ in BayEngineTabStates.shared.flush() }
+
   /// Sets up what the app needs before the first page: pages' audio keeps playing with the silent switch on and while
   /// Bay is in the background, as in Safari. `downloads` hears each download's progress; `media` the system's media
   /// controls.
   public static func start(downloads: @escaping (DownloadEvent) -> Void, media: @escaping (MediaControl) -> Void) {
+    _ = tabStateFlush
     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
     BayDownloads.shared.emit = downloads
     BayMedia.shared.emit = { action in
@@ -76,7 +82,7 @@ public enum Engine {
   /// Close page views first so pages can't write fresh data. On the main thread: WebKit's data stores are main-thread only.
   @MainActor
   public static func clearData(profiles: [String], cookies: Bool, cache: Bool, since: Date?, tabStates: Bool) async throws {
-    if tabStates { try BayEngineTabStates.clear() }
+    if tabStates { try await BayEngineTabStates.shared.clear() }
     let types = BaySpaceProfiles.types(cookies: cookies, cache: cache)
     guard !types.isEmpty else { return }
     // Before iOS 17 every space shares one store.
@@ -102,12 +108,12 @@ public enum Engine {
 
   /// Explicit navigation or a change in website-data store supersedes any suspended page.
   public static func discardTabState(_ tabID: String) {
-    BayEngineTabStates.discard(key: tabID)
+    BayEngineTabStates.shared.discard(key: tabID)
   }
 
   /// Deletes saved tab states whose tab ids aren't in `keep`.
   public static func pruneTabStates(keeping keep: [String]) {
-    BayEngineTabStates.prune(keeping: keep)
+    BayEngineTabStates.shared.prune(keeping: keep)
   }
 
   // MARK: Downloads, images, media and voice

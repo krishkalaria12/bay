@@ -66,6 +66,10 @@ final class AppModel: ObservableObject {
   private var privateSession = false
   /// The store's revision: sheets that read the store directly (history, the archive, bookmarks) redraw when it moves.
   @Published private(set) var revision: UInt64 = 0
+  /// The revision each part of the store was last read at.
+  private(set) var revisions = StoreRevisions(
+    store: 0, spaces: 0, tabs: 0, pins: 0, preferences: 0, downloads: 0, favicons: 0, bookmarks: 0, history: 0, archive: 0)
+  private var loaded = false
   /// Hears each download update once the store has it, for the download toast.
   var downloadUpdated: ((DownloadEvent) -> Void)?
   /// Hears the system's media controls (lock screen, Control Center): the screen showing the media sets it.
@@ -113,7 +117,7 @@ final class AppModel: ObservableObject {
       },
       media: { [weak self] control in self?.mediaControl?(control) }
     )
-    sync.attachReading(reading: reading, telemetry: telemetry)
+    sync.attachReading(reading: reading)
     sync.observe(observer: SyncChanges(model: self))
     blocker = ContentBlocker(lists: FilterListStore(documentsDir: documents), http: http) { [weak self] status in self?.blockerStatus = status }
     refresh()
@@ -124,10 +128,7 @@ final class AppModel: ObservableObject {
       }
     }
     // The icons of sites Bay shows without one, once a launch.
-    Task { [iconFetcher, telemetry] in
-      let requests = await iconFetcher.fillKnown()
-      telemetry.iconFill(requests: requests, nowMs: Self.now())
-    }
+    Task { [iconFetcher] in await iconFetcher.fillKnown() }
   }
 
   /// Milliseconds since 1970, as the store's timestamps are.
@@ -177,9 +178,6 @@ final class AppModel: ObservableObject {
   func undoTabEdit(_ edit: TabEdit) {
     guard store.undoTabEdit(edit: edit) else { return }
     refresh()
-    if tabs.first(where: { $0.id == activeTabId })?.private == false {
-      telemetry.browserAction(action: .editUndone, nowMs: Self.now())
-    }
   }
 
   func closeTabs(_ ids: [String], fallback: BrowserTab, archive: Bool) -> TabClose? {
@@ -219,7 +217,6 @@ final class AppModel: ObservableObject {
     let count = store.undoClose(close: close)
     guard count > 0 else { return }
     refresh()
-    telemetry.tabsReopened(count: count, nowMs: Self.now())
   }
 
   /// Follows a link's redirects without opening it, as the link menu will.
@@ -344,35 +341,57 @@ final class AppModel: ObservableObject {
     syncView = view
   }
 
+  /// Reads back the parts of the store that moved since the last time, and publishes only those.
   private func refresh() {
     // Noted first: a change landing while this reads still moves the revision past it, so its notice reads again.
-    let seen = store.revision()
-    spaces = store.spaces()
-    activeSpaceId = store.activeSpaceId()
+    let now = store.revisions()
+    let (before, first) = (revisions, !loaded)
+    func moved(_ part: KeyPath<StoreRevisions, UInt64>) -> Bool { first || before[keyPath: part] != now[keyPath: part] }
+    (revisions, loaded) = (now, true)
+    if moved(\.spaces) { spaces = store.spaces() }
+    let (oldSpace, wasPrivate) = (activeSpaceId, showingPrivate)
+    if moved(\.tabs) { readTabs(at: now.store) }
+    let elsewhere = oldSpace != activeSpaceId || wasPrivate != showingPrivate
+    if moved(\.preferences) {
+      preferences = store.preferences()
+      blocker?.follow(preferences)
+    }
+    if moved(\.downloads) { downloads = store.downloads() }
+    // Private shows nothing of the space underneath.
+    let space = showingPrivate ? nil : activeSpaceId
+    if moved(\.pins) || elsewhere {
+      pins = space.map(store.pinnedSites) ?? []
+      tabPairs = space.map(store.tabPairs) ?? []
+      tabGroups = space.map(store.tabGroups) ?? []
+      pinTabs = pins.isEmpty ? [:] : store.pinTabs(spaceId: activeSpaceId)
+      folders = space.map(store.folders) ?? []
+    }
+    // The badges come from the titles of the tabs on the pins' pages, and a site's setting hides them.
+    if moved(\.pins) || moved(\.tabs) || moved(\.preferences) {
+      let badges = pins.isEmpty ? [:] : store.pinBadges(spaceId: activeSpaceId)
+      if badges != pinBadges { pinBadges = badges }
+    }
+    if moved(\.favicons) {
+      let icons = store.favicons()
+      // Clearing history or browsing data drops icons: their files go too.
+      if icons.count < favicons.count { iconFetcher.forgetDropped() }
+      favicons = icons
+    }
+    revision = now.store
+  }
+
+  private func readTabs(at seen: UInt64) {
+    let space = store.activeSpaceId()
+    if space != activeSpaceId { activeSpaceId = space }
     let hidden = store.showingPrivate()
     let (side, updatedTabs) = store.tabsForRefresh(
       spaceCount: spaces.count, activeSpaceId: activeSpaceId, showingPrivate: hidden, revision: seen)
     // An empty Private has no tab. The store then still names the space's, whose page has no place on this side.
     let active = store.activeTabId()
-    activeTabId = hidden && !side.contains { $0.id == active } ? "" : active
+    let shown = hidden && !side.contains { $0.id == active } ? "" : active
+    if shown != activeTabId { activeTabId = shown }
     tabs = side
     if hidden != showingPrivate { showingPrivate = hidden }
-    preferences = store.preferences()
-    blocker?.follow(preferences)
-    downloads = store.downloads()
-    // Private shows nothing of the space underneath.
-    let space = hidden ? nil : activeSpaceId
-    pins = space.map(store.pinnedSites) ?? []
-    tabPairs = space.map(store.tabPairs) ?? []
-    tabGroups = space.map(store.tabGroups) ?? []
-    pinTabs = pins.isEmpty ? [:] : store.pinTabs(spaceId: activeSpaceId)
-    pinBadges = pins.isEmpty ? [:] : store.pinBadges(spaceId: activeSpaceId)
-    folders = space.map(store.folders) ?? []
-    let icons = store.favicons()
-    // Clearing history or browsing data drops icons: their files go too.
-    if icons.count < favicons.count { iconFetcher.forgetDropped() }
-    favicons = icons
-    revision = seen
     // A move (including Undo) can change the profile of a sleeping page with no EngineView.
     if !allTabs.elementsEqual(updatedTabs, by: { $0.id == $1.id && $0.spaceId == $1.spaceId }) {
       let previous = allTabs.reduce(into: [String: String]()) { $0[$1.id] = $1.spaceId }
@@ -381,8 +400,9 @@ final class AppModel: ObservableObject {
       }
     }
     allTabs = updatedTabs
-    privateTabCount = Int(store.privateTabCount())
-    let hasPrivate = privateTabCount > 0
+    let count = Int(store.privateTabCount())
+    if count != privateTabCount { privateTabCount = count }
+    let hasPrivate = count > 0
     if hasPrivate != privateSession {
       privateSession = hasPrivate
       Engine.setPrivateSessionActive(hasPrivate)

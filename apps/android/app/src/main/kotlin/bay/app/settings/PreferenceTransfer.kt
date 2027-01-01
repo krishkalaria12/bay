@@ -23,7 +23,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import bay.app.Strings
 import bay.app.browser.sheetWords
-import bay.core.BrowserAction
 import bay.core.PreferencePlan
 import bay.core.RowStatus
 import bay.design.ActionRow
@@ -91,7 +90,6 @@ internal fun PreferenceTransfer(settings: SettingsModel) {
                 runCatching { requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) } }.isSuccess
             }
             if (saved) {
-                settings.count(BrowserAction.PREFERENCES_EXPORTED)
                 done(EXPORT, "preferences.saved")
             } else {
                 failed(EXPORT, "preferences.failed")
@@ -118,7 +116,6 @@ internal fun PreferenceTransfer(settings: SettingsModel) {
         settings.transfer = null
         if (importing) {
             if (app.store.applyPreferences(picked, chosen)) {
-                settings.count(BrowserAction.PREFERENCES_IMPORTED)
                 done(IMPORT, "preferences.applied")
             } else {
                 failed(IMPORT, "preferences.stale")

@@ -149,11 +149,6 @@ impl Save {
         active()?;
         // Both choices are written before either failure is reported.
         let consent = write_consent(dir, &self.state, self.sharing);
-        let cleared = if self.reset || !self.sharing {
-            cli::clear(dir.root())
-        } else {
-            Ok(())
-        };
         active()?;
         let daily = write_daily(dir, &self.daily, self.daily_on);
         consent.and(daily)?;
@@ -170,8 +165,9 @@ impl Save {
             std::fs::remove_dir_all(&folder)?;
         }
         active()?;
-        local::append(&folder, &self.day, "", &self.lines, local::LIMIT)?;
-        cleared
+        // The CLI no longer writes or prunes its own copy, so let what it left expire.
+        local::append(&folder, &self.day, "cli-", &[], local::LIMIT)?;
+        local::append(&folder, &self.day, "", &self.lines, local::LIMIT)
     }
 }
 
@@ -191,6 +187,10 @@ impl Worker {
         std::thread::Builder::new()
             .name("bay-telemetry".into())
             .spawn(move || {
+                // Older CLI versions left a separate upload queue in the profile.
+                for name in ["cli-telemetry.jsonl", "cli-telemetry-test.jsonl"] {
+                    let _ = std::fs::remove_file(dir.root().join(name));
+                }
                 while let Ok(save) = receiver.recv() {
                     let result = save.write(&dir, &current);
                     if let Some(reply) = save.reply {
@@ -368,14 +368,33 @@ mod tests {
         worker
             .save(&mut client, &daily, 0., false, Some(deadline()))
             .unwrap();
-        let spool = dir.path().join(cli::filename(false));
-        std::fs::write(&spool, b"pending").unwrap();
         client.reset_id(identity(1.), identity(1.), 1.);
         worker
             .save(&mut client, &daily, 1., true, Some(deadline()))
             .unwrap();
-        assert!(!spool.exists());
         assert!(!daily::Daily::read(read_daily(&data).as_deref(), 0., 0).on());
+    }
+
+    #[test]
+    fn old_cli_queues_and_copies_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let files =
+            ["cli-telemetry.jsonl", "cli-telemetry-test.jsonl"].map(|name| dir.path().join(name));
+        for path in &files {
+            std::fs::write(path, b"pending").unwrap();
+        }
+        let local = dir.path().join("Telemetry/local");
+        std::fs::create_dir_all(&local).unwrap();
+        let copy = local.join("cli-1969-12-01.jsonl");
+        std::fs::write(&copy, b"{}").unwrap();
+        let worker = Worker::start(DataDir::new(dir.path())).unwrap();
+        let mut client = Client::read(None, None);
+        let daily = daily::Daily::read(None, 0., 0);
+        worker
+            .save(&mut client, &daily, 0., false, Some(deadline()))
+            .unwrap();
+        assert!(files.iter().all(|path| !path.exists()));
+        assert!(!copy.exists());
     }
 
     #[test]
@@ -408,11 +427,8 @@ mod tests {
         let daily = daily::Daily::read(None, 0., 0);
         client.set_sharing(true, identity(0.), 0.);
         worker.save(&mut client, &daily, 0., false, None).unwrap();
-        let spool = dir.path().join(cli::filename(true));
-        std::fs::write(&spool, b"pending").unwrap();
         client.set_sharing(false, identity(1.), 1.);
         worker.seal_by(&mut client, &daily, 1., deadline()).unwrap();
-        assert!(!spool.exists());
         assert!(worker.save(&mut client, &daily, 2., false, None).is_err());
         assert!(
             !Client::read(read(&data, STATE_DOC).as_deref(), None)

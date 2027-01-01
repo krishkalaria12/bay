@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::caller::{CallerInfo, CallerKind};
+use super::caller::CallerInfo;
 
 pub const PILL_LINGER_SECS: f64 = 3.0;
 const DEFAULT_CALLER_LABEL: &str = "The bay command";
@@ -119,11 +119,6 @@ impl ControlPillState {
         self.current_native = None;
         self.last_caller = Some(caller);
         self.linger_until = Some(now + PILL_LINGER_SECS);
-    }
-
-    /// The kind of program that controls Bay, for telemetry.
-    pub fn caller_kind(&self) -> Option<CallerKind> {
-        self.last_caller.as_ref().map(|caller| caller.kind)
     }
 
     /// Hides the pill without turning control off.

@@ -99,20 +99,9 @@ fn available_tools() -> &'static [ComputerToolSpec] {
     }
 }
 
-pub type MeasureAction = fn(Option<&str>, &'static str) -> Box<dyn FnOnce(bool) + Send>;
-
-async fn call_tool(
-    tool: &str,
-    params: &Value,
-    root: Option<&str>,
-    measure: MeasureAction,
-) -> Result<Value, String> {
-    let spec = find_tool(tool).ok_or_else(|| format!("unknown computer tool '{tool}'"))?;
-    let finish = measure(root, spec.name);
-    let result = platform::execute_tool(tool, params).await;
-    let success = result.is_ok();
-    let _ = tokio::task::spawn_blocking(move || finish(success)).await;
-    result
+async fn call_tool(tool: &str, params: &Value) -> Result<Value, String> {
+    find_tool(tool).ok_or_else(|| format!("unknown computer tool '{tool}'"))?;
+    platform::execute_tool(tool, params).await
 }
 
 pub fn tools_json() -> Value {
@@ -179,7 +168,7 @@ pub enum ComputerCommand {
     McpConfig,
 }
 
-pub async fn run_computer(args: ComputerArgs, measure: MeasureAction) -> i32 {
+pub async fn run_computer(args: ComputerArgs) -> i32 {
     let show = |value: &Value| {
         if args.json {
             say(&serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".into()));
@@ -238,7 +227,7 @@ pub async fn run_computer(args: ComputerArgs, measure: MeasureAction) -> i32 {
                 Ok(v) => v,
                 Err(err) => return fail(2, &format!("bay computer call: {err}")).status,
             };
-            match call_tool(&tool, &parsed, args.data_dir.as_deref(), measure).await {
+            match call_tool(&tool, &parsed).await {
                 Ok(result) => {
                     show(&result);
                     0
@@ -272,7 +261,7 @@ pub async fn run_computer(args: ComputerArgs, measure: MeasureAction) -> i32 {
             )
             .status
         }
-        ComputerCommand::Mcp => mcp::serve_computer_mcp(args.data_dir.as_deref(), measure).await,
+        ComputerCommand::Mcp => mcp::serve_computer_mcp().await,
         ComputerCommand::McpConfig => {
             let cfg = json!({
                 "mcpServers": {

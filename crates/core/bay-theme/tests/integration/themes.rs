@@ -193,3 +193,102 @@ fn a_glass_window_runs_the_same_gradient_as_a_solid_one() {
     let preset = bay_theme::theme_for("blue:light:glass");
     assert_ne!(preset.backdrop.tint_color, preset.backdrop.tint_end);
 }
+
+#[test]
+fn precomputed_theme_cache_matches_fresh_computation_and_tracks_mutations() {
+    use bay_theme::design::Ground;
+    use bay_theme::surface::{GlassState, SurfaceRole};
+    use bay_theme::{Theme, theme_for};
+
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Theme>();
+
+    let keys = [
+        "blue:dark:glass",
+        "blue:light:glass",
+        "blue:dark",
+        "blue:light",
+        "blue:dark!contrast",
+        "blue:light:glass!contrast",
+        "plum:dark:glass@#1D9BF0",
+        "plum:light@#FAFAFA",
+        "incognito:dark:glass",
+        "custom|#3A6073,#733A43,#736A3A|0.50|0.30:dark:glass",
+        "custom|#3A6073,#733A43,#736A3A|0.50|0.30:light",
+        "blue:dark:glass~#88C0D0",
+    ];
+    for key in keys {
+        let cached = theme_for(key);
+        // Flip a field and flip it back without refreshing cache so we can verify
+        // cache invalidation + bit-for-bit equality against freshly recomputed outputs.
+        let mut mutated = cached.clone();
+        mutated.dark = !mutated.dark;
+        assert_ne!(
+            mutated.roles(Ground::Page),
+            cached.roles(Ground::Page),
+            "{key}: flipping dark must invalidate cached Page roles"
+        );
+        assert_ne!(
+            mutated.roles(Ground::Window),
+            cached.roles(Ground::Window),
+            "{key}: flipping dark must invalidate cached Window roles"
+        );
+        if cached.glass {
+            assert_ne!(
+                mutated.frame_glass(),
+                cached.frame_glass(),
+                "{key}: flipping dark must invalidate cached frame_glass"
+            );
+            assert_ne!(
+                mutated.surface(SurfaceRole::Popover, GlassState::On),
+                cached.surface(SurfaceRole::Popover, GlassState::On),
+                "{key}: flipping dark must invalidate cached glass surface"
+            );
+        }
+
+        // Mutating panel, card, contrast, glass, window_tint, window_middle, backdrop must invalidate.
+        let mut panel_changed = cached.clone();
+        panel_changed.panel = if cached.dark {
+            "#FFFFFF".to_owned()
+        } else {
+            "#111111".to_owned()
+        };
+        assert_ne!(
+            panel_changed.roles(Ground::Panel),
+            cached.roles(Ground::Panel),
+            "{key}: mutating panel must invalidate cached Panel roles"
+        );
+
+        let mut card_changed = cached.clone();
+        card_changed.card = "#123456".to_owned();
+        let unrefreshed_card = card_changed.roles(Ground::Color(&card_changed.card));
+        card_changed.refresh_cache();
+        assert_eq!(
+            unrefreshed_card,
+            card_changed.roles(Ground::Color(&card_changed.card)),
+            "{key}: unrefreshed vs refreshed card roles must match bit-for-bit"
+        );
+
+        // PartialEq must ignore cache state.
+        let mut eq_a = cached.clone();
+        eq_a.card = "#223344".to_owned();
+        let mut eq_b = eq_a.clone();
+        eq_b.refresh_cache();
+        assert_eq!(eq_a, eq_b, "{key}: Theme PartialEq must ignore cache");
+
+        // Verify blend_backdrop updates cached outputs to match freshly computed values.
+        let mut blended = cached.clone();
+        let target = theme_for("red:dark:glass");
+        blended.blend_backdrop(&target, 0.5);
+        let from_blended_roles = blended.roles(Ground::Window);
+        let from_blended_glass = blended.frame_glass();
+        let from_blended_over = blended.frame_over_page();
+        // Force a fresh recompute path by using an uncached copy via refresh_cache round-trip
+        // after temporarily diverging panel.
+        let mut check = blended.clone();
+        check.refresh_cache();
+        assert_eq!(from_blended_roles, check.roles(Ground::Window));
+        assert_eq!(from_blended_glass, check.frame_glass());
+        assert_eq!(from_blended_over, check.frame_over_page());
+    }
+}

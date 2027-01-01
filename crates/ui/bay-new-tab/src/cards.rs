@@ -68,7 +68,7 @@ pub fn start(cx: &mut App) {
     let version = about::version().unwrap_or_default();
     let saved = read(model::RELEASE_NOTES);
     // Whether a session was saved before only matters without a record of the last version.
-    let existing = saved.is_none() && read("session.json").is_some();
+    let existing = saved.is_none() && data().is_some_and(|d| d.exists("session.json"));
     let release = model::track_version(
         saved.as_ref(),
         &version,

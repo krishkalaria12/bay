@@ -126,7 +126,6 @@ pub fn render(
     context: &RowContext,
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
-    skipped: &mut usize,
 ) -> AnyElement {
     let editing = context.renaming.as_deref();
     let header = frame.row.as_ref().map(|row| {
@@ -141,13 +140,12 @@ pub fn render(
         }
     });
     let mut children = Vec::new();
-    let omitted = frame.for_each_visible_child(band, editing, |child, space, band| {
+    frame.for_each_visible_child(band, editing, |child, space, band| {
         if space > 0. {
             children.push(div().h(px(space as f32)).flex_none().into_any_element());
         }
-        children.push(render(child, band, context, window, cx, skipped));
+        children.push(render(child, band, context, window, cx));
     });
-    *skipped += omitted;
     div()
         .relative()
         .h(px((frame.height + frame.gap + frame.lead) as f32))

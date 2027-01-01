@@ -37,9 +37,6 @@ fn send(
     if let Some(parent) = parent {
         parent.call(module, method, &call.args, reply);
     } else {
-        if host::requires_window(module, method) {
-            (crate::hooks::hooks().picker_without_window)();
-        }
         host::call(module, method, &call.args, reply);
     }
 }

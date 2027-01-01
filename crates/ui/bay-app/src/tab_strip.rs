@@ -9,8 +9,9 @@ mod scroll;
 
 use bay_runtime::site::address::own_page;
 use bay_runtime::tab_strip::{
-    self as strip, Block, DOCK_GAP, GAP, GROUP_AFTER, GROUP_BEFORE, GROUP_LEAD, Group, Layout,
-    Member, NEW_TAB, NEW_TAB_GAP, PINNED, PINNED_GAP, TabFit,
+    self as strip, DOCK_GAP, GAP, GROUP_AFTER, GROUP_BEFORE, GROUP_LEAD, LayoutMetrics, NEW_TAB,
+    NEW_TAB_GAP, OwnedBlock, OwnedGroup, OwnedLayout, OwnedMember, PINNED, PINNED_GAP,
+    StripLayoutCache, StripSlot, TabFit, drag::DragItem,
 };
 use bay_state::store::StripEntry;
 use bay_theme::design::{Ground, Roles, TextRole, corner, over};
@@ -31,6 +32,7 @@ use crate::window::{BrowserWindow, layout};
 use bay_widgets::tokens::group_color;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 const STRIP_MID: f32 = 21.;
 const ITEM_HEIGHT: f32 = 32.;
@@ -74,7 +76,8 @@ fn trailing_caption_room(floating: bool) -> f32 {
 
 thread_local! {
     static FLOATING: Cell<bool> = const { Cell::new(false) };
-    static LABEL_WIDTHS: RefCell<Vec<(String, TextRole, f32)>> = const { RefCell::new(Vec::new()) };
+    static LABEL_WIDTHS: RefCell<HashMap<(String, u32, u16), f32>> = RefCell::default();
+    static LAYOUT_CACHE: RefCell<StripLayoutCache> = RefCell::default();
 }
 
 /// What a page of the strip is drawn with, worked out once a frame.
@@ -84,6 +87,8 @@ struct Paint<'a> {
     /// The selected tab's fill, the page's own color where it has one, and what reads on it.
     card: Theme,
     card_roles: Roles,
+    /// The window's active space id, cached once per frame for drag row keys.
+    space_id: String,
     /// What the keyboard is on.
     cursor: Option<String>,
     /// The tabs ⌘ or ⇧ picked.
@@ -127,6 +132,11 @@ impl<'a> Paint<'a> {
             roles: theme.roles(Ground::Window),
             card_roles: card.roles(Ground::Color(&card.card)),
             card,
+            space_id: b
+                .windows
+                .get(&view.id)
+                .map(|w| w.space_id.clone())
+                .unwrap_or_default(),
             cursor: None,
             picked: b.selection.get(&view.id).cloned().unwrap_or_default(),
         }
@@ -209,6 +219,47 @@ fn entries(view: &BrowserWindow, space: Option<&str>, cx: &App) -> (Vec<StripEnt
     )
 }
 
+/// Cached strip layout for `(window, space)`: O(1) on steady frames (scroll/hover/drag/animation), re-layouts
+/// from cached entries on window resize, and rebuilds entries only when `shell.revision()` or font metrics change.
+fn cached_layout(
+    view: &BrowserWindow,
+    space: Option<&str>,
+    page_width: f32,
+    window: &Window,
+    cx: &App,
+) -> (String, String, Rc<OwnedLayout>) {
+    let (rev, space_id, active) = {
+        let shell = view.shell.read(cx);
+        let b = &shell.store;
+        let space_id = space.map(str::to_owned).unwrap_or_else(|| {
+            b.windows
+                .get(&view.id)
+                .map(|w| w.space_id.clone())
+                .unwrap_or_default()
+        });
+        let active = b.active_tab_id(&view.id, space).unwrap_or_default();
+        (shell.revision(), space_id, active)
+    };
+    let metrics = LayoutMetrics {
+        rev,
+        active: active.clone(),
+        scale_bits: window.scale_factor().to_bits(),
+        rem_bits: f32::from(window.rem_size()).to_bits(),
+        font_family: window.text_style().font().family.to_string(),
+    };
+    let layout = LAYOUT_CACHE.with_borrow_mut(|cache| {
+        cache.get_or_build(
+            &view.id,
+            &space_id,
+            metrics,
+            f64::from(page_width),
+            || view.shell.read(cx).store.strip_entries(&view.id, space),
+            |id| f64::from(group_chip_width(view, id, window, cx)),
+        )
+    });
+    (space_id, active, layout)
+}
+
 fn render_in(
     view: &mut BrowserWindow,
     theme: &Theme,
@@ -229,16 +280,12 @@ fn render_in(
     let pager_width = page_width + flare * 2.;
     view.motion.page_width = pager_width;
 
-    let (items, active) = entries(view, None, cx);
-    let row = strip::lay_out(&items, &active, f64::from(page_width), |id| {
-        f64::from(group_chip_width(view, id, window, cx))
-    });
-    keyboard::settle(view, &row, &active, window);
+    let (space_id, active, row) = cached_layout(view, None, page_width, window, cx);
+    keyboard::settle(view, &row, window);
     let mut paint = Paint::new(view, theme, &active, cx);
     paint.cursor = view.sidebar.keyboard_row.clone();
-    let track = scroll::follow(
-        &view.id, &row, &active, &paint, page_width, flare, window, cx,
-    );
+    let track = scroll::follow(&view.id, &row, &paint, page_width, flare, window, cx);
+    drag::sync_layout(&view.id, &space_id, Rc::clone(&row), track.clone());
     let current = page(
         view,
         &paint,
@@ -277,10 +324,7 @@ fn render_in(
         };
         for (d, space) in neighbours {
             let theme = view.space_theme(&space, window, cx);
-            let (items, active) = entries(view, Some(&space), cx);
-            let row = strip::lay_out(&items, &active, f64::from(page_width), |id| {
-                f64::from(group_chip_width(view, id, window, cx))
-            });
+            let (_, active, row) = cached_layout(view, Some(&space), page_width, window, cx);
             let paint = Paint::new(view, &theme, &active, cx);
             let neighbour = page(view, &paint, &row, &active, page_width, flare, None, cx);
             pages = pages.child(
@@ -347,13 +391,14 @@ fn render_in(
 fn page(
     view: &BrowserWindow,
     paint: &Paint,
-    row: &Layout,
+    row: &OwnedLayout,
     active: &str,
     page_width: f32,
     flare: f32,
     track: Option<gpui::ScrollHandle>,
     cx: &mut Context<BrowserWindow>,
 ) -> Div {
+    let is_current = track.is_some();
     let scrolled = track
         .as_ref()
         .map_or(0., |handle| -handle.offset().x.as_f32());
@@ -392,12 +437,16 @@ fn page(
     let incoming = drag::incoming::margins(&view.id, "tail:empty").0 as f32;
     let (shell, id) = (view.shell.clone(), view.id.clone());
     let list = div()
+        .relative()
         .flex_initial()
         .min_w_0()
         .ml(px(cut))
         .h_full()
         .flex()
         .overflow_hidden()
+        .when(is_current, |d| {
+            d.child(drag::origin_probe(view.id.clone(), cut, flare))
+        })
         .map(|d| {
             if fits {
                 d.child(list)
@@ -430,45 +479,64 @@ fn page(
     )
 }
 
-/// The row's blocks. A long row builds only those in view and 320 pt round it, with spacers for the rest, except during
-/// a drag.
+/// The row's blocks. A long row builds only those in view and 320 pt round it (plus the actively pressed/dragged
+/// block, if scrolled out of view), with spacers for the rest.
 #[allow(clippy::too_many_arguments)]
 fn row_items(
     view: &BrowserWindow,
     paint: &Paint,
-    row: &Layout,
+    row: &OwnedLayout,
     active: &str,
     page_width: f32,
     scrolled: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<AnyElement> {
-    const OVERSCAN: f64 = 320.;
-    let all = row.placed.len() <= 40 || drag::is_active(&view.id);
-    let start = f64::from(scrolled) - OVERSCAN;
-    let end = f64::from(scrolled + page_width.max(1200.)) + OVERSCAN;
-    let built = |i: &usize| {
-        let placed = &row.placed[*i];
-        all || placed.left + placed.width >= start && placed.left <= end
-    };
-    let count = row.placed.len();
-    let first = (0..count).find(built).unwrap_or(count);
-    let last = (first..count).take_while(built).last();
-    let mut items = Vec::with_capacity(last.map_or(0, |last| last + 1 - first) + 2);
-    if first > 0 && first < count {
-        items.push(spacer(row.placed[first].left - GAP));
-    }
-    for placed in &row.placed[first..last.map_or(first, |last| last + 1)] {
-        let width = placed.width as f32;
-        items.push(match &placed.block {
-            Block::Dock(ids) => dock(view, paint, ids, width, active, cx),
-            Block::Tab(id) => tab_chip(view, paint, id, width, *id == active, None, cx),
-            Block::Split(tabs) => split_chip(view, paint, tabs, width, active, cx),
-            Block::Group(group) => group_container(view, paint, group, active, cx),
-        });
-    }
-    if let Some(last) = last.filter(|last| last + 1 < count) {
-        let edge = row.placed[last].left + row.placed[last].width;
-        items.push(spacer(row.total - edge - GAP));
+    let active_drag = drag::active_item(&view.id);
+    let keep_index = active_drag.as_ref().and_then(|item| {
+        row.placed_index_for(
+            &item.key,
+            item.group.as_deref(),
+            item.pinned,
+            item.pane,
+            &item.ids,
+        )
+    });
+    let plan = strip::plan_row_items(
+        &row.placed,
+        row.total,
+        f64::from(page_width),
+        f64::from(scrolled),
+        keep_index,
+    );
+    let mut items = Vec::with_capacity(plan.len());
+    for slot in plan {
+        match slot {
+            StripSlot::Spacer(w) => items.push(spacer(w)),
+            StripSlot::Block(i) => {
+                let placed = &row.placed[i];
+                let width = placed.width as f32;
+                items.push(match &placed.block {
+                    OwnedBlock::Dock(ids) => dock(view, paint, ids, width, active, cx),
+                    OwnedBlock::Tab(id) => {
+                        tab_chip(view, paint, id, width, id == active, None, None, cx)
+                    }
+                    OwnedBlock::Split(tabs) => {
+                        split_chip(view, paint, tabs, width, active, None, cx)
+                    }
+                    OwnedBlock::Group(group) => group_container(
+                        view,
+                        paint,
+                        group,
+                        placed.left,
+                        active,
+                        page_width,
+                        scrolled,
+                        active_drag.as_ref(),
+                        cx,
+                    ),
+                });
+            }
+        }
     }
     items
 }
@@ -486,7 +554,7 @@ fn spacer(width: f64) -> AnyElement {
 fn dock(
     view: &BrowserWindow,
     paint: &Paint,
-    ids: &[&str],
+    ids: &[String],
     width: f32,
     active: &str,
     cx: &mut Context<BrowserWindow>,
@@ -513,7 +581,7 @@ fn dock(
                 .mr(px(-0.5))
                 .children(
                     ids.iter()
-                        .map(|id| pinned_cell(view, paint, id, *id == active, cx))
+                        .map(|id| pinned_cell(view, paint, id, id == active, cx))
                         .collect::<Vec<_>>(),
                 ),
         )
@@ -609,6 +677,7 @@ fn chip_frame(id: SharedString, width: f32, selected: bool, paint: &Paint) -> St
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tab_chip(
     view: &BrowserWindow,
     paint: &Paint,
@@ -616,6 +685,7 @@ fn tab_chip(
     width: f32,
     selected: bool,
     tuck: Option<String>,
+    group: Option<&str>,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let (title, spoken, muted, playing, loading) = {
@@ -786,7 +856,18 @@ fn tab_chip(
         let tab = tab_id.to_owned();
         move |_, _, cx| update_store(&shell, cx, |b| b.close_tab(&tab))
     })
-    .map(|d| drag::tab(view, &[tab_id.to_owned()], false, d.into_any_element(), cx))
+    .map(|d| {
+        drag::tab(
+            view,
+            &paint.space_id,
+            &[tab_id.to_owned()],
+            false,
+            group,
+            width,
+            d.into_any_element(),
+            cx,
+        )
+    })
 }
 
 /// `cursor` on an item as tall as the strip.
@@ -888,17 +969,30 @@ fn pinned_cell(
             let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
             move |_, _, cx| update_store(&shell, cx, |b| b.close_tab(&tab))
         })
-        .map(|d| drag::tab(view, &[tab_id.to_owned()], true, d.into_any_element(), cx))
+        .map(|d| {
+            drag::tab(
+                view,
+                &paint.space_id,
+                &[tab_id.to_owned()],
+                true,
+                None,
+                PINNED as f32,
+                d.into_any_element(),
+                cx,
+            )
+        })
 }
 
 /// A split: its glyph, then each pane's icon and title, a hairline between them; a pane's click focuses it. A narrow one
 /// is its panes' icons.
+#[allow(clippy::too_many_arguments)]
 fn split_chip(
     view: &BrowserWindow,
     paint: &Paint,
     tab_ids: &[String],
     width: f32,
     active: &str,
+    group: Option<&str>,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let selected = tab_ids.iter().any(|t| t == active);
@@ -1016,7 +1110,16 @@ fn split_chip(
             );
         chip = chip.child(drag::pane(view, &tab, pane.into_any_element(), cx));
     }
-    drag::tab(view, tab_ids, false, chip.into_any_element(), cx)
+    drag::tab(
+        view,
+        &paint.space_id,
+        tab_ids,
+        false,
+        group,
+        width,
+        chip.into_any_element(),
+        cx,
+    )
 }
 
 /// The selected tab rises from the card, with its concave foot and fading rim. A floating strip's is a card of its own.
@@ -1124,18 +1227,19 @@ fn selected_tab(width: f32, paint: &Paint) -> AnyElement {
 
 /// How wide `text` is in a role, kept while it's in use.
 fn label_width(text: &str, role: TextRole, window: &Window) -> f32 {
-    const KEPT: usize = 256;
+    const KEPT: usize = 512;
+    let role_size = role.size().to_bits();
+    let role_weight = role.weight();
     let known = LABEL_WIDTHS.with_borrow(|widths| {
         widths
-            .iter()
-            .find(|(t, r, _)| *r == role && t == text)
-            .map(|(_, _, width)| *width)
+            .get(&(text.to_owned(), role_size, role_weight))
+            .copied()
     });
     if let Some(width) = known {
         return width;
     }
     let mut font = window.text_style().font();
-    font.weight = gpui::FontWeight(f32::from(role.weight()));
+    font.weight = gpui::FontWeight(f32::from(role_weight));
     let run = gpui::TextRun {
         len: text.len(),
         font,
@@ -1155,7 +1259,7 @@ fn label_width(text: &str, role: TextRole, window: &Window) -> f32 {
         if widths.len() >= KEPT {
             widths.clear();
         }
-        widths.push((text.to_owned(), role, width));
+        widths.insert((text.to_owned(), role_size, role_weight), width);
     });
     width
 }
@@ -1358,14 +1462,19 @@ impl GroupInks {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn group_container(
     view: &BrowserWindow,
     paint: &Paint,
-    group: &Group,
+    group: &OwnedGroup,
+    group_left: f64,
     active: &str,
+    page_width: f32,
+    scrolled: f32,
+    active_drag: Option<&DragItem>,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let (id, collapsed, chip_size) = (group.id, group.collapsed, group.chip as f32);
+    let (id, collapsed, chip_size) = (group.id.as_str(), group.collapsed, group.chip as f32);
     let (members, shown) = (group.members.as_slice(), group.shown);
     let r = &paint.roles;
     let (name, tint, icon) = {
@@ -1381,8 +1490,10 @@ fn group_container(
     };
     let target = group.width();
     let now = crate::motion::now();
-    let shown_key = shown.map(|index| members[index].id);
-    let (open, width, moving) = GROUPS.with_borrow_mut(|runs| {
+    let shown_key = shown.map(|index| members[index].id.as_str());
+    let reduce = cx.reduce_motion();
+    let (open, width, moving, fading) = GROUPS.with_borrow_mut(|runs| {
+        let existed = runs.contains_key(&(view.id.clone(), id.to_owned()));
         let run = runs
             .entry((view.id.clone(), id.to_owned()))
             .or_insert_with(|| GroupRun {
@@ -1391,11 +1502,41 @@ fn group_container(
             });
         let frame = run
             .geometry
-            .follow(!collapsed, shown_key, target, now, cx.reduce_motion());
-        (frame.open as f32, frame.width as f32, frame.moving)
+            .follow(!collapsed, shown_key, target, now, reduce);
+        for (member_id, fade) in &mut run.shown {
+            let to = if shown_key == Some(member_id.as_str()) {
+                1.
+            } else {
+                0.
+            };
+            if reduce {
+                *fade = bay_runtime::motion::Tween::still(to);
+            } else if fade.to != to {
+                fade.to(to, TUCK_FADE, bay_runtime::tab_strip::TUCK_CURVE, now, 0.);
+            }
+        }
+        if let Some(sk) = shown_key
+            && !run.shown.contains_key(sk)
+        {
+            let mut fade =
+                bay_runtime::motion::Tween::still(if existed && !reduce { 0. } else { 1. });
+            if existed && !reduce {
+                fade.to(1., TUCK_FADE, bay_runtime::tab_strip::TUCK_CURVE, now, 0.);
+            }
+            run.shown.insert(sk.to_owned(), fade);
+        }
+        run.shown.retain(|member_id, fade| {
+            shown_key == Some(member_id.as_str()) || !fade.done(now) || fade.value(now) >= 0.001
+        });
+        let fading: Vec<(String, f32)> = run
+            .shown
+            .iter()
+            .map(|(k, fade)| (k.clone(), fade.value(now) as f32))
+            .collect();
+        (frame.open as f32, frame.width as f32, frame.moving, fading)
     });
     crate::sidebar::dev::record(
-        || serde_json::json!({"kind":"stripGroup", "at":now, "window":view.id, "id":id, "open":open, "width":width, "target":target, "chip":chip_size, "reduced":cx.reduce_motion()}),
+        || serde_json::json!({"kind":"stripGroup", "at":now, "window":view.id, "id":id, "open":open, "width":width, "target":target, "chip":chip_size, "reduced":reduce}),
     );
     let alpha = open.clamp(0., 1.);
     let inks = GroupInks::new(tint, r);
@@ -1439,63 +1580,71 @@ fn group_container(
             bay_runtime::tab_strip::tuck_target(&view.shell.read(cx).store, &view.id, None, id)
         })
         .flatten();
-    let reduce = cx.reduce_motion();
-    let shown_fades: Vec<f32> = GROUPS.with_borrow_mut(|runs| {
-        let Some(run) = runs.get_mut(&key) else {
-            return vec![0.; members.len()];
-        };
-        members
+    let mut keep_indices = Vec::with_capacity(fading.len() + 2);
+    if let Some(idx) = shown {
+        keep_indices.push(idx);
+    }
+    for (member_id, fade) in &fading {
+        if *fade >= 0.001
+            && shown_key != Some(member_id.as_str())
+            && let Some(idx) = members.iter().position(|m| m.id == *member_id)
+        {
+            keep_indices.push(idx);
+        }
+    }
+    if let Some(dragged) = active_drag.filter(|d| !d.local && d.group.as_deref() == Some(id))
+        && let Some(first_id) = dragged.ids.first()
+        && let Some(idx) = members
             .iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                let to = if shown == Some(index) { 1. } else { 0. };
-                let fade = run
-                    .shown
-                    .entry(entry.id.to_owned())
-                    .or_insert_with(|| bay_runtime::motion::Tween::still(to));
-                if reduce {
-                    *fade = bay_runtime::motion::Tween::still(to);
-                } else if fade.to != to {
-                    fade.to(to, TUCK_FADE, bay_runtime::tab_strip::TUCK_CURVE, now, 0.);
-                }
-                fade.value(now) as f32
-            })
-            .collect()
-    });
-    let mut offset = 0.;
-    let mut member_elements = Vec::new();
-    let skip_hidden = collapsed && !moving && open < 0.001;
-    for (index, entry) in members.iter().enumerate() {
+            .position(|m| m.tabs.iter().any(|tab_id| tab_id == first_id))
+    {
+        keep_indices.push(idx);
+    }
+    let visible_members = strip::visible_group_members(
+        group,
+        group_left,
+        f64::from(open),
+        collapsed,
+        moving,
+        f64::from(page_width),
+        f64::from(scrolled),
+        &keep_indices,
+    );
+    let mut member_elements = Vec::with_capacity(visible_members.len());
+    for index in visible_members {
+        let entry = &members[index];
         let is_shown = shown == Some(index);
         let member_width = entry.width as f32;
-        if skip_hidden && !is_shown && shown_fades[index] < 0.001 {
-            offset += member_width + GAP as f32;
-            continue;
-        }
+        let shown_fade = fading
+            .iter()
+            .find(|(k, _)| k == &entry.id)
+            .map_or(0., |(_, v)| *v);
         let body = member_chip(
             view,
             paint,
             entry,
             active,
             tuck.clone().filter(|_| is_shown),
+            id,
             cx,
         );
         member_elements.push((
             is_shown,
             div()
                 .absolute()
-                .left(px(chip_size + GROUP_LEAD as f32 + offset * open))
+                .left(px(chip_size
+                    + GROUP_LEAD as f32
+                    + entry.offset as f32 * open))
                 .top_0()
                 .w(px(member_width))
                 .h(px(42.))
-                .opacity((shown_fades[index] + (open * 2.).clamp(0., 1.)).min(1.))
+                .opacity((shown_fade + (open * 2.).clamp(0., 1.)).min(1.))
                 .when(!(is_shown || !collapsed && !moving), |d| {
                     d.pointer_events_none()
                 })
                 .child(body)
                 .into_any_element(),
         ));
-        offset += member_width + GAP as f32;
     }
     member_elements.sort_by_key(|(shown, _)| *shown);
     container = container.children(member_elements.into_iter().map(|(_, element)| element));
@@ -1604,7 +1753,16 @@ fn group_container(
                     update_store(&shell, cx, |b| fold(b, &group));
                 }),
         )
-        .map(|d| drag::group(view, id, d.into_any_element(), cx))
+        .map(|d| {
+            drag::group(
+                view,
+                &paint.space_id,
+                id,
+                width + (GROUP_BEFORE + GROUP_AFTER) as f32,
+                d.into_any_element(),
+                cx,
+            )
+        })
 }
 
 /// Folds an open group, and opens a collapsed one.
@@ -1622,20 +1780,31 @@ fn fold(b: &mut bay_state::Browser, id: &str) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn member_chip(
     view: &BrowserWindow,
     paint: &Paint,
-    member: &Member,
+    member: &OwnedMember,
     active: &str,
     tuck: Option<String>,
+    group: &str,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let width = member.width as f32;
     if member.split {
-        split_chip(view, paint, member.tabs, width, active, cx)
+        split_chip(view, paint, &member.tabs, width, active, Some(group), cx)
     } else {
         let selected = member.id == active;
-        tab_chip(view, paint, member.id, width, selected, tuck, cx)
+        tab_chip(
+            view,
+            paint,
+            &member.id,
+            width,
+            selected,
+            tuck,
+            Some(group),
+            cx,
+        )
     }
 }
 
@@ -1670,6 +1839,7 @@ fn group_mark(hue: gpui::Rgba) -> Div {
 
 pub fn forget_closed(b: &bay_state::Browser) {
     drag::forget_closed(b);
+    LAYOUT_CACHE.with_borrow_mut(|cache| cache.retain_windows(|w| b.windows.contains_key(w)));
     GROUPS.with_borrow_mut(|runs| {
         runs.retain(|(w, id), run| {
             let Some(group) = b.groups.get(id) else {

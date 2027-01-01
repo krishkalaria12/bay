@@ -59,13 +59,6 @@ struct Review {
 
 impl Review {
     fn finish(&mut self, apply: bool, cx: &mut Context<Self>) {
-        if crate::feature_metrics::counted(&self.shell.read(cx).store, &self.run.window_id) {
-            if apply {
-                crate::diagnostics::hit("tidy_preview_accepted");
-            } else {
-                crate::diagnostics::hit("tidy_preview_dismissed");
-            }
-        }
         forget(&self.run.window_id, cx);
         cx.refresh_windows();
         let Some(mut preview) = self.preview.take().filter(|_| apply) else {

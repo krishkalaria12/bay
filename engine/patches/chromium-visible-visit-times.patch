@@ -1,0 +1,70 @@
+diff --git a/components/history/core/browser/visit_database.h b/components/history/core/browser/visit_database.h
+--- a/components/history/core/browser/visit_database.h
++++ b/components/history/core/browser/visit_database.h
+@@ -9,6 +9,7 @@
+ #include <vector>
+
+ #include "base/containers/span.h"
++#include "base/functional/function_ref.h"
+ #include "components/history/core/browser/history_types.h"
+ #include "url/origin.h"
+
+@@ -178,6 +179,12 @@
+   // results was restricted by `options.max_count`.
+   bool GetVisibleVisitsInRange(const QueryOptions& options,
+                                VisitVector* visits);
++
++  // Streams user-visible visit times newest first, stopping as soon as the
++  // callback returns false. Uses the default visibility and 404 policies.
++  void ForEachVisibleVisit(base::Time since,
++                           std::optional<URLID> url,
++                           base::FunctionRef<bool(URLID, base::Time)> visit);
+
+   // Returns the visit ID for the most recent visit of the given URL ID, or 0
+   // if there is no visit for the URL. Includes or excludes 404 visits according
+diff --git a/components/history/core/browser/visit_database.cc b/components/history/core/browser/visit_database.cc
+--- a/components/history/core/browser/visit_database.cc
++++ b/components/history/core/browser/visit_database.cc
+@@ -854,6 +854,42 @@
+   return FillVisitVectorWithOptions(statement, options, visits);
+ }
+
++void VisitDatabase::ForEachVisibleVisit(
++    base::Time since,
++    std::optional<URLID> url,
++    base::FunctionRef<bool(URLID, base::Time)> visit) {
++  // Keep both statements cached. Separate predicates let SQLite use the
++  // time index for discovery and the URL index for the selected pages.
++  sql::Statement statement;
++  if (url) {
++    statement.Assign(GetDB().GetCachedStatement(
++        SQL_FROM_HERE,
++        "SELECT v.url,v.visit_time,v.transition FROM visits v "
++        "LEFT JOIN visit_source s ON s.id=v.id "
++        "WHERE v.url=?4 AND v.visit_time>=?1 AND v.visit_time<?2 "
++        "AND (s.source IS NULL OR s.source!=?3) "
++        "ORDER BY v.visit_time DESC,v.id DESC"));
++    statement.BindInt64(3, *url);
++  } else {
++    statement.Assign(GetDB().GetCachedStatement(
++        SQL_FROM_HERE,
++        "SELECT v.url,v.visit_time,v.transition FROM visits v "
++        "LEFT JOIN visit_source s ON s.id=v.id "
++        "WHERE v.visit_time>=?1 AND v.visit_time<?2 "
++        "AND (s.source IS NULL OR s.source!=?3) "
++        "ORDER BY v.visit_time DESC,v.id DESC"));
++  }
++  statement.BindTime(0, since);
++  statement.BindInt64(1, std::numeric_limits<int64_t>::max());
++  statement.BindInt(2, SOURCE_ACTOR);
++  while (statement.Step()) {
++    if (TransitionIsVisible(PageTransitionFromIntWithFallback(statement.ColumnInt(2))) &&
++        !visit(statement.ColumnInt64(0), statement.ColumnTime(1))) {
++      break;
++    }
++  }
++}
++
+ VisitID VisitDatabase::GetMostRecentVisitForURL(
+     URLID url_id,
+     VisitRow* visit_row,

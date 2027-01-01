@@ -14,6 +14,7 @@ pub fn toolbar_theme(theme: &Theme, website: Option<&str>) -> Theme {
     let mut theme = theme.clone();
     theme.dark = !bay_theme::is_light_color(website);
     website.clone_into(&mut theme.card);
+    theme.refresh_cache();
     let r = theme.roles(Ground::Color(website));
     theme.text_primary = hex(r.text);
     theme.text_secondary = hex(r.text_second);

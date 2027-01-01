@@ -13,8 +13,10 @@ use bay_core::input::suggest::{
 };
 use bay_state::Browser;
 use bay_state::store::HistoryEntry;
-use std::cell::OnceCell;
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 /// Maximum rows in the command bar, including matched actions.
 pub const ROW_LIMIT: u32 = 20;
@@ -437,16 +439,183 @@ pub struct SearchGroup {
     pub urls: Vec<String>,
 }
 
-/// Built once per store revision. Collapse tracking variants before applying the row limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CommandBarSourceStamp {
+    space_id: String,
+    bookmark_space: String,
+    incognito: bool,
+    is_small: bool,
+    history_rev: u64,
+    bookmarks_rev: u64,
+    engines_hash: u64,
+    tabs_cleaned_hash: u64,
+}
+
+/// Whether a cached `CommandBarSource` is still valid for the current browser state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceFreshness {
+    /// Neither the heavy pool (history, bookmarks, engines, space) nor open/archived tabs changed.
+    Fresh,
+    /// History, bookmarks, engines, and space are unchanged; only open or archived tabs changed.
+    TabsChanged,
+    /// Space, privacy mode, history, bookmarks, or search engines changed; rebuild the source.
+    Stale,
+}
+
+fn hash_json_value(value: Option<&serde_json::Value>, h: &mut impl Hasher) {
+    match value {
+        None => 0u8.hash(h),
+        Some(serde_json::Value::Null) => 1u8.hash(h),
+        Some(serde_json::Value::Bool(b)) => {
+            2u8.hash(h);
+            b.hash(h);
+        }
+        Some(serde_json::Value::Number(n)) => {
+            3u8.hash(h);
+            if let Some(u) = n.as_u64() {
+                0u8.hash(h);
+                u.hash(h);
+            } else if let Some(i) = n.as_i64() {
+                1u8.hash(h);
+                i.hash(h);
+            } else if let Some(f) = n.as_f64() {
+                2u8.hash(h);
+                f.to_bits().hash(h);
+            }
+        }
+        Some(serde_json::Value::String(s)) => {
+            4u8.hash(h);
+            s.hash(h);
+        }
+        Some(serde_json::Value::Array(arr)) => {
+            5u8.hash(h);
+            arr.len().hash(h);
+            for item in arr {
+                hash_json_value(Some(item), h);
+            }
+        }
+        Some(serde_json::Value::Object(map)) => {
+            6u8.hash(h);
+            map.len().hash(h);
+            for (k, v) in map {
+                k.hash(h);
+                hash_json_value(Some(v), h);
+            }
+        }
+    }
+}
+
+fn engines_fingerprint(b: &Browser) -> u64 {
+    let mut h = DefaultHasher::new();
+    for key in [
+        "customSearchEngines",
+        "customSearchUrl",
+        "extensionSearchEngines",
+    ] {
+        hash_json_value(b.settings.value(key), &mut h);
+    }
+    h.finish()
+}
+
+fn tabs_cleaned_fingerprint(b: &Browser, window_id: &str, space: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    let mut tab_count = 0usize;
+    for t in b.tabs.values() {
+        if t.space_id == space && searchable_tab(b, window_id, t) {
+            tab_count += 1;
+            t.id.hash(&mut h);
+            t.url.hash(&mut h);
+            t.title.hash(&mut h);
+            t.favicon.hash(&mut h);
+            t.custom_title.hash(&mut h);
+            t.pinned_url.hash(&mut h);
+            t.last_active_at.0.to_bits().hash(&mut h);
+        }
+    }
+    tab_count.hash(&mut h);
+    let mut cleaned_count = 0usize;
+    for c in b.cleaned_tabs_for(window_id).iter().rev() {
+        if c.tab.space_id == space && !c.tab.url.is_empty() {
+            cleaned_count += 1;
+            c.id.hash(&mut h);
+            c.tab.url.hash(&mut h);
+            c.tab.custom_title.hash(&mut h);
+            c.tab.title.hash(&mut h);
+            c.tab.favicon.hash(&mut h);
+            c.closed_at.0.to_bits().hash(&mut h);
+        }
+    }
+    cleaned_count.hash(&mut h);
+    h.finish()
+}
+
+fn collect_tabs_and_cleaned(
+    b: &Browser,
+    window_id: &str,
+    space: &str,
+) -> (Vec<SuggestTab>, Vec<SuggestArchived>, u64) {
+    let mut h = DefaultHasher::new();
+    let mut tabs = Vec::new();
+    for t in b.tabs.values() {
+        if t.space_id == space && searchable_tab(b, window_id, t) {
+            t.id.hash(&mut h);
+            t.url.hash(&mut h);
+            t.title.hash(&mut h);
+            t.favicon.hash(&mut h);
+            t.custom_title.hash(&mut h);
+            t.pinned_url.hash(&mut h);
+            t.last_active_at.0.to_bits().hash(&mut h);
+            tabs.push(SuggestTab {
+                id: t.id.clone(),
+                url: t.url.clone(),
+                title: t.title.clone(),
+                favicon: t.favicon.clone(),
+                custom_title: t.custom_title.clone(),
+                pinned_url: t.pinned_url.clone(),
+                last_active_at: Some(t.last_active_at.0),
+            });
+        }
+    }
+    tabs.len().hash(&mut h);
+    let mut cleaned = Vec::new();
+    for c in b.cleaned_tabs_for(window_id).iter().rev() {
+        if c.tab.space_id == space && !c.tab.url.is_empty() {
+            c.id.hash(&mut h);
+            c.tab.url.hash(&mut h);
+            c.tab.custom_title.hash(&mut h);
+            c.tab.title.hash(&mut h);
+            c.tab.favicon.hash(&mut h);
+            c.closed_at.0.to_bits().hash(&mut h);
+            cleaned.push(SuggestArchived {
+                id: c.id.clone(),
+                url: c.tab.url.clone(),
+                title: c
+                    .tab
+                    .custom_title
+                    .clone()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| c.tab.title.clone()),
+                favicon: c.tab.favicon.clone(),
+                closed_at: c.closed_at.0,
+            });
+        }
+    }
+    cleaned.len().hash(&mut h);
+    (tabs, cleaned, h.finish())
+}
+
+/// Built per space/history/bookmark snapshot. Collapse tracking variants before applying the row limit.
 #[derive(Default)]
 pub struct CommandBarSource {
     suggestions: SuggestionSource,
     search_rows: HashMap<String, usize>,
     searches: HashMap<usize, SearchGroup>,
     history_len: usize,
-    index: OnceCell<SuggestionIndex>,
-    hosts: HashSet<String>,
+    index: RefCell<Option<SuggestionIndex>>,
+    history_hosts: HashSet<String>,
+    tab_hosts: HashSet<String>,
     visits: HashMap<String, f64>,
+    stamp: Option<CommandBarSourceStamp>,
 }
 
 impl CommandBarSource {
@@ -456,6 +625,69 @@ impl CommandBarSource {
             + self.suggestions.tabs.len()
             + self.suggestions.bookmarks.len()
             + self.suggestions.cleaned.len()
+    }
+
+    /// Checks whether this source can be reused directly, refreshed for tab changes only, or must be rebuilt.
+    pub fn freshness(&self, b: &Browser, window_id: &str) -> SourceFreshness {
+        let Some(stamp) = &self.stamp else {
+            return SourceFreshness::Stale;
+        };
+        let Some(w) = b.windows.get(window_id) else {
+            return SourceFreshness::Stale;
+        };
+        let bookmark_space = if w.incognito {
+            b.settings.default_space_id()
+        } else {
+            w.space_id.as_str()
+        };
+        let pool_same = stamp.space_id == w.space_id
+            && stamp.bookmark_space == bookmark_space
+            && stamp.incognito == w.incognito
+            && stamp.is_small == w.is_small()
+            && (w.incognito || stamp.history_rev == b.history_revision(&w.space_id))
+            && stamp.bookmarks_rev == b.bookmarks.rev()
+            && (w.incognito || stamp.engines_hash == engines_fingerprint(b));
+        if !pool_same {
+            return SourceFreshness::Stale;
+        }
+        if stamp.tabs_cleaned_hash == tabs_cleaned_fingerprint(b, window_id, &w.space_id) {
+            SourceFreshness::Fresh
+        } else {
+            SourceFreshness::TabsChanged
+        }
+    }
+
+    /// Refreshes only open and archived tabs while keeping the history + bookmark pool warm.
+    pub fn refresh_tabs(&mut self, b: &Browser, window_id: &str) {
+        let Some(w) = b.windows.get(window_id) else {
+            return;
+        };
+        let (tabs, cleaned, tabs_hash) = collect_tabs_and_cleaned(b, window_id, &w.space_id);
+        self.tab_hosts.clear();
+        for tab in &tabs {
+            if let Some(host) = crate::palette_start::fast_web_host(&tab.url) {
+                self.tab_hosts.insert(host.into_owned());
+            }
+        }
+        self.suggestions.tabs = tabs;
+        self.suggestions.cleaned = cleaned;
+        if let Some(stamp) = &mut self.stamp {
+            stamp.tabs_cleaned_hash = tabs_hash;
+        }
+        if let Some(index) = self.index.get_mut().as_mut() {
+            let current = index.current_tab_id().map(str::to_owned);
+            let search_rows = &self.search_rows;
+            let history = &self.suggestions.history;
+            index.refresh_tabs(
+                &self.suggestions.tabs,
+                &self.suggestions.cleaned,
+                current.as_deref(),
+                |url| {
+                    let i = *search_rows.get(url)?;
+                    Some(history[i].url.as_str())
+                },
+            );
+        }
     }
 
     fn add_history(&mut self, history: &[HistoryEntry], templates: &SearchTemplates) {
@@ -468,7 +700,7 @@ impl CommandBarSource {
         for h in history {
             self.visits.insert(h.url.clone(), h.last_visit.0);
             if let Some(host) = crate::palette_start::fast_web_host(&h.url) {
-                self.hosts.insert(host.into_owned());
+                self.history_hosts.insert(host.into_owned());
             }
             let title = if let Some(search) = templates.recognize(&h.url) {
                 if let Some(&index) = ranked.get(&search.key) {
@@ -522,20 +754,24 @@ impl CommandBarSource {
     }
 
     pub fn suggest(&self, typed: &str, options: &SuggestOptions) -> SuggestionResult {
-        let build = || {
-            SuggestionIndex::new(
+        let mut slot = self.index.borrow_mut();
+        let index = match slot.as_mut() {
+            Some(index) => {
+                if index.current_tab_id() != options.current_tab_id.as_deref() {
+                    index.refresh_tabs(
+                        &self.suggestions.tabs,
+                        &self.suggestions.cleaned,
+                        options.current_tab_id.as_deref(),
+                        |url| self.search_key(url),
+                    );
+                }
+                index
+            }
+            None => slot.insert(SuggestionIndex::new(
                 &self.suggestions,
                 options.current_tab_id.as_deref(),
                 |url| self.search_key(url),
-            )
-        };
-        let index = self.index.get_or_init(build);
-        let changed;
-        let index = if index.current_tab_id() == options.current_tab_id.as_deref() {
-            index
-        } else {
-            changed = build();
-            &changed
+            )),
         };
         index.suggest(
             typed,
@@ -551,7 +787,7 @@ impl CommandBarSource {
     }
 
     pub fn knows_host(&self, host: &str) -> bool {
-        self.hosts.contains(host)
+        self.history_hosts.contains(host) || self.tab_hosts.contains(host)
     }
 
     pub fn last_visit(&self, url: &str) -> Option<f64> {
@@ -658,20 +894,7 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
     };
     let space = w.space_id.clone();
     // A peek's page isn't a tab to switch to.
-    let tabs = b
-        .tabs
-        .values()
-        .filter(|t| t.space_id == space && searchable_tab(b, window_id, t))
-        .map(|t| SuggestTab {
-            id: t.id.clone(),
-            url: t.url.clone(),
-            title: t.title.clone(),
-            favicon: t.favicon.clone(),
-            custom_title: t.custom_title.clone(),
-            pinned_url: t.pinned_url.clone(),
-            last_active_at: Some(t.last_active_at.0),
-        })
-        .collect();
+    let (tabs, cleaned, tabs_cleaned_hash) = collect_tabs_and_cleaned(b, window_id, &space);
     let bookmark_space = if w.incognito {
         b.settings.default_space_id().to_owned()
     } else {
@@ -690,24 +913,24 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
             _ => None,
         })
         .collect();
-    let cleaned = b
-        .cleaned_tabs_for(window_id)
-        .iter()
-        .rev()
-        .filter(|c| c.tab.space_id == space && !c.tab.url.is_empty())
-        .map(|c| SuggestArchived {
-            id: c.id.clone(),
-            url: c.tab.url.clone(),
-            title: c
-                .tab
-                .custom_title
-                .clone()
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| c.tab.title.clone()),
-            favicon: c.tab.favicon.clone(),
-            closed_at: c.closed_at.0,
-        })
-        .collect();
+    let stamp = CommandBarSourceStamp {
+        space_id: space.clone(),
+        bookmark_space,
+        incognito: w.incognito,
+        is_small: w.is_small(),
+        history_rev: if w.incognito {
+            0
+        } else {
+            b.history_revision(&space)
+        },
+        bookmarks_rev: b.bookmarks.rev(),
+        engines_hash: if w.incognito {
+            0
+        } else {
+            engines_fingerprint(b)
+        },
+        tabs_cleaned_hash,
+    };
     let mut source = CommandBarSource {
         suggestions: SuggestionSource {
             tabs,
@@ -715,11 +938,12 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
             cleaned,
             ..Default::default()
         },
+        stamp: Some(stamp),
         ..Default::default()
     };
     for tab in &source.suggestions.tabs {
         if let Some(host) = crate::palette_start::fast_web_host(&tab.url) {
-            source.hosts.insert(host.into_owned());
+            source.tab_hosts.insert(host.into_owned());
         }
     }
     if !w.incognito {
@@ -1565,5 +1789,83 @@ mod tests {
             url: "https://reader.example/".into(),
         };
         assert!(!kept(&remote, &[], false), "a removed peer stays gone");
+    }
+
+    #[test]
+    fn source_freshness_reuses_pool_across_unrelated_edits_and_refreshes_tabs() {
+        let mut b = Browser::new(|raw, _| raw.to_owned(), crate::clock::now_ms);
+        let window = b.create_window(CreateWindow::default());
+        let space = b.windows[&window].space_id.clone();
+        let profile = b.engine_profile(&space);
+        b.set_history_view(&profile, vec![visit("https://rust-lang.org/learn")]);
+        let mut source = suggestion_source(&b, &window);
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::Fresh);
+        let first_rows = source.suggest("rust", &options()).items;
+        assert!(
+            first_rows
+                .iter()
+                .any(|row| row_url(row).as_deref() == Some("https://rust-lang.org/learn"))
+        );
+
+        // Unrelated live/UI state changes keep the source completely Fresh.
+        b.window_ui
+            .entry(window.clone())
+            .or_default()
+            .downloads_open = true;
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::Fresh);
+
+        // Opening or updating a tab in the space only marks TabsChanged and refreshes tabs without losing history.
+        let tab_id = b
+            .new_tab(
+                &window,
+                bay_state::store::NewTab {
+                    url: Some("https://docs.rs/gpui".into()),
+                    space_id: Some(space.clone()),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        b.tabs[&tab_id].title = "gpui docs".into();
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::TabsChanged);
+        source.refresh_tabs(&b, &window);
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::Fresh);
+        assert!(source.knows_host("docs.rs"));
+        assert!(source.knows_host("rust-lang.org"));
+        let refreshed_rows = source.suggest("gpui", &options()).items;
+        assert!(refreshed_rows.iter().any(|row| matches!(
+            row,
+            Suggestion::Page {
+                tab_id: Some(id), ..
+            } if id == &tab_id
+        )));
+
+        // Switching current_tab_id reuses the pool via in-place refresh_tabs.
+        let mut current_opts = options();
+        current_opts.current_tab_id = Some(tab_id.clone());
+        let without_current = source.suggest("gpui", &current_opts).items;
+        assert!(!without_current.iter().any(|row| matches!(
+            row,
+            Suggestion::Page {
+                tab_id: Some(id), ..
+            } if id == &tab_id
+        )));
+
+        // History, bookmark, or custom search engine edits mark the pool Stale.
+        b.remove_history(&space, &["https://rust-lang.org/learn".into()]);
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::Stale);
+
+        let source = suggestion_source(&b, &window);
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::Fresh);
+        b.add_bookmark(&space, "https://example.org/bm", "BM", None, None, None);
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::Stale);
+
+        let source = suggestion_source(&b, &window);
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::Fresh);
+        b.update_settings([(
+            "customSearchUrl".into(),
+            serde_json::json!("https://custom.example/?q=%s"),
+        )]);
+        assert_eq!(source.freshness(&b, &window), SourceFreshness::Stale);
     }
 }

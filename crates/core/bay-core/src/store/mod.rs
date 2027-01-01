@@ -20,6 +20,7 @@ mod pins;
 pub mod portable;
 mod private;
 pub(crate) mod removal;
+mod revisions;
 mod space_copy;
 mod spaces;
 mod start;
@@ -28,13 +29,14 @@ pub mod types;
 pub use model::{Action, reduce};
 pub use private::{PRIVATE_SPACE_ID, PrivateSide};
 pub use removal::{ListedKind, ListedRemoval};
+pub use revisions::StoreRevisions;
 pub use space_copy::SpaceCopyUndo;
 pub use spaces::{SpaceSummary, space_letter};
 pub use start::{DevicePages, PageOffer, device_pages};
 pub use types::*;
 
 #[cfg(test)]
-fn test_store() -> (tempfile::TempDir, std::sync::Arc<handle::BrowserStore>) {
+pub(crate) fn test_store() -> (tempfile::TempDir, std::sync::Arc<handle::BrowserStore>) {
     let dir = tempfile::tempdir().unwrap();
     let store = handle::BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 0);
     (dir, store)
