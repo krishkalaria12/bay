@@ -39,49 +39,60 @@ enum PageTranslation {
   static func prepare(source: String, target: String) async throws {
     guard #available(macOS 26.0, *) else { throw TranslateError.unavailable }
     try await DownloadPrompt.run(source: Locale.Language(identifier: source), target: Locale.Language(identifier: target))
+    await TranslationSessionCache.shared.invalidate(source: source, target: target)
   }
 
   static func translateBlocks(source: String, target: String, blocks: [[String]]) async -> [[String]?] {
     guard #available(macOS 26.4, *) else { return blocks.map { _ in nil } }
-    let session = await Self.session(source: source, target: target)
-    var out: [[String]?] = blocks.map { _ in nil }
-    for (b, pieces) in blocks.enumerated() {
+    guard !blocks.isEmpty else { return [] }
+    let attributedBlocks: [AttributedString] = blocks.map { pieces in
       var text = AttributedString()
       for (i, piece) in pieces.enumerated() {
         var run = AttributedString(piece)
         run.link = URL(string: "nn-piece:\(i)")
         text += run
       }
-      guard let translated = try? await session.translate(text).attributedTargetText else { continue }
-      var parts = Array(repeating: "", count: pieces.count)
-      var order: [Int] = []
-      var last = 0
-      for run in translated.runs {
-        let words = String(translated[run.range].characters)
-        if let link = run.link, link.scheme == "nn-piece", let i = Int(link.absoluteString.dropFirst("nn-piece:".count)), parts.indices.contains(i) {
-          order.append(i)
-          last = i
-          parts[i] += words
-        } else {
-          parts[last] += words
-        }
+      return text
+    }
+    let requests = attributedBlocks.enumerated().map {
+      TranslationSession.Request(sourceText: $0.element, clientIdentifier: String($0.offset))
+    }
+    var out: [[String]?] = blocks.map { _ in nil }
+    let session = await Self.session(source: source, target: target)
+    if let responses = try? await session.translations(from: requests) {
+      for response in responses {
+        guard let b = response.clientIdentifier.flatMap(Int.init),
+              out.indices.contains(b),
+              let translated = response.attributedTargetText
+        else { continue }
+        out[b] = Self.extractPieces(from: translated, pieces: blocks[b])
       }
-      guard !order.isEmpty else { continue }
-      if zip(order, order.dropFirst()).contains(where: { $0 > $1 }) {
-        parts = Self.distribute(String(translated.characters), over: pieces)
-      }
-      out[b] = parts
+      return out
+    }
+    // A single bad block or a stale XPC session fails the batch: refresh the cached session and
+    // isolate per block so valid passages still translate.
+    await TranslationSessionCache.shared.invalidate(source: source, target: target)
+    let fresh = await Self.session(source: source, target: target)
+    for (b, text) in attributedBlocks.enumerated() {
+      guard let translated = try? await fresh.translate(text).attributedTargetText else { continue }
+      out[b] = Self.extractPieces(from: translated, pieces: blocks[b])
     }
     return out
   }
 
   static func translate(source: String, target: String, texts: [String]) async throws -> [String] {
     guard #available(macOS 26.0, *) else { throw TranslateError.unavailable }
+    guard !texts.isEmpty else { return [] }
     let session = await Self.session(source: source, target: target)
     let requests = texts.enumerated().map { TranslationSession.Request(sourceText: $0.element, clientIdentifier: String($0.offset)) }
     var out = texts
-    for response in try await session.translations(from: requests) {
-      if let i = response.clientIdentifier.flatMap(Int.init), out.indices.contains(i) { out[i] = response.targetText }
+    do {
+      for response in try await session.translations(from: requests) {
+        if let i = response.clientIdentifier.flatMap(Int.init), out.indices.contains(i) { out[i] = response.targetText }
+      }
+    } catch {
+      await TranslationSessionCache.shared.invalidate(source: source, target: target)
+      throw error
     }
     return out
   }
@@ -90,11 +101,74 @@ enum PageTranslation {
 extension PageTranslation {
   @available(macOS 26.0, *)
   static func session(source: String, target: String) async -> TranslationSession {
-    let from = Locale.Language(identifier: source), to = Locale.Language(identifier: target)
-    if #available(macOS 26.4, *), await LanguageAvailability(preferredStrategy: .lowLatency).status(from: from, to: to) == .installed {
-      return TranslationSession(installedSource: from, target: to, preferredStrategy: .lowLatency)
+    await TranslationSessionCache.shared.session(source: source, target: target)
+  }
+
+  @available(macOS 26.4, *)
+  private static func extractPieces(from translated: AttributedString, pieces: [String]) -> [String]? {
+    guard !pieces.isEmpty else { return nil }
+    var parts = Array(repeating: "", count: pieces.count)
+    var order: [Int] = []
+    var last = 0
+    for run in translated.runs {
+      let words = String(translated[run.range].characters)
+      if let link = run.link, link.scheme == "nn-piece", let i = Int(link.absoluteString.dropFirst("nn-piece:".count)), parts.indices.contains(i) {
+        order.append(i)
+        last = i
+        parts[i] += words
+      } else {
+        parts[last] += words
+      }
     }
-    return TranslationSession(installedSource: from, target: to)
+    guard !order.isEmpty else { return nil }
+    if zip(order, order.dropFirst()).contains(where: { $0 > $1 }) {
+      parts = Self.distribute(String(translated.characters), over: pieces)
+    }
+    return parts
+  }
+}
+
+@available(macOS 26.0, *)
+private actor TranslationSessionCache {
+  static let shared = TranslationSessionCache()
+
+  private struct Key: Hashable {
+    let source: String
+    let target: String
+  }
+
+  private static let maxEntries = 8
+  private var sessions: [Key: TranslationSession] = [:]
+  private var order: [Key] = []
+
+  func session(source: String, target: String) async -> TranslationSession {
+    let key = Key(source: source, target: target)
+    if let cached = sessions[key] {
+      return cached
+    }
+    let from = Locale.Language(identifier: source), to = Locale.Language(identifier: target)
+    let created: TranslationSession
+    if #available(macOS 26.4, *), await LanguageAvailability(preferredStrategy: .lowLatency).status(from: from, to: to) == .installed {
+      created = TranslationSession(installedSource: from, target: to, preferredStrategy: .lowLatency)
+    } else {
+      created = TranslationSession(installedSource: from, target: to)
+    }
+    if let existing = sessions[key] {
+      return existing
+    }
+    if order.count >= Self.maxEntries {
+      let evicted = order.removeFirst()
+      sessions.removeValue(forKey: evicted)
+    }
+    sessions[key] = created
+    order.append(key)
+    return created
+  }
+
+  func invalidate(source: String, target: String) {
+    let key = Key(source: source, target: target)
+    sessions.removeValue(forKey: key)
+    order.removeAll { $0 == key }
   }
 }
 

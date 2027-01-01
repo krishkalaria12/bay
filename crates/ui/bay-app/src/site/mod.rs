@@ -582,6 +582,7 @@ pub fn page_event(
 ) {
     if name == "pageMessage" && payload.get("kind").and_then(Value::as_str) == Some("scroll") {
         toolbar::scroll(tab_id, payload.get("data").unwrap_or(&Value::Null), cx);
+        crate::translate::wake(tab_id);
         return;
     }
     if name == "pageMessage" && payload.get("kind").and_then(Value::as_str) == Some("devMode") {
