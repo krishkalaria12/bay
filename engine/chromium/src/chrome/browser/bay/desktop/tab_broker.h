@@ -42,6 +42,9 @@ class TabBroker final {
   // is never one Chrome opened by itself (WindowRegistry::TakeLaunchPage).
   static void MarkOpenedByPage(content::WebContents* opened);
   static bool IsOpenedByPage(content::WebContents* contents);
+  // Whether `props` reopen a closed tab ("restore:<its key>"): the mount finds
+  // it once Chrome has the profile's closed tabs (WhenClosedTabsLoaded).
+  static bool ReopensClosedTab(const base::DictValue& props);
   // Mounts a page of the profile `props` names in Bay window `window`.
   Result Mount(BrowserWindowInterface* window,
                const base::DictValue& props,
@@ -118,6 +121,8 @@ class TabBroker final {
   Entry* ByOffer(const std::string& adopt_id) const;
   std::optional<std::string> Park(Entry& entry);
   void Attach(Entry& entry, BrowserWindowInterface* browser);
+  // Chrome's entry for a closed tab, so it can be reopened with its history.
+  void RecordClosed(const Entry& entry);
   void Close(Entry& entry);
   size_t ParkedCount() const;
   void ReplaceContents(content::WebContents* old_contents,

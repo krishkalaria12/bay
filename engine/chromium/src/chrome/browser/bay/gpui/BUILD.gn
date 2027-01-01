@@ -102,6 +102,7 @@ if (is_win || is_linux) {
       ":host_abi",
       ":native_menu_bar",
       "//base",
+      "//chrome/browser/bay",
       "//chrome/browser/bay/gpui/app:rust_app",
       "//chrome/browser/bay/desktop:document_store",
       "//chrome/browser/bay/desktop:impl",

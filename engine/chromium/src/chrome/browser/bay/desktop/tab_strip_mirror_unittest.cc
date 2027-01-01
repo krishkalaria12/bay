@@ -13,6 +13,7 @@
 #include "chrome/browser/bay/desktop/host_session.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/bay/desktop/window_registry.h"
+#include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
@@ -23,7 +24,11 @@
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/web_contents.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace bay {
 class TabStripMirrorTest : public BrowserWithTestWindowTest {
@@ -244,6 +249,66 @@ TEST_F(TabStripMirrorTest, MissingStripCommandsStillAcknowledgeOnce) {
                          .Append(spec.Clone()))
                   .FindDict("error"));
   EXPECT_EQ(before + 1, transactions_.size());
+}
+
+class ReopenedTabTest : public TabStripMirrorTest {
+ protected:
+  TestingProfile::TestingFactories GetTestingFactories() override {
+    return {TestingProfile::TestingFactory{
+        TabRestoreServiceFactory::GetInstance(),
+        TabRestoreServiceFactory::GetDefaultFactory()}};
+  }
+  TabBroker::Result MountTab(const std::string& key, bool reopens) {
+    auto props = base::DictValue()
+                     .Set("transferKey", key)
+                     .Set("url", "https://example.test/address")
+                     .Set("visible", false);
+    if (reopens)
+      props.Set("adoptId", "restore:" + key);
+    return TabBroker::Get().Mount(browser(), props);
+  }
+};
+
+TEST_F(ReopenedTabTest, GetsItsBackAndForwardListBack) {
+  Mount("other");
+  auto open = MountTab("a", /*reopens=*/false);
+  ASSERT_TRUE(open.error.empty()) << open.error;
+  auto* page = open.contents.get();
+  NavigateAndCommit(page, GURL("https://example.test/first"));
+  NavigateAndCommit(page, GURL("https://example.test/second"));
+  const int pages = page->GetController().GetEntryCount();
+  ASSERT_GE(pages, 2);
+  open.contents = nullptr;
+  TabBroker::Get().Unmount(page, open.lease);
+  ASSERT_EQ((std::vector<std::string>{"other"}), Order());
+
+  const auto reopened = MountTab("a", /*reopens=*/true);
+  ASSERT_TRUE(reopened.error.empty()) << reopened.error;
+  EXPECT_FALSE(reopened.reused);
+  auto& controller = reopened.contents->GetController();
+  ASSERT_EQ(pages, controller.GetEntryCount());
+  EXPECT_EQ(pages - 1, controller.GetCurrentEntryIndex());
+  EXPECT_EQ(GURL("https://example.test/second"),
+            controller.GetEntryAtIndex(pages - 1)->GetURL());
+  EXPECT_EQ(GURL("https://example.test/first"),
+            controller.GetEntryAtIndex(pages - 2)->GetURL());
+  EXPECT_EQ((std::vector<std::string>{"other", "a"}), Order());
+}
+
+TEST_F(ReopenedTabTest, LoadsItsAddressWhenChromeHasNoneOfIt) {
+  const auto reopened = MountTab("gone", /*reopens=*/true);
+  ASSERT_TRUE(reopened.error.empty()) << reopened.error;
+  EXPECT_EQ(GURL("https://example.test/address"),
+            reopened.contents->GetVisibleURL());
+}
+
+TEST_F(ReopenedTabTest, TakesTheTabThatIsStillOpen) {
+  const auto open = MountTab("a", /*reopens=*/false);
+  ASSERT_TRUE(open.error.empty()) << open.error;
+  const auto again = MountTab("a", /*reopens=*/true);
+  ASSERT_TRUE(again.error.empty()) << again.error;
+  EXPECT_TRUE(again.reused);
+  EXPECT_EQ(open.contents, again.contents);
 }
 
 class HostSessionPageTest : public TabStripMirrorTest {

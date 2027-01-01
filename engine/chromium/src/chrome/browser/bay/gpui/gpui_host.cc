@@ -20,6 +20,7 @@
 #include "chrome/browser/bay/gpui/gpui_hooks.h"
 #include "chrome/browser/bay/gpui/gpui_input.h"
 #include "chrome/browser/bay/gpui/gpui_window.h"
+#include "chrome/browser/bay/nn_tab_restore.h"
 #include "chrome/browser/bay/public/nn_engine.h"
 #include "chrome/browser/bay/desktop/content_blocker.h"
 #include "chrome/browser/bay/desktop/document_store.h"
@@ -196,7 +197,8 @@ void Mount(void* host,
     owner.DetachTransfer(*key);
   const auto* profile = props->FindString("profile");
   const std::string profile_id = profile ? *profile : "";
-  auto mount = base::BindOnce(
+  const bool reopens = TabBroker::ReopensClosedTab(*props);
+  base::OnceCallback<void(Profile*)> mount = base::BindOnce(
       [](base::WeakPtr<Host> owner, scoped_refptr<HostWindow> window,
          uint64_t token, base::DictValue props, Profile* profile) {
         if (!owner)
@@ -220,6 +222,22 @@ void Mount(void* host,
       },
       owner.GetWeakPtr(), scoped_refptr<HostWindow>(native), token,
       std::move(*props));
+  if (reopens) {
+    // Chrome reads the last session's closed tabs from disk first.
+    mount = base::BindOnce(
+        [](base::OnceCallback<void(Profile*)> mount, Profile* profile) {
+          WhenClosedTabsLoaded(
+              profile,
+              base::BindOnce(
+                  [](base::OnceCallback<void(Profile*)> mount,
+                     base::WeakPtr<Profile> profile) {
+                    std::move(mount).Run(profile.get());
+                  },
+                  std::move(mount), profile ? profile->GetWeakPtr()
+                                            : base::WeakPtr<Profile>()));
+        },
+        std::move(mount));
+  }
   // Private profiles were created with the window, never load them as regular
   // profiles.
   if (profile_id.starts_with("incognito:")) {
