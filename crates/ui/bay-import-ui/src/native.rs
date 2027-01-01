@@ -9,6 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use bay_engine::api::calls::{
+    AutofillImport, CookiesImport, ExtensionSource, ExtensionsImport, ExtensionsList, UpdateMode,
+};
+use bay_engine::api::{Refused, Service};
 use bay_import::desktop::{self, Sensitive, Source, Unlocked};
 use bay_import::{Cancel, Failure};
 use gpui::{BackgroundExecutor, ForegroundExecutor};
@@ -523,44 +527,37 @@ async fn install(profile: &str, selection: Selection) -> Result<Value, Failure> 
             .and_then(|json| serde_json::from_str::<Value>(&json).ok())
             .and_then(|v| v["id"].as_str().map(String::from));
     }
-    let mut args = json!({
-        "sourceId": info["id"], "sourceProfilePath": source_path.to_string_lossy(), "source": info["source"],
-        "store": store, "enabled": info["enabled"], "pinned": info["pinned"],
-    });
-    if let Some(expected) = &expected {
-        args["id"] = json!(expected);
-    }
-    if let Some(path) = &prepared {
-        args["path"] = json!(path.to_string_lossy());
-    }
-    let reply = engine("nn_extensions_import", profile, args).await;
-    let unreadable = |message: &str| Failure::new("unreadable", message);
-    if let Some(message) = reply["error"].as_str() {
-        if let Some(path) = &prepared
-            && reply["retainsPath"] != true
-            && removable(path, profile).await
-        {
-            let _ = std::fs::remove_dir_all(path);
-        }
-        return Err(unreadable(message));
-    }
-    let installed_id = reply["id"]
-        .as_str()
-        .filter(|id| bay_import::extensions::is_extension_id(id));
-    let (Some(installed_id), Some(installed), Some(mode @ ("store" | "local"))) = (
-        installed_id,
-        reply["installed"].as_bool(),
-        reply["updateMode"].as_str(),
-    ) else {
-        if let Some(path) = &prepared
-            && removable(path, profile).await
-        {
-            let _ = std::fs::remove_dir_all(path);
-        }
-        return Err(unreadable(
-            "Couldn’t tell whether the extension was imported",
-        ));
+    let text = |key: &str| info[key].as_str().unwrap_or_default();
+    let source = ExtensionSource::named(text("source")).unwrap_or_default();
+    let import = ExtensionsImport {
+        id: expected,
+        source,
+        source_id: text("id").to_owned(),
+        source_profile_path: source_path.to_string_lossy().into_owned(),
+        path: prepared
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        store,
+        enabled: info["enabled"] == true,
+        pinned: info["pinned"] == true,
     };
+    let imported = match engine(profile, import).await {
+        Ok(imported) if bay_import::extensions::is_extension_id(&imported.id) => imported,
+        unclear => {
+            let said = unclear.err().map_or(Value::Null, |refused| refused.answer);
+            if let Some(path) = &prepared
+                && said["retainsPath"] != true
+                && removable(path, profile).await
+            {
+                let _ = std::fs::remove_dir_all(path);
+            }
+            let message = said["error"]
+                .as_str()
+                .unwrap_or("Couldn’t tell whether the extension was imported");
+            return Err(Failure::new("unreadable", message));
+        }
+    };
+    let installed = imported.installed;
     if !installed && let Some(path) = &prepared {
         let _ = std::fs::remove_dir_all(path);
     }
@@ -569,45 +566,45 @@ async fn install(profile: &str, selection: Selection) -> Result<Value, Failure> 
     } else {
         Vec::new()
     };
-    let more = reply["warnings"].as_array().cloned().unwrap_or_default();
-    let local = match (mode, store, installed) {
-        ("local", true, false) => {
+    let local = match (imported.update_mode, store, installed) {
+        (UpdateMode::Local, true, false) => {
             Some("Kept the copy of this extension you already have. It doesn’t update on its own.")
         }
-        ("local", _, true) if info["source"] != "firefox" => {
+        (UpdateMode::Local, _, true) if source != ExtensionSource::Firefox => {
             Some("Imported as a copy. It doesn’t update on its own.")
         }
         _ => None,
     };
-    for warning in more.into_iter().chain(local.map(|w| json!(w))) {
-        if warning.is_string() && !warnings.contains(&warning) {
+    for warning in imported
+        .warnings
+        .into_iter()
+        .chain(local.map(str::to_owned))
+    {
+        let warning = Value::String(warning);
+        if !warnings.contains(&warning) {
             warnings.push(warning);
         }
     }
     #[cfg(target_os = "macos")]
     {
         let event = if installed { "installed" } else { "configured" };
-        let changed = json!({"profile": profile, "id": installed_id, "event": event});
+        let changed = json!({"profile": profile, "id": imported.id, "event": event});
         bay_engine::macos::extensions::report("changed", &changed.to_string());
     }
     Ok(json!({
-        "id": installed_id, "installed": installed, "storageImported": reply["storageImported"].as_i64().unwrap_or(0),
-        "warnings": warnings, "updateMode": mode,
+        "id": imported.id, "installed": installed, "storageImported": imported.storage_imported,
+        "warnings": warnings, "updateMode": imported.update_mode.as_str(),
     }))
 }
 
 /// Whether no installed extension still loads from `prepared`: after an unclear failure, the engine may keep it.
 async fn removable(prepared: &Path, profile: &str) -> bool {
-    let list = engine("nn_extensions_list", profile, json!({})).await;
-    let Some(extensions) = list["extensions"]
-        .as_array()
-        .filter(|_| list.get("error").is_none())
-    else {
+    let Ok(list) = engine(profile, ExtensionsList {}).await else {
         return false;
     };
-    !extensions.iter().any(|e| {
-        e["path"]
-            .as_str()
+    !list.extensions.iter().any(|e| {
+        e.path
+            .as_ref()
             .is_some_and(|path| Path::new(path).starts_with(prepared))
     })
 }
@@ -731,27 +728,32 @@ fn spawn(future: impl std::future::Future<Output = ()> + 'static) {
 }
 
 /// An engine call, answered here.
-async fn engine(name: &str, profile: &str, args: Value) -> Value {
+async fn engine<S: Service>(profile: &str, service: S) -> Result<S::Answer, Refused> {
     #[cfg(target_os = "macos")]
     let native = bay_engine::macos::NativeEngine;
     #[cfg(not(target_os = "macos"))]
     let native = bay_engine::chromium::NativeEngine;
     let (answer, answered) = futures::channel::oneshot::channel();
-    let call = bay_engine::api::Call {
-        name: name.into(),
-        profile: profile.into(),
-        args,
-    };
-    bay_engine::api::call(
-        &native,
-        call,
-        Box::new(move |value| {
-            let _ = answer.send(value);
-        }),
-    );
+    bay_engine::api::ask(&native, profile, service, move |read| {
+        let _ = answer.send(read);
+    });
     answered
         .await
-        .unwrap_or_else(|_| json!({"error": "host stopped"}))
+        .unwrap_or_else(|_| Err(Refused::unanswered()))
+}
+
+/// Marks a kind failed in what `write` came to ("cookiesFailed"). The first refusal is the one to tell.
+fn refuse(totals: &mut Value, failed: &str, refused: &Refused) {
+    totals[failed] = json!(1);
+    if totals.get("error").is_none() {
+        let message = match &refused.answer {
+            Value::Null => "Bay couldn’t finish saving this data",
+            answer => answer["error"]
+                .as_str()
+                .unwrap_or("Bay couldn’t save this data"),
+        };
+        totals["error"] = json!(message);
+    }
 }
 
 /// The kept cookies, addresses and cards written into `profile` in batches, with what each kind came to. A refused
@@ -764,25 +766,34 @@ async fn write(
     cancel: &Arc<AtomicBool>,
 ) -> Value {
     let mut totals = json!({"cookies": 0, "cookiesRejected": 0, "cookiesReplaced": 0, "addresses": 0, "cards": 0});
-    let add = |totals: &mut Value, to: &str, reply: &Value, from: &str| {
-        totals[to] = json!(totals[to].as_i64().unwrap_or(0) + reply[from].as_i64().unwrap_or(0));
+    let add = |totals: &mut Value, to: &str, more: u32| {
+        totals[to] = json!(totals[to].as_i64().unwrap_or(0) + i64::from(more));
     };
-    let mut batches: Vec<(&str, &str, Value)> = Vec::new();
     if kinds.iter().any(|k| k == "cookies") {
         totals["cookiesRejected"] = json!(data.dropped_cookies);
-        match desktop::cookie_batches(&data.cookies, COOKIE_BATCH) {
-            Ok(cookies) => {
-                for batch in cookies {
-                    batches.push((
-                        "nn_cookies_import",
-                        "cookiesFailed",
-                        json!({"cookies": batch}),
-                    ));
-                }
-            }
-            Err(error) => {
+        let batches =
+            desktop::cookie_batches(&data.cookies, COOKIE_BATCH).unwrap_or_else(|error| {
                 totals["cookiesFailed"] = json!(1);
                 totals["error"] = json!(error.message);
+                Vec::new()
+            });
+        for batch in batches {
+            if !alive(job, cancel) {
+                break;
+            }
+            let cookies = batch.into_iter().cloned().collect();
+            let answer = engine(profile, CookiesImport { cookies }).await;
+            let counts = match &answer {
+                Ok(counts) => counts.clone(),
+                // What it did before it stopped counts too.
+                Err(refused) => serde_json::from_value(refused.answer.clone()).unwrap_or_default(),
+            };
+            add(&mut totals, "cookies", counts.imported);
+            add(&mut totals, "cookiesRejected", counts.rejected);
+            add(&mut totals, "cookiesReplaced", counts.replaced);
+            if let Err(refused) = answer {
+                refuse(&mut totals, "cookiesFailed", &refused);
+                break;
             }
         }
     }
@@ -793,45 +804,23 @@ async fn write(
                 .to_vec()
         };
         for at in (0..data.addresses.len().max(data.cards.len())).step_by(BATCH) {
-            let args =
-                json!({"addresses": slice(&data.addresses, at), "cards": slice(&data.cards, at)});
-            batches.push(("nn_autofill_import", "autofillFailed", args));
-        }
-    }
-    let mut failed: Option<&str> = None;
-    for (name, failure, args) in batches {
-        if failed == Some(failure) {
-            continue;
-        }
-        if !alive(job, cancel) {
-            break;
-        }
-        let reply = engine(name, profile, args).await;
-        if name == "nn_cookies_import" && reply.is_object() {
-            for (to, from) in [
-                ("cookies", "imported"),
-                ("cookiesRejected", "rejected"),
-                ("cookiesReplaced", "replaced"),
-            ] {
-                add(&mut totals, to, &reply, from);
+            if !alive(job, cancel) {
+                break;
             }
-        }
-        if !reply.is_object() || reply.get("error").is_some() {
-            failed = Some(failure);
-            totals[failure] = json!(1);
-            // The first refusal is the one to tell.
-            if totals.get("error").is_none() {
-                totals["error"] = match &reply["error"] {
-                    Value::String(error) => json!(error),
-                    _ if reply.is_object() => json!("Bay couldn’t save this data"),
-                    _ => json!("Bay couldn’t finish saving this data"),
-                };
+            let import = AutofillImport {
+                addresses: slice(&data.addresses, at),
+                cards: slice(&data.cards, at),
+            };
+            match engine(profile, import).await {
+                Ok(counts) => {
+                    add(&mut totals, "addresses", counts.addresses);
+                    add(&mut totals, "cards", counts.cards);
+                }
+                Err(refused) => {
+                    refuse(&mut totals, "autofillFailed", &refused);
+                    break;
+                }
             }
-            continue;
-        }
-        if name == "nn_autofill_import" {
-            add(&mut totals, "addresses", &reply, "addresses");
-            add(&mut totals, "cards", &reply, "cards");
         }
     }
     totals

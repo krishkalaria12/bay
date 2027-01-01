@@ -1,6 +1,7 @@
 //! Sequential import reads and writes. Cancellation is checked before every destination and native write.
 
 use super::*;
+use bay_engine_api::calls::PasswordsAdd;
 use gpui::{AsyncApp, WeakEntity};
 use serde_json::json;
 
@@ -206,27 +207,23 @@ async fn passwords(
         if !active(this, cx, job, cancel) {
             break;
         }
+        let add = PasswordsAdd {
+            origin,
+            username,
+            password: password.into(),
+        };
         let (tx, rx) = futures::channel::oneshot::channel();
         if this
             .update(cx, |f, cx| {
-                f.host.call_engine(
-                    "nn_passwords_add",
-                    profile,
-                    json!({"origin": origin, "username": username, "password": password}),
-                    cx,
-                    Box::new(move |a| {
-                        let _ = tx.send(a);
-                    }),
-                )
+                f.host.ask_engine(profile, add, cx, move |answer| {
+                    let _ = tx.send(answer.is_ok());
+                })
             })
             .is_err()
         {
             break;
         }
-        if rx
-            .await
-            .is_ok_and(|a| a.get("error").is_none() && !a.is_null())
-        {
+        if rx.await.unwrap_or(false) {
             saved += 1;
         }
     }
