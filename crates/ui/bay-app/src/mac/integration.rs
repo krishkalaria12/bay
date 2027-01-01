@@ -18,11 +18,7 @@ thread_local! {
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
-    services::call("integration.start", &json!({}), |result| {
-        if result["dockRepaired"] == true {
-            crate::diagnostics::hit("dock_pins_repaired");
-        }
-    });
+    services::call("integration.start", &json!({}), |_| {});
     publish(shell.read(cx));
     let (to, mut requests) = mpsc::unbounded();
     let reader = shell.downgrade();
@@ -41,13 +37,10 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         while let Some((dock, request)) = requests.next().await {
             cx.update(|cx| {
                 if dock {
-                    match request["command"].as_str() {
-                        Some(command @ ("newWindow" | "newIncognitoWindow")) => {
-                            shell.update(cx, |s, cx| crate::commands::run(s, command, cx));
-                        }
-                        Some("selected") => crate::diagnostics::hit("dock_windows_selected"),
-                        Some("showAll") => crate::diagnostics::hit("dock_show_all"),
-                        _ => {}
+                    if let Some(command @ ("newWindow" | "newIncognitoWindow")) =
+                        request["command"].as_str()
+                    {
+                        shell.update(cx, |s, cx| crate::commands::run(s, command, cx));
                     }
                 } else {
                     dispatch(&request, &shell, cx);

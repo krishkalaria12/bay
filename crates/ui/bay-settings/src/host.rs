@@ -31,17 +31,6 @@ pub enum Place {
     Automation,
 }
 
-/// How a search of the settings ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SearchEnd {
-    /// It led to a setting or a pane.
-    Opened,
-    /// It led to the setting another one needs first.
-    NeedsAnother,
-    /// It was given up, having found nothing.
-    NotFound,
-}
-
 /// What the app gives Settings. One per app, shared by every Settings window it opens.
 pub trait SettingsHost: bay_host::AppHost {
     fn site_shortcuts<'a>(&self, cx: &'a App) -> &'a bay_core::input::discovery::SiteShortcuts;
@@ -56,11 +45,7 @@ pub trait SettingsHost: bay_host::AppHost {
     fn delete_space(&self, space: &str, cx: &mut App);
     /// The app's dialog over Settings, while one is asking.
     fn dialog(&self, cx: &mut App) -> Option<AnyView>;
-    fn observe_settings_frames(
-        &self,
-        window: &Window,
-        cx: &App,
-    ) -> bay_widgets::frames::LayoutTiming;
+    fn observe_settings_frames(&self, window: &Window, cx: &App);
     /// The Settings window closed: what asked over it is answered as cancelled.
     fn window_closed(&self, cx: &mut App);
     /// The space icon picker; `chosen` gets each icon picked.
@@ -85,7 +70,6 @@ pub trait SettingsHost: bay_host::AppHost {
     /// The menus' shortcuts, as Shortcuts lists them.
     fn menu_shortcuts(&self, b: &Browser) -> Vec<MenuShortcut>;
     fn pin_key_taken(&self, b: &Browser, combo: &bay_runtime::shortcuts::Combo) -> Option<String>;
-    fn pin_shortcut_rejected(&self, b: &Browser, paused: bool);
     /// Another app holds Little Bay's shortcut.
     fn little_bay_shortcut_taken(&self) -> bool;
     /// The calendars the development fixture stands in with, in place of the Mac's.
@@ -94,8 +78,6 @@ pub trait SettingsHost: bay_host::AppHost {
     fn pane_shown(&self, pane: &str);
     /// Whether sync is on (None: this build has none).
     fn syncing(&self) -> Option<bool>;
-    /// A search of the settings came to an end.
-    fn search_ended(&self, end: SearchEnd);
     fn sharing_error(&self) -> Option<String>;
     /// Whether this copy is counted once a day; a choice apart from sharing.
     fn daily_count(&self) -> bool;

@@ -59,7 +59,7 @@ class AppModel(context: Context, barTitle: String) {
     // A destination check only needs the headers, even when a site refuses HEAD and the core retries with GET.
     internal val linkProbe = UrlConnectionHttp(readBody = false)
     val telemetry = (context.applicationContext as BayApplication).telemetry
-    val sync = PhoneSync(store, http, KeystoreSecrets(context), documents, deviceName(context), barTitle, null).also { it.attachReading(reading, telemetry) }
+    val sync = PhoneSync(store, http, KeystoreSecrets(context), documents, deviceName(context), barTitle, null).also { it.attachReading(reading) }
 
     /** Fetches sites' icons from the sites themselves into the app's files; [favicons] lists what it has kept. */
     val iconFetcher = bay.core.Favicons(store, http, documents)
@@ -216,7 +216,7 @@ class AppModel(context: Context, barTitle: String) {
         })
         refresh()
         // The icons of sites Bay shows without one, once a launch.
-        scope.launch { telemetry.iconFill(iconFetcher.fillKnown(), now()) }
+        scope.launch { iconFetcher.fillKnown() }
     }
 
     /**
@@ -254,9 +254,6 @@ class AppModel(context: Context, barTitle: String) {
     fun undoTabEdit(edit: TabEdit) {
         if (!store.undoTabEdit(edit)) return
         refresh()
-        if (tabs.firstOrNull { it.id == activeTabId }?.private == false) {
-            telemetry.browserAction(bay.core.BrowserAction.EDIT_UNDONE, now())
-        }
     }
 
     fun removeListed(kind: bay.core.ListedKind, ids: List<String>): bay.core.ListedRemoval? =
@@ -281,7 +278,6 @@ class AppModel(context: Context, barTitle: String) {
         val count = store.undoClose(close)
         if (count == 0u) return
         refresh()
-        telemetry.tabsReopened(count, now())
     }
 
     /** Private's tab view or the private tab last shown, in place of the space. */

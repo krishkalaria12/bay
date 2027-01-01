@@ -3,7 +3,7 @@
 use super::{NavSwipe, Shell};
 use bay_runtime::page_interactions::{CHROMIUM_INPUT, INPUT_PROBE, Interaction, Options, Stroke};
 use gpui::Context;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[derive(Default)]
 pub(super) struct Observers {
@@ -79,16 +79,13 @@ impl Shell {
             "/*bay:page-interactions*/\ndocument[Symbol.for('bay.pageInteractions')]?.pointer?.cancel(); post('result','true');",
             |_| {},
         );
-        self.finish_right_drag(id, "cancelled", cx);
+        self.finish_right_drag(id, cx);
         true
     }
 
-    fn finish_right_drag(&mut self, id: &str, outcome: &'static str, cx: &mut Context<Self>) {
+    fn finish_right_drag(&mut self, id: &str, cx: &mut Context<Self>) {
         self.dismiss_swipe(id, 0., cx);
         self.redraw_pane(id, cx);
-        if self.nonprivate_tab(id).is_some() {
-            crate::telemetry::record("pointer_stroke_result", json!({"outcome":outcome}));
-        }
     }
 
     pub(super) fn interaction_message(&mut self, id: &str, data: &Value, cx: &mut Context<Self>) {
@@ -99,12 +96,6 @@ impl Shell {
             return;
         };
         if live.document.epoch() != epoch {
-            return;
-        }
-        if let Interaction::ScrollOutcome(outcome) = action {
-            if self.nonprivate_tab(id).is_some() {
-                crate::telemetry::record("scroll_float_result", json!({"outcome":outcome}));
-            }
             return;
         }
         if !live
@@ -125,7 +116,6 @@ impl Shell {
             Interaction::Move(metrics) => (metrics.classify(), true),
             Interaction::End(metrics) => (metrics.classify(), false),
             Interaction::Cancel => (Stroke::Cancelled, false),
-            Interaction::ScrollOutcome(_) => return,
         };
         live.interactions.pressed = moving;
         let back = stroke == Stroke::Back;
@@ -150,19 +140,13 @@ impl Shell {
             self.redraw_pane(id, cx);
             return;
         }
-        let outcome = if stroke == Stroke::Menu {
-            "menu"
-        } else if can_go
+        if can_go
             && self.pages.window_of(id) == self.store.ui.focused_window_id.as_deref()
             && !self.store.live.get(id).is_some_and(|l| l.is_loading)
+            && self.go(id, back)
         {
-            if self.go(id, back) {
-                self.changed(cx);
-            }
-            "navigated"
-        } else {
-            "cancelled"
-        };
-        self.finish_right_drag(id, outcome, cx);
+            self.changed(cx);
+        }
+        self.finish_right_drag(id, cx);
     }
 }

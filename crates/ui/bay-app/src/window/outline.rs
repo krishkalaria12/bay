@@ -111,18 +111,8 @@ impl BrowserWindow {
                     return;
                 }
                 view.close_find(&tab, window, cx);
-                let shell = view.shell.downgrade();
-                let mut app = cx.to_async();
                 let code = script(serde_json::json!({"token":token, "index":index}));
-                view.shell
-                    .read(cx)
-                    .evaluate_in(&tab.clone(), &code, move |result| {
-                        if result.as_deref() == Some("true") {
-                            let _ = shell.update(&mut app, |shell, _| {
-                                shell.tab_metric(&tab, "outline_jump")
-                            });
-                        }
-                    });
+                view.shell.read(cx).evaluate_in(&tab, &code, |_| {});
             });
         });
     }

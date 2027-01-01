@@ -84,10 +84,6 @@ impl BrowserWindow {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         overview.focus = Some(focus);
-        crate::telemetry::record(
-            "browser_action",
-            serde_json::json!({"action":"space_overview"}),
-        );
         cx.notify();
     }
 

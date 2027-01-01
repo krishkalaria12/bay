@@ -36,18 +36,6 @@ pub enum LaunchProblem {
     NotSaving(DocumentError),
 }
 
-/// How saves have gone since this was last asked.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SaveReport {
-    /// Timed writes held back because only page titles or icons changed.
-    pub page_saves_deferred: u64,
-    /// Writes that failed.
-    pub failed: u64,
-    /// Failures a later try made good.
-    pub recovered: u64,
-    pub archive_writes: u64,
-}
-
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Health {
     pub failures: u32,
@@ -92,7 +80,7 @@ struct Document {
     /// Failed writes in a row on the caller's thread, and when the next try is due.
     failures: u32,
     retry_at: Option<f64>,
-    report: SaveReport,
+    failed_writes: u64,
 }
 
 impl Saver {
@@ -243,9 +231,9 @@ impl Saver {
         Ok(session? | downloads?)
     }
 
-    /// How the session's saves have gone since the last report.
-    pub fn take_report(&mut self) -> SaveReport {
-        self.session.take_report()
+    /// How many attempts to save the session have failed since the last report.
+    pub fn take_failed_writes(&mut self) -> u64 {
+        self.session.take_failed_writes()
     }
 }
 
@@ -283,7 +271,7 @@ impl Document {
             })),
             failures: 0,
             retry_at: None,
-            report: SaveReport::default(),
+            failed_writes: 0,
         }
     }
 
@@ -337,7 +325,6 @@ impl Document {
             {
                 self.labels_due = Some(limit);
                 self.changed = None;
-                self.report.page_saves_deferred += 1;
                 return Ok(false);
             }
         }
@@ -363,19 +350,15 @@ impl Document {
         if unwritten {
             self.last = None;
         }
-        let saved = self.save(b, true);
-        self.report.recovered += u64::from(unwritten && saved.is_ok());
-        saved
+        self.save(b, true)
     }
 
-    fn take_report(&mut self) -> SaveReport {
-        let mut report = std::mem::take(&mut self.report);
+    fn take_failed_writes(&mut self) -> u64 {
+        let mut failed = std::mem::take(&mut self.failed_writes);
         if let Some(writer) = &self.writer {
-            let theirs = std::mem::take(&mut writer.lock().report);
-            report.failed += theirs.failed;
-            report.recovered += theirs.recovered;
+            failed += std::mem::take(&mut writer.lock().failed_writes);
         }
-        report
+        failed
     }
 
     fn save(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
@@ -389,15 +372,12 @@ impl Document {
         }
         match &saved {
             Ok(_) => {
-                if self.failures > 0 {
-                    self.report.recovered += 1;
-                }
                 (self.changed, self.failures, self.retry_at) = (None, 0, None);
             }
             // The change still waits, for the next try.
             Err(_) => {
                 self.changed.get_or_insert((b.now(), b.now()));
-                self.report.failed += 1;
+                self.failed_writes += 1;
                 self.failures += 1;
                 self.retry_at = Some(b.now() + retry_after(self.failures).as_millis() as f64);
             }
@@ -418,7 +398,6 @@ impl Document {
             labels.remember(b);
         }
         if archive {
-            self.report.archive_writes += 1;
             self.last = Some(hash);
             return Ok(true);
         }
@@ -452,7 +431,7 @@ struct Queue {
     /// Failed writes in a row, and when the next try is due.
     failures: u32,
     retry_at: Option<Instant>,
-    report: SaveReport,
+    failed_writes: u64,
     closed: bool,
 }
 
@@ -524,14 +503,11 @@ impl Writer {
                     queue.writing = false;
                     match written {
                         Ok(()) => {
-                            if queue.failures > 0 {
-                                queue.report.recovered += 1;
-                            }
                             (queue.failures, queue.retry_at) = (0, None);
                         }
                         Err(error) => {
                             eprintln!("bay: {name} couldn't be saved: {error}");
-                            queue.report.failed += 1;
+                            queue.failed_writes += 1;
                             queue.failures += 1;
                             queue.retry_at = Some(Instant::now() + retry_after(queue.failures));
                             // Anything newer already took its place.
@@ -549,12 +525,11 @@ impl Writer {
         locked(&self.shared.0)
     }
 
-    /// Queues the document in place of any older one still waiting. Returns whether an earlier one wasn't written yet.
-    pub(crate) fn send(&self, json: String) -> bool {
+    /// Queues the document in place of any older one still waiting.
+    pub(crate) fn send(&self, json: String) {
         let mut queue = self.lock();
-        let earlier = queue.next.replace(json).is_some() || queue.writing;
+        queue.next = Some(json);
         self.shared.1.notify_all();
-        earlier
     }
 
     /// Queues a launch recovery rotation on this writer's thread.
@@ -686,7 +661,7 @@ mod tests {
         });
         let writer = writer.unwrap();
         writer.send("first".into());
-        while writer.lock().report.failed == 0 {
+        while writer.lock().failed_writes == 0 {
             std::thread::sleep(Duration::from_millis(2));
         }
         std::fs::remove_dir_all(&path).unwrap();
@@ -696,7 +671,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
         assert!(!writer.settle(), "nothing is left to write");
-        assert_eq!(writer.lock().report.recovered, 1);
     }
 
     #[test]

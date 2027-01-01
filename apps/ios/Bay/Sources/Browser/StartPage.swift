@@ -186,7 +186,6 @@ struct StartPage: View {
     } rows: {
       ForEach(Array(recent.enumerated()), id: \.element.url) { index, entry in
         StartRow(url: entry.url, title: pageTitle(title: entry.title, url: entry.url), divided: index > 0, testID: "start-recent-\(index)") {
-          browser.count(.startRecent)
           browser.open(.url(entry.url), privately: false)
         }
       }

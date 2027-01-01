@@ -133,11 +133,7 @@ fn mod_row(
     )
     .on_click(cx.listener({
         let entry = listed.entry.clone();
-        let conflict = !listed.overridden.is_empty();
         move |this, _, window, cx| {
-            if conflict {
-                mods::conflict_shown();
-            }
             open_sheet(this, &entry, window, cx);
         }
     }));

@@ -19,14 +19,7 @@ fn available(shell: &Entity<Shell>, window: &str, cx: &App) -> bool {
         .is_some_and(|w| !w.incognito && !w.is_small())
 }
 
-fn record(outcome: &str) {
-    if crate::telemetry::sharing() {
-        crate::telemetry::record("space_copy_result", serde_json::json!({"outcome": outcome}));
-    }
-}
-
 fn failed(window: &str, cx: &mut App) {
-    record("failed");
     toast::show(
         cx,
         window,
@@ -85,7 +78,7 @@ pub(crate) fn open(
             return;
         }
         if !yes {
-            return record("skipped");
+            return;
         }
         let undo = shell.update(cx, |shell, cx| {
             let (next, undo) = shell.store.stage_space_copy(&p)?;
@@ -96,7 +89,6 @@ pub(crate) fn open(
         let Some(undo) = undo else {
             return failed(&window, cx);
         };
-        record("created");
         let label = if p.folder_id.is_some() {
             "Space created"
         } else {
@@ -124,7 +116,6 @@ fn remove(shell: &Entity<Shell>, window: &str, undo: &SpaceCopyUndo, cx: &mut Ap
         shell.publish_space_copy(next, undo.preview().folder_id.is_none(), cx)
     });
     if removed {
-        record("undone");
         return toast::show(cx, window, Toast::plain("Copy removed"));
     }
     let Some(review) = shell.read(cx).store.review_space_copy_undo(undo) else {

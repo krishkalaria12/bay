@@ -11,6 +11,8 @@ The Worker verifies the signed application token against the [team's rotating pu
 
 The dashboard uses UTC, production events and completed reports. Daily, ISO weekly and monthly counters are anonymous. A retry after a lost acknowledgement can increase these counters. Retention uses opted-in launches only. Performance means are averages across received summaries. Storage writes are estimates by event date. Check Cloudflare analytics for billable counts.
 
+The performance report includes stalls, memory, CPU, frame totals, caught blocker and plugin panics, and counts and 95th-percentile timings for tab switches, new tabs, navigation and suggestions. The usage report puts fields ending in `_failed`, `_refused`, `_not_imported` or `_gone` first, then sorts each group by action count before limiting the result to 250 rows. The website report shows page views, download clicks, script errors and mean Largest Contentful Paint (LCP) in milliseconds.
+
 ## Local and terminal checks
 
 From the repository root, run `node --test scripts/telemetry-sql.test.mjs`. After installing the Worker's dependencies and applying its local migrations, run the following.

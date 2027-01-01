@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,9 +20,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import bay.app.AppModel
 import bay.app.Strings
-import bay.core.BrowserAction
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -57,11 +54,6 @@ internal fun FolderPreviewSheet(browser: BrowserModel, strings: Strings, preview
     }
     if (current != null) androidx.compose.runtime.SideEffect { displayed = current }
     val (title, items) = current ?: displayed ?: return
-    LaunchedEffect(preview) {
-        if (preview != null && !browser.inPrivate) {
-            app.telemetry.browserAction(BrowserAction.FOLDER_PREVIEW, AppModel.now())
-        }
-    }
     PanelSheet(
         preview != null, title, "folder-preview", strings.sheetWords(title), close,
         accessory = {
