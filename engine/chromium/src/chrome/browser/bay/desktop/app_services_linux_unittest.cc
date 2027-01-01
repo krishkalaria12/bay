@@ -23,12 +23,6 @@
 
 namespace bay {
 namespace {
-// The pinned mock predates this BrowserWindowInterface pure virtual method.
-class AppWindow : public MockBrowserWindowInterface {
- public:
-  bool IsNormalBrowser() const override { return true; }
-};
-
 class AppServicesLinuxTest
     : public ChromeRenderViewHostTestHarness,
       public testing::WithParamInterface<HostContext::Role> {
@@ -111,7 +105,7 @@ class AppServicesLinuxTest
     EXPECT_EQ(*actual, code);
   }
 
-  testing::NiceMock<AppWindow> window_;
+  testing::NiceMock<MockBrowserWindowInterface> window_;
   base::WeakPtrFactory<BrowserWindowInterface> window_weak_factory_{&window_};
   // The developer's own test instance must not show in the snapshot.
   base::ScopedEnvironmentVariableOverride background_{"BAY_BACKGROUND"};

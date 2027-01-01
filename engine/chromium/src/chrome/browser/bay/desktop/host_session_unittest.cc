@@ -428,11 +428,7 @@ TEST_F(HostSessionTest, RegistryUsesOnlyTheRuntimeSelectedCoordinator) {
 }
 
 TEST_F(HostSessionTest, WindowRoleCannotBecomeTheRegistryCoordinator) {
-  class Window : public MockBrowserWindowInterface {
-   public:
-    bool IsNormalBrowser() const override { return true; }
-  };
-  testing::NiceMock<Window> window;
+  testing::NiceMock<MockBrowserWindowInterface> window;
   base::WeakPtrFactory<BrowserWindowInterface> weak_window(&window);
   ON_CALL(window, GetProfile()).WillByDefault(testing::Return(&profile_));
   ON_CALL(window, GetWeakPtr())

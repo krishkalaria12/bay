@@ -13,10 +13,12 @@
 #include "chrome/browser/bay/desktop/host_session.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/bay/desktop/window_registry.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/browser_with_test_window_test.h"
+#include "chrome/test/base/test_browser_window.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -31,6 +33,7 @@ class TabStripMirrorTest : public BrowserWithTestWindowTest {
   }
   void SetUp() override {
     BrowserWithTestWindowTest::SetUp();
+    browser_ = CreateTestBrowser();
     // The broker mounts only the pages the runtime gives this window.
     TabBroker::Get().SetPageRuntime(
         {.can_mount = base::BindRepeating(
@@ -52,7 +55,14 @@ class TabStripMirrorTest : public BrowserWithTestWindowTest {
   void TearDown() override {
     TabStripMirror::Get().Start(TabStripMirror::Sink());
     TabBroker::Get().SetPageRuntime({});
+    browser_->GetTabStripModel()->CloseAllTabs();
+    browser_.reset();
     BrowserWithTestWindowTest::TearDown();
+  }
+  BrowserWindowInterface* browser() { return browser_.get(); }
+  std::unique_ptr<BrowserWindowInterface> CreateTestBrowser() {
+    return CreateBrowserWithTestWindowForParams(BrowserWindowCreateParams(
+        BrowserWindowInterface::Type::TYPE_NORMAL, profile(), true));
   }
   void Mount(const std::string& key) {
     const auto result = TabBroker::Get().Mount(
@@ -95,6 +105,7 @@ class TabStripMirrorTest : public BrowserWithTestWindowTest {
   std::vector<base::DictValue> transactions_;
 
  private:
+  std::unique_ptr<BrowserWindowInterface> browser_;
   int next_command_ = 100;
 };
 
@@ -337,7 +348,7 @@ TEST_F(HostSessionPageTest,
        OtherWindowsProfilesAndUnacceptedKeysStayForbidden) {
   const auto a = session_->MountPage(Props("a"));
   ASSERT_TRUE(a.error.empty()) << a.error;
-  auto other_browser = CreateBrowser(profile(), Browser::TYPE_NORMAL, false);
+  auto other_browser = CreateTestBrowser();
   HostSession other(HostContext::ForWindow(*other_browser));
   EXPECT_FALSE(other.PageForLease(a.lease));
   EXPECT_FALSE(other.FocusPage(a.lease));
