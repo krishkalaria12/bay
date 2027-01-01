@@ -581,8 +581,6 @@ pub struct Shell {
     pub edit_space: Option<(String, String, bool)>,
     /// The bookmark sheet or panel a window shows.
     pub bookmark_dialog: Option<bay_runtime::bookmark_dialog::DialogRequest>,
-    /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
-    pub settings_request: Option<Option<String>>,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
     appearance: String,
     /// Adaptive Dark Mode's plan as the engine last heard it; None before it's first used.
@@ -650,7 +648,6 @@ impl Shell {
             reopening: (Vec::new(), 0.),
             edit_space: None,
             bookmark_dialog: None,
-            settings_request: None,
             appearance: String::new(),
             adaptive_dark_sent: None,
             lights: Default::default(),
@@ -819,6 +816,14 @@ impl Shell {
         self.sync_due = true;
         let shell = cx.entity();
         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.sync(cx)));
+    }
+
+    /// Opens Settings, at `pane` if there's one, outside this update: its window draws its first frame as it opens,
+    /// reading the shell. The windows follow the store first, so one they bring forward doesn't cover it.
+    pub fn open_settings(&mut self, pane: Option<&str>, cx: &mut Context<Self>) {
+        self.changed(cx);
+        let (shell, pane) = (cx.entity(), pane.map(str::to_owned));
+        cx.defer(move |cx| crate::settings_host::open(&shell, pane.as_deref(), None, cx));
     }
 
     /// The store's revision: it moves on every change of the store.
@@ -1527,11 +1532,6 @@ impl Shell {
             self.follow_bookmarks(cx);
         }
         crate::adaptive_dark::follow(self, cx);
-        // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
-        if let Some(pane) = self.settings_request.take() {
-            let shell = cx.entity();
-            cx.defer(move |cx| crate::settings_host::open(&shell, pane.as_deref(), None, cx));
-        }
         if self.menu_installed && !self.menu_dirty {
             self.menu_dirty = true;
             let shell = cx.entity();

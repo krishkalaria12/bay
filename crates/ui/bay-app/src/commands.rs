@@ -8,6 +8,7 @@ use bay_runtime::window_requests::WindowRequest;
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, NewTab};
 use bay_widgets::MenuState;
+use gpui::Context;
 use serde_json::json;
 
 use crate::app::Shell;
@@ -180,13 +181,13 @@ fn window_of(b: &Browser) -> Option<String> {
         .or_else(|| b.resolve_window_id(None))
 }
 
-pub fn run(shell: &mut Shell, id: &str, cx: &mut gpui::App) {
+pub fn run(shell: &mut Shell, id: &str, cx: &mut Context<Shell>) {
     run_in(shell, id, None, cx);
 }
 
 /// Runs in a captured owning window, as a native window's own menu bar does. A closed origin runs nothing; it never
 /// resolves to the focused or front window. A Little Bay origin keeps its usual routing to the main window.
-pub fn run_for_window(shell: &mut Shell, window: &str, id: &str, cx: &mut gpui::App) {
+pub fn run_for_window(shell: &mut Shell, window: &str, id: &str, cx: &mut Context<Shell>) {
     if shell.store.windows.contains_key(window) {
         run_in(shell, id, Some(window), cx);
     }
@@ -196,7 +197,7 @@ pub fn run_control(
     shell: &mut Shell,
     window: &str,
     command: bay_runtime::control::commands_policy::Command,
-    cx: &mut gpui::App,
+    cx: &mut Context<Shell>,
 ) -> Result<(), bay_runtime::control::ControlError> {
     use bay_runtime::control::commands_policy::Command;
     match command {
@@ -228,7 +229,7 @@ fn open_split(
 }
 
 /// `owner` None is the focused-window path the Mac bar and keys use, unchanged.
-fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) {
+fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<Shell>) {
     let target = owner.map(str::to_owned).or_else(|| window_of(&shell.store));
     let (command, arg) = split(id);
     if matches!(command, "closeTab" | "closeWindow")
@@ -283,12 +284,10 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         } else {
             arg
         };
-        shell.settings_request = Some(pane.map(str::to_owned));
-        return;
+        return shell.open_settings(pane, cx);
     }
     if command == "manageExtensions" {
-        shell.settings_request = Some(Some("extensions".to_owned()));
-        return;
+        return shell.open_settings(Some("extensions"), cx);
     }
     if command == "importBrowserData" {
         return crate::import::open(arg.map(str::to_owned), cx);
