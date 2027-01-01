@@ -6,11 +6,13 @@ use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
+use bay_engine_api::Service;
+use bay_engine_api::calls::{CliAgent, CliAgents};
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, NewTab, TabPatch};
 use serde_json::{Value, json};
 
-use super::agents::{self, Agent, Agents, Asked};
+use super::agents::{self, Asked};
 use super::control::{Control, describe_control, shown_cli_tab};
 use super::scripts::{Folder, FolderState, Host, Loaded, Next, Outcome, Scripts, Targets, targets};
 use crate::{PageEvent, Pages};
@@ -124,12 +126,17 @@ fn closing_a_tab_clears_its_chrome_identity() {
     assert_eq!(shown_cli_tab(&b, &|id| pages.facts(id)), None);
 }
 
+/// The arguments as the engine gets them.
+fn sent(call: impl Service) -> Value {
+    call.to("").args
+}
+
 #[test]
 fn newer_control_requests_win() {
     let mut control = Control::default();
     // Off at launch, it only asks how the server is.
     let first = control.follow(false).unwrap();
-    assert_eq!(first.args, json!({}));
+    assert_eq!(sent(first.args), json!({}));
     assert!(!control.answered(
         first.request,
         &json!({ "state": "off", "generation": 0 }),
@@ -141,9 +148,9 @@ fn newer_control_requests_win() {
     } else {
         json!({"on":true})
     };
-    assert_eq!(on.args, enable);
+    assert_eq!(sent(on.args), enable);
     let off = control.follow(false).unwrap();
-    assert_eq!(control.follow(false), None);
+    assert!(control.follow(false).is_none());
     // The later answer settles first, and wins: the earlier one is stale.
     control.answered(
         off.request,
@@ -157,7 +164,7 @@ fn newer_control_requests_win() {
     );
     assert_eq!(control.server.as_ref().unwrap().state, "off");
     // On at launch, it's started.
-    assert_eq!(Control::default().follow(true).unwrap().args, enable);
+    assert_eq!(sent(Control::default().follow(true).unwrap().args), enable);
 }
 
 #[test]
@@ -180,22 +187,24 @@ fn disabled_cli_stops_following_tabs_but_still_notices_setting_changes() {
 fn the_active_tab_is_told_once_to_each_server() {
     let mut control = Control::default();
     let ask = control.follow(true).unwrap();
-    assert_eq!(control.push_active(Some(81)), None, "no server yet");
+    let push = |control: &mut Control, tab| control.push_active(tab).map(sent);
+    assert_eq!(push(&mut control, Some(81)), None, "no server yet");
     control.answered(
         ask.request,
         &json!({ "state": "on", "generation": 3 }),
         true,
     );
-    assert_eq!(control.push_active(Some(81)), Some(json!({ "active": 81 })));
-    assert_eq!(control.push_active(Some(81)), None);
-    assert_eq!(control.push_active(None), Some(json!({ "active": null })));
+    let no_tab = Some(json!({ "active": -1 }));
+    assert_eq!(push(&mut control, Some(81)), Some(json!({ "active": 81 })));
+    assert_eq!(push(&mut control, Some(81)), None);
+    assert_eq!(push(&mut control, None), no_tab);
     control.push_failed();
-    assert_eq!(control.push_active(None), Some(json!({ "active": null })));
+    assert_eq!(push(&mut control, None), no_tab);
     // A new server knows nothing.
     control.reported(&json!({ "state": "on", "generation": 4 }), true);
-    assert_eq!(control.push_active(None), Some(json!({ "active": null })));
+    assert_eq!(push(&mut control, None), no_tab);
     control.reported(&json!({ "state": "off", "generation": 4 }), true);
-    assert_eq!(control.push_active(None), None);
+    assert_eq!(push(&mut control, None), None);
 }
 
 #[test]
@@ -228,8 +237,8 @@ fn two_spaces(b: &mut Browser) -> String {
     b.create_space("Work", None, None, None, None)
 }
 
-fn agent(profiles: Option<&[&str]>) -> Agent {
-    Agent {
+fn agent(profiles: Option<&[&str]>) -> CliAgent {
+    CliAgent {
         id: "a".to_owned(),
         name: "A".to_owned(),
         created: 0.,
@@ -283,12 +292,16 @@ fn an_agents_spaces_come_from_the_profile_directories_its_grant_names() {
     assert_eq!(agents::reach(&b, &agent(Some(&[]))), "No spaces");
     assert!(agents::reach(&b, &agent(Some(&["Default", &dir]))).ends_with(", Work"));
     assert_eq!(
-        agents::allow_args(&b, "a", Some(&["default".to_owned()])),
+        sent(agents::allow(&b, "a", Some(&["default".to_owned()]))),
         json!({ "agent": "a", "allow": true, "profiles": [""] })
     );
     assert_eq!(
-        agents::allow_args(&b, "a", None),
-        json!({ "agent": "a", "allow": true, "profiles": null })
+        sent(agents::allow(&b, "a", None)),
+        json!({ "agent": "a", "allow": true })
+    );
+    assert_eq!(
+        sent(agents::refuse("a")),
+        json!({ "agent": "a", "allow": false })
     );
 }
 
@@ -301,7 +314,7 @@ fn each_waiting_agent_is_asked_about_once_in_the_window_in_use_for_its_space() {
         ..Default::default()
     });
     b.set_focused_window(&private);
-    let waiting = Agents::parse(&json!({
+    let waiting: CliAgents = serde_json::from_value(json!({
         "agents": [], "loaded": true, "requests": [{ "agent": "codex", "name": "Codex", "at": 1 }],
     }))
     .unwrap();
@@ -325,7 +338,7 @@ fn each_waiting_agent_is_asked_about_once_in_the_window_in_use_for_its_space() {
 
     // Answered, it can ask again later; and an answer the engine didn't take is asked for again.
     assert!(asked.waiting());
-    asked.questions(&b, &Agents::default());
+    asked.questions(&b, &CliAgents::default());
     assert!(!asked.waiting());
     assert_eq!(asked.questions(&b, &waiting).len(), 1);
     asked.failed("codex");
@@ -341,19 +354,13 @@ fn each_waiting_agent_is_asked_about_once_in_the_window_in_use_for_its_space() {
 #[test]
 fn an_answer_without_its_fields_isnt_the_agents() {
     let grant = json!({ "id": "codex", "name": "Codex", "created": 1.5 });
+    let read = |payload: Value| serde_json::from_value::<CliAgents>(payload).ok();
     let answer = |agent: &Value| json!({ "agents": [agent], "requests": [], "loaded": true });
-    assert_eq!(
-        Agents::parse(&answer(&grant)),
-        None,
-        "no profiles isn't every one"
-    );
+    assert_eq!(read(answer(&grant)), None, "no profiles isn't every one");
     let mut every = grant.clone();
     every["profiles"] = Value::Null;
-    assert_eq!(
-        Agents::parse(&answer(&every)).unwrap().agents[0].profiles,
-        None
-    );
-    assert_eq!(Agents::parse(&json!({ "error": "x" })), None);
+    assert_eq!(read(answer(&every)).unwrap().agents[0].profiles, None);
+    assert_eq!(read(json!({ "error": "x" })), None);
 }
 
 struct StandIn {
@@ -578,7 +585,7 @@ fn spaces_are_named_once_each_and_private_windows_left_out() {
 fn an_engine_without_private_devtools_discovery_stays_off() {
     let mut control = Control::default();
     let ask = control.follow(true).unwrap();
-    assert!(ask.args.get("on").is_none());
+    assert!(ask.args.on.is_none());
     assert!(control.answered(ask.request, &json!({"state":"off"}), true));
     assert!(control.server.unwrap().reason.is_some());
 }
