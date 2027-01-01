@@ -506,6 +506,8 @@ struct Open {
     chrome: ChromeWindow,
     handle: WindowHandle<BrowserWindow>,
     private_moves: Vec<host::adoption::PrivateMove>,
+    /// Its traffic lights as last sent.
+    lights: Option<Lights>,
 }
 
 /// A tab's page view, and GPUI's element for it.
@@ -589,8 +591,6 @@ pub struct Shell {
     pub nav_swipes: HashMap<String, NavSwipe>,
     /// Windows a dragged tab opens, by id: where it was let go (screen points from the bottom-left), to grow from.
     pub grow_from: HashMap<String, (f64, f64)>,
-    /// Each window's traffic lights as last sent.
-    lights: HashMap<String, Lights>,
     /// The app is quitting: the session is saved, and what closes now stays in it.
     quitting: bool,
     sync_due: bool,
@@ -648,7 +648,6 @@ impl Shell {
             sheets: Default::default(),
             appearance: String::new(),
             adaptive_dark_sent: None,
-            lights: Default::default(),
             swipe_generation: 0,
             nav_swipes: Default::default(),
             grow_from: Default::default(),
@@ -1491,7 +1490,6 @@ impl Shell {
         for id in closes {
             self.renderer_recovery.forget(&id);
             if let Some(open) = self.open.remove(&id) {
-                self.lights.remove(&id);
                 let _ = open
                     .handle
                     .update(cx, |_, window, _| window.remove_window());
@@ -1799,11 +1797,11 @@ impl Shell {
 
     /// The window's traffic lights, sent when they change (App.tsx trafficLightsMode, useSidebarLights).
     pub fn set_lights(&mut self, window_id: &str, lights: Lights) {
-        let Some(open) = self.open.get(window_id) else {
+        let Some(open) = self.open.get_mut(window_id) else {
             return;
         };
-        let before = self.lights.get(window_id);
-        if before == Some(&lights) {
+        let before = open.lights;
+        if before == Some(lights) {
             return;
         }
         if before.map(|b| b.center) != Some(lights.center) {
@@ -1811,7 +1809,7 @@ impl Shell {
         }
         open.chrome
             .set_lights_mode(lights.mode, lights.color, lights.opacity);
-        self.lights.insert(window_id.to_owned(), lights);
+        open.lights = Some(lights);
     }
 
     /// Suppress late playback as well as the session already active when its parent was left.
@@ -2639,7 +2637,6 @@ impl Shell {
                 self.renderer_recovery.forget(&id);
                 // Its pages close with it (the store unloads its tabs); its GPUI window goes now.
                 if let Some(open) = self.open.remove(&id) {
-                    self.lights.remove(&id);
                     let _ = open
                         .handle
                         .update(cx, |_, window, _| window.remove_window());
@@ -2653,7 +2650,6 @@ impl Shell {
                 let Some(open) = self.open.remove(&id) else {
                     return;
                 };
-                self.lights.remove(&id);
                 let recover = !self.quitting
                     && self.store.windows.contains_key(&id)
                     && self.renderer_recovery.allow(&id, std::time::Instant::now());
@@ -3143,6 +3139,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
                     chrome,
                     handle,
                     private_moves,
+                    lights: None,
                 },
             );
         } else {
