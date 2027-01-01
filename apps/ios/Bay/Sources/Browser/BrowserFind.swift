@@ -27,11 +27,8 @@ extension BrowserModel {
     if find != nil { endFind() }
     panel = nil
     Task { [weak self] in
-      guard let self, activeView === view,
-        (try? await view.runScript(.pageOutline, args: ["token": outline.token, "index": index])) == "true",
-        activeView === view, activeTab?.private == false
-      else { return }
-      app.telemetry.browserAction(action: .outlineJump, nowMs: AppModel.now())
+      guard let self, activeView === view else { return }
+      _ = try? await view.runScript(.pageOutline, args: ["token": outline.token, "index": index])
     }
   }
 
@@ -51,7 +48,6 @@ extension BrowserModel {
     guard var request = find else { return }
     request.matchCase = matchCase
     request.wholeWords = wholeWords
-    request.reportedMatch = false
     search(request)
   }
 
@@ -75,17 +71,6 @@ extension BrowserModel {
       var next = request
       next.count = Int(result?.count ?? 0)
       next.index = result?.index.map(Int.init)
-      if next.index != nil, !next.reportedMatch, activeTab?.private == false {
-        let action: BrowserAction
-        switch (next.matchCase, next.wholeWords) {
-        case (true, true): action = .findBoth
-        case (true, false): action = .findCase
-        case (false, true): action = .findWord
-        case (false, false): action = .findDefault
-        }
-        app.telemetry.browserAction(action: action, nowMs: AppModel.now())
-        next.reportedMatch = true
-      }
       find = next
     }
   }

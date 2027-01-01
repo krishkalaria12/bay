@@ -16,7 +16,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import bay.app.Strings
-import bay.app.featureOutcome
 import bay.core.ComparisonSource
 import bay.core.comparisonSelection
 import bay.core.comparisonSources
@@ -45,9 +44,6 @@ internal fun comparisonPage(browser: BrowserModel, strings: Strings, back: (() -
     fun regular() = !browser.inPrivate && browser.activeTab?.private == false
     fun current() = regular() && browser.panel == Panel.PAGE && browser.app.activeTabId == tab &&
         browser.activeUrl == url && !browser.activeNavigation.isLoading && browser.activeView === view
-    fun report(outcome: String) {
-        if (regular()) browser.app.telemetry.featureOutcome("source_compare_result", outcome)
-    }
     var token by remember { mutableStateOf(UUID.randomUUID().toString()) }
     var changed by remember(token) { mutableStateOf(false) }
     var candidates by remember(token) { mutableStateOf<List<ComparisonSource>?>(null) }
@@ -63,7 +59,6 @@ internal fun comparisonPage(browser: BrowserModel, strings: Strings, back: (() -
         results = emptyList()
         selected = emptySet()
         work = null
-        report("fallback")
     }
     LaunchedEffect(token) {
         if (!current()) return@LaunchedEffect
@@ -76,7 +71,6 @@ internal fun comparisonPage(browser: BrowserModel, strings: Strings, back: (() -
         }
         val links = comparisonSources(json, !regular())
         candidates = links
-        if (links.size < 2) report("fallback")
     }
     fun start(selection: List<ComparisonSource>) {
         if (!current() || work != null || sources.isNotEmpty()) return
@@ -85,24 +79,19 @@ internal fun comparisonPage(browser: BrowserModel, strings: Strings, back: (() -
         val args = mapOf("token" to token, "selected" to approved.map { it.url })
         sources = approved
         work = scope.launch {
-            try {
-                for (source in approved) {
-                    if (!isActive || !current()) return@launch
-                    val matches = runCatching { view?.runScript(PageScript.COMPARISON_LINKS, args) }.getOrNull()
-                    if (!isActive || !current()) return@launch
-                    if (matches != "true") {
-                        invalidate()
-                        return@launch
-                    }
-                    val quote = readComparisonSource(source)
-                    if (!isActive || !current()) return@launch
-                    results = results + quote
+            for (source in approved) {
+                if (!isActive || !current()) return@launch
+                val matches = runCatching { view?.runScript(PageScript.COMPARISON_LINKS, args) }.getOrNull()
+                if (!isActive || !current()) return@launch
+                if (matches != "true") {
+                    invalidate()
+                    return@launch
                 }
-                if (null in results) report("fallback")
-                work = null
-            } finally {
-                if (!isActive && work === coroutineContext[Job]) report("cancelled")
+                val quote = readComparisonSource(source)
+                if (!isActive || !current()) return@launch
+                results = results + quote
             }
+            work = null
         }
     }
     return SheetPage(title, "compare-sheet", strings.sheetWords(title), back, level) {
@@ -124,7 +113,6 @@ internal fun comparisonPage(browser: BrowserModel, strings: Strings, back: (() -
                         running?.cancel()
                         sources = emptyList()
                         results = emptyList()
-                        if (running != null) report("cancelled")
                     }
                 }
                 sources.forEachIndexed { index, source ->
@@ -137,7 +125,6 @@ internal fun comparisonPage(browser: BrowserModel, strings: Strings, back: (() -
                                     val running = work
                                     work = null
                                     running?.cancel()
-                                    report("opened_source")
                                     browser.panel = null
                                     browser.openTab(source.url)
                                 }

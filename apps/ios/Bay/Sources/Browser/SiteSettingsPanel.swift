@@ -143,7 +143,7 @@ struct SiteSettingsPage: View {
     RowGroup {
       ActionRow(
         strings.t("site.repair.permissions"), testID: "site-repair-permissions", icon: .tune, detail: strings.t("site.repair.permissions.note")
-      ) { browser.repair(.repairPermissions, browser.resetPagePermissions) }
+      ) { browser.repair(browser.resetPagePermissions) }
     }
   }
 
@@ -220,16 +220,16 @@ struct SiteRepairs: View {
     PanelSheet(title: title, testID: "site-repair-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: back) {
       BayText(hostOf(url: browser.activeUrl), variant: .headline).padding(.horizontal, Space.lg).padding(.bottom, Space.sm)
       RowGroup {
-        ActionRow(strings.t("site.repair.reload"), testID: "site-repair-reload", icon: .reload) { browser.repair(.repairReload, browser.repairReload) }
+        ActionRow(strings.t("site.repair.reload"), testID: "site-repair-reload", icon: .reload) { browser.repair(browser.repairReload) }
         if browser.blocking == .on {
           RowDivider()
           ActionRow(strings.t("site.repair.blocking"), testID: "site-repair-blocking", icon: .shield) {
-            browser.repair(.repairBlocker, browser.restoreOriginal)
+            browser.repair(browser.restoreOriginal)
           }
         }
         RowDivider()
         ActionRow(strings.t("site.repair.display"), testID: "site-repair-display", icon: .font) {
-          browser.repair(.repairDisplay) { browser.changeSiteSetting { $0.resetDisplay() } }
+          browser.repair { browser.changeSiteSetting { $0.resetDisplay() } }
         }
       }
     }
@@ -264,8 +264,7 @@ struct SiteClearing: View {
 
 extension BrowserModel {
   /// Closes the sheet and puts the site right in one way, counted outside Private.
-  fileprivate func repair(_ action: BrowserAction, _ perform: () -> Void) {
-    if activeTab?.private == false { app.telemetry.browserAction(action: action, nowMs: AppModel.now()) }
+  fileprivate func repair(_ perform: () -> Void) {
     panel = nil
     perform()
   }

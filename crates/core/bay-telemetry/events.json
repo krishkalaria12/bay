@@ -22,13 +22,6 @@
         "session_load": ["ok", "damaged", "other_version", "unreadable"]
       }
     },
-    "mobile_icon_fill": {
-      "group": "Speed",
-      "line": "How many requests your phone made to fill missing or small site icons at launch.",
-      "fields": {
-        "requests": "number"
-      }
-    },
     "blocker_ready": {
       "group": "Speed",
       "line": "How long after launch filtering was ready, and whether it used saved rules, the rules that come with Bay or rules it had to prepare. Whether the content blocker was on and whether the phishing and malware lists were enabled and loaded at the startup check.",
@@ -62,13 +55,6 @@
         "outcome": ["match", "empty", "cancelled"]
       }
     },
-    "widget_open_result": {
-      "group": "Usage",
-      "line": "Whether a synced tab from a widget opened, switched to a local tab, resumed, was stale or was locked.",
-      "fields": {
-        "outcome": ["resumed", "opened", "switched", "stale", "locked"]
-      }
-    },
     "pin_shortcut_result": {
       "group": "Usage",
       "line": "Whether a keyboard shortcut focused a pin, was paused or conflicted with another shortcut.",
@@ -97,20 +83,6 @@
         "outcome": ["applied", "excluded", "unsupported", "reverted"]
       }
     },
-    "highlight_jump_result": {
-      "group": "Usage",
-      "line": "Whether a jump from an article highlight succeeded, was out of date or had no text.",
-      "fields": {
-        "outcome": ["revealed", "stale", "empty"]
-      }
-    },
-    "download_activity_result": {
-      "group": "Usage",
-      "line": "Whether a download activity completed, was interrupted or was unavailable.",
-      "fields": {
-        "outcome": ["completed", "interrupted", "unavailable"]
-      }
-    },
     "scroll_float_result": {
       "group": "Usage",
       "line": "Whether a video floated after scrolling, returned, was dismissed or was denied.",
@@ -125,25 +97,11 @@
         "outcome": ["enabled", "dragged", "hidden", "disabled"]
       }
     },
-    "lookup_intent_result": {
-      "group": "Usage",
-      "line": "Whether an external lookup draft was displayed, empty or blocked.",
-      "fields": {
-        "outcome": ["presented", "empty", "blocked"]
-      }
-    },
     "pointer_stroke_result": {
       "group": "Usage",
       "line": "Whether a pointer gesture navigated, showed the menu or was cancelled.",
       "fields": {
         "outcome": ["navigated", "menu", "cancelled"]
-      }
-    },
-    "source_compare_result": {
-      "group": "Usage",
-      "line": "Whether comparing sources opened a source, was cancelled or fell back to ordinary results.",
-      "fields": {
-        "outcome": ["opened_source", "cancelled", "fallback"]
       }
     },
     "browser_action": {

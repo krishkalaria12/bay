@@ -114,7 +114,6 @@ extension SettingsModel {
         self.savingFile = review.plan.exportFile(keys: keys).map(PreferencesFile.init(bytes:))
       } else if self.app.store.applyPreferences(plan: review.plan, keys: keys) {
         self.report("importPreferences", .done, self.strings.t("preferences.applied"))
-        self.browser.count(.preferencesImported)
       } else {
         self.report("importPreferences", .failed, self.strings.t("preferences.stale"))
       }
@@ -123,7 +122,6 @@ extension SettingsModel {
 
   func exported(_ saved: Bool) {
     report("exportPreferences", saved ? .done : .failed, strings.t(saved ? "preferences.saved" : "preferences.failed"))
-    if saved { browser.count(.preferencesExported) }
   }
 }
 

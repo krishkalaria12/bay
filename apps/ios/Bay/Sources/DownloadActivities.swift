@@ -51,11 +51,6 @@ final class DownloadActivities {
     if let browser { follow(browser.app.downloads.filter { !$0.private }) }
   }
 
-  private func record(_ result: String) {
-    guard let browser, !browser.protectingPrivateInput else { return }
-    browser.app.telemetry.featureOutcome("download_activity_result", result)
-  }
-
   private func follow(_ publicItems: [DownloadItem]) {
     guard let browser else { return }
     let now = AppModel.now()
@@ -86,7 +81,6 @@ final class DownloadActivities {
         let state = DownloadPace.terminal(item)
         let immediate = item == nil || item?.state == .cancelled
         Task { [id = activity.id] in await Self.publish(id, state: state, immediate: immediate) }
-        record(state.phase == .completed ? "completed" : "interrupted")
         continue
       }
       guard DownloadPace.due(last: lastUpdate[item.id], now: now) else { continue }
@@ -143,6 +137,6 @@ final class DownloadActivities {
   }
 
   private func unavailable(_ id: String) {
-    if declined.insert(id).inserted { record("unavailable") }
+    declined.insert(id)
   }
 }
