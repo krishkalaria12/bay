@@ -606,6 +606,18 @@ struct ClosedTabState {
   std::optional<std::string> state;
 };
 
+// The group the tabs are in now, or "" for none.
+struct TabsGrouped {
+  TabsGrouped();
+  TabsGrouped(TabsGrouped&&);
+  TabsGrouped& operator=(TabsGrouped&&);
+  ~TabsGrouped();
+
+  base::DictValue ToDict() &&;
+
+  std::string group;
+};
+
 // "succeeded", "cancelled", "writeFailed", "reauthFailed" or "inProgress".
 struct ExportEnded {
   ExportEnded();
@@ -1654,6 +1666,37 @@ struct TabRestoreTake {
                    std::string_view& wrong);
 
   std::string key;
+};
+
+// Every strip as it is now and after each change, as the event "tabs.strip".
+struct TabsWatch {
+  static constexpr std::string_view kName = "nn_tabs_watch";
+  using Answer = Done;
+  static bool Read(const base::DictValue&, TabsWatch&, std::string_view&) {
+    return true;
+  }
+};
+
+// Puts a window's tabs (chrome.tabs ids) in `group`: one of Chrome's tokens,
+// "new", or "" for none.
+struct TabsGroup {
+  TabsGroup();
+  TabsGroup(TabsGroup&&);
+  TabsGroup& operator=(TabsGroup&&);
+  ~TabsGroup();
+
+  static constexpr std::string_view kName = "nn_tabs_group";
+  using Answer = TabsGrouped;
+  static bool Read(const base::DictValue& dict,
+                   TabsGroup& out,
+                   std::string_view& wrong);
+
+  int window = 0;
+  std::vector<int> tabs;
+  std::string group;
+  std::optional<std::string> title;
+  std::optional<std::string> color;
+  std::optional<bool> collapsed;
 };
 
 // What Chrome keeps since `since` (ms), or from all time.

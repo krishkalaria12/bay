@@ -225,6 +225,17 @@ services! {
     nn_tab_restore_tag(TabRestoreTag { tab: i32, key: String }) -> Done;
     /// The closed tab's back and forward list (NNCore's restoreTab: reads it), or null when Chrome has none.
     nn_tab_restore_take(TabRestoreTake { key: String }) -> ClosedTabState;
+    /// Every strip as it is now and after each change, as the event "tabs.strip".
+    nn_tabs_watch(TabsWatch {}) -> Done;
+    /// Puts a window's tabs (chrome.tabs ids) in `group`: one of Chrome's tokens, "new", or "" for none.
+    nn_tabs_group(TabsGroup {
+        window: i32,
+        tabs: Vec<i32>,
+        group: String,
+        title: Option<String>,
+        color: Option<String>,
+        collapsed: Option<bool>,
+    }) -> TabsGrouped;
     /// What Chrome keeps since `since` (ms), or from all time.
     nn_browsing_data_clear(BrowsingDataClear {
         types: Vec<String>,
@@ -565,6 +576,11 @@ choice! {
 
 answered! {
     ClosedTabState { state: Option<String> }
+}
+
+answered! {
+    /// The group the tabs are in now, or "" for none.
+    TabsGrouped { group: String }
 }
 
 answered! {

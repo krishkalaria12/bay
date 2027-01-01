@@ -614,6 +614,17 @@ base::DictValue ClosedTabState::ToDict() && {
   return dict;
 }
 
+TabsGrouped::TabsGrouped() = default;
+TabsGrouped::TabsGrouped(TabsGrouped&&) = default;
+TabsGrouped& TabsGrouped::operator=(TabsGrouped&&) = default;
+TabsGrouped::~TabsGrouped() = default;
+
+base::DictValue TabsGrouped::ToDict() && {
+  base::DictValue dict;
+  dict.Set("group", wire::Write(std::move(group)));
+  return dict;
+}
+
 ExportEnded::ExportEnded() = default;
 ExportEnded::ExportEnded(ExportEnded&&) = default;
 ExportEnded& ExportEnded::operator=(ExportEnded&&) = default;
@@ -1326,6 +1337,23 @@ bool TabRestoreTake::Read(const base::DictValue& dict,
                           TabRestoreTake& out,
                           std::string_view& wrong) {
   return wire::Read(dict, "key", out.key, wrong);
+}
+
+TabsGroup::TabsGroup() = default;
+TabsGroup::TabsGroup(TabsGroup&&) = default;
+TabsGroup& TabsGroup::operator=(TabsGroup&&) = default;
+TabsGroup::~TabsGroup() = default;
+
+// static
+bool TabsGroup::Read(const base::DictValue& dict,
+                     TabsGroup& out,
+                     std::string_view& wrong) {
+  return wire::Read(dict, "window", out.window, wrong) &&
+         wire::Read(dict, "tabs", out.tabs, wrong) &&
+         wire::Read(dict, "group", out.group, wrong) &&
+         wire::Read(dict, "title", out.title, wrong) &&
+         wire::Read(dict, "color", out.color, wrong) &&
+         wire::Read(dict, "collapsed", out.collapsed, wrong);
 }
 
 BrowsingDataClear::BrowsingDataClear() = default;
