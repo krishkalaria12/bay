@@ -341,11 +341,14 @@ void *PreviewWithBitmap(CGContextRef cg, uint32_t source_width, uint32_t source_
                            double(width) / source_width, double(height) / source_height, opaque};
 }
 
-CGContextRef PreviewBitmap(uint32_t width, uint32_t height) {
+CGContextRef PreviewBitmap(uint32_t width, uint32_t height, CGColorSpaceRef space = nullptr) {
   if (!width || !height || width > 2048 || height > 2048 || uint64_t(width) * height > 2097152) return nullptr;
+  const uint32_t format = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
+  if (space && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB) {
+    if (auto cg = CGBitmapContextCreate(nullptr, width, height, 8, width * 4, space, format)) return cg;
+  }
   CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef cg = CGBitmapContextCreate(nullptr, width, height, 8, width * 4, srgb,
-                                        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+  CGContextRef cg = CGBitmapContextCreate(nullptr, width, height, 8, width * 4, srgb, format);
   CGColorSpaceRelease(srgb);
   return cg;
 }
@@ -382,9 +385,16 @@ extern "C" bool bay_capture_preview_prepare(const uint8_t *source, size_t length
 }
 
 extern "C" void *bay_capture_preview_from_baseline(const uint8_t *bytes, size_t length, uint32_t source_width, uint32_t source_height,
-                                                    uint32_t width, uint32_t height) {
+                                                    uint32_t width, uint32_t height,
+                                                    const uint8_t *profile, size_t profile_length) {
   if (!bytes || !source_width || !source_height || uint64_t(width) * height * 4 != length) return nullptr;
-  CGContextRef cg = PreviewBitmap(width, height);
+  // The baseline and GPUI both carry the PNG's channel values unchanged. Match
+  // export's working space when converting mark colors and blending highlights.
+  CFDataRef data = profile && profile_length ? CFDataCreate(nullptr, profile, profile_length) : nullptr;
+  CGColorSpaceRef space = data ? CGColorSpaceCreateWithICCData(data) : nullptr;
+  if (data) CFRelease(data);
+  CGContextRef cg = PreviewBitmap(width, height, space);
+  if (space) CGColorSpaceRelease(space);
   if (!cg) return nullptr;
   memcpy(CGBitmapContextGetData(cg), bytes, length);
   return PreviewWithBitmap(cg, source_width, source_height, width, height);

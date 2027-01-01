@@ -3,9 +3,52 @@
 //! Pickers answer through a callback on every desktop: the Chromium host's pickers are asynchronous.
 
 use super::services::ServiceParent;
+use bay_runtime::downloads::icons::Key;
 use bay_runtime::library::screenshots::Shot;
 
 pub use bay_engine::host::FileAction;
+
+/// Resolve paths before sharing any icons. Chromium supplies path-specific
+/// images asynchronously. Finder needs a metadata check on a worker first.
+pub async fn icon_keys(paths: Vec<String>, cx: &gpui::AsyncApp) -> Vec<(String, Key)> {
+    cx.background_executor()
+        .spawn(async move {
+            paths
+                .into_iter()
+                .map(|path| {
+                    #[cfg(target_os = "macos")]
+                    let ordinary = bay_engine::macos::shell::ordinary_file(&path);
+                    #[cfg(not(target_os = "macos"))]
+                    let ordinary = false;
+                    let key = Key::for_path(&path, ordinary);
+                    (path, key)
+                })
+                .collect()
+        })
+        .await
+}
+
+#[cfg(target_os = "macos")]
+pub async fn load_icons(
+    keys: Vec<Key>,
+    size: f64,
+    cx: &gpui::AsyncApp,
+) -> Vec<(Key, Option<Vec<u8>>)> {
+    use bay_engine::macos::shell::finder_icon;
+    cx.background_executor()
+        .spawn(async move {
+            keys.into_iter()
+                .map(|key| {
+                    let png = match &key {
+                        Key::Extension(ext) => finder_icon(ext, size, true),
+                        Key::Path(path) => finder_icon(path, size, false),
+                    };
+                    (key, png)
+                })
+                .collect()
+        })
+        .await
+}
 
 /// The system Downloads folder, including redirected Windows folders and XDG user directories.
 pub fn downloads_dir() -> Option<std::path::PathBuf> {
@@ -292,6 +335,42 @@ mod chromium {
         result.get()
     }
 
+    use super::Key;
+
+    fn request_icon(path: &str, size: f64, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
+        host::call(
+            "BaySystem",
+            "fileIcon",
+            &json!([path, size]),
+            move |answer| {
+                use base64::Engine as _;
+                done(answer.ok().and_then(|v| {
+                    v.as_str()
+                        .and_then(|s| s.strip_prefix("data:image/png;base64,"))
+                        .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+                }));
+            },
+        );
+    }
+
+    pub async fn load_icons(
+        keys: Vec<Key>,
+        size: f64,
+        _cx: &gpui::AsyncApp,
+    ) -> Vec<(Key, Option<Vec<u8>>)> {
+        futures::future::join_all(keys.into_iter().map(|key| async move {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let Key::Path(path) = &key else {
+                return (key, None);
+            };
+            request_icon(path, size, move |png| {
+                let _ = tx.send(png);
+            });
+            (key, rx.await.unwrap_or_default())
+        }))
+        .await
+    }
+
     /// As many as the app keeps drawn.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     const ICONS_KEPT: usize = 256;
@@ -317,23 +396,12 @@ mod chromium {
         });
         if fresh {
             let reply_key = key.clone();
-            host::call(
-                "BaySystem",
-                "fileIcon",
-                &json!([path, size]),
-                move |answer| {
-                    use base64::Engine as _;
-                    let png = answer.ok().and_then(|v| {
-                        v.as_str()
-                            .and_then(|s| s.strip_prefix("data:image/png;base64,"))
-                            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
-                    });
-                    if png.is_some() {
-                        ICONS.with_borrow_mut(|cache| cache.insert(reply_key, png));
-                        (crate::hooks::hooks().refresh_later)();
-                    }
-                },
-            );
+            request_icon(path, size, move |png| {
+                if png.is_some() {
+                    ICONS.with_borrow_mut(|cache| cache.insert(reply_key, png));
+                    (crate::hooks::hooks().refresh_later)();
+                }
+            });
         }
         ICONS.with_borrow(|cache| cache.get(&key).cloned().flatten())
     }

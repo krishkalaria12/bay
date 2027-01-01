@@ -36,6 +36,8 @@ unsafe extern "C" {
         source_height: u32,
         width: u32,
         height: u32,
+        profile: *const u8,
+        profile_length: usize,
     ) -> *mut c_void;
     fn bay_capture_preview_prepare(
         source: *const u8,
@@ -74,6 +76,7 @@ mod stub {
     use std::ffi::{c_char, c_void};
     use std::ptr;
 
+    #[expect(clippy::too_many_arguments, reason = "matches the native capture FFI")]
     pub(super) unsafe fn bay_capture_preview_from_baseline(
         _: *const u8,
         _: usize,
@@ -81,6 +84,8 @@ mod stub {
         _: u32,
         _: u32,
         _: u32,
+        _: *const u8,
+        _: usize,
     ) -> *mut c_void {
         ptr::null_mut()
     }
@@ -293,7 +298,7 @@ pub struct MarkupPreview {
 }
 
 impl MarkupPreview {
-    pub fn new(prepared: PreparedMarkupPreview) -> Option<Self> {
+    pub fn new(prepared: PreparedMarkupPreview, profile: &[u8]) -> Option<Self> {
         let PreparedMarkupPreview {
             bytes,
             source_size,
@@ -308,6 +313,8 @@ impl MarkupPreview {
                 source_size.1,
                 size.0,
                 size.1,
+                profile.as_ptr(),
+                profile.len(),
             )
         })?;
         Some(Self {

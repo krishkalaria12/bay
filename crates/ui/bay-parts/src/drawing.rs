@@ -96,16 +96,31 @@ pub fn divider(roles: &Roles) -> Div {
 
 /// The picture at `path` as GPUI draws it; None for one that can’t be read.
 pub fn decode_image(path: &str) -> Option<Arc<RenderImage>> {
-    let mut image = image::ImageReader::open(path)
+    decode_with_profile(path).map(|(image, _)| image)
+}
+
+/// Keep the capture's embedded RGB profile for compositing in the same space as export.
+pub fn decode_with_profile(path: &str) -> Option<(Arc<RenderImage>, Vec<u8>)> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
         .ok()?
-        .decode()
+        .into_decoder()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+    let profile = decoder.icc_profile().ok().flatten().unwrap_or_default();
+    let mut image = image::DynamicImage::from_decoder(decoder)
         .ok()?
         .into_rgba8();
     // GPUI's sprites are BGRA.
     for pixel in image.pixels_mut() {
         pixel.0.swap(0, 2);
     }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+    Some((
+        Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
+        profile,
+    ))
 }

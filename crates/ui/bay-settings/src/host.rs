@@ -72,8 +72,8 @@ pub trait SettingsHost: bay_host::AppHost {
     fn pin_key_taken(&self, b: &Browser, combo: &bay_runtime::shortcuts::Combo) -> Option<String>;
     /// Another app holds Little Bay's shortcut.
     fn little_bay_shortcut_taken(&self) -> bool;
-    /// The calendars the development fixture stands in with, in place of the Mac's.
-    fn calendar_fixture(&self) -> Option<Vec<Value>>;
+    /// Whether development fixtures are active and the last calendar snapshot.
+    fn calendars(&self, cx: &App) -> (bool, Vec<Value>);
     /// Settings showed a section or a page.
     fn pane_shown(&self, pane: &str);
     /// Whether sync is on (None: this build has none).

@@ -52,7 +52,7 @@ fn inked(name: &str, svg: &str, ink: &'static str) -> Arc<Image> {
 }
 
 /// The caller's badge, `size` points wide.
-pub fn badge(caller: Option<&CallerInfo>, size: f32, theme: &Theme) -> AnyElement {
+pub fn badge(caller: Option<&CallerInfo>, size: f32, theme: &Theme, cx: &gpui::App) -> AnyElement {
     let tile = |fill: &str| {
         div()
             .size(px(size))
@@ -75,7 +75,7 @@ pub fn badge(caller: Option<&CallerInfo>, size: f32, theme: &Theme) -> AnyElemen
         if let Some(icon) = caller
             .app
             .as_deref()
-            .and_then(bay_parts::downloads::file_icon_image)
+            .and_then(|path| bay_parts::downloads::file_icon_image(path, cx))
         {
             return img(icon).size(px(size)).into_any_element();
         }

@@ -206,14 +206,11 @@ pub(super) fn pane(
 ) -> Vec<AnyElement> {
     let settings = live_doc::calendar(live_text().as_deref());
     // The development fixture's calendars stand in for the Mac's.
-    let fixture = view.host.calendar_fixture();
-    let is_fixture = fixture.is_some();
-    let (access, calendars) = match fixture {
-        Some(list) => (CalendarAccess::Full, list),
-        None => (
-            system_calendar::calendar_access(),
-            system_calendar::calendars(),
-        ),
+    let (is_fixture, calendars) = view.host.calendars(cx);
+    let access = if is_fixture {
+        CalendarAccess::Full
+    } else {
+        system_calendar::calendar_access()
     };
     let lead = {
         let options = ALERT_LEADS

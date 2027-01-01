@@ -1,5 +1,5 @@
 // What Settings reads from macOS beyond the windows (src/macos/system.rs): Calendar access and the calendars, as
-// packages/desktop/macos/Calendar.swift reports them, and the app's icon, as AppIcon.swift keeps it. Main thread only.
+// packages/desktop/macos/Calendar.swift reports them, and the app's icon, as AppIcon.swift keeps it. Calendar reads run on a worker.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <EventKit/EventKit.h>
@@ -9,8 +9,8 @@
 namespace {
 
 EKEventStore *Store() {
-  static EKEventStore *store;
-  if (!store) store = [[EKEventStore alloc] init];
+  // One reader at a time, independent of permission prompts on the main thread.
+  static EKEventStore *const store = [[EKEventStore alloc] init];
   return store;
 }
 
@@ -34,18 +34,18 @@ NSDictionary *Participant(EKParticipant *p) {
   return @{@"name" : p.name ?: @"", @"email" : email, @"status" : status, @"me" : @(p.isCurrentUser)};
 }
 
-// Whether the calendar changed since it was last asked (EKEventStoreChanged), watched from the first read of events.
+// Observe even if there are no visible calendars yet. No EventKit object
+// escapes the worker and the notification needs no main-queue round trip.
 std::atomic<bool> changed{false};
 
 void Watch() {
-  static id observer;
-  if (observer) return;
-  observer = [NSNotificationCenter.defaultCenter addObserverForName:EKEventStoreChangedNotification
-                                                             object:Store()
-                                                              queue:NSOperationQueue.mainQueue
-                                                         usingBlock:^(NSNotification *) {
-                                                           changed = true;
-                                                         }];
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    [NSNotificationCenter.defaultCenter addObserverForName:EKEventStoreChangedNotification
+                                                   object:Store()
+                                                    queue:nil
+                                               usingBlock:^(NSNotification *) { changed = true; }];
+  });
 }
 
 }  // namespace
@@ -53,53 +53,54 @@ void Watch() {
 // The events from `start` to `end` (ms since 1970) in the calendars named (a JSON array of ids, all when empty), as
 // Calendar.swift serializes them (strdup'd JSON); none without full access. It never asks for access.
 extern "C" char *bay_system_calendar_events(double start, double end, const char *ids) {
-  NSMutableArray *list = [NSMutableArray array];
-  if ([EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent] == EKAuthorizationStatusFullAccess) {
-    Watch();
-    NSData *wanted = [@(ids ?: "[]") dataUsingEncoding:NSUTF8StringEncoding];
-    NSArray *named = [NSJSONSerialization JSONObjectWithData:wanted options:0 error:nil];
-    if (![named isKindOfClass:NSArray.class]) named = @[];
-    NSArray<EKCalendar *> *all = [Store() calendarsForEntityType:EKEntityTypeEvent];
-    NSArray<EKCalendar *> *calendars =
-        named.count ? [all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(EKCalendar *c, NSDictionary *) {
-          return [named containsObject:c.calendarIdentifier];
-        }]]
-                    : all;
-    if (calendars.count) {
-      NSPredicate *range = [Store() predicateForEventsWithStartDate:[NSDate dateWithTimeIntervalSince1970:start / 1000]
-                                                            endDate:[NSDate dateWithTimeIntervalSince1970:end / 1000]
-                                                          calendars:calendars];
-      for (EKEvent *event in [Store() eventsMatchingPredicate:range]) {
-        EKParticipant *me = nil;
-        NSMutableArray *attendees = [NSMutableArray array];
-        for (EKParticipant *p in event.attendees ?: @[]) {
-          if (p.isCurrentUser) me = p;
-          if (p.participantType != EKParticipantTypeRoom && p.participantType != EKParticipantTypeResource)
-            [attendees addObject:Participant(p)];
+  @autoreleasepool {
+    NSMutableArray *list = [NSMutableArray array];
+    if ([EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent] == EKAuthorizationStatusFullAccess) {
+      NSData *wanted = [@(ids ?: "[]") dataUsingEncoding:NSUTF8StringEncoding];
+      NSArray *named = [NSJSONSerialization JSONObjectWithData:wanted options:0 error:nil];
+      if (![named isKindOfClass:NSArray.class]) named = @[];
+      NSArray<EKCalendar *> *all = [Store() calendarsForEntityType:EKEntityTypeEvent];
+      NSArray<EKCalendar *> *calendars =
+          named.count ? [all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(EKCalendar *c, NSDictionary *) {
+            return [named containsObject:c.calendarIdentifier];
+          }]]
+                      : all;
+      if (calendars.count) {
+        NSPredicate *range = [Store() predicateForEventsWithStartDate:[NSDate dateWithTimeIntervalSince1970:start / 1000]
+                                                              endDate:[NSDate dateWithTimeIntervalSince1970:end / 1000]
+                                                            calendars:calendars];
+        for (EKEvent *event in [Store() eventsMatchingPredicate:range]) {
+          EKParticipant *me = nil;
+          NSMutableArray *attendees = [NSMutableArray array];
+          for (EKParticipant *p in event.attendees ?: @[]) {
+            if (p.isCurrentUser) me = p;
+            if (p.participantType != EKParticipantTypeRoom && p.participantType != EKParticipantTypeResource)
+              [attendees addObject:Participant(p)];
+          }
+          NSString *id = event.calendarItemIdentifier ?: @"";
+          [list addObject:@{
+            @"id" : id,
+            @"occurrence" : [NSString stringWithFormat:@"%@@%lld", id, (long long)event.startDate.timeIntervalSince1970],
+            @"calendarId" : event.calendar.calendarIdentifier ?: @"",
+            @"color" : Hex(event.calendar.color),
+            @"title" : event.title ?: @"",
+            @"start" : @(event.startDate.timeIntervalSince1970 * 1000),
+            @"end" : @(event.endDate.timeIntervalSince1970 * 1000),
+            @"allDay" : @(event.allDay),
+            @"location" : event.location ?: @"",
+            @"notes" : event.notes ?: @"",
+            @"url" : event.URL.absoluteString ?: @"",
+            @"cancelled" : @(event.status == EKEventStatusCanceled),
+            @"declined" : @(me.participantStatus == EKParticipantStatusDeclined),
+            @"organizer" : event.organizer ? Participant(event.organizer) : NSNull.null,
+            @"attendees" : attendees,
+          }];
         }
-        NSString *id = event.calendarItemIdentifier ?: @"";
-        [list addObject:@{
-          @"id" : id,
-          @"occurrence" : [NSString stringWithFormat:@"%@@%lld", id, (long long)event.startDate.timeIntervalSince1970],
-          @"calendarId" : event.calendar.calendarIdentifier ?: @"",
-          @"color" : Hex(event.calendar.color),
-          @"title" : event.title ?: @"",
-          @"start" : @(event.startDate.timeIntervalSince1970 * 1000),
-          @"end" : @(event.endDate.timeIntervalSince1970 * 1000),
-          @"allDay" : @(event.allDay),
-          @"location" : event.location ?: @"",
-          @"notes" : event.notes ?: @"",
-          @"url" : event.URL.absoluteString ?: @"",
-          @"cancelled" : @(event.status == EKEventStatusCanceled),
-          @"declined" : @(me.participantStatus == EKParticipantStatusDeclined),
-          @"organizer" : event.organizer ? Participant(event.organizer) : NSNull.null,
-          @"attendees" : attendees,
-        }];
       }
     }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
+    return strdup(data ? (const char *)[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String : "[]");
   }
-  NSData *data = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
-  return strdup(data ? (const char *)[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String : "[]");
 }
 
 // Whether the calendar changed since the last ask, and the change forgotten.
@@ -118,26 +119,30 @@ extern "C" int bay_system_calendar_status(void) {
 
 // The calendars as JSON (strdup'd): [{id, title, color, account, owned}], none without full access.
 extern "C" char *bay_system_calendars(void) {
-  NSMutableArray *list = [NSMutableArray array];
-  if ([EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent] == EKAuthorizationStatusFullAccess) {
-    for (EKCalendar *cal in [Store() calendarsForEntityType:EKEntityTypeEvent]) {
-      BOOL owned = cal.allowsContentModifications && cal.type != EKCalendarTypeSubscription && cal.type != EKCalendarTypeBirthday;
-      [list addObject:@{
-        @"id" : cal.calendarIdentifier ?: @"",
-        @"title" : cal.title ?: @"",
-        @"color" : Hex(cal.color),
-        @"account" : cal.source.title ?: @"",
-        @"owned" : @(owned),
-      }];
+  @autoreleasepool {
+    NSMutableArray *list = [NSMutableArray array];
+    if ([EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent] == EKAuthorizationStatusFullAccess) {
+      Watch();
+      for (EKCalendar *cal in [Store() calendarsForEntityType:EKEntityTypeEvent]) {
+        BOOL owned = cal.allowsContentModifications && cal.type != EKCalendarTypeSubscription && cal.type != EKCalendarTypeBirthday;
+        [list addObject:@{
+          @"id" : cal.calendarIdentifier ?: @"",
+          @"title" : cal.title ?: @"",
+          @"color" : Hex(cal.color),
+          @"account" : cal.source.title ?: @"",
+          @"owned" : @(owned),
+        }];
+      }
     }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
+    return strdup(data ? (const char *)[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String : "[]");
   }
-  NSData *data = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
-  return strdup(data ? (const char *)[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String : "[]");
 }
 
 // Asks the person for full Calendar access (macOS's prompt); `done` hears whether it was given, on the main thread.
 extern "C" void bay_system_calendar_request(void *context, void (*done)(void *, bool)) {
-  [Store() requestFullAccessToEventsWithCompletion:^(BOOL granted, NSError *) {
+  static EKEventStore *const prompt = [[EKEventStore alloc] init];
+  [prompt requestFullAccessToEventsWithCompletion:^(BOOL granted, NSError *) {
     dispatch_async(dispatch_get_main_queue(), ^{
       done(context, granted);
     });

@@ -1,6 +1,8 @@
 //! Downloads (components/downloads/DownloadRow.tsx, pages/DownloadsPage.tsx): the engine's reports as the store's
 //! downloads, and what a row says about one.
 
+pub mod icons;
+
 use bay_state::{Browser, model::Download, store::is_incognito_space};
 use serde_json::Value;
 
