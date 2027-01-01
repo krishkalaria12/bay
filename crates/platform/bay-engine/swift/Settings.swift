@@ -3,7 +3,7 @@ import ImageIO
 
 /// Settings follows blocker changes made from any window.
 func registerSettingsServices() {
-  MacServices.on("settings.icon") { args, reply in
+  MacServices.on(.settingsIcon) { args, reply in
     guard let encoded = args["data"] as? String, let data = Data(base64Encoded: encoded), data.count <= 1_048_576,
           let source = CGImageSourceCreateWithData(data as CFData, nil),
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -15,11 +15,11 @@ func registerSettingsServices() {
           let png = NSBitmapImageRep(cgImage: thumbnail).representation(using: .png, properties: [:]) else { return reply(nil) }
     reply(png.base64EncodedString())
   }
-  MacServices.on("settings.grouped") { args, reply in
+  MacServices.on(.settingsGrouped) { args, reply in
     guard let number = args["n"] as? Double, number.isFinite else { return reply(nil) }
     reply(SettingsNumbers.formatter.string(from: NSNumber(value: number)))
   }
-  MacServices.on("settings.watch") { _, reply in
+  MacServices.on(.settingsWatch) { _, reply in
     SettingsChanges.watch()
     reply(true)
   }
@@ -31,13 +31,13 @@ private enum SettingsChanges {
   static func watch() {
     guard observers.isEmpty else { return }
     observers.append(NotificationCenter.default.addObserver(forName: .NNCoreContentBlockerChanged, object: nil, queue: .main) { _ in
-      MacServices.emit("settings.blockerChanged")
+      MacServices.emit(.settingsBlockerChanged)
     })
     observers.append(NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main) { _ in
-      MacServices.emit("settings.colorsChanged")
+      MacServices.emit(.settingsColorsChanged)
     })
     observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { _ in
-      MacServices.emit("settings.colorsChanged")
+      MacServices.emit(.settingsColorsChanged)
     })
   }
 }

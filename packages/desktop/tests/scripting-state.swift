@@ -1,4 +1,4 @@
-// swiftc packages/desktop/{macos/Scripting,tests/scripting-state}.swift crates/platform/bay-engine/swift/{Services,Integration}.swift -o target/scripting-test && target/scripting-test
+// swiftc packages/desktop/{macos/Scripting,tests/scripting-state}.swift crates/platform/bay-engine/swift/{Services,ServiceNames.g,Integration}.swift -o target/scripting-test && target/scripting-test
 import AppKit
 
 // Run the production service bridge without starting the app or touching the Dock.

@@ -23,55 +23,158 @@ Transport contract (`bay_engine::chromium::services`): `args` is the JSON positi
 `Ok` carries the unwrapped `value` of the host's `{value}` envelope, `Err` the `{error}` message, and
 `subscribe(module, handler)` hears the host session's `Emit(module, event, payload)` with multiple handlers per module. The host snapshots the handler list before dispatch so service consumers cannot overwrite window/page listeners.
 
-## Service bus verbs (`platform::services`, Swift `MacServices.on` on macOS)
+## Service bus verbs (`platform::services`)
 
-Routed by `platform/services/routes.rs` (unit-tested by `cargo test -p bay-app --test service_routes`). A verb not
-listed as routed answers null on Windows/Linux. `ask` answers only when the host replies before returning; callers of
-routed verbs use `call`/`services::answer`.
+Each verb and event is declared once, with the desktops that have it, in `crates/platform/bay-engine-api/src/verbs.rs`.
+On macOS Swift registers it with `MacServices.on`. On Windows and Linux `platform/services/routes.rs` gives it its host
+call, and `cargo test -p bay-platform --test integration` checks that the routes agree with the declaration.
 
-| Verb | Windows | Linux | Status / UI |
-| --- | --- | --- | --- |
-| notifications.start | implicit HostSession startup | same | native owner connects after app-table installation; this legacy verb still returns null |
-| notifications.permission / request | BayApp.notificationPermission / requestNotificationPermission | same (Linux: post/remove only, permission answers unavailable) | wired |
-| notifications.post / remove | BayApp.postNotification [options] / removeNotifications [ids] | same | wired |
-| notifications.openSettings | BayApp.openNotificationSettings → `true` | same | wired |
-| notifications.response (event) | BayApp onNotificationResponse | same | wired through coordinator sessions |
-| notifications.standIn | none | none | unsupported (macOS test stand-in only) |
-| updater.state / start | BayApp.updaterState (updater_service_win) | BayApp.updaterState (app_services_linux: package-manager policy, `available: false`) | wired |
-| updater.action check / installPending / automaticChecks / automaticDownloads / channel | BayApp.checkForUpdates / installPendingUpdate / setAutomaticUpdateChecks / setAutomaticUpdateDownloads / setUpdateChannel, then updaterState | Linux answers failure → null | wired except setUpdateChannel, which still has no Windows handler; Linux actions remain unavailable |
-| updater.changed (event) | BayApp onUpdatePending → refetch updaterState | same | wired |
-| updater.lastCheck / fixture / actions, updater.openUrls | none | none | unsupported; Settings shows "Not checked yet."; URL opens arrive as host app events |
-| localFiles.inspect / list / open | BayLocalFiles.inspect / list / open [root, relative] | same | wired |
-| localFiles.reconnect | BayLocalFiles.reconnect [root, kind] | same | wired with captured ServiceParent; native descriptor/cancel/error replies are adapted without changing the saved root alias |
-| localFiles.drag | BayLocalFiles.startDrag [root, relativePathOrNull] | same | unsupported in native sessions; outgoing OS drag still requires the WebUI document and held gesture |
-| localFiles.devDrop | BayLocalFiles.devDrop [window, paths] | same | unsupported in native sessions; macOS test harness only |
-| localFiles.grant / watch / changed | none | none | unsupported: no security-scoped grants are needed; folder watching needs a host watch service, so pinned folders refresh on reopen |
-| sharing.saveText / openText | BayShell.saveTextFile [name, text] / openTextFile [extensions] | same | parent |
-| sharing.watch / folderChanged | BaySharedFolders.watch [path, on] per changed path, serialized until all replies settle / onChange {path} | same | wired; session-owned watchers and events |
-| sharing.file / link / folder | none | none | unsupported (`share_sheet`): Share hidden |
-| sync.readPasswords | BaySync.readPasswords [profile] | same | wired through shared native data dispatch |
-| syncKit.pdf / preview | none (BaySync.recoveryKitPreview / saveRecoveryKit have other shapes) | same | unsupported (`recovery_kit_pdf`) |
-| plugins.start / stop / post, plugins.message / exit | none (plugins.cc serves list/install/remove/reveal/fetch only) | same | unsupported (`plugin_processes`) |
-| translate.* | none (BayTranslate is in the contracts, not implemented) | same | unsupported (`on_device_translation`): `translate::available()` is false |
-| tidyTabs.*, tidyNames.*, askPage.* | none | none | unsupported (`on_device_model`): status parses as unavailable |
-| import.safariAccess / safari / openDia / diaStatus / diaTabs | none | none | unsupported (`safari_and_dia_import`) |
-| import.list / begin / read / write / unlock / forget / extensions / extension / debug | bay-import-ui/src/native.rs, in process: bay_import::desktop reads on a worker; writes are nn_cookies_import / nn_autofill_import / nn_extensions_import | same | in process; bookmarks HTML and password CSV files come from files::choose_file |
-| import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
-| integration.* (Handoff, Dock, Spotlight, scripting) | none | none | unsupported (`mac_integration`) |
-| accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`, and on macOS `reduceTransparency`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
-| settings.watch / grouped / icon, settings.colorsChanged / blockerChanged | none | none | unsupported: system colour/blocker change events and AppKit-drawn previews; Settings falls back to its own drawing |
-| pinnedTile.render, switcher.capture / fixture / input | none | none | unsupported (AppKit renderers / dev harness) |
-| onboarding.intro / introStop / introSkip / mute / system / reduceMotion | none (BayApp.playIntroMusic family lives in the WebUI host) | same | unsupported (`mac_integration`): the intro and its sweep (bay-widgets power_up) play without music or the mute button; GPUI reduce-motion remains active |
-| calendar.shortDate, pages.dateText | none | none | unsupported: callers fall back to their Rust formatting |
-| engine.tabStrips / tabStripCommand / tabStrip | BayCEF.tabStrips [] / tabStripCommand [id, command] / onTabStrip | same | wired; subscriptions fan out alongside the engine host |
-| profiles.deleteData | BayCEF.deleteProfileData [profile] | same | wired; preserves `{remaining}` and queued retry on failure |
-| webkit.* | none | none | unsupported (`webkit_pages`) |
+- **yes**: the desktop's own code answers or sends it.
+- **in process**: the app answers it itself (import, below).
+- **refused**: it's routed to the host, which doesn't have it.
+- **no**: nobody has it, and a verb answers null. A name in code is the capability (`platform::capabilities`) that is off
+  there, with its controls.
+
+`ask` answers only when the host replies before returning; callers of routed verbs use `call`/`services::answer`.
+
+<!-- Generated by `cargo xtask service-verbs --update` from crates/platform/bay-engine-api/src/verbs.rs. Do not edit. -->
+
+| Verb | What it is | macOS | Windows | Linux |
+| --- | --- | --- | --- | --- |
+| `accessibility.start` | The system's motion, contrast and transparency settings; from now on their changes are sent. | yes | yes | yes |
+| `askPage.ask` | Answers a question about a page with the on-device model. | yes | no (`on_device_model`) | no (`on_device_model`) |
+| `askPage.status` | Whether the model can answer now, or why not. | yes | no (`on_device_model`) | no (`on_device_model`) |
+| `calendar.shortDate` | A day in the system's short form, for the calendar preview. | yes | no: the app writes the date itself | no: the app writes the date itself |
+| `engine.tabStrips` | Chrome's tab strips as they are now. | yes | yes | yes |
+| `engine.tabStripCommand` | Changes one of Chrome's tab strips. | yes | yes | yes |
+| `import.list` | The browsers found on this computer. | no: the app looks for them itself | in process | in process |
+| `import.begin` | Starts a job, which owns what's unlocked and read for it: false when it's already there. | in process | in process | in process |
+| `import.forget` | Ends a job: its reads stop, and what it kept goes. | in process | in process | in process |
+| `import.unlock` | Opens a browser's saved secrets for the job, with its primary password or the system's key. | in process | in process | in process |
+| `import.read` | Reads a browser profile; cookies and cards stay behind a token that works once, for ten minutes. | in process | in process | in process |
+| `import.write` | Writes what a token stands for into a Bay profile, and answers the next token. | in process | in process | in process |
+| `import.extensions` | The extensions of a browser profile. | in process | in process | in process |
+| `import.extension` | Installs a browser profile's extension in a Bay profile. | in process | in process | in process |
+| `import.debug` | The jobs there are, for the dev harness. | in process | in process | in process |
+| `import.safariAccess` | Whether Bay can read Safari's data (Full Disk Access). | in process | no (`safari_and_dia_import`) | no (`safari_and_dia_import`) |
+| `import.safari` | Reads Safari's data, or an export of it. | in process | no (`safari_and_dia_import`) | no (`safari_and_dia_import`) |
+| `import.diaStatus` | Whether Dia is open and lets Bay read its tabs, asking for that when told to. | yes | no (`safari_and_dia_import`) | no (`safari_and_dia_import`) |
+| `import.diaTabs` | Dia's open tabs. | yes | no (`safari_and_dia_import`) | no (`safari_and_dia_import`) |
+| `import.openDia` | Opens Dia in the background. | yes | no (`safari_and_dia_import`) | no (`safari_and_dia_import`) |
+| `import.settings` | Opens the System Settings pane that lets Bay read another browser. | yes | no (`safari_and_dia_import`) | no (`safari_and_dia_import`) |
+| `integration.start` | Takes AppleScript commands and the Dock menu's from now on. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `integration.publish` | The pages offered to Handoff, and the Dock's windows. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `integration.scripts` | The windows, tabs and profiles AppleScript reads. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `integration.invalidateScripts` | What AppleScript was given is stale: the next script asks for it again. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `integration.reply` | A script command's result. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `integration.inspect` | What a test instance published, for the dev harness. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `integration.iconChanged` | Tells the Dock tile the app's icon changed. | yes | no (`app_icon`) | no (`app_icon`) |
+| `localFiles.inspect` | A pinned file or folder, or one under it: where it is and whether Bay can read it. | yes | yes | yes |
+| `localFiles.list` | What a folder holds. | yes | yes | yes |
+| `localFiles.open` | Opens a file: the access to read it as a page, or its own app. | yes | yes | yes |
+| `localFiles.reconnect` | Asks the person where a pin's file is now; the pin keeps its path. | yes | yes | yes |
+| `localFiles.grant` | Keeps access to files the system handed over. | yes | no: the host keeps the access when it takes a drop (`files::accept_drop`) | no: the host keeps the access when it takes a drop (`files::accept_drop`) |
+| `localFiles.watch` | Watches the folders the sidebar lists, and only those. | yes | no: the host has no folder watch; a pinned folder is read again when it's reopened | no: the host has no folder watch; a pinned folder is read again when it's reopened |
+| `localFiles.screenshots` | The folder's screenshots since a time. | yes | no: only macOS marks a file as a screenshot | no: only macOS marks a file as a screenshot |
+| `localFiles.drag` | Drags a file out of a window. | yes | refused: it can start a drag only from a web page | refused: it can start a drag only from a web page |
+| `localFiles.devDrop` | Drops files on a window, for the dev harness. | yes | refused: for checks on macOS | refused: for checks on macOS |
+| `notifications.start` | Sends what the person does with Bay's notifications from now on. | yes | no: the host sends it from the start | no: the host sends it from the start |
+| `notifications.permission` | Whether Bay may notify: granted, denied or not asked yet. | yes | yes | refused: Linux has no permission for it |
+| `notifications.request` | Asks the person to let Bay notify. | yes | yes | refused: Linux has no permission for it |
+| `notifications.post` | Shows a notification. | yes | yes | yes |
+| `notifications.remove` | Takes notifications down. | yes | yes | yes |
+| `notifications.openSettings` | Opens the system's notification settings. | yes | yes | refused: Linux has no permission for it |
+| `notifications.standIn` | What a test instance would have shown, for the dev harness. | yes | no: for checks on macOS | no: for checks on macOS |
+| `onboarding.reduceMotion` | Whether the system asks for less motion. | yes | no: GPUI's own setting is used | no: GPUI's own setting is used |
+| `onboarding.intro` | Plays the intro's music. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `onboarding.mute` | Mutes the intro's music, or not. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `onboarding.introSkip` | The person skipped the intro: its music fades out. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `onboarding.introStop` | The intro is over: its music fades out. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `onboarding.system` | Whether Bay is in the Dock, adding it when told to. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `pages.dateText` | A date in the system's own form, with the time when asked. | yes | no: the app writes the date itself | no: the app writes the date itself |
+| `pinnedTile.render` | A pinned tab's selected tile, drawn from its icon. | yes | no: the app draws the tile itself | no: the app draws the tile itself |
+| `plugins.start` | Opens a plugin's own page, the sandbox of plugins made for the first plugin API. | yes | no (`plugin_processes`) | no (`plugin_processes`) |
+| `plugins.stop` | Closes a plugin's page. | yes | no (`plugin_processes`) | no (`plugin_processes`) |
+| `plugins.post` | Sends a plugin's page a message. | yes | no (`plugin_processes`) | no (`plugin_processes`) |
+| `profiles.deleteData` | Deletes a profile's engine data, and answers what it couldn't (`remaining`). | yes | yes | yes |
+| `settings.icon` | A search engine's icon as a small PNG. | yes | no: Settings keeps its own icon | no: Settings keeps its own icon |
+| `settings.grouped` | A number in the system's form. | yes | no: the app groups the digits itself | no: the app groups the digits itself |
+| `settings.watch` | Sends changes of the ad blocker and the system's colors from now on. | yes | no: Settings reads them when it opens | no: Settings reads them when it opens |
+| `sharing.saveText` | Asks where to save a text file, and saves it: null when the person cancels. | yes | yes | yes |
+| `sharing.openText` | The text of a file the person picks: null when they cancel. | yes | yes | yes |
+| `sharing.watch` | Watches these shared folders, and only these. | yes | yes | yes |
+| `sharing.file` | Opens the share sheet for a file, with the link it stands for. | yes | no (`share_sheet`) | no (`share_sheet`) |
+| `sharing.link` | Opens the share sheet for a page's link. | yes | no (`share_sheet`) | no (`share_sheet`) |
+| `sharing.folder` | Opens the share sheet for a folder, where iCloud Drive invites people to it. | yes | no (`share_sheet`) | no (`share_sheet`) |
+| `switcher.capture` | Hears the tab switcher's keys wherever the keyboard is, while it's open. | yes | no: GPUI hears the keys | no: GPUI hears the keys |
+| `switcher.fixture` | Sends the switcher a key or a click, for the dev harness. | yes | no: for checks on macOS | no: for checks on macOS |
+| `sync.readPasswords` | A profile's saved passwords, for sync. | in process | yes | yes |
+| `syncKit.pdf` | The Recovery Kit as a PDF. | yes | no (`recovery_kit_pdf`) | no (`recovery_kit_pdf`) |
+| `syncKit.preview` | The PDF's page as a picture. | yes | no (`recovery_kit_pdf`) | no (`recovery_kit_pdf`) |
+| `tidyNames.available` | Whether the on-device model can name downloads. | yes | no (`on_device_model`) | no (`on_device_model`) |
+| `tidyNames.suggest` | A tidier name for a download. | yes | no (`on_device_model`) | no (`on_device_model`) |
+| `tidyTabs.status` | Whether the on-device model can group tabs, or why not. | yes | no (`on_device_model`) | no (`on_device_model`) |
+| `tidyTabs.group` | Groups tabs by a prompt. | yes | no (`on_device_model`) | no (`on_device_model`) |
+| `translate.available` | Whether this Mac translates on the device. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `translate.userLanguages` | The languages the person reads, their first one first. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `translate.languageName` | A language's name in the person's own. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `translate.detect` | The language a text is in. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `translate.status` | Whether two languages are installed, could be, or aren't supported. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `translate.supportedLanguages` | Every language there is. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `translate.prepare` | Downloads two languages, once the person agrees. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `translate.blocks` | Translates a page's blocks, each of several pieces of text. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `translate.texts` | Translates texts on their own. | yes | no (`on_device_translation`) | no (`on_device_translation`) |
+| `updater.state` | Where the updater stands. On Linux the package manager updates Bay, so it's never available. | yes | yes | yes |
+| `updater.start` | Starts the updater, which the host does itself, and answers its state. | yes | yes | yes |
+| `updater.action` | Checks, installs or changes a preference, and answers the new state. A Windows build's channel is fixed. | yes | yes | refused: the package manager updates Bay |
+| `updater.lastCheck` | When the updater last checked, in words. | yes | no: Settings says “Not checked yet.” | no: Settings says “Not checked yet.” |
+| `updater.fixture` | Gives a test instance's updater a state, for the dev harness. | yes | no: for checks on macOS | no: for checks on macOS |
+| `updater.actions` | What a test instance's updater was asked, for the dev harness. | yes | no: for checks on macOS | no: for checks on macOS |
+| `webkit.start` | Sends WebKit's downloads and permission requests from now on. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.resolvePermission` | The person's answer to a permission request. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.downloadCommand` | Pauses, resumes or cancels a download. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.resolveExternalApp` | The person's answer to a link that opens another app. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.externalAppAllowances` | The links a profile's pages may open in an app without asking. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.removeExternalAppAllowance` | Stops a site's links opening an app without asking. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.endPrivateSession` | A private window closed: its data goes. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.sitePermissions` | A site's camera and microphone settings. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.setSitePermission` | Changes a site's camera or microphone setting. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.clearBrowsingData` | Clears kinds of a profile's data since a time. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.setFraudWarnings` | Warns about deceptive sites, or not. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.setZoom` | The zoom a host's pages open at. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.passkeyAccess` | Whether pages can use the Mac's passkeys. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.requestPasskeyAccess` | Asks the person to let pages use the Mac's passkeys. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.siteCookies` | A site's cookies in either engine's store. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.applySiteCookies` | Writes and removes a site's cookies in either engine's store. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+
+| Event | What it is | macOS | Windows | Linux |
+| --- | --- | --- | --- | --- |
+| `accessibility.changed` | The settings `accessibility.start` answers changed: how they are now. | yes | yes | yes |
+| `engine.tabStrip` | One of Chrome's tab strips changed. | yes | yes | yes |
+| `integration.command` | An AppleScript command, answered with `integration.reply`. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `integration.dock` | The person used the Dock menu. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `integration.readScripts` | A script reads the windows and tabs: `integration.scripts` is wanted before this returns. | yes | no (`mac_integration`) | no (`mac_integration`) |
+| `localFiles.changed` | A watched folder changed. | yes | no: nothing is watched (`localFiles.watch`) | no: nothing is watched (`localFiles.watch`) |
+| `notifications.response` | The person clicked or closed one of Bay's notifications. | yes | yes | yes |
+| `plugins.exit` | A plugin's page ended, and why. | yes | no (`plugin_processes`) | no (`plugin_processes`) |
+| `plugins.message` | A plugin's page sent a message. | yes | no (`plugin_processes`) | no (`plugin_processes`) |
+| `settings.blockerChanged` | The ad blocker's settings changed. | yes | no: nothing is watched (`settings.watch`) | no: nothing is watched (`settings.watch`) |
+| `settings.colorsChanged` | The system's colors changed. | yes | no: nothing is watched (`settings.watch`) | no: nothing is watched (`settings.watch`) |
+| `sharing.folderChanged` | Something in a watched shared folder changed. | yes | yes | yes |
+| `switcher.input` | What the switcher's keys mean: commit, cancel, next or previous. | yes | no: GPUI hears the keys | no: GPUI hears the keys |
+| `updater.changed` | The updater's state changed: how it is now. | yes | yes | refused: the package manager updates Bay |
+| `updater.openUrls` | Links another app opened in Bay. | yes | no: they arrive with the host's app events | no: they arrive with the host's app events |
+| `webkit.onDownload` | A WebKit download started, moved on or ended. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.onPermission` | A WebKit page asks for a permission. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+| `webkit.onPermissionDismissed` | A WebKit page's permission request is over. | yes | no (`webkit_pages`) | no (`webkit_pages`) |
+
+<!-- End of what's generated. -->
 
 Import runs in process (bay-import-ui/src/native.rs): each job's session holds what was unlocked for it and the cookies and
 cards read for the engine, behind a single-use token that expires ten minutes after the read; a write hands back a
 successor token for the next destination. Forgetting a job cancels its reads and drops what it kept. Cookies and card
 values never cross the host bus. Extensions offered are the enabled Chrome Web Store ones, written by
-nn_extensions_import. macOS keeps its Swift services.
+nn_extensions_import. On macOS Swift keeps Dia's tabs and the privacy panes.
 
 ## Window and page hosting (`platform::shell`)
 
@@ -244,106 +347,3 @@ Remaining non-Phase-5 gaps:
 - **Outgoing OS file drag** (`BayLocalFiles.startDrag`) still requires a document-free native drag source adapter.
 - **Windows update channel switching** (`BayApp.setUpdateChannel`) is intentionally unsupported because `UpdaterServiceWin` pins channel and feed URL in the signed executable's embedded resource.
 - **Apple-only features** remain capability-disabled while preserving stored preferences: WebKit, EventKit, on-device Translation, Foundation Models, plugin WebKit processes, Handoff/Dock/Spotlight/scripting, app icons, global Little Bay controls, native share sheets, Apple Passwords export, Dock onboarding, Core Graphics capture portrait/quote/markup rendering, and recovery-kit PDF.
-
-## Literal service and event call sites
-
-Paths below are relative to `bay-app/src` unless they name another crate under `crates/ui`. The backend column applies to both Windows and Linux unless the service matrix above names a platform difference. Dynamic import job verbs and the typed capability functions are listed in the preceding tables.
-
-| Verb or event | App call sites | Windows / Linux backend and status |
-| --- | --- | --- |
-| `accessibility.start` | `a11y.rs:34`, `a11y.rs:57` | BayShell.accessibilityPreferences + BayShell.onAppEvent (`type: "accessibility"`), wired |
-| `askPage.ask` | `ask.rs:171` | unsupported; see capability/UI policy above |
-| `askPage.status` | `ask.rs:62` | unsupported; see capability/UI policy above |
-| `calendar.shortDate` | `bay-calendar/src/lib.rs:131` | unsupported; see capability/UI policy above |
-| `engine.tabStrip` | `chrome_tabs.rs:17` | BayCEF.onTabStrip, wired event |
-| `engine.tabStripCommand` | `chrome_tabs.rs:33` | BayCEF.tabStripCommand, wired |
-| `engine.tabStrips` | `chrome_tabs.rs:22` | BayCEF.tabStrips, wired |
-| `import.begin` | `bay-import-ui/src/flow.rs:467` | in process (bay-import-ui/src/native.rs) |
-| `import.diaStatus` | `bay-import-ui/src/flow/run.rs:457`, `bay-import-ui/src/flow/run.rs:490` | unsupported; see capability/UI policy above |
-| `import.diaTabs` | `bay-import-ui/src/flow/run.rs:503` | unsupported; see capability/UI policy above |
-| `import.extension` | `bay-import-ui/src/flow/run.rs:100` | in process (bay-import-ui/src/native.rs) |
-| `import.forget` | `bay-import-ui/src/flow.rs:457`, `bay-import-ui/src/flow/run.rs:125`, `bay-import-ui/src/flow/run.rs:346`, `bay-import-ui/src/flow/run.rs:400`, `bay-import-ui/src/flow/run.rs:425`, `bay-import-ui/src/flow/run.rs:587` | in process (bay-import-ui/src/native.rs) |
-| `import.openDia` | `bay-import-ui/src/flow.rs:305` | unsupported; see capability/UI policy above |
-| `import.read` | `bay-import-ui/src/flow/run.rs:63`, `bay-import-ui/src/flow/run.rs:319` | in process (bay-import-ui/src/native.rs) |
-| `import.safari` | `bay-import-ui/src/flow/run.rs:382` | unsupported; see capability/UI policy above |
-| `import.safariAccess` | `bay-import-ui/src/flow.rs:558` | unsupported; see capability/UI policy above |
-| `import.settings` | `bay-import-ui/src/window.rs:1513` | unsupported; Safari/Dia privacy controls are capability-disabled |
-| `import.unlock` | `bay-import-ui/src/flow.rs:232`, `bay-import-ui/src/flow/run.rs:57`, `bay-import-ui/src/flow/run.rs:309` | in process (bay-import-ui/src/native.rs) |
-| `import.write` | `bay-import-ui/src/flow/run.rs:80`, `bay-import-ui/src/flow/run.rs:408` | in process (bay-import-ui/src/native.rs) |
-| `integration.command` | `mac/integration.rs:35` | unsupported (`mac_integration`) |
-| `integration.dock` | `mac/integration.rs:35` | unsupported (`mac_integration`) |
-| `integration.iconChanged` | `bay-settings/src/panes/app_icon.rs:129` | unsupported; see capability/UI policy above |
-| `integration.inspect` | `mac/integration.rs:206` | unsupported (`mac_integration`) |
-| `integration.invalidateScripts` | `mac/integration.rs:101` | unsupported (`mac_integration`) |
-| `integration.publish` | `mac/integration.rs:83` | unsupported (`mac_integration`) |
-| `integration.readScripts` | `mac/integration.rs:31` | unsupported (`mac_integration`) |
-| `integration.reply` | `mac/integration.rs:122` | unsupported (`mac_integration`) |
-| `integration.scripts` | `mac/integration.rs:89` | unsupported (`mac_integration`) |
-| `integration.start` | `mac/integration.rs:21` | unsupported (`mac_integration`) |
-| `localFiles.devDrop` | `desktop/files.rs:640` | BayLocalFiles.devDrop, unsupported native hook |
-| `localFiles.drag` | `desktop/files.rs:422` | BayLocalFiles.startDrag, unsupported native document adapter |
-| `localFiles.grant` | `desktop/files.rs:388`, `desktop/files.rs:658` | unsupported; see capability/UI policy above |
-| `localFiles.inspect` | `desktop/files.rs:173`, `desktop/files.rs:196`, `desktop/files.rs:85` | BayLocalFiles.inspect, wired |
-| `localFiles.list` | `desktop/files.rs:90` | BayLocalFiles.list, wired |
-| `localFiles.open` | `desktop/files.rs:153` | BayLocalFiles.open, wired |
-| `localFiles.reconnect` | `desktop/files.rs:214` | BayLocalFiles.reconnect, captured parent dispatch and descriptor/cancel/error adaptation integrated |
-| `localFiles.watch` | `desktop/files.rs:68` | unsupported; see capability/UI policy above |
-| `notifications.openSettings` | `desktop/notifications.rs:121` | BayApp.openNotificationSettings, wired |
-| `notifications.permission` | `desktop/notifications.rs:105` | BayApp.notificationPermission, wired |
-| `notifications.post` | `desktop/notifications.rs:187`, `desktop/notifications.rs:86`, `plugins/calls.rs:229` | BayApp.postNotification, wired |
-| `notifications.remove` | `desktop/notifications.rs:200`, `desktop/notifications.rs:96` | BayApp.removeNotifications, wired |
-| `notifications.request` | `desktop/notifications.rs:111` | BayApp.requestNotificationPermission, wired |
-| `notifications.response` | `desktop/notifications.rs:37` | BayApp.onNotificationResponse, wired event |
-| `notifications.standIn` | `desktop/notifications.rs:232` | unsupported; see capability/UI policy above |
-| `notifications.start` | `desktop/notifications.rs:34` | implicit HostSession/DesktopServices startup; legacy verb returns null |
-| `onboarding.intro` | `bay-onboarding/src/intro.rs:104` | unsupported; see capability/UI policy above |
-| `onboarding.introSkip` | `bay-onboarding/src/intro.rs:79` | unsupported; see capability/UI policy above |
-| `onboarding.introStop` | `bay-onboarding/src/intro.rs:64` | unsupported; see capability/UI policy above |
-| `onboarding.mute` | `bay-onboarding/src/intro.rs:220` | unsupported; see capability/UI policy above |
-| `onboarding.reduceMotion` | `bay-onboarding/src/lib.rs:266` | unsupported; see capability/UI policy above |
-| `onboarding.system` | `bay-onboarding/src/steps.rs:51`, `bay-onboarding/src/steps.rs:158` | unsupported; see capability/UI policy above |
-| `pages.dateText` | `bay-library/src/library/sections.rs:28` | unsupported; see capability/UI policy above |
-| `pinnedTile.render` | `sidebar/tiles.rs:71` | unsupported; see capability/UI policy above |
-| `plugins.exit` | `plugins/mod.rs:372` | event adapter missing; no event delivered |
-| `plugins.message` | `plugins/mod.rs:384` | event adapter missing; no event delivered |
-| `plugins.post` | `plugins/mod.rs:151` | unsupported; see capability/UI policy above |
-| `plugins.start` | `plugins/mod.rs:237` | unsupported; see capability/UI policy above |
-| `plugins.stop` | `plugins/mod.rs:182` | unsupported; see capability/UI policy above |
-| `profiles.deleteData` | `profile_cleanup.rs:48` | BayCEF.deleteProfileData, wired |
-| `settings.blockerChanged` | `bay-settings/src/lib.rs:291` | event adapter missing; no event delivered |
-| `settings.colorsChanged` | `bay-settings/src/lib.rs:293` | event adapter missing; no event delivered |
-| `settings.grouped` | `bay-settings/src/lib.rs:329` | unsupported; see capability/UI policy above |
-| `settings.icon` | `bay-settings/src/panes/engine_icons.rs:68` | unsupported; see capability/UI policy above |
-| `settings.watch` | `bay-settings/src/lib.rs:298` | unsupported; see capability/UI policy above |
-| `sharing.file` | `bay-library/src/sharing/sheet.rs:10` | unsupported; see capability/UI policy above |
-| `sharing.folder` | `bay-library/src/sharing/sheet.rs:18` | unsupported; see capability/UI policy above |
-| `sharing.folderChanged` | `bay-library/src/sharing/folders.rs:92` | BaySharedFolders.onChange, wired session event |
-| `sharing.openText` | `bay-library/src/boosts.rs:376` | BayShell.openTextFile, wired (captured parent) |
-| `sharing.saveText` | `bay-library/src/boosts.rs:353`, `bay-library/src/library/mod.rs:839` | BayShell.saveTextFile, wired (captured parent) |
-| `sharing.watch` | `bay-library/src/sharing/folders.rs:128` | BaySharedFolders.watch, wired |
-| `switcher.capture` | `tab_switcher.rs:19` | unsupported; see capability/UI policy above |
-| `switcher.fixture` | `overlay_probe.rs:73` | unsupported; see capability/UI policy above |
-| `sync.readPasswords` | `sync/mod.rs:124` | BaySync.readPasswords, wired |
-| `syncKit.pdf` | `sync/kit.rs:63` | unsupported; see capability/UI policy above |
-| `syncKit.preview` | `sync/kit.rs:73` | unsupported; see capability/UI policy above |
-| `tidyNames.available` | `app.rs:1993` | unsupported; see capability/UI policy above |
-| `tidyNames.suggest` | `tidy/downloads.rs:68` | unsupported; see capability/UI policy above |
-| `tidyTabs.group` | `tidy/mod.rs:85` | unsupported; see capability/UI policy above |
-| `tidyTabs.status` | `tidy/mod.rs:52` | unsupported; see capability/UI policy above |
-| `translate.available` | `bay-translate/src/lib.rs:43` | unsupported; see capability/UI policy above |
-| `translate.blocks` | `bay-translate/src/lib.rs:334` | unsupported; see capability/UI policy above |
-| `translate.detect` | `bay-translate/src/lib.rs:104` | unsupported; see capability/UI policy above |
-| `translate.languageName` | `bay-translate/src/lib.rs:51` | unsupported; see capability/UI policy above |
-| `translate.prepare` | `bay-translate/src/lib.rs:481` | unsupported; see capability/UI policy above |
-| `translate.status` | `bay-translate/src/lib.rs:195` | unsupported; see capability/UI policy above |
-| `translate.supportedLanguages` | `bay-translate/src/view.rs:128` | unsupported; see capability/UI policy above |
-| `translate.texts` | `bay-translate/src/lib.rs:344` | unsupported; see capability/UI policy above |
-| `translate.userLanguages` | `bay-translate/src/lib.rs:58` | unsupported; see capability/UI policy above |
-| `updater.action` | `updates.rs:107`, `updates.rs:53` | BayApp updater actions then updaterState, wired (except Windows `setUpdateChannel`, pinned by signed resource) |
-| `updater.actions` | `updates.rs:111` | unsupported; see capability/UI policy above |
-| `updater.changed` | `updates.rs:71` | BayApp.onUpdatePending, wired event |
-| `updater.fixture` | `updates.rs:102` | unsupported; see capability/UI policy above |
-| `updater.lastCheck` | `updates.rs:87` | unsupported; see capability/UI policy above |
-| `updater.openUrls` | `updates.rs:60` | unsupported; URL opens arrive as host app events |
-| `updater.start` | `updates.rs:75` | BayApp.updaterState, wired |
-| `updater.state` | `updates.rs:42` | BayApp.updaterState, wired |

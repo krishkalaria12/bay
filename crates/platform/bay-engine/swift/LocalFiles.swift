@@ -19,15 +19,15 @@ private func isScreenCapture(_ url: URL) -> Bool {
 /// the folders' entries and their changes, and files dragged out of a row.
 func registerLocalFileServices() {
   func path(_ args: [String: Any]) -> (String, String) { (args["root"] as? String ?? "", args["relative"] as? String ?? "") }
-  func onQueue(_ name: String, _ work: @escaping (String, String) -> Any) {
-    MacServices.on(name) { args, reply in
+  func onQueue(_ verb: MacVerb, _ work: @escaping (String, String) -> Any) {
+    MacServices.on(verb) { args, reply in
       let (root, relative) = path(args)
       localFileQueue.async { reply(work(root, relative)) }
     }
   }
   // Read only direct children of the folder selected in Library. Index lookups
   // run on the file queue. A screenshot-like filename never qualifies by itself.
-  MacServices.on("localFiles.screenshots") { args, reply in
+  MacServices.on(.localFilesScreenshots) { args, reply in
     guard let root = args["root"] as? String, root.hasPrefix("/"), let since = args["since"] as? Double else {
       return reply(nil)
     }
@@ -60,9 +60,9 @@ func registerLocalFileServices() {
       reply(rows)
     }
   }
-  onQueue("localFiles.inspect") { LocalFileBookmarks.shared.inspect($0, $1) }
-  onQueue("localFiles.list") { LocalFileBookmarks.shared.list($0, $1) }
-  MacServices.on("localFiles.open") { args, reply in
+  onQueue(.localFilesInspect) { LocalFileBookmarks.shared.inspect($0, $1) }
+  onQueue(.localFilesList) { LocalFileBookmarks.shared.list($0, $1) }
+  MacServices.on(.localFilesOpen) { args, reply in
     let (root, relative) = path(args)
     guard TestInstance.isOne else { return reply(LocalFileBookmarks.shared.open(root, relative)) }
     let access = LocalFileBookmarks.shared.inspect(root, relative)
@@ -72,7 +72,7 @@ func registerLocalFileServices() {
     reply(access)
   }
   // Only for paths AppKit gave: files dropped on the sidebar.
-  MacServices.on("localFiles.grant") { args, reply in
+  MacServices.on(.localFilesGrant) { args, reply in
     var files: [[String: Any]] = []
     var errors: [String] = []
     for path in args["paths"] as? [String] ?? [] {
@@ -83,7 +83,7 @@ func registerLocalFileServices() {
     }
     reply(["files": files, "errors": errors])
   }
-  MacServices.on("localFiles.reconnect") { args, reply in
+  MacServices.on(.localFilesReconnect) { args, reply in
     let root = args["root"] as? String ?? ""
     guard !TestInstance.isOne else {
       TestInstance.log("ask where \(root) is")
@@ -105,12 +105,12 @@ func registerLocalFileServices() {
     }
   }
   // The folders the sidebar lists now: a change in one is told as "localFiles.changed".
-  MacServices.on("localFiles.watch") { args, reply in
+  MacServices.on(.localFilesWatch) { args, reply in
     FolderWatch.follow((args["folders"] as? [[String]] ?? []).filter { $0.count == 2 })
     reply(nil)
   }
   // A file or folder dragged out of the window, from its row (a pin's) or a download's card (its own path).
-  MacServices.on("localFiles.drag") { args, reply in
+  MacServices.on(.localFilesDrag) { args, reply in
     let (root, relative) = path(args)
     let item = args["pinned"] as? Bool == true
       ? LocalFileNativeDrag.item(root, relative)
@@ -118,7 +118,7 @@ func registerLocalFileServices() {
     reply(item.map { FileDragSource.shared.begin($0, windowId: args["window"] as? String ?? "") } ?? false)
   }
   // Later, out of the harness's call: GPUI drops the drag's events while the app is busy with it.
-  MacServices.on("localFiles.devDrop") { args, reply in
+  MacServices.on(.localFilesDevDrop) { args, reply in
     DispatchQueue.main.async {
       LocalFileDrop.run(
         windowId: args["window"] as? String ?? "", paths: args["paths"] as? [String] ?? [],
@@ -189,7 +189,7 @@ enum FolderWatch {
     due = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
       due = false
-      MacServices.emit("localFiles.changed")
+      MacServices.emit(.localFilesChanged)
     }
   }
 }

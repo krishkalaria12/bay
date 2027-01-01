@@ -6,7 +6,7 @@ private let pinnedTileQueue = DispatchQueue(label: "bay.pinned-tile", qos: .user
 /// Image decoding, Core Image blur work, and PNG encoding run off the main thread so
 /// selecting a pinned tile or resizing the sidebar never stalls layout frames.
 func registerPinnedTileServices() {
-  MacServices.on("pinnedTile.render") { args, reply in
+  MacServices.on(.pinnedTileRender) { args, reply in
     guard let source = IconSource(uri: args["image"] as? String, emoji: args["emoji"] as? String)
     else { return reply(nil) }
     let width = max(1, min(400, args["width"] as? Double ?? 50))

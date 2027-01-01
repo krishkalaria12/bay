@@ -1,11 +1,11 @@
 import Foundation
 
-// Compiled with swift/SharedFolderWatch.swift against a temporary directory.
+// Compiled with swift/{SharedFolderWatch,ServiceNames.g}.swift against a temporary directory.
 enum TestInstance { static let isOne = true }
 enum MacServices {
   static var changes: [String] = []
-  static func emit(_ event: String, _ args: [String: String]) {
-    if event == "sharing.folderChanged", let path = args["path"] { changes.append(path) }
+  static func emit(_ event: MacEvent, _ args: [String: String]) {
+    if event == .sharingFolderChanged, let path = args["path"] { changes.append(path) }
   }
 }
 

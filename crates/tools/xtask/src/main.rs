@@ -9,6 +9,7 @@ mod engine_calls;
 mod harness;
 mod headers;
 mod layers;
+mod service_verbs;
 
 const USAGE: &str = "usage: cargo xtask <command>
 
@@ -20,6 +21,7 @@ commands:
   layers    check that each crate depends only on its own layer and the ones below, and that the core
             reads no clock (ARCHITECTURE.md)
   plugin-contract  check generated plugin declarations for drift
+  service-verbs  check that Swift and SERVICES.md match the service bus's verbs in bay-engine-api (--update writes them)
   check     run every check";
 
 fn main() -> ExitCode {
@@ -37,10 +39,15 @@ fn main() -> ExitCode {
         Some("harness") => harness::check(&repo()),
         Some("layers") => layers::check(&repo()),
         Some("plugin-contract") => plugin_contract(),
+        Some("service-verbs") => match std::env::args().nth(2).as_deref() {
+            Some("--update") => service_verbs::update(&repo()),
+            _ => service_verbs::check(&repo()),
+        },
         Some("check") => layers::check(&repo())
             .and_then(|()| harness::check(&repo()))
             .and_then(|()| headers::check(&repo()))
             .and_then(|()| engine_calls::check(&repo()))
+            .and_then(|()| service_verbs::check(&repo()))
             .and_then(|()| design::check(&repo()))
             .and_then(|()| plugin_contract()),
         _ => {

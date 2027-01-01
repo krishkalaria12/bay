@@ -5,24 +5,24 @@ func registerSwitcherServices() {
   var monitor: Any?
   func handle(_ event: NSEvent) -> NSEvent? {
     if event.type == .flagsChanged {
-      if !event.modifierFlags.contains(.control) { MacServices.emit("switcher.input", "commit") }
+      if !event.modifierFlags.contains(.control) { MacServices.emit(.switcherInput, "commit") }
       return event
     }
     guard event.type == .keyDown else {
-      MacServices.emit("switcher.input", "cancel")
+      MacServices.emit(.switcherInput, "cancel")
       return event
     }
     switch event.keyCode {
-    case 53: MacServices.emit("switcher.input", "cancel")
-    case 36, 76: MacServices.emit("switcher.input", "commit")
-    case 124, 125: MacServices.emit("switcher.input", "next")
-    case 123, 126: MacServices.emit("switcher.input", "previous")
+    case 53: MacServices.emit(.switcherInput, "cancel")
+    case 36, 76: MacServices.emit(.switcherInput, "commit")
+    case 124, 125: MacServices.emit(.switcherInput, "next")
+    case 123, 126: MacServices.emit(.switcherInput, "previous")
     case 48 where event.modifierFlags.contains(.control): return event
     default: break
     }
     return nil
   }
-  MacServices.on("switcher.capture") { args, reply in
+  MacServices.on(.switcherCapture) { args, reply in
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
     if args["enabled"] as? Bool == true {
@@ -32,7 +32,7 @@ func registerSwitcherServices() {
     }
     reply(true)
   }
-  MacServices.on("switcher.fixture") { args, reply in
+  MacServices.on(.switcherFixture) { args, reply in
     guard ProcessInfo.processInfo.environment["BAY_BACKGROUND"] == "1", monitor != nil else { return reply(false) }
     let key = args["keyCode"] as? UInt16 ?? 0
     let flags: NSEvent.ModifierFlags = args["control"] as? Bool == true ? .control : []

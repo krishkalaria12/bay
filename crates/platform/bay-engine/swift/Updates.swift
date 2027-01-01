@@ -2,12 +2,12 @@ import AppKit
 
 /// The app's Sparkle updater; background fixtures never reach it.
 func registerUpdaterServices() {
-  MacServices.on("updater.state") { _, reply in reply(UpdaterServices.state) }
-  MacServices.on("updater.start") { _, reply in
+  MacServices.on(.updaterState) { _, reply in reply(UpdaterServices.state) }
+  MacServices.on(.updaterStart) { _, reply in
     if !TestInstance.isOne { UpdaterServices.start() }
     reply(UpdaterServices.state)
   }
-  MacServices.on("updater.action") { args, reply in
+  MacServices.on(.updaterAction) { args, reply in
     if TestInstance.isOne {
       UpdaterFixture.act(args)
     } else {
@@ -23,7 +23,7 @@ func registerUpdaterServices() {
     }
     reply(UpdaterServices.state)
   }
-  MacServices.on("updater.lastCheck") { args, reply in
+  MacServices.on(.updaterLastCheck) { args, reply in
     guard let timestamp = args["date"] as? Double, timestamp.isFinite else { return reply(nil) }
     let date = Date(timeIntervalSince1970: timestamp / 1000)
     let formatter = DateFormatter()
@@ -34,14 +34,14 @@ func registerUpdaterServices() {
     formatter.timeStyle = .short
     reply("Last checked \(day), \(formatter.string(from: date)).")
   }
-  MacServices.on("updater.fixture") { args, reply in
+  MacServices.on(.updaterFixture) { args, reply in
     guard TestInstance.isOne, let state = args["state"] as? [String: Any] else { return reply(nil) }
     UpdaterFixture.state = UpdaterFixture.base.merging(state) { _, new in new }
     UpdaterFixture.actions = []
-    MacServices.emit("updater.changed", UpdaterFixture.state)
+    MacServices.emit(.updaterChanged, UpdaterFixture.state)
     reply(UpdaterFixture.state)
   }
-  MacServices.on("updater.actions") { _, reply in reply(TestInstance.isOne ? UpdaterFixture.actions : nil) }
+  MacServices.on(.updaterActions) { _, reply in reply(TestInstance.isOne ? UpdaterFixture.actions : nil) }
 }
 
 private enum UpdaterServices {
@@ -53,12 +53,12 @@ private enum UpdaterServices {
     guard !started else { return }
     started = true
     let updater = AppUpdater.shared
-    updater.onPendingChange = { _ in MacServices.emit("updater.changed", state) }
-    updater.observeState { MacServices.emit("updater.changed", state) }
-    OpenURLInbox.deliver = { batch in MacServices.emit("updater.openUrls", ["urls": batch.urls]) }
+    updater.onPendingChange = { _ in MacServices.emit(.updaterChanged, state) }
+    updater.observeState { MacServices.emit(.updaterChanged, state) }
+    OpenURLInbox.deliver = { batch in MacServices.emit(.updaterOpenUrls, ["urls": batch.urls]) }
     updater.start()
     observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-      MacServices.emit("updater.changed", state)
+      MacServices.emit(.updaterChanged, state)
     })
   }
 }
@@ -85,6 +85,6 @@ private enum UpdaterFixture {
       }
     default: break
     }
-    MacServices.emit("updater.changed", state)
+    MacServices.emit(.updaterChanged, state)
   }
 }

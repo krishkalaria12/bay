@@ -137,6 +137,13 @@ shared controls with them. A screen uses those controls and names; it types no v
   types `cargo xtask engine-calls --update` writes from the same declaration (`nn_calls.g.h`, and the call table in
   `nn_dispatch.cc`). `cargo xtask check` fails when they're stale, when a declared call has no definition, or when the
   host glue names one that doesn't exist.
+- **Service bus** (each desktop's own services): `crates/platform/bay-engine-api/src/verbs.rs` declares each verb and
+  event once, with what answers it on macOS, Windows and Linux, or why nothing does. The app calls
+  `bay_platform::services` with the verb and JSON. On macOS that reaches the Swift service or the importer in this
+  process, and on Windows and Linux `services/routes.rs` turns each verb into the host's call.
+  `cargo xtask service-verbs --update` writes the names Swift registers and sends (`ServiceNames.g.swift`) and the
+  tables in bay-platform's `SERVICES.md`. `cargo xtask check` fails when they're stale or when nothing on macOS answers
+  a declared verb. A bay-platform test compares the routes with the declaration.
 
 ## Checks
 
@@ -147,7 +154,7 @@ cargo fmt --check --all
 cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
 cargo clippy --locked -p bay-app --all-targets --features harness -- -D warnings
 cargo test --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app
-cargo xtask check        # layers, no dev harness in what ships, C headers, engine calls and typed-in design values
+cargo xtask check        # layers, no dev harness in what ships, C headers, engine calls, service verbs and design values
 ```
 
 The desktop UI libraries that link the engine framework disable library tests because the framework loads

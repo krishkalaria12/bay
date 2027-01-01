@@ -50,7 +50,7 @@ jobs:
         run: |
           engine=crates/platform/bay-engine
           (
-            swiftc -parse-as-library "$engine/swift/SharedFolderWatch.swift" "$engine/tests/shared_folder_watch.swift" -o "$RUNNER_TEMP/bay-shared-folder-watch"
+            swiftc -parse-as-library "$engine/swift/SharedFolderWatch.swift" "$engine/swift/ServiceNames.g.swift" "$engine/tests/shared_folder_watch.swift" -o "$RUNNER_TEMP/bay-shared-folder-watch"
             "$RUNNER_TEMP/bay-shared-folder-watch"
           ) &
           watcher=$!

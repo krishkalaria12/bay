@@ -52,8 +52,8 @@ func registerSyncServices() {
     SyncKit.pdf(words: args["words"] as? [String] ?? [], device: args["device"] as? String ?? "this Mac",
                 side: args["side"] as? Int ?? 0, modules: Array((args["modules"] as? String ?? "").utf8))
   }
-  MacServices.on("syncKit.pdf") { args, reply in reply(kit(args).base64EncodedString()) }
-  MacServices.on("syncKit.preview") { args, reply in
+  MacServices.on(.syncKitPdf) { args, reply in reply(kit(args).base64EncodedString()) }
+  MacServices.on(.syncKitPreview) { args, reply in
     let preview = SyncKit.preview(kit(args), width: args["width"] as? CGFloat ?? 168, scale: args["scale"] as? CGFloat ?? 2)
     reply(preview?.base64EncodedString())
   }
