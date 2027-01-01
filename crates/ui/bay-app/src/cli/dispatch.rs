@@ -10,7 +10,13 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bay_engine::api::{Service, calls::SiteDataClear};
+use bay_engine::api::Service;
+use bay_engine::api::calls::{
+    AutofillAddresses, AutofillCards, ExtensionsConfigure, ExtensionsList, ExtensionsReload,
+    ExtensionsSetEnabled, ExtensionsUninstall, HistoryPage, HistoryQuery, Origins,
+    PasswordsExceptions, PasswordsList, SiteDataClear, SiteSettingsGet, SiteSettingsOrigins,
+    SiteSettingsReset, SiteSettingsSet, ZoomList, ZoomSet,
+};
 use bay_runtime::control::{
     ControlError, ControlPostEffect, ControlReply, TabRuntimeFacts, UsageSnapshot, check_command,
     dispatch_store_method, execute_apply, is_public_tab, list_commands_json, reply_ok,
@@ -21,7 +27,7 @@ use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_panes::extensions::site_access_named;
 use bay_state::model::Download;
 use gpui::{App, BorrowAppContext, Entity};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::socket::send_error;
 use super::{control_on, state};
@@ -600,19 +606,23 @@ fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut 
     } else {
         limit.clamp(200, 5_000)
     };
-    let mut args = json!({ "maxUrls": max_urls, "maxVisits": 10 });
-    if let Some(cutoff) = cutoff_ms {
-        args["sinceMs"] = json!(cutoff);
-    }
+    let recent = HistoryQuery {
+        max_urls: Some(max_urls as u32),
+        max_visits: Some(10),
+        since_ms: cutoff_ms,
+    };
 
-    let (tx, rx) = futures::channel::mpsc::unbounded::<(String, Value)>();
+    let (tx, rx) = futures::channel::mpsc::unbounded::<(String, Vec<HistoryPage>)>();
     for (profile, space_name) in profiles {
         let tx = tx.clone();
         shell
             .read(cx)
             .engine
-            .send("nn_history_query", &profile, args.clone(), move |answer| {
-                let _ = tx.unbounded_send((space_name, answer));
+            .ask(&profile, recent.clone(), move |answer| {
+                // A profile whose history can't be read adds nothing.
+                if let Ok(history) = answer {
+                    let _ = tx.unbounded_send((space_name, history.entries));
+                }
             });
     }
     drop(tx);
@@ -621,37 +631,27 @@ fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut 
         use futures::StreamExt;
         let mut rx = rx;
         let mut raw_rows: Vec<(String, String, f64, usize, String)> = Vec::new();
-        while let Some((space_name, answer)) = rx.next().await {
-            if let Some(entries) = answer.get("entries").and_then(Value::as_array) {
-                for entry in entries {
-                    let Some(url) = entry.get("u").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let title = entry.get("t").and_then(Value::as_str).unwrap_or("");
-                    let visits = entry.get("v").and_then(Value::as_array);
-                    let last_visit = visits
-                        .and_then(|v| v.iter().filter_map(Value::as_f64).reduce(f64::max))
-                        .unwrap_or(0.0);
-                    let visit_count = visits.map_or(1, Vec::len);
-                    if let Some(cutoff) = cutoff_ms
-                        && last_visit < cutoff
-                    {
-                        continue;
-                    }
-                    if let Some(ref q) = query
-                        && !url.to_ascii_lowercase().contains(q)
-                        && !title.to_ascii_lowercase().contains(q)
-                    {
-                        continue;
-                    }
-                    raw_rows.push((
-                        url.to_owned(),
-                        title.to_owned(),
-                        last_visit,
-                        visit_count,
-                        space_name.clone(),
-                    ));
+        while let Some((space_name, entries)) = rx.next().await {
+            for page in entries {
+                let last_visit = page.visits.iter().copied().reduce(f64::max).unwrap_or(0.0);
+                if let Some(cutoff) = cutoff_ms
+                    && last_visit < cutoff
+                {
+                    continue;
                 }
+                if let Some(ref q) = query
+                    && !page.url.to_ascii_lowercase().contains(q)
+                    && !page.title.to_ascii_lowercase().contains(q)
+                {
+                    continue;
+                }
+                raw_rows.push((
+                    page.url,
+                    page.title,
+                    last_visit,
+                    page.visits.len(),
+                    space_name.clone(),
+                ));
             }
         }
 
@@ -838,13 +838,12 @@ fn cleared_site(answer: Value, origin: &str) -> Result<Value, ControlError> {
     Ok(json!({"cleared":true,"origin":origin,"result":answer}))
 }
 
-fn password_summary(list: &Value, exceptions: Option<&Value>) -> Result<Value, ControlError> {
-    let passwords = list["passwords"]
-        .as_array()
-        .ok_or_else(|| ControlError::failed("Couldn’t count passwords."))?;
-    let mut summary = json!({"count":passwords.len()});
-    if let Some(origins) = exceptions.and_then(|v| v["origins"].as_array()) {
-        summary["neverSavedCount"] = json!(origins.len());
+fn password_summary(list: Value, exceptions: Option<Origins>) -> Result<Value, ControlError> {
+    let saved =
+        PasswordsList::read(list).map_err(|_| ControlError::failed("Couldn’t count passwords."))?;
+    let mut summary = json!({"count":saved.passwords.len()});
+    if let Some(never_saved) = exceptions {
+        summary["neverSavedCount"] = json!(never_saved.origins.len());
     }
     Ok(summary)
 }
@@ -863,33 +862,26 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
 
     match ctx.method.as_str() {
         "sites.origins" => {
-            engine_call_reply(
-                ctx,
-                shell,
-                "nn_site_settings_origins",
-                &profile,
-                json!({}),
-                Ok,
-                cx,
-            );
+            engine_call_reply(ctx, shell, &profile, SiteSettingsOrigins {}, Ok, cx);
         }
         "sites.get" => {
-            let Some(origin) = str_opt(&ctx.params, "origin") else {
+            let Some(origin) = str_opt(&ctx.params, "origin").map(str::to_owned) else {
                 ctx.err(ControlError::bad_request("Parameter 'origin' is required."));
                 return;
             };
-            let origin_owned = origin.to_owned();
             engine_call_reply(
                 ctx,
                 shell,
-                "nn_site_settings_get",
                 &profile,
-                json!({ "origin": origin_owned }),
+                SiteSettingsGet {
+                    origin: origin.clone(),
+                    kind: None,
+                },
                 move |answer| {
                     let settings = answer
                         .get("settings")
                         .ok_or_else(|| ControlError::failed("Missing site settings."))?;
-                    Ok(json!({"origin":origin_owned,"settings":settings}))
+                    Ok(json!({"origin":origin,"settings":settings}))
                 },
                 cx,
             );
@@ -917,9 +909,12 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             engine_call_reply(
                 ctx,
                 shell,
-                "nn_site_settings_set",
                 &profile,
-                json!({ "origin": origin, "type": kind, "value": val }),
+                SiteSettingsSet {
+                    origin: origin.clone(),
+                    kind: kind.clone(),
+                    value: val.clone(),
+                },
                 move |_| Ok(json!({ "ok": true, "origin": origin, "type": kind, "value": val })),
                 cx,
             );
@@ -932,15 +927,16 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             engine_call_reply(
                 ctx,
                 shell,
-                "nn_site_settings_reset",
                 &profile,
-                json!({ "origin": origin }),
+                SiteSettingsReset {
+                    origin: origin.clone(),
+                },
                 move |_| Ok(json!({ "ok": true, "origin": origin })),
                 cx,
             );
         }
         "sites.zoomList" => {
-            engine_call_reply(ctx, shell, "nn_zoom_list", &profile, json!({}), Ok, cx);
+            engine_call_reply(ctx, shell, &profile, ZoomList { tab: None }, Ok, cx);
         }
         "sites.setZoom" => {
             let Some(host) = str_opt(&ctx.params, "host").map(str::to_owned) else {
@@ -961,9 +957,12 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             engine_call_reply(
                 ctx,
                 shell,
-                "nn_zoom_set",
                 &profile,
-                json!({ "host": host, "level": level }),
+                ZoomSet {
+                    host: host.clone(),
+                    level,
+                    tab: None,
+                },
                 move |_| Ok(json!({ "ok": true, "host": host, "level": level })),
                 cx,
             );
@@ -976,9 +975,10 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             engine_call_reply(
                 ctx,
                 shell,
-                "nn_site_data_clear",
                 &profile,
-                json!({ "origin": origin }),
+                SiteDataClear {
+                    origin: origin.clone(),
+                },
                 move |answer| cleared_site(answer, &origin),
                 cx,
             );
@@ -1024,60 +1024,46 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             let (tx, rx) = futures::channel::oneshot::channel();
             let (tx_never, rx_never) = futures::channel::oneshot::channel();
             let engine = &shell.read(cx).engine;
-            engine.send("nn_passwords_list", &profile, json!({}), move |answer| {
-                let _ = tx.send(answer);
-            });
-            engine.send(
-                "nn_passwords_exceptions",
-                &profile,
-                json!({}),
-                move |answer| {
-                    let _ = tx_never.send(answer);
-                },
+            engine.send_call(
+                PasswordsList {}.to(profile.as_str()),
+                Box::new(move |answer| {
+                    let _ = tx.send(answer);
+                }),
             );
+            engine.ask(&profile, PasswordsExceptions {}, move |answer| {
+                let _ = tx_never.send(answer.ok());
+            });
             cx.spawn(async move |cx| {
                 let list = rx.await.ok();
-                let exceptions = rx_never.await.ok();
+                let exceptions = rx_never.await.ok().flatten();
                 if !cx.update(|cx| ctx.active(&shell, cx)) {
                     return ctx.err(ControlError::control_off());
                 }
                 ctx.complete(
                     engine_answer(&ctx.method, list)
-                        .and_then(|list| password_summary(&list, exceptions.as_ref())),
+                        .and_then(|list| password_summary(list, exceptions)),
                 );
             })
             .detach();
         }
         "autofill.summary" => {
             // Strictly metadata counts only — never expose card numbers or personal info!
-            let (tx_a, rx_a) = futures::channel::oneshot::channel::<Value>();
-            let (tx_c, rx_c) = futures::channel::oneshot::channel::<Value>();
-            {
-                let sh = shell.read(cx);
-                sh.engine
-                    .send("nn_autofill_addresses", &profile, json!({}), move |a| {
-                        let _ = tx_a.send(a);
-                    });
-                sh.engine
-                    .send("nn_autofill_cards", &profile, json!({}), move |c| {
-                        let _ = tx_c.send(c);
-                    });
-            }
+            let (tx_a, rx_a) = futures::channel::oneshot::channel::<usize>();
+            let (tx_c, rx_c) = futures::channel::oneshot::channel::<usize>();
+            let engine = &shell.read(cx).engine;
+            engine.ask(&profile, AutofillAddresses {}, move |answer| {
+                let _ = tx_a.send(answer.map_or(0, |saved| saved.addresses.len()));
+            });
+            engine.ask(&profile, AutofillCards {}, move |answer| {
+                let _ = tx_c.send(answer.map_or(0, |saved| saved.cards.len()));
+            });
             cx.spawn(async move |cx| {
-                let addrs = rx_a.await.unwrap_or(Value::Null);
-                let cards = rx_c.await.unwrap_or(Value::Null);
+                let addr_count = rx_a.await.unwrap_or(0);
+                let card_count = rx_c.await.unwrap_or(0);
                 if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
-                let addr_count = addrs
-                    .get("addresses")
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-                let card_count = cards
-                    .get("cards")
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
                 ctx.ok(json!({ "addressCount": addr_count, "cardCount": card_count }));
             })
             .detach();
@@ -1234,15 +1220,7 @@ fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App)
     };
     match ctx.method.as_str() {
         "extensions.list" => {
-            engine_call_reply(
-                ctx,
-                shell,
-                "nn_extensions_list",
-                &profile,
-                json!({}),
-                Ok,
-                cx,
-            );
+            engine_call_reply(ctx, shell, &profile, ExtensionsList {}, Ok, cx);
         }
         "extensions.setEnabled" => {
             let (Some(id), Some(enabled)) = (
@@ -1257,9 +1235,11 @@ fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App)
             engine_call_reply(
                 ctx,
                 shell,
-                "nn_extensions_set_enabled",
                 &profile,
-                json!({ "id": id, "enabled": enabled }),
+                ExtensionsSetEnabled {
+                    id: id.clone(),
+                    enabled,
+                },
                 move |_| Ok(json!({ "ok": true, "id": id, "enabled": enabled })),
                 cx,
             );
@@ -1269,26 +1249,25 @@ fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App)
                 ctx.err(ControlError::bad_request("Parameter 'id' is required."));
                 return;
             };
-            let mut body = Map::new();
-            body.insert("id".into(), json!(id));
-            if let Some(pinned) = ctx.params.get("pinned").and_then(Value::as_bool) {
-                body.insert("pinned".into(), json!(pinned));
-            }
+            let mut configure = ExtensionsConfigure {
+                id: id.clone(),
+                pinned: ctx.params.get("pinned").and_then(Value::as_bool),
+                ..Default::default()
+            };
             if let Some(access) = str_opt(&ctx.params, "siteAccess") {
-                let Some(access) = site_access_named(access) else {
+                configure.site_access = site_access_named(access);
+                if configure.site_access.is_none() {
                     ctx.err(ControlError::bad_request(
                         "siteAccess must be ON_ALL_SITES, ON_SPECIFIC_SITES, or ON_CLICK.",
                     ));
                     return;
-                };
-                body.insert("siteAccess".into(), json!(access.as_str()));
+                }
             }
             engine_call_reply(
                 ctx,
                 shell,
-                "nn_extensions_configure",
                 &profile,
-                Value::Object(body),
+                configure,
                 move |_| Ok(json!({ "ok": true, "id": id })),
                 cx,
             );
@@ -1301,9 +1280,8 @@ fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App)
             engine_call_reply(
                 ctx,
                 shell,
-                "nn_extensions_reload",
                 &profile,
-                json!({ "id": id }),
+                ExtensionsReload { id: id.clone() },
                 move |_| Ok(json!({ "ok": true, "id": id })),
                 cx,
             );
@@ -1343,9 +1321,8 @@ fn dispatch_extension_uninstall(ctx: DispatchContext, shell: Entity<Shell>, cx: 
         engine_call_reply(
             ctx,
             shell,
-            "nn_extensions_uninstall",
             &profile,
-            json!({ "id": id }),
+            ExtensionsUninstall { id: id.clone() },
             move |_| Ok(json!({ "uninstalled": true, "id": id })),
             cx,
         );
@@ -1986,22 +1963,22 @@ fn engine_answer(method: &str, answer: Option<Value>) -> Result<Value, ControlEr
     Ok(answer)
 }
 
+/// Answers with what `success` makes of the engine's answer, which it gets as the engine sent it.
 fn engine_call_reply(
     ctx: DispatchContext,
     shell: Entity<Shell>,
-    service: &str,
     profile: &str,
-    args: Value,
+    service: impl Service,
     success: impl FnOnce(Value) -> Result<Value, ControlError> + 'static,
     cx: &mut App,
 ) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    shell
-        .read(cx)
-        .engine
-        .send(service, profile, args, move |answer| {
+    shell.read(cx).engine.send_call(
+        service.to(profile),
+        Box::new(move |answer| {
             let _ = tx.send(answer);
-        });
+        }),
+    );
     cx.spawn(async move |cx| {
         let answer = rx.await.ok();
         if !cx.update(|cx| ctx.active(&shell, cx)) {
@@ -2122,12 +2099,18 @@ mod tests {
 
     #[test]
     fn summaries_omit_unavailable_counts() {
-        let list = json!({"passwords":[{},{}]});
-        assert_eq!(password_summary(&list, None).unwrap(), json!({"count":2}));
+        let login = |username| json!({"origin":"https://a.test","username":username});
+        let list = json!({"passwords":[login("ada"),login("bob")]});
         assert_eq!(
-            password_summary(&list, Some(&json!({"origins":["a"]}))).unwrap(),
+            password_summary(list.clone(), None).unwrap(),
+            json!({"count":2})
+        );
+        let never_saved = PasswordsExceptions::read(json!({"origins":["https://b.test"]})).unwrap();
+        assert_eq!(
+            password_summary(list, Some(never_saved)).unwrap(),
             json!({"count":2,"neverSavedCount":1})
         );
+        assert!(password_summary(json!({"ok":true}), None).is_err());
     }
 
     #[test]
