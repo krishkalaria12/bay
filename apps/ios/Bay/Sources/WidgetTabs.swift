@@ -50,7 +50,7 @@ extension BrowserModel {
     guard value == "bay://downloads" || value.hasPrefix(prefix) else { return false }
     guard !protectingPrivateInput else { return true }
     guard UIApplication.shared.isProtectedDataAvailable else {
-      if value != "bay://downloads" { handoffFailed(widget: true, locked: true) }
+      if value != "bay://downloads" { handoffFailed(locked: true) }
       return true
     }
     settings.close()
@@ -71,7 +71,7 @@ extension BrowserModel {
       return true
     }
     if !["refresh", "enable", "devices"].contains(key) {
-      handoffFailed(widget: true, locked: key == "locked")
+      handoffFailed(locked: key == "locked")
     }
     settings.open(at: [.sync])
     return true

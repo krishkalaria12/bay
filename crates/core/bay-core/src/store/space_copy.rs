@@ -177,6 +177,7 @@ impl BrowserStore {
             })
             .is_some();
         if removed && p.folder_id.is_none() {
+            self.clear_icon_checks();
             self.sites.clear(Some(id));
             self.feeds.clear(id);
         }

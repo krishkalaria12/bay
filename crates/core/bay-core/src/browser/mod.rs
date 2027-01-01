@@ -9,6 +9,7 @@ mod favicons;
 mod filter_lists;
 mod find;
 mod fonts;
+mod icon_checks;
 mod icons;
 mod links;
 mod logins;
@@ -30,6 +31,7 @@ pub use find::{FindResult, parse_find_result};
 pub use fonts::{
     SITE_FONTS, SiteFontFace, SiteFontFile, site_font_face, site_font_label, site_fonts,
 };
+pub(crate) use icon_checks::IconChecks;
 pub use icons::{KNOWN_LIMIT, SHARP_WIDTH, icon_width, is_image, known_sites_without_icons};
 pub use links::{BayCommand, bay_command, incoming_link, share_link};
 pub(crate) use logins::read_saved_logins;

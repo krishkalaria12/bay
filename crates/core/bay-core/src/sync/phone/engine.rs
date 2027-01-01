@@ -1,7 +1,6 @@
 //! The phone's sync cycle, as the computer runs its own over the same chain: the app's scope first, where every
 //! device names itself and the computer lists its profiles, then each linked space's scope (the computer's default
-//! profile's holds its open tabs, bookmarks and history). Its doc
-//! (`sync/state.json`) reads and writes unchanged.
+//! profile's holds its open tabs, bookmarks and history).
 
 use std::sync::{Arc, Mutex};
 
@@ -58,6 +57,9 @@ pub struct SyncDoc {
     pub scopes: IndexMap<String, ScopeState>,
     pub types: SyncTypes,
     pub last_synced_at: Option<i64>,
+    /// Cancellation or a failed final save leaves work for the next cycle, even if it is idle.
+    #[serde(skip)]
+    pub(crate) needs_save: bool,
 }
 
 impl SyncDoc {
@@ -71,6 +73,60 @@ impl SyncDoc {
             scopes: IndexMap::new(),
             types: SyncTypes::default(),
             last_synced_at: None,
+            needs_save: false,
+        }
+    }
+
+    pub(super) fn without_scopes(&self) -> Self {
+        Self {
+            v: self.v,
+            device_id: self.device_id.clone(),
+            clock: self.clock.clone(),
+            profile: self.profile.clone(),
+            spaces: self.spaces.clone(),
+            scopes: IndexMap::new(),
+            types: self.types,
+            last_synced_at: self.last_synced_at,
+            needs_save: false,
+        }
+    }
+
+    /// Keep settings, widgets and handoff available while the cycle owns the full doc.
+    pub(crate) fn for_views(&self) -> Self {
+        let mut view = self.without_scopes();
+        let devices: Vec<_> = self
+            .scopes
+            .get(APP_SCOPE)
+            .into_iter()
+            .flat_map(|app| app.records.keys())
+            .filter_map(|key| key.strip_prefix("dev:"))
+            .map(|id| format!("tabs:{id}"))
+            .collect();
+        for (name, scope) in &self.scopes {
+            let mut copy = ScopeState::default();
+            copy.seen.clone_from(&scope.seen);
+            copy.records = if name == APP_SCOPE {
+                scope
+                    .records
+                    .iter()
+                    .filter(|(k, _)| k.starts_with("dev:") || k.starts_with("prof:"))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            } else {
+                devices
+                    .iter()
+                    .filter_map(|k| Some((k.clone(), scope.records.get(k)?.clone())))
+                    .collect()
+            };
+            view.scopes.insert(name.clone(), copy);
+        }
+        view
+    }
+
+    pub(crate) fn saved(&mut self) {
+        self.needs_save = false;
+        for scope in self.scopes.values_mut() {
+            scope.track();
         }
     }
 }
@@ -90,7 +146,8 @@ pub fn history_expired(key: &str, value: &Value, now: i64) -> bool {
 }
 
 /// Saves the sync doc.
-pub type SaveDoc = Arc<dyn Fn(&SyncDoc) -> Result<(), String> + Send + Sync>;
+pub type SaveDoc =
+    Arc<dyn Fn(&SyncDoc, Option<(&str, &ScopeState)>) -> Result<(), String> + Send + Sync>;
 
 /// What a cycle needs from the app.
 pub struct CycleDeps {
@@ -158,10 +215,6 @@ impl StoreAccess for CycleStore {
         self.inner.dispatch(action);
     }
 
-    fn skipped(&self, kind: &'static str, count: usize) {
-        self.inner.skipped(kind, count);
-    }
-
     fn reading_percent(&self, tab: &str, url: &str) -> i32 {
         self.inner.reading_percent(tab, url)
     }
@@ -176,6 +229,10 @@ struct InvalidatingTransport {
 
 #[async_trait::async_trait]
 impl Transport for InvalidatingTransport {
+    fn uses_relay(&self) -> bool {
+        self.inner.uses_relay()
+    }
+
     async fn write(
         &self,
         scope: &str,
@@ -305,25 +362,43 @@ impl Drop for DocGuard<'_> {
     }
 }
 
-/// Saves the doc with a scope's newest state, as `persist` does before a batch is written,
-/// without cloning the entire `SyncDoc` per scope when no batch is flushed.
+/// Own the scope across relay calls. Even dropping the future in a PUT must return
+/// its pending batches and sequence to the same document.
+struct Turn<'a> {
+    shared: &'a Mutex<SyncDoc>,
+    name: &'a str,
+    state: ScopeState,
+}
+
+impl<'a> Turn<'a> {
+    fn take(shared: &'a Mutex<SyncDoc>, name: &'a str, dirty: &mut bool) -> Self {
+        let mut doc = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let scope = doc.scopes.entry(name.to_owned()).or_insert_with(|| {
+            *dirty = true;
+            let mut state = ScopeState::awaiting_remote();
+            state.track();
+            state
+        });
+        Self {
+            shared,
+            name,
+            state: std::mem::take(scope),
+        }
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut doc = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        doc.scopes[self.name] = std::mem::take(&mut self.state);
+    }
+}
+
 fn persist_for(shared: &Arc<Mutex<SyncDoc>>, scope: &str, deps: &CycleDeps) -> Persist {
     let (shared, scope, save) = (shared.clone(), scope.to_owned(), deps.save.clone());
-    Arc::new(move |state: &ScopeState| {
-        let mut doc = shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let prev = doc.scopes.insert(scope.clone(), state.clone());
-        let result = save(&doc);
-        match prev {
-            Some(old) => {
-                doc.scopes.insert(scope.clone(), old);
-            }
-            None => {
-                doc.scopes.shift_remove(&scope);
-            }
-        }
-        result
+    Arc::new(move |state| {
+        let doc = shared.lock().unwrap_or_else(|e| e.into_inner());
+        save(&doc, Some((&scope, state)))
     })
 }
 
@@ -337,6 +412,33 @@ pub async fn run_cycle(
     if !retired {
         validate_links(doc)?;
     }
+    let dirty = doc.needs_save || doc.last_synced_at.is_none();
+    doc.needs_save = true;
+    let result = run_scopes(doc, deps, retired, dirty).await;
+    if let Err(error @ (ScopeError::Persist(_) | ScopeError::InvalidSpaceLinks)) = result {
+        return Err(error);
+    }
+    if result.is_ok() {
+        doc.last_synced_at = Some((deps.now)());
+    }
+    // Offline cycles can accumulate changes too. Clear tracking only after a durable save.
+    if result != Ok(false) {
+        (deps.save)(doc, None).map_err(ScopeError::Persist)?;
+        doc.saved();
+    } else {
+        doc.needs_save = false;
+    }
+    result.map(|_| CycleResult {
+        profile: doc.profile.is_some(),
+    })
+}
+
+async fn run_scopes(
+    doc: &mut SyncDoc,
+    deps: &CycleDeps,
+    retired: bool,
+    mut dirty: bool,
+) -> Result<bool, ScopeError> {
     let now = deps.now.clone();
     let mut clock = Clock::new(
         &doc.device_id,
@@ -345,7 +447,6 @@ pub async fn run_cycle(
     );
     let device = doc.device_id.clone();
     let initial_clock = doc.clock.clone();
-    let mut dirty = doc.last_synced_at.is_none();
 
     let taken = std::mem::replace(doc, SyncDoc::new(&device));
     let shared = Arc::new(Mutex::new(taken));
@@ -361,26 +462,18 @@ pub async fn run_cycle(
         store: cycle_store.clone(),
     };
 
-    // A scope the phone hasn't read yet waits for what's there before it publishes, so joining merges into the chain.
-    let (app_existed, mut app, mut adapters) = {
-        let mut d = shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let adapters = app_adapters(&d, &store, deps, retired);
-        let existed = d.scopes.contains_key(APP_SCOPE);
-        let app = d
-            .scopes
-            .shift_remove(APP_SCOPE)
-            .unwrap_or_else(ScopeState::awaiting_remote);
-        (existed, app, adapters)
+    let mut adapters = {
+        let d = shared.lock().unwrap_or_else(|e| e.into_inner());
+        app_adapters(&d, &store, deps, retired)
     };
+    let mut app = Turn::take(&shared, APP_SCOPE, &mut dirty);
     let options = ScopeOptions {
         persist: Some(persist_for(&shared, APP_SCOPE, deps)),
         ..ScopeOptions::default()
     };
     let result = sync_scope(
         APP_SCOPE,
-        &mut app,
+        &mut app.state,
         &transport,
         &mut adapters,
         &mut clock,
@@ -389,16 +482,13 @@ pub async fn run_cycle(
     )
     .await;
     cycle_store.invalidate();
-    if !app_existed || result.as_ref().map_or(true, |r| r.mutated) {
-        dirty = true;
-    }
+    drop(app);
     let scopes_to_sync = {
         let mut d = shared
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        d.scopes.insert(APP_SCOPE.into(), app);
         d.clock = Some(clock.last());
-        result?;
+        dirty |= result?.mutated;
 
         if d.profile.is_none() {
             d.profile = default_profile(&d.scopes[APP_SCOPE]);
@@ -416,18 +506,11 @@ pub async fn run_cycle(
     let expired: Expired = Arc::new(history_expired);
     for binding in scopes_to_sync {
         let scope = format!("p:{}", binding.profile.0);
-        let (existed, mut state, mut adapters) = {
-            let mut d = shared
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let adapters = space_adapters(&d, &store, deps, &binding, retired);
-            let existed = d.scopes.contains_key(&scope);
-            let state = d
-                .scopes
-                .shift_remove(&scope)
-                .unwrap_or_else(ScopeState::awaiting_remote);
-            (existed, state, adapters)
+        let mut adapters = {
+            let d = shared.lock().unwrap_or_else(|e| e.into_inner());
+            space_adapters(&d, &store, deps, &binding, retired)
         };
+        let mut turn = Turn::take(&shared, &scope, &mut dirty);
         let options = ScopeOptions {
             expired: Some(expired.clone()),
             persist: Some(persist_for(&shared, &scope, deps)),
@@ -435,7 +518,7 @@ pub async fn run_cycle(
         };
         let result = sync_scope(
             &scope,
-            &mut state,
+            &mut turn.state,
             &transport,
             &mut adapters,
             &mut clock,
@@ -444,32 +527,13 @@ pub async fn run_cycle(
         )
         .await;
         cycle_store.invalidate();
-        if !existed || result.as_ref().map_or(true, |r| r.mutated) {
-            dirty = true;
-        }
-        {
-            let mut d = shared
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            d.scopes.insert(scope, state);
-            d.clock = Some(clock.last());
-        }
-        result?;
+        drop(turn);
+        shared.lock().unwrap_or_else(|e| e.into_inner()).clock = Some(clock.last());
+        dirty |= result?.mutated;
     }
 
     drop(guard);
-    let next_clock = Some(clock.last());
-    if next_clock != initial_clock {
-        dirty = true;
-    }
-    doc.clock = next_clock;
-    doc.last_synced_at = Some((deps.now)());
-    if dirty {
-        (deps.save)(doc).map_err(ScopeError::Persist)?;
-    }
-    Ok(CycleResult {
-        profile: doc.profile.is_some(),
-    })
+    Ok(dirty || doc.clock != initial_clock)
 }
 
 /// Links the phone's spaces to the computer's: Personal to its default space, its others by name or as new spaces

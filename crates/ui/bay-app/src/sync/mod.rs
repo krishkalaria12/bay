@@ -235,7 +235,6 @@ impl HttpClient for EngineHttp {
             "headers": request.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
             "binary": true,
         });
-        let upload = (request.method == "PUT").then(|| request.body.as_ref().map_or(0, Vec::len));
         if let Some(body) = &request.body {
             spec["bodyBase64"] =
                 Value::String(base64::engine::general_purpose::STANDARD.encode(body));
@@ -248,10 +247,6 @@ impl HttpClient for EngineHttp {
         let (answer, answered) = oneshot::channel();
         if !on_main(&self.main, move |_, _| {
             if DISPATCH.accepts(ticket) && !answer.is_canceled() {
-                if let Some(bytes) = upload {
-                    crate::diagnostics::hit("sync_relay_puts");
-                    crate::diagnostics::add("sync_relay_put_bytes", bytes as u64);
-                }
                 crate::platform::net::request(&spec, move |reply| {
                     let _ = answer.send(reply);
                 });

@@ -15,14 +15,12 @@ import bay.app.Strings
 import bay.app.browser.BrowserModel
 import bay.app.browser.Panel
 import bay.app.browser.closeAllPages
-import bay.app.browser.inPrivate
 import bay.app.browser.openTab
 import bay.app.browser.refreshMounted
 import bay.app.browser.reviewHandoff
 import bay.app.browser.spaceSyncView
 import bay.app.welcome.DefaultBrowserStatus
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.ChoicePreview
 import bay.core.ClearChoice
 import bay.core.ClearKind
@@ -249,7 +247,6 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
     /** A result was tapped: a switch turns where it is, the rest is shown on its page, a row's sheet open there. */
     fun open(group: SettingsResultGroup, found: SettingsFound) {
         val row = found.row
-        count(BrowserAction.SETTINGS_FOUND)
         when (val kind = row.kind) {
             is RowKind.Page -> if (group.pages.isEmpty()) stack.show(settingsPath(kind.page)) else light(group.pages, row)
             is RowKind.Toggle -> tap(row)
@@ -305,7 +302,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
                 browser.reviewHandoff(action.spaceId, action.deviceId, action.url)
             }
             SettingsAction.SyncNow -> app.syncNow()
-            is SettingsAction.SetSyncType -> app.sync.setType(action.kind, action.on)
+            is SettingsAction.SetSyncType -> app.setSyncType(action.kind, action.on)
             SettingsAction.LeaveSync -> app.leave()
         }
     }
@@ -326,11 +323,6 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
     /** Takes back what the row said, when what it began was left. */
     fun forgetReport(row: String) {
         reports.removeAll { it.row == row }
-    }
-
-    /** Counts what was used, never while a private tab is behind Settings. */
-    fun count(action: BrowserAction) {
-        if (!browser.inPrivate) app.telemetry.browserAction(action, AppModel.now())
     }
 
     private fun openLink(url: String) {
@@ -364,7 +356,6 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
             val cleared = !left.cookies || runCatching { Engine.clearData(appContext, left.profiles) }.isSuccess
             browser.refreshMounted()
             report(row, if (cleared) RowStatus.DONE else RowStatus.FAILED)
-            if (cleared) count(BrowserAction.DATA_CLEARED)
         }
     }
 

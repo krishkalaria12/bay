@@ -10,91 +10,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// The host can only send a fixed action from a non-private context.
-#[derive(Debug, Clone, Copy, uniffi::Enum, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BrowserAction {
-    PreferencesImported,
-    PreferencesExported,
-    FindCase,
-    FindWord,
-    FindBoth,
-    FindDefault,
-    ReadingResumed,
-    OutlineJump,
-    NetworkSignIn,
-    RepairReload,
-    RepairBlocker,
-    RepairBoost,
-    RepairPermissions,
-    RepairDisplay,
-    RepairClear,
-    TranslationApplied,
-    TranslationWeb,
-    DownloadActive,
-    DownloadOpen,
-    DownloadAgain,
-    DownloadCancel,
-    SelectionOpen,
-    SelectionPreview,
-    EditUndone,
-    PreviewOpened,
-    PreviewPromoted,
-    PreviewDismissed,
-    PreviewBackground,
-    CommandRun,
-    SiteSearchUsed,
-    RemoteTabOpened,
-    RemoteTabSwitched,
-    RemoteTabCopied,
-    RemoteTabResumed,
-    TabJump,
-    RecentTabPicked,
-    FolderPreview,
-    DownloadCue,
-    TabGroupEdit,
-    TabPaired,
-    TabBatchEdit,
-    PinDrop,
-    PinFolderMissing,
-    PinHome,
-    SpaceOverview,
-    SpaceMove,
-    SpaceRoute,
-    SpaceExport,
-    SpaceImport,
-    PreviewParked,
-    PreviewResumed,
-    TabSleep,
-    TabWake,
-    TabKeepAwake,
-    RendererRecovered,
-    RendererStopped,
-    BackgroundLoad,
-    ScrollCorrected,
-    MarkdownOpened,
-    ElementHidden,
-    ElementLayout,
-    WallpaperColor,
-    WallpaperGrain,
-    AddressEdit,
-    NewTabSearch,
-    AddressDismissed,
-    TabsLift,
-    TabsTap,
-    SearchPinOpened,
-    SpaceTap,
-    SpaceSwipe,
-    SpaceHold,
-    MenuMore,
-    CardUndo,
-    SettingsFound,
-    DataCleared,
-    StartRecent,
-    EssentialAdded,
-    ListUndo,
-}
-
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum PhoneFault {
     IosCrash,
@@ -159,19 +74,6 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 impl PhoneTelemetry {
-    pub(crate) fn sync_records_skipped(&self, kind: &'static str, count: usize, now_ms: i64) {
-        let mut state = self.lock();
-        if count > 0 && state.client.saved.sharing {
-            let now = now_ms as f64;
-            state.client.record(
-                "sync_records_skipped",
-                json!({"kind":kind,"count":count}),
-                random_id(now),
-                now,
-            );
-        }
-    }
-
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -287,12 +189,6 @@ impl PhoneTelemetry {
         client.saved.crash_cursor = now;
         if on {
             client.start_session(random_id(now), now);
-            client.record(
-                "sharing_turned_on",
-                json!({"source":"settings"}),
-                random_id(now),
-                now,
-            );
         }
         if !self.save(client, now) && on {
             client.set_sharing(false, String::new(), now);
@@ -355,74 +251,6 @@ impl PhoneTelemetry {
         if cursor != client.saved.crash_cursor {
             self.save(client, now_ms as f64);
         }
-    }
-
-    pub fn browser_action(&self, action: BrowserAction, now_ms: i64) {
-        let mut state = self.lock();
-        if !state.client.saved.sharing {
-            return;
-        }
-        let now = now_ms as f64;
-        state.client.record(
-            "browser_action",
-            json!({"action": action}),
-            random_id(now),
-            now,
-        );
-    }
-
-    /// Mobile hosts supply the clock. Only these fixed categories and the registry's
-    /// allowed outcome values can enter the consented queue.
-    pub fn record_feature_outcome(&self, event: &str, outcome: &str, now_ms: i64) {
-        if !matches!(
-            event,
-            "widget_open_result"
-                | "space_copy_result"
-                | "translation_rule_result"
-                | "highlight_jump_result"
-                | "download_activity_result"
-                | "lookup_intent_result"
-                | "source_compare_result"
-        ) {
-            return;
-        }
-        let mut state = self.lock();
-        if state.client.saved.sharing {
-            let now = now_ms as f64;
-            state
-                .client
-                .record(event, json!({"outcome": outcome}), random_id(now), now);
-        }
-    }
-
-    /// Counts successful subscriptions without the feed or Space identity.
-    pub fn feed_subscribed(&self, now_ms: i64) {
-        let mut state = self.lock();
-        if !state.client.saved.sharing {
-            return;
-        }
-        let now = now_ms as f64;
-        state.client.record(
-            "usage_counts",
-            json!({"feeds_subscribed": 1}),
-            random_id(now),
-            now,
-        );
-    }
-
-    /// Count only normal tabs actually recovered by Undo. The host supplies no page data.
-    pub fn tabs_reopened(&self, count: u32, now_ms: i64) {
-        let mut state = self.lock();
-        if count == 0 || !state.client.saved.sharing {
-            return;
-        }
-        let now = now_ms as f64;
-        state.client.record(
-            "usage_counts",
-            json!({"tabs_reopened": count}),
-            random_id(now),
-            now,
-        );
     }
 
     /// Called on foreground entry and every half minute while active. Never hold the lock
@@ -530,7 +358,16 @@ mod tests {
                 let dir = tempfile::tempdir().unwrap();
                 let mut phone = open(dir.path(), platform, true);
                 assert!(phone.set_sharing(true, START));
-                phone.browser_action(BrowserAction::SelectionOpen, START + 1);
+                let report = |at_ms, duration| PhoneDiagnostic {
+                    fault: match platform {
+                        SettingsPlatform::Ios => PhoneFault::IosHang,
+                        SettingsPlatform::Android => PhoneFault::AndroidAnr,
+                    },
+                    since_ms: at_ms,
+                    at_ms,
+                    duration_ms: Some(duration),
+                };
+                phone.diagnostics(vec![report(START + 1, 1234)], START + 1);
                 assert_eq!(phone.set_daily_count(daily, START + 2), daily);
                 assert!(!phone.set_sharing(false, START + 3));
                 if reopen {
@@ -539,9 +376,9 @@ mod tests {
                 }
                 assert!(!phone.sharing());
                 assert_eq!(phone.daily_count(), daily);
-                phone.browser_action(BrowserAction::FindCase, START + 4);
+                phone.diagnostics(vec![report(START + 4, 5678)], START + 4);
                 assert_eq!(phone.set_sharing(sharing, START + 5), sharing);
-                phone.browser_action(BrowserAction::NetworkSignIn, START + 6);
+                phone.diagnostics(vec![report(START + 6, 4321)], START + 6);
 
                 let sink = Arc::new(Sink::default());
                 pollster::block_on(phone.tick(sink.clone(), START + 600_000));
@@ -552,25 +389,34 @@ mod tests {
                     "{platform:?} {mask}"
                 );
                 let mut sent_daily = false;
-                let mut sent_action = false;
+                let mut sent_freeze = false;
                 for request in requests.iter() {
                     let body = std::str::from_utf8(request.body.as_ref().unwrap()).unwrap();
-                    assert!(!body.contains("selection_open") && !body.contains("find_case"));
+                    let payload: Value = serde_json::from_str(body).unwrap();
+                    let records = payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
+                        .as_array()
+                        .unwrap();
+                    assert_eq!(records.len(), 1);
                     if body.contains("daily_active") {
                         assert!(!body.contains("distinct_id") && !body.contains("$session_id"));
-                        assert!(
-                            !body.contains("browser_action") && !body.contains("sharing_turned_on")
-                        );
+                        assert!(!body.contains("app_freeze"));
                         sent_daily = true;
                     } else {
+                        assert_eq!(records[0]["body"]["stringValue"], "app_freeze");
                         assert!(
-                            body.contains("sharing_turned_on") && body.contains("network_sign_in")
+                            records[0]["attributes"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|a| {
+                                    a["key"] == "freeze_ms" && a["value"]["intValue"] == "4321"
+                                })
                         );
-                        sent_action = true;
+                        sent_freeze = true;
                     }
                 }
                 assert_eq!(
-                    (sent_daily, sent_action),
+                    (sent_daily, sent_freeze),
                     (daily, sharing),
                     "{platform:?} {mask}"
                 );
@@ -597,93 +443,6 @@ mod tests {
         assert_eq!(sink.0.lock().unwrap().len(), 1);
         fs::write(dir.path().join(DAILY_DOC), "{").unwrap();
         assert!(!open(dir.path(), SettingsPlatform::Ios, true).daily_count());
-    }
-
-    #[test]
-    fn phone_feature_outcomes_are_consent_gated_and_closed_to_arbitrary_text() {
-        let dir = tempfile::tempdir().unwrap();
-        let phone = open(dir.path(), SettingsPlatform::Ios, true);
-        phone.record_feature_outcome("widget_open_result", "resumed", START + 1);
-        assert_eq!(phone.lock().client.queued(), 0);
-        assert!(phone.set_sharing(true, START + 2));
-        let before = phone.lock().client.queued();
-        phone.record_feature_outcome("widget_open_result", "not a category", START + 3);
-        phone.record_feature_outcome("pin_shortcut_result", "focused", START + 4);
-        assert_eq!(phone.lock().client.queued(), before);
-        phone.record_feature_outcome("widget_open_result", "resumed", START + 5);
-        assert_eq!(phone.lock().client.queued(), before + 1);
-    }
-
-    #[test]
-    fn browser_actions_require_consent_and_use_the_registered_enum() {
-        let dir = tempfile::tempdir().unwrap();
-        let phone = open(dir.path(), SettingsPlatform::Ios, true);
-        phone.browser_action(BrowserAction::SelectionOpen, START + 1);
-        assert_eq!(phone.lock().client.queued(), 0);
-        assert!(phone.set_sharing(true, START + 2));
-        let before = phone.lock().client.queued();
-        phone.browser_action(BrowserAction::SelectionOpen, START + 3);
-        phone.browser_action(BrowserAction::NetworkSignIn, START + 3);
-        assert_eq!(phone.lock().client.queued(), before + 2);
-        phone.browser_action(BrowserAction::TranslationApplied, START + 3);
-        phone.browser_action(BrowserAction::TranslationWeb, START + 3);
-        assert_eq!(phone.lock().client.queued(), before + 4);
-        assert!(!phone.set_sharing(false, START + 4));
-        phone.browser_action(BrowserAction::RepairDisplay, START + 5);
-        assert_eq!(phone.lock().client.queued(), 0);
-    }
-
-    #[test]
-    fn the_phone_counts_are_registered() {
-        let registered = &bay_telemetry::sanitize::REGISTRY["events"]["browser_action"]["fields"];
-        let registered = registered["action"].as_array().unwrap();
-        for action in [
-            BrowserAction::AddressEdit,
-            BrowserAction::NewTabSearch,
-            BrowserAction::AddressDismissed,
-            BrowserAction::TabsLift,
-            BrowserAction::TabsTap,
-            BrowserAction::SearchPinOpened,
-            BrowserAction::SpaceTap,
-            BrowserAction::SpaceSwipe,
-            BrowserAction::SpaceHold,
-            BrowserAction::MenuMore,
-            BrowserAction::CardUndo,
-            BrowserAction::SettingsFound,
-            BrowserAction::DataCleared,
-            BrowserAction::StartRecent,
-            BrowserAction::EssentialAdded,
-            BrowserAction::ListUndo,
-        ] {
-            let name = serde_json::to_value(action).unwrap();
-            assert!(registered.contains(&name), "{name}");
-        }
-    }
-
-    #[test]
-    fn skipped_records_require_consent() {
-        let dir = tempfile::tempdir().unwrap();
-        let phone = open(dir.path(), SettingsPlatform::Android, true);
-        phone.sync_records_skipped("history", 1, START + 1);
-        assert_eq!(phone.lock().client.queued(), 0);
-        assert!(phone.set_sharing(true, START + 2));
-        let before = phone.lock().client.queued();
-        phone.sync_records_skipped("bookmarks", 2, START + 3);
-        assert_eq!(phone.lock().client.queued(), before + 1);
-    }
-
-    #[test]
-    fn tab_undo_counts_only_successful_restores_with_consent() {
-        let dir = tempfile::tempdir().unwrap();
-        let phone = open(dir.path(), SettingsPlatform::Android, true);
-        phone.tabs_reopened(2, START + 1);
-        assert_eq!(phone.lock().client.queued(), 0);
-        assert!(phone.set_sharing(true, START + 2));
-        let before = phone.lock().client.queued();
-        phone.tabs_reopened(0, START + 3);
-        assert_eq!(phone.lock().client.queued(), before);
-        phone.tabs_reopened(2, START + 4);
-        assert_eq!(phone.lock().client.queued(), before + 1);
     }
 
     #[test]
@@ -716,12 +475,12 @@ mod tests {
         assert!(phone.set_sharing(true, START + 2));
         phone.diagnostics(reports.clone(), START + 10);
         phone.diagnostics(reports.clone(), START + 10);
-        assert_eq!(phone.lock().client.queued(), 3);
+        assert_eq!(phone.lock().client.queued(), 2);
         drop(phone);
 
         let phone = open(dir.path(), SettingsPlatform::Ios, true);
         phone.diagnostics(reports, START + 10);
-        assert_eq!(phone.lock().client.queued(), 4);
+        assert_eq!(phone.lock().client.queued(), 3);
         let sink = Arc::new(Sink::default());
         pollster::block_on(phone.tick(sink.clone(), START + 60_000));
         let requests = sink.0.lock().unwrap();

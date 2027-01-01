@@ -535,11 +535,6 @@ impl CommandBar {
                     .flex_1()
                     .min_w_0()
                     .text_color(ink(r.text))
-                    .capture_action(cx.listener(
-                        |this, _: &bay_widgets::text_input::Backspace, window, cx| {
-                            this.record_rejection(window, cx);
-                        },
-                    ))
                     .child(self.field.clone()),
             )
             .when_some(offer, |d, scope| {

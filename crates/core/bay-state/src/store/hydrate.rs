@@ -39,9 +39,81 @@ struct SessionRef<'a> {
     closed_windows: Vec<&'a crate::model::ClosedWindow>,
     closed_groups: Vec<&'a crate::model::ClosedGroup>,
     deleted_groups: Vec<&'a crate::model::ClosedGroup>,
-    cleaned_tabs: Vec<&'a crate::model::ClosedTab>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archive_slot: Option<super::ArchiveSlot>,
     #[serde(flatten)]
     extra: &'a crate::model::Extra,
+}
+
+/// The page-supplied fields of open tabs in the last write. The order is the
+/// document's. IDs and ordering stay in the comparison, even when tabs move.
+#[derive(Default)]
+pub struct PageLabels {
+    labels: Vec<(String, Option<String>)>,
+    activity: u64,
+}
+
+impl PageLabels {
+    // Selection and pending navigations don't appear in the saved JSON.
+    fn activity(b: &Browser) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        for id in b.windows.keys() {
+            b.selection.get(id).hash(&mut hash);
+        }
+        for tab in b.tabs.values() {
+            tab.navigation
+                .as_ref()
+                .map(|n| (&n.url, n.seq, n.user_initiated))
+                .hash(&mut hash);
+        }
+        hash.finish()
+    }
+
+    pub fn remember(&mut self, b: &Browser) {
+        self.activity = Self::activity(b);
+        let mut count = 0;
+        for (index, tab) in b.saved_tabs().enumerate() {
+            if let Some((title, icon)) = self.labels.get_mut(index) {
+                title.clone_from(&tab.title);
+                icon.clone_from(&tab.favicon);
+            } else {
+                self.labels.push((tab.title.clone(), tab.favicon.clone()));
+            }
+            count = index + 1;
+        }
+        self.labels.truncate(count);
+    }
+
+    /// Recreate the previous document only if a page label changed. Every other
+    /// field, including unknown fields and custom names, comes from the current store.
+    pub fn with_previous_labels(
+        &self,
+        b: &Browser,
+    ) -> Result<Option<String>, crate::DocumentError> {
+        if !b
+            .saved_tabs()
+            .zip(&self.labels)
+            .any(|(tab, (title, icon))| tab.title != *title || tab.favicon != *icon)
+            || Self::activity(b) != self.activity
+        {
+            return Ok(None);
+        }
+        let mut view = b.session_ref();
+        if view.tabs.len() != self.labels.len() {
+            return Ok(None);
+        }
+        for (tab, (title, icon)) in view.tabs.iter_mut().zip(&self.labels) {
+            if tab.title != *title || tab.favicon != *icon {
+                let tab = tab.to_mut();
+                tab.title.clone_from(title);
+                tab.favicon.clone_from(icon);
+            }
+        }
+        serde_json::to_string(&view)
+            .map(Some)
+            .map_err(|source| crate::DocumentError::unreadable(crate::session::SESSION, source))
+    }
 }
 
 /// The space a first launch has: Personal, in Bay's own colours.
@@ -100,6 +172,7 @@ fn empty_session() -> Session {
         closed_groups: Vec::new(),
         deleted_groups: Vec::new(),
         cleaned_tabs: Vec::new(),
+        archive_slot: None,
         extra: Default::default(),
     }
 }
@@ -379,12 +452,7 @@ impl Browser {
         self.closed_windows = data.closed_windows;
         self.closed_groups = data.closed_groups;
         self.deleted_groups = deleted_groups;
-        // Older builds saved private windows' cleaned tabs; drop them.
-        self.cleaned_tabs = data
-            .cleaned_tabs
-            .into_iter()
-            .filter(|c| !is_incognito_space(&c.tab.space_id))
-            .collect();
+        self.cleaned_tabs = super::Archive::inline(data.cleaned_tabs);
         self.selection.clear();
         self.window_ui.clear();
         self.ui = Ui {
@@ -431,6 +499,17 @@ impl Browser {
         }
     }
 
+    fn saved_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs.values().filter(|t| {
+            !is_incognito_space(&t.space_id)
+                && !self
+                    .windows
+                    .get(&t.window_id)
+                    .is_some_and(BrowserWindow::is_small)
+                && t.peek_of.is_none()
+        })
+    }
+
     /// The session to save: no private window, Little Bay or peek, nothing of a private window's.
     fn session_ref(&self) -> SessionRef<'_> {
         let windows: Vec<&BrowserWindow> = self
@@ -440,16 +519,7 @@ impl Browser {
             .collect();
         let kept: HashSet<&str> = windows.iter().map(|w| w.id.as_str()).collect();
         let tabs: Vec<Cow<'_, Tab>> = self
-            .tabs
-            .values()
-            .filter(|t| {
-                !is_incognito_space(&t.space_id)
-                    && !self
-                        .windows
-                        .get(&t.window_id)
-                        .is_some_and(BrowserWindow::is_small)
-                    && t.peek_of.is_none()
-            })
+            .saved_tabs()
             .map(|t| {
                 if kept.contains(t.window_id.as_str()) {
                     Cow::Borrowed(t)
@@ -535,11 +605,7 @@ impl Browser {
                 .iter()
                 .filter(|c| c.tabs.iter().all(|t| public(&t.space_id)))
                 .collect(),
-            cleaned_tabs: self
-                .cleaned_tabs
-                .iter()
-                .filter(|c| public(&c.tab.space_id))
-                .collect(),
+            archive_slot: self.cleaned_tabs.next_slot(),
             windows,
             tabs,
             extra: &self.extra,
@@ -592,7 +658,13 @@ impl Browser {
             closed_windows: cloned(session.closed_windows),
             closed_groups: cloned(session.closed_groups),
             deleted_groups: cloned(session.deleted_groups),
-            cleaned_tabs: cloned(session.cleaned_tabs),
+            cleaned_tabs: self
+                .cleaned_tabs
+                .iter()
+                .filter(|e| !is_incognito_space(&e.tab.space_id))
+                .cloned()
+                .collect(),
+            archive_slot: None,
             extra: session.extra.clone(),
         }
     }

@@ -6,6 +6,7 @@
 //! order, so every "the first group holding this tab" finds the same group.
 
 pub mod adaptive_dark;
+mod archive;
 mod bookmarks;
 mod downloads;
 mod engines;
@@ -51,6 +52,7 @@ use crate::model::{
 };
 use crate::session::Session;
 
+pub use archive::{Archive, ArchiveSlot};
 pub use bay_core::portable_space::MAX_SPLIT_PANES;
 pub use bookmarks::{
     BookmarkDraft, BookmarkNode, BookmarkUndo, Bookmarks, RemovedBookmarks, Roots,
@@ -66,7 +68,7 @@ pub use history::{
     HistoryChange, HistoryEntry, HistoryRow, MAX_HISTORY, MAX_VISIT_TIMES, shown_in_history,
     without_visits_since,
 };
-pub use hydrate::{HydrateData, default_space};
+pub use hydrate::{HydrateData, PageLabels, default_space};
 pub use link_rules::{
     ExternalLinkRule, LinkDestination, LinkMatchType, matching_link_rule,
     normalize_external_link_rules, normalize_link_destination, validate_link_pattern,
@@ -427,7 +429,7 @@ pub struct Browser {
     pub closed_windows: Vec<ClosedWindow>,
     pub closed_groups: Vec<ClosedGroup>,
     pub deleted_groups: Vec<ClosedGroup>,
-    pub cleaned_tabs: Vec<ClosedTab>,
+    pub cleaned_tabs: Archive,
     /// The engine's history, as the app shows it, by engine profile. Never saved.
     history: HashMap<String, history::ProfileHistory>,
     pub bookmarks: Bookmarks,
@@ -449,8 +451,6 @@ pub struct Browser {
     undo_depth: u32,
     /// Each window's selected tabs.
     pub selection: HashMap<String, Vec<String>>,
-    /// Regular tabs left waiting because one action opened many (`opening_together`), since launch. Not saved.
-    pub tabs_held_back: u64,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
     /// Live peeks by parent tab ID. Reopen history stays per window.
@@ -469,7 +469,7 @@ pub struct Browser {
     /// The session's fields this build doesn't model.
     pub extra: Extra,
     /// Opened by use since launch; only grows. Never saved.
-    opened: Tally,
+    opened: usize,
     env: Env,
 }
 
@@ -508,7 +508,7 @@ impl Browser {
             closed_windows: Vec::new(),
             closed_groups: Vec::new(),
             deleted_groups: Vec::new(),
-            cleaned_tabs: Vec::new(),
+            cleaned_tabs: Archive::default(),
             history: HashMap::new(),
             bookmarks: Bookmarks::default(),
             bookmarks_ready: HashSet::new(),
@@ -522,7 +522,6 @@ impl Browser {
             sidebar_undo: HashMap::new(),
             undo_depth: 0,
             selection: HashMap::new(),
-            tabs_held_back: 0,
             ui: Ui::default(),
             window_ui: HashMap::new(),
             peeks: HashMap::new(),
@@ -533,7 +532,7 @@ impl Browser {
             removed_downloads: Vec::new(),
             app_dark: true,
             extra: Extra::new(),
-            opened: Tally::default(),
+            opened: 0,
             env: Env {
                 clock,
                 launch,
@@ -547,9 +546,9 @@ impl Browser {
         browser
     }
 
-    /// The tabs, windows and spaces opened by use since launch. A restored session, synced and imported tabs, moves
+    /// The regular tabs opened by use since launch. A restored session, synced and imported tabs, moves
     /// and the blank tab Bay puts in an emptied window aren't in it.
-    pub fn opened(&self) -> Tally {
+    pub fn opened_tabs(&self) -> usize {
         self.opened
     }
 
@@ -566,7 +565,7 @@ impl Browser {
         }
     }
 
-    /// Makes a change whose new tabs, windows and spaces aren't in `opened`.
+    /// Makes a change whose new tabs aren't in `opened`.
     pub fn uncounted<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
         let opened = self.opened;
         let result = change(self);

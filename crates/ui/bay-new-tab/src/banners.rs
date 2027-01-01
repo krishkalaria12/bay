@@ -1,6 +1,6 @@
 //! New Tab's diagnostics request and default-browser trial check-in.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use bay_host::HostExt;
@@ -28,15 +28,6 @@ struct State {
 #[derive(Default)]
 struct Banners(HashMap<(String, bool), State>);
 impl Global for Banners {}
-
-/// Count each tab only once across repaints. No tab identifiers are persisted.
-#[derive(Default)]
-struct AskTabs(HashSet<String>);
-impl Global for AskTabs {}
-
-pub fn ask_shown_tabs(cx: &App) -> usize {
-    cx.try_global::<AskTabs>().map_or(0, |shown| shown.0.len())
-}
 
 fn state(window: &str, check_in: bool, cx: &mut App) -> State {
     *cx.default_global::<Banners>()
@@ -98,7 +89,7 @@ fn leave(
                     host.run_command(&window, "sendFeedback", cx);
                 }
             } else if let Some(share) = share {
-                host.set_sharing(share, "ask", cx);
+                host.set_sharing(share, cx);
             } else {
                 host.dismiss_ask(cx);
             }
@@ -180,7 +171,6 @@ fn check_in_body(view: &NewTab, roles: &Roles) -> Div {
             Button::new(command, label, roles)
                 .kind(ButtonKind::Plain)
                 .on_click(move |_, _, cx| {
-                    host.finished(host.sharing_period(), bay_host::FeatureOutcome::CheckInHelp);
                     super::cards::dismiss_check_in(cx);
                     if command == "sitePermissions" {
                         host.open_settings(Some(command), None, cx);
@@ -271,12 +261,6 @@ fn telemetry_body(view: &NewTab, roles: &Roles) -> Div {
 }
 
 pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> AnyElement {
-    if !check_in
-        && ask_shown_tabs(cx) < 1000
-        && let Some(tab) = view.host.store(cx).active_tab_id(view.id, None)
-    {
-        cx.default_global::<AskTabs>().0.insert(tab);
-    }
     let s = state(view.id, check_in, cx);
     let id = if check_in { "check-in" } else { "telemetry" };
     let opacity = motion::timing(
@@ -415,10 +399,6 @@ pub(super) fn start_row(
                         if bay_runtime::new_tab::previous_work(b, &w).as_ref() == Some(&id) {
                             b.close_panel(&w);
                             b.activate(&id, Some(&w));
-                            host.finished(
-                                host.sharing_period(),
-                                bay_host::FeatureOutcome::PreviousWorkOpened,
-                            );
                         }
                     });
                 },

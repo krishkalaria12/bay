@@ -98,6 +98,11 @@ pub enum RelayError {
 }
 
 impl RelayError {
+    /// A full chain also returns 413. No file can make progress until space is freed.
+    pub fn file_too_big(&self) -> bool {
+        matches!(self, Self::Refused { status: 413, code } if code != "full")
+    }
+
     pub fn status(&self) -> u16 {
         match self {
             Self::Offline => 0,

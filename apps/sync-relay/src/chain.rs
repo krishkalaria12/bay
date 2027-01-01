@@ -11,11 +11,8 @@ use serde::Deserialize;
 use serde_json::json;
 use worker::*;
 
-use crate::protocol::{self, Ids};
+use crate::protocol::{self, Ids, MAX_FILE};
 use crate::util;
-
-/// A file larger than this isn't a sync file: snapshots of 90 days of history stay well under it.
-pub const MAX_FILE: usize = 8 * 1024 * 1024;
 
 /// A chain larger than this is full: a person's bookmarks, history and tabs, many times over.
 pub const MAX_CHAIN: i64 = 512 * 1024 * 1024;

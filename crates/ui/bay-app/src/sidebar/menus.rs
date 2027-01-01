@@ -1216,10 +1216,6 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
                         .iter()
                         .any(|t| t == id)
                 {
-                    crate::telemetry::record(
-                        "browser_action",
-                        serde_json::json!({"action":"reading_resumed"}),
-                    );
                     update_store(shell, cx, |b| b.activate(id, Some(window_id)));
                 }
                 return;

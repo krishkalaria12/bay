@@ -254,7 +254,7 @@ impl DownloadsPanel {
 
     /// Runs an action on the selected download that has no menu to say how it went.
     fn run(&mut self, d: &Download, choice: &str, cx: &mut Context<Self>) {
-        download::run_in_list(&self.host, &self.window_id, d, choice, Place::Panel, cx);
+        download::run_in_list(&self.host, &self.window_id, d, choice, cx);
     }
 
     fn open_folder(&mut self, cx: &mut Context<Self>) {

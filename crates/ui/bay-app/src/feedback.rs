@@ -97,7 +97,6 @@ pub fn open(view: &mut SettingsWindow, window: &mut Window, cx: &mut Cx) {
         retry: None,
         sent: None,
     });
-    telemetry::record("report_sheet_opened", json!({}));
     cx.notify();
 }
 
@@ -130,7 +129,6 @@ pub fn dismiss(view: &mut SettingsWindow, cx: &mut Cx) -> bool {
 
 pub fn export(cx: &mut App) {
     let source = telemetry::local_copy_dir();
-    let epoch = telemetry::choice_epoch();
     let task = cx.background_executor().spawn(async move {
         let dir = std::env::var_os("BAY_DOWNLOADS_DIR")
             .map(PathBuf::from)
@@ -151,9 +149,6 @@ pub fn export(cx: &mut App) {
         let result = task.await;
         cx.update(|cx| match result {
             Ok(path) => {
-                if telemetry::choice_epoch() == epoch {
-                    telemetry::record("local_copy_exported", json!({"format":"zip"}));
-                }
                 bay_platform::files::perform(
                     bay_platform::files::FileAction::Reveal,
                     &path.to_string_lossy(),
@@ -358,7 +353,6 @@ fn submit(view: &mut SettingsWindow, cx: &mut Cx) {
         if let Err(error) = report.validate() {
             draft.status = Some(error);
             draft.blocked = true;
-            telemetry::record("report_send_blocked", json!({}));
             cx.notify();
             return;
         }
@@ -385,25 +379,22 @@ fn submit(view: &mut SettingsWindow, cx: &mut Cx) {
             if telemetry::choice_epoch() != job.epoch {
                 return;
             }
-            match &result {
-                Ok(reference) => {
-                    if job.report.watch {
-                        telemetry::start_watch(reference, cx);
-                    }
-                    let bytes = job.files.iter().map(|f| f.meta.bytes).sum::<u64>();
-                    telemetry::record(
-                        "report_sent",
-                        json!({
-                            "kind":job.report.kind,
-                            "attachments":job.files.len(),
-                            "bytes":bytes,
-                            "upload_ms":elapsed,
-                            "retries":job.retries,
-                            "watch":job.report.watch
-                        }),
-                    );
+            if let Ok(reference) = &result {
+                if job.report.watch {
+                    telemetry::start_watch(reference, cx);
                 }
-                Err(error) => telemetry::record("report_failed", json!({"error_class":error})),
+                let bytes = job.files.iter().map(|f| f.meta.bytes).sum::<u64>();
+                telemetry::record(
+                    "report_sent",
+                    json!({
+                        "kind":job.report.kind,
+                        "attachments":job.files.len(),
+                        "bytes":bytes,
+                        "upload_ms":elapsed,
+                        "retries":job.retries,
+                        "watch":job.report.watch
+                    }),
+                );
             }
         });
         let _ = this.update(cx, |view, cx| {

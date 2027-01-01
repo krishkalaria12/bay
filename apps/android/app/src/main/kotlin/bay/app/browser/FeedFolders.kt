@@ -123,7 +123,6 @@ internal class FeedList(private val app: AppModel, private val space: String) {
     /** Whether there was a feed to follow at `address`. */
     fun subscribe(address: String): Boolean {
         if (app.store.subscribeFeed(space, address, AppModel.now()) == null) return false
-        app.telemetry.feedSubscribed(AppModel.now())
         adding = false
         reload()
         return true

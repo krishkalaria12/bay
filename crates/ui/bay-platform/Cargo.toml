@@ -62,3 +62,8 @@ chromium-host-tests = ["bay-engine/chromium-host-tests"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "loading_pill"
+harness = false
+required-features = ["chromium-host-tests"]

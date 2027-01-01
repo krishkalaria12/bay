@@ -1498,6 +1498,13 @@ bool HostWindow::AttachPage(uint64_t view, uint64_t lease) {
   pages_[view] = lease;
   return true;
 }
+uint64_t HostWindow::SetLoadingPill(uint64_t view,
+                                    uint64_t lease,
+                                    const nncore_gpui_loading_pill* style) {
+  if (!composition_ || !pages_.contains(view))
+    return 0;
+  return composition_->SetLoadingPill(view, lease, style);
+}
 bool HostWindow::DetachPage(uint64_t view) {
   key_focus_.Invalidate();
   if (composition_)

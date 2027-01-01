@@ -1,7 +1,5 @@
 package bay.app.browser
 
-import bay.app.AppModel
-import bay.core.BrowserAction
 import bay.core.parseFindResult
 import bay.engine.FindDirection
 import bay.engine.findMatches
@@ -37,10 +35,7 @@ internal fun BrowserModel.jumpToHeading(outline: PageOutline, index: Int) {
     scope.launch {
         if (activeView !== view) return@launch
         val args = mapOf("token" to outline.token, "index" to index)
-        val jumped = runCatching { view.runScript(PageScript.PAGE_OUTLINE, args) }.getOrNull()
-        if (jumped == "true" && activeView === view && activeTab?.private == false) {
-            app.telemetry.browserAction(BrowserAction.OUTLINE_JUMP, AppModel.now())
-        }
+        runCatching { view.runScript(PageScript.PAGE_OUTLINE, args) }
     }
 }
 
@@ -53,7 +48,7 @@ internal fun BrowserModel.findChanged(query: String) {
 }
 
 internal fun BrowserModel.findOptions(matchCase: Boolean, wholeWords: Boolean) {
-    search(find?.copy(matchCase = matchCase, wholeWords = wholeWords, reportedMatch = false) ?: return)
+    search(find?.copy(matchCase = matchCase, wholeWords = wholeWords) ?: return)
 }
 
 internal fun BrowserModel.search(request: FindState, debounce: Boolean = false) {
@@ -73,17 +68,7 @@ internal fun BrowserModel.search(request: FindState, debounce: Boolean = false) 
         val count = result?.count ?: 0
         val index = result?.index
         if (!isActive || activeView !== view) return@launch
-        val report = index != null && !request.reportedMatch && activeTab?.private == false
-        if (report) {
-            val action = when {
-                request.matchCase && request.wholeWords -> BrowserAction.FIND_BOTH
-                request.matchCase -> BrowserAction.FIND_CASE
-                request.wholeWords -> BrowserAction.FIND_WORD
-                else -> BrowserAction.FIND_DEFAULT
-            }
-            app.telemetry.browserAction(action, AppModel.now())
-        }
-        find = request.copy(count = count, index = index, reportedMatch = request.reportedMatch || report)
+        find = request.copy(count = count, index = index)
     }
 }
 

@@ -9,12 +9,10 @@
 mod adapt;
 mod blocker;
 mod body;
-pub mod cookie_metrics;
 /// The C ABI the engines call; public so a crate that links this one (the mobile core, plan D16) exports it too.
 pub mod ffi;
 pub mod guard;
 mod html;
-pub mod metrics;
 mod modifiers;
 mod preprocess;
 mod removeparam;
@@ -24,7 +22,7 @@ pub use blocker::{
     Blocker, Check, FilterList, ListCounts, PageResources, RequestMatch, TRUSTED_SCRIPTLETS,
     content_blocking_rule_chunks, content_blocking_rules, load_cached,
 };
-pub use modifiers::{ResponseMatch, set_prune_diagnostics, take_max_prune_candidates};
+pub use modifiers::ResponseMatch;
 pub use preprocess::{Platform, preprocess, preprocess_for};
 pub use tracking::TrackingParams;
 

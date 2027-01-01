@@ -650,6 +650,27 @@ impl Browser {
 
     fn closed_entries(&self, ids: &[String], batch: &CleanupBatch) -> Vec<ClosedTab> {
         let now = JsNumber(self.now());
+        // Index each list once. As with position() and group_of(), the first match wins
+        // even if damaged data repeats an ID.
+        let mut lists: HashMap<String, HashMap<&str, usize>> = HashMap::new();
+        let mut place = |t: &Tab| {
+            let key = self.tab_list_key(t);
+            let places = lists.entry(key).or_insert_with_key(|key| {
+                let ids = self.list_ids(key);
+                let mut places = HashMap::with_capacity(ids.len());
+                for (at, id) in ids.iter().enumerate() {
+                    places.entry(id.as_str()).or_insert(at);
+                }
+                places
+            });
+            places.get(t.id.as_str()).copied().unwrap_or(0)
+        };
+        let mut groups = HashMap::new();
+        for group in self.groups.values() {
+            for id in &group.tab_ids {
+                groups.entry(id.as_str()).or_insert(group);
+            }
+        }
         ids.iter()
             .filter_map(|id| self.tabs.get(id))
             .map(|t| ClosedTab {
@@ -659,12 +680,8 @@ impl Browser {
                 tab: snapshot_tab(t),
                 tab_id: Some(t.id.clone()),
                 window_id: t.window_id.clone(),
-                index: JsNumber(
-                    self.list_of_tab(&t.id)
-                        .and_then(|l| l.tab_ids.iter().position(|x| *x == t.id))
-                        .unwrap_or(0) as f64,
-                ),
-                group: self.group_of(&t.id).map(|g| GroupRef {
+                index: JsNumber(place(t) as f64),
+                group: groups.get(t.id.as_str()).map(|g| GroupRef {
                     id: g.id.clone(),
                     name: g.name.clone(),
                     icon: g.icon.clone(),
@@ -748,14 +765,16 @@ impl Browser {
         };
         let entries = self.closed_entries(&ids, &batch);
         let private = self.windows.get(window_id).is_some_and(|w| w.incognito);
-        let archive = if private {
-            self.private_cleaned_tabs
+        let add = |archive: &mut Vec<ClosedTab>| retain_batches(archive, entries);
+        let committed = if private {
+            add(self
+                .private_cleaned_tabs
                 .entry(window_id.to_owned())
-                .or_default()
+                .or_default())
         } else {
-            &mut self.cleaned_tabs
+            self.cleaned_tabs.update(add)
         };
-        if !retain_batches(archive, entries) {
+        if !committed {
             return None;
         }
         self.close_quietly(&ids);

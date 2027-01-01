@@ -5,7 +5,6 @@ mod plugin_build;
 mod plugin_host;
 mod plugin_init;
 mod plugin_test;
-mod telemetry;
 use std::io::{IsTerminal, Read};
 
 use clap::{Args, Parser, Subcommand};
@@ -482,7 +481,6 @@ fn run(args: &[String]) -> i32 {
         return 0;
     };
 
-    let measurement = telemetry::Measurement::start(&command);
     let lease = bay_cli::lease::take_lease();
     let status = match command {
         #[cfg(target_os = "macos")]
@@ -611,15 +609,10 @@ fn run(args: &[String]) -> i32 {
         Command::Notes(args) => notes_cli::run_notes(args),
         Command::Events(args) => block_on(events_cli::run_events(args)),
         Command::Hooks(args) => block_on(hooks_daemon::run_hooks_cli(args)),
-        Command::Computer(args) => {
-            block_on(computer_cli::run_computer(args, telemetry::computer_action))
-        }
+        Command::Computer(args) => block_on(computer_cli::run_computer(args)),
     };
 
     lease.release();
-    if let Some(measurement) = measurement {
-        measurement.finish(status == 0);
-    }
     status
 }
 

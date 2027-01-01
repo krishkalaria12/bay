@@ -324,7 +324,6 @@ impl Browser {
             extra: Default::default(),
         };
         let id = space.id.clone();
-        self.opened.spaces += 1;
         let engine = engine_id_of(&space).to_owned();
         self.spaces.insert(id.clone(), space);
         self.space_order.push(id.clone());
@@ -461,7 +460,7 @@ impl Browser {
         }
         self.groups.retain(|_, g| g.space_id != id);
         self.closed_tabs.retain(|c| c.tab.space_id != id);
-        self.cleaned_tabs.retain(|c| c.tab.space_id != id);
+        self.cleaned_tabs.forget(|c| c.tab.space_id != id);
         self.closed_groups
             .retain(|c| c.tabs.iter().all(|t| t.space_id != id));
         self.deleted_groups
