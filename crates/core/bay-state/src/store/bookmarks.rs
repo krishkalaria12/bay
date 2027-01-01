@@ -334,6 +334,78 @@ impl Bookmarks {
         out
     }
 
+    /// Whether any folder ancestor of `id` (up to 64 levels, matching `ancestors`) is in `set`.
+    fn has_ancestor_in(&self, id: &str, set: &HashSet<&str>) -> bool {
+        let mut node = self.nodes.get(id);
+        for _ in 0..64 {
+            let Some(parent) = node
+                .and_then(BookmarkNode::parent_id)
+                .and_then(|p| self.nodes.get(p))
+            else {
+                break;
+            };
+            if !parent.is_folder() {
+                break;
+            }
+            if set.contains(parent.id()) {
+                return true;
+            }
+            node = Some(parent);
+        }
+        false
+    }
+
+    /// Whether `candidate_id` is `ancestor_id` or lies beneath it, in O(depth).
+    fn is_same_or_descendant(&self, ancestor_id: &str, candidate_id: &str) -> bool {
+        if ancestor_id == candidate_id {
+            return true;
+        }
+        if !self
+            .nodes
+            .get(ancestor_id)
+            .is_some_and(BookmarkNode::is_folder)
+        {
+            return false;
+        }
+        let mut cur = self.nodes.get(candidate_id);
+        for _ in 0..self.nodes.len() {
+            let Some(parent_id) = cur.and_then(BookmarkNode::parent_id) else {
+                return false;
+            };
+            if parent_id == ancestor_id {
+                return true;
+            }
+            let Some(parent) = self.nodes.get(parent_id) else {
+                return false;
+            };
+            if !parent.is_folder() {
+                return false;
+            }
+            cur = Some(parent);
+        }
+        false
+    }
+
+    /// `id` and every folder ancestor above it, in O(depth).
+    fn ancestor_set<'a>(&'a self, id: &'a str) -> HashSet<&'a str> {
+        let mut set = HashSet::new();
+        set.insert(id);
+        let mut cur = self.nodes.get(id);
+        for _ in 0..self.nodes.len() {
+            let Some(parent_id) = cur.and_then(BookmarkNode::parent_id) else {
+                break;
+            };
+            let Some(parent) = self.nodes.get(parent_id) else {
+                break;
+            };
+            if !parent.is_folder() || !set.insert(parent.id()) {
+                break;
+            }
+            cur = Some(parent);
+        }
+        set
+    }
+
     /// The links in the folder and its folders, in order.
     pub fn folder_links(&self, folder_id: &str) -> Vec<&BookmarkNode> {
         self.folder_children(folder_id)
@@ -474,26 +546,109 @@ impl Browser {
         {
             return false;
         }
-        let Some(node) = self.bookmarks.nodes.get(id).cloned() else {
-            return false;
-        };
-        let Some(old_parent) = node.parent_id().map(str::to_owned) else {
-            return false;
-        };
-        if self
+        let Some(old_parent) = self
             .bookmarks
-            .subtree(&[id.to_owned()])
-            .iter()
-            .any(|n| n == parent_id)
-        {
+            .nodes
+            .get(id)
+            .and_then(BookmarkNode::parent_id)
+            .map(str::to_owned)
+        else {
+            return false;
+        };
+        if self.bookmarks.is_same_or_descendant(id, parent_id) {
             return false;
         }
-        if let Some(BookmarkNode::Folder { children, .. }) =
-            self.bookmarks.nodes.get_mut(&old_parent)
+        if old_parent != parent_id
+            && let Some(BookmarkNode::Folder { children, .. }) =
+                self.bookmarks.nodes.get_mut(&old_parent)
         {
             children.retain(|c| c != id);
         }
-        self.bookmarks.insert_child(node, parent_id, index);
+        if let Some(BookmarkNode::Folder { children, .. }) = self.bookmarks.nodes.get_mut(parent_id)
+        {
+            children.retain(|c| c != id);
+            let at = index.unwrap_or(children.len()).min(children.len());
+            children.insert(at, id.to_owned());
+        }
+        if let Some(node) = self.bookmarks.nodes.get_mut(id) {
+            node.set_parent(parent_id);
+        }
+        self.bookmarks.mark_changed();
+        true
+    }
+
+    /// Moves every eligible bookmark in `ids` into `parent_id` in order, placed before `before_id`
+    /// (or at the end when `before_id` is `None` or not among `parent_id`'s remaining children).
+    /// Returns whether any bookmark moved.
+    pub fn move_bookmarks_before(
+        &mut self,
+        ids: &[String],
+        parent_id: &str,
+        before_id: Option<&str>,
+    ) -> bool {
+        if ids.is_empty()
+            || !self
+                .bookmarks
+                .nodes
+                .get(parent_id)
+                .is_some_and(BookmarkNode::is_folder)
+        {
+            return false;
+        }
+        let (movable, old_parents) = {
+            let forbidden = self.bookmarks.ancestor_set(parent_id);
+            let mut seen: HashSet<&str> = HashSet::with_capacity(ids.len());
+            let mut movable: Vec<String> = Vec::with_capacity(ids.len());
+            let mut old_parents: HashSet<String> = HashSet::new();
+            // Keep the last occurrence of any duplicate id to match sequential `move_bookmark`.
+            for id in ids.iter().rev() {
+                if forbidden.contains(id.as_str()) {
+                    continue;
+                }
+                let Some(old_parent) = self
+                    .bookmarks
+                    .nodes
+                    .get(id)
+                    .and_then(BookmarkNode::parent_id)
+                else {
+                    continue;
+                };
+                if seen.insert(id.as_str()) {
+                    if old_parent != parent_id {
+                        old_parents.insert(old_parent.to_owned());
+                    }
+                    movable.push(id.clone());
+                }
+            }
+            movable.reverse();
+            (movable, old_parents)
+        };
+        if movable.is_empty() {
+            return false;
+        }
+        let moving_set: HashSet<&str> = movable.iter().map(String::as_str).collect();
+        for old_parent in &old_parents {
+            if let Some(BookmarkNode::Folder { children, .. }) =
+                self.bookmarks.nodes.get_mut(old_parent)
+            {
+                children.retain(|c| !moving_set.contains(c.as_str()));
+            }
+        }
+        if let Some(BookmarkNode::Folder { children, .. }) = self.bookmarks.nodes.get_mut(parent_id)
+        {
+            children.retain(|c| !moving_set.contains(c.as_str()));
+            let at = before_id
+                .and_then(|anchor| children.iter().position(|c| c == anchor))
+                .unwrap_or(children.len());
+            children.splice(at..at, movable.iter().cloned());
+        }
+        drop(moving_set);
+        for id in &movable {
+            if let Some(node) = self.bookmarks.nodes.get_mut(id) {
+                node.set_parent(parent_id);
+            }
+        }
+        self.bookmarks.mark_changed();
         true
     }
 
@@ -587,60 +742,188 @@ impl Browser {
 
     /// Removes the bookmarks (not the roots); what went and where, to put back.
     pub fn remove_bookmarks(&mut self, ids: &[String]) -> RemovedBookmarks {
-        let b = &self.bookmarks;
-        let removable: Vec<&String> = ids
-            .iter()
-            .filter(|id| b.nodes.get(*id).and_then(BookmarkNode::parent_id).is_some())
-            .collect();
-        let tops: Vec<String> = removable
-            .iter()
-            .filter(|id| {
-                !b.ancestors(id)
-                    .iter()
-                    .any(|a| removable.iter().any(|r| *r == a.id()))
-            })
-            .map(|id| (*id).clone())
-            .collect();
-        let places = tops
-            .iter()
-            .map(|id| {
-                let parent = b.nodes[id].parent_id().unwrap_or_default().to_owned();
-                let index = b
-                    .nodes
-                    .get(&parent)
-                    .and_then(|p| p.children().iter().position(|c| c == id))
-                    .unwrap_or(0);
-                (id.clone(), parent, index)
-            })
-            .collect();
-        let nodes = b
-            .subtree(&tops)
-            .iter()
-            .map(|id| b.nodes[id].clone())
-            .collect();
-        if !tops.is_empty() {
-            self.bookmarks.remove_tree(&tops, None);
+        let (places, subtree_ids, affected_parents) = {
+            let b = &self.bookmarks;
+            let mut removable_set: HashSet<&str> = HashSet::with_capacity(ids.len());
+            let mut removable: Vec<(&str, &str)> = Vec::with_capacity(ids.len());
+            let mut any_folder = false;
+            for id in ids {
+                if let Some(node) = b.nodes.get(id)
+                    && let Some(parent_id) = node.parent_id()
+                    && removable_set.insert(id.as_str())
+                {
+                    if node.is_folder() {
+                        any_folder = true;
+                    }
+                    removable.push((id.as_str(), parent_id));
+                }
+            }
+            if removable.is_empty() {
+                return RemovedBookmarks::default();
+            }
+            let tops: Vec<(&str, &str)> = if any_folder {
+                removable
+                    .into_iter()
+                    .filter(|(id, _)| !b.has_ancestor_in(id, &removable_set))
+                    .collect()
+            } else {
+                removable
+            };
+            let mut count_by_parent: IndexMap<&str, usize> = IndexMap::new();
+            for &(_, parent) in &tops {
+                *count_by_parent.entry(parent).or_default() += 1;
+            }
+            let top_set_owned;
+            let top_set: &HashSet<&str> = if any_folder {
+                top_set_owned = tops.iter().map(|&(id, _)| id).collect();
+                &top_set_owned
+            } else {
+                &removable_set
+            };
+            let mut index_of: HashMap<&str, usize> = HashMap::with_capacity(tops.len());
+            for (&parent_id, &expected) in &count_by_parent {
+                if let Some(parent) = b.nodes.get(parent_id) {
+                    let mut found = 0usize;
+                    for (idx, child) in parent.children().iter().enumerate() {
+                        if top_set.contains(child.as_str())
+                            && let std::collections::hash_map::Entry::Vacant(slot) =
+                                index_of.entry(child.as_str())
+                        {
+                            slot.insert(idx);
+                            found += 1;
+                            if found == expected {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            let places: Vec<(String, String, usize)> = tops
+                .iter()
+                .map(|&(id, parent)| {
+                    let index = index_of.get(id).copied().unwrap_or(0);
+                    (id.to_owned(), parent.to_owned(), index)
+                })
+                .collect();
+            let subtree_ids: Vec<String> = if any_folder {
+                let top_owned: Vec<String> = tops.iter().map(|&(id, _)| id.to_owned()).collect();
+                b.subtree(&top_owned)
+            } else {
+                Vec::new()
+            };
+            let affected_parents: Vec<String> =
+                count_by_parent.keys().map(|&p| p.to_owned()).collect();
+            (places, subtree_ids, affected_parents)
+        };
+        let top_set: HashSet<&str> = places.iter().map(|(id, _, _)| id.as_str()).collect();
+        for parent_id in &affected_parents {
+            if let Some(BookmarkNode::Folder { children, .. }) =
+                self.bookmarks.nodes.get_mut(parent_id)
+            {
+                children.retain(|c| !top_set.contains(c.as_str()));
+            }
         }
+        drop(top_set);
+
+        let subtree_len = if subtree_ids.is_empty() {
+            places.len()
+        } else {
+            subtree_ids.len()
+        };
+        let nodes = if subtree_len == 1 {
+            let only_id = if subtree_ids.is_empty() {
+                places[0].0.as_str()
+            } else {
+                subtree_ids[0].as_str()
+            };
+            self.bookmarks
+                .nodes
+                .shift_remove(only_id)
+                .into_iter()
+                .collect()
+        } else {
+            let mut slot_of: HashMap<&str, usize> = HashMap::with_capacity(subtree_len);
+            if subtree_ids.is_empty() {
+                for (i, (id, _, _)) in places.iter().enumerate() {
+                    slot_of.insert(id.as_str(), i);
+                }
+            } else {
+                for (i, id) in subtree_ids.iter().enumerate() {
+                    slot_of.entry(id.as_str()).or_insert(i);
+                }
+            }
+            let old_nodes = std::mem::take(&mut self.bookmarks.nodes);
+            let mut kept = IndexMap::with_capacity(old_nodes.len().saturating_sub(slot_of.len()));
+            let mut removed_nodes: Vec<Option<BookmarkNode>> = vec![None; subtree_len];
+            for (id, node) in old_nodes {
+                if let Some(&slot) = slot_of.get(id.as_str()) {
+                    removed_nodes[slot] = Some(node);
+                } else {
+                    kept.insert(id, node);
+                }
+            }
+            self.bookmarks.nodes = kept;
+            removed_nodes.into_iter().flatten().collect()
+        };
+        self.bookmarks.mark_changed();
         RemovedBookmarks { nodes, places }
     }
 
     pub fn restore_bookmarks(&mut self, removed: &RemovedBookmarks) {
+        self.bookmarks.nodes.reserve(removed.nodes.len());
         for n in &removed.nodes {
             self.bookmarks.nodes.insert(n.id().to_owned(), n.clone());
         }
-        let mut places = removed.places.clone();
-        places.sort_by_key(|(_, _, index)| *index);
-        for (id, parent, index) in places {
-            match self.bookmarks.nodes.get_mut(&parent) {
+        let mut by_parent: IndexMap<&str, Vec<(&str, usize)>> = IndexMap::new();
+        for (id, parent, index) in &removed.places {
+            by_parent
+                .entry(parent.as_str())
+                .or_default()
+                .push((id.as_str(), *index));
+        }
+        let mut orphans: Vec<&str> = Vec::new();
+        for (parent, mut entries) in by_parent {
+            entries.sort_by_key(|(_, index)| *index);
+            match self.bookmarks.nodes.get_mut(parent) {
                 Some(BookmarkNode::Folder { children, .. }) => {
-                    children.retain(|c| *c != id);
-                    let at = index.min(children.len());
-                    children.insert(at, id);
+                    let strictly_increasing = entries.windows(2).all(|w| w[0].1 < w[1].1);
+                    let mut entry_ids: HashSet<&str> = HashSet::with_capacity(entries.len());
+                    let all_unique = entries.iter().all(|(id, _)| entry_ids.insert(*id));
+                    let disjoint =
+                        all_unique && children.iter().all(|c| !entry_ids.contains(c.as_str()));
+                    if strictly_increasing && disjoint {
+                        let existing = std::mem::take(children);
+                        let mut merged = Vec::with_capacity(existing.len() + entries.len());
+                        let mut existing_iter = existing.into_iter();
+                        for (id, idx) in entries {
+                            while merged.len() < idx {
+                                let Some(next) = existing_iter.next() else {
+                                    break;
+                                };
+                                merged.push(next);
+                            }
+                            merged.push(id.to_owned());
+                        }
+                        merged.extend(existing_iter);
+                        *children = merged;
+                    } else {
+                        for (id, index) in entries {
+                            children.retain(|c| c != id);
+                            let at = index.min(children.len());
+                            children.insert(at, id.to_owned());
+                        }
+                    }
                 }
                 _ => {
-                    self.bookmarks.nodes.shift_remove(&id);
+                    orphans.extend(entries.into_iter().map(|(id, _)| id));
                 }
             }
+        }
+        if !orphans.is_empty() {
+            let orphan_set: HashSet<&str> = orphans.into_iter().collect();
+            self.bookmarks
+                .nodes
+                .retain(|id, _| !orphan_set.contains(id.as_str()));
         }
         if !removed.nodes.is_empty() || !removed.places.is_empty() {
             self.bookmarks.mark_changed();

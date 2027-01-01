@@ -71,19 +71,74 @@ enum BayEngineSnapshots {
 
 /// Tab state files (B6): WebKit's `interactionState` archived per tab id, in the caches directory, so a relaunch or a
 /// remounted tab gets its history, scroll position and form text back. Private tabs never write one.
-enum BayEngineTabStates {
-  static var directory: URL? {
+final class BayEngineTabStates {
+  static let shared = BayEngineTabStates {
     FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
       .appendingPathComponent("bay-engine-tab-states", isDirectory: true)
   }
 
+  private let directory: @Sendable () -> URL?
+  private let queue: DispatchQueue
+  private let lock = NSLock()
+  private var pending: [String: Save] = [:]
+
+  init(queue: DispatchQueue = DispatchQueue(label: "bay.tab-states", qos: .utility, autoreleaseFrequency: .workItem),
+       directory: @escaping @Sendable () -> URL?) {
+    self.queue = queue
+    self.directory = directory
+  }
+
+  private final class Save {
+    var state: Any
+    var profile: String
+
+    init(_ state: Any, _ profile: String) {
+      self.state = state
+      self.profile = profile
+    }
+  }
+
+  // Only the pending slots are shared. Never hold the lock while archiving or touching disk.
+  func save(_ state: Any, key: String, profile: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    if let save = pending[key] {
+      save.state = state
+      save.profile = profile
+      return
+    }
+    let save = Save(state, profile)
+    pending[key] = save
+    queue.async {
+      self.lock.lock()
+      if self.pending[key] === save { self.pending[key] = nil }
+      self.lock.unlock()
+      self.write(save.state, key: key, profile: save.profile)
+    }
+  }
+
+  // Freeze earlier saves in place. A later save must never move ahead of a read, removal or flush.
+  private func ordered(_ work: @escaping @Sendable () -> Void) {
+    lock.lock()
+    pending.removeAll()
+    queue.async(execute: work)
+    lock.unlock()
+  }
+
+  func flush() {
+    lock.lock()
+    pending.removeAll()
+    lock.unlock()
+    queue.sync {}
+  }
+
   /// Tab ids are the key; anything else is refused, so a key can never name a file outside the directory.
-  private static func isSafeKey(_ key: String) -> Bool {
+  private func isSafeKey(_ key: String) -> Bool {
     !key.isEmpty && key.count <= 120 && key.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
   }
 
-  private static func file(for key: String) -> URL? {
-    guard isSafeKey(key), let directory else { return nil }
+  private func file(for key: String) -> URL? {
+    guard isSafeKey(key), let directory = directory() else { return nil }
     return directory.appendingPathComponent("\(key).state")
   }
 
@@ -93,12 +148,13 @@ enum BayEngineTabStates {
     let interaction: Data
   }
 
-  static func discard(key: String) {
-    guard let file = file(for: key) else { return }
-    try? FileManager.default.removeItem(at: file)
+  func discard(key: String) {
+    ordered {
+      if let file = self.file(for: key) { try? FileManager.default.removeItem(at: file) }
+    }
   }
 
-  static func save(_ state: Any, key: String, profile: String) {
+  private func write(_ state: Any, key: String, profile: String) {
     guard let file = file(for: key) else { return }
     do {
       try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -111,19 +167,30 @@ enum BayEngineTabStates {
     }
   }
 
-  static func load(key: String, profile: String) -> Any? {
+  func load(key: String, profile: String, completion: @escaping (Any?) -> Void) {
+    ordered {
+      let state = self.read(key: key, profile: profile)
+      DispatchQueue.main.async { completion(state) }
+    }
+  }
+
+  private func read(key: String, profile: String) -> Any? {
     guard let file = file(for: key), let data = try? Data(contentsOf: file) else { return nil }
     // A pre-profile archive cannot prove ownership. The tab still opens its saved URL.
     guard let page = try? PropertyListDecoder().decode(SavedPage.self, from: data), page.profile == profile else {
-      discard(key: key)
+      try? FileManager.default.removeItem(at: file)
       return nil
     }
     return try? NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(page.interaction)
   }
 
   /// Deletes states whose tab ids aren't in `keep`. Recent files stay: their tab may not have been told yet.
-  static func prune(keeping keep: [String]) {
-    guard let directory else { return }
+  func prune(keeping keep: [String]) {
+    ordered { self.removeOldStates(keeping: keep) }
+  }
+
+  private func removeOldStates(keeping keep: [String]) {
+    guard let directory = directory() else { return }
     let names = Set(keep.filter(isSafeKey))
     let cutoff = Date().addingTimeInterval(-30)
     let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -133,9 +200,15 @@ enum BayEngineTabStates {
     }
   }
 
-  static func clear() throws {
-    if let directory, FileManager.default.fileExists(atPath: directory.path) {
-      try FileManager.default.removeItem(at: directory)
+  @MainActor func clear() async throws {
+    try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
+      ordered {
+        result.resume(with: Result {
+          if let directory = self.directory(), FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+          }
+        })
+      }
     }
   }
 }

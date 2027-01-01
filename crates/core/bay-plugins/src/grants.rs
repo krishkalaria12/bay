@@ -106,7 +106,12 @@ impl Approval {
     }
 
     pub fn matches(&self, package: &Package) -> bool {
-        *self == Self::new(package, self.source.clone())
+        self.id == package.manifest.id
+            && self.author == package.manifest.author
+            && self.manifest_version == package.manifest.manifest_version
+            && self.api_version == package.manifest.api_version
+            && self.package_sha256 == package.digest
+            && self.access == access(&package.manifest)
     }
 
     pub fn validate(&self, id: &str) -> bool {

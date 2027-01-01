@@ -13,11 +13,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import bay.app.AppModel
 import bay.app.Strings
 import bay.core.Action
 import bay.core.BookmarkFolderChoice
-import bay.core.BrowserAction
 import bay.core.ListedKind
 import bay.core.SettingsPage
 import bay.core.settingsPath
@@ -42,7 +40,7 @@ internal fun BrowserModel.removeListed(part: LibraryPart, ids: List<String>) {
     val removal = app.removeListed(kind, ids) ?: return
     val count = removal.count()
     showToast(if (count == 1u) strings.t("library.removedOne") else strings.t("library.removed", mapOf("count" to "$count")), strings.t("toast.undo")) {
-        if (app.undoRemoval(removal)) app.telemetry.browserAction(BrowserAction.LIST_UNDO, AppModel.now())
+        app.undoRemoval(removal)
     }
 }
 

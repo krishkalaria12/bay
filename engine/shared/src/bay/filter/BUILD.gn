@@ -13,6 +13,8 @@ source_set("filter") {
     "nn_cookie_filter.h",
     "nn_request_filter.cc",
     "nn_request_filter.h",
+    "nn_scriptlet_client.h",
+    "nn_scriptlet_filter.h",
   ]
   public_deps = [
     ":hooks",
@@ -25,6 +27,7 @@ source_set("filter") {
   deps = [
     "//base",
     "//chrome/common:version_header",
+    "//content/public/renderer",
     "//mojo/public/cpp/bindings",
     "//mojo/public/cpp/system",
     "//net",

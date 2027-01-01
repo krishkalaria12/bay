@@ -36,18 +36,6 @@ pub enum LaunchProblem {
     NotSaving(DocumentError),
 }
 
-/// How saves have gone since this was last asked.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SaveReport {
-    /// Timed writes held back because only page titles or icons changed.
-    pub page_saves_deferred: u64,
-    /// Writes that failed.
-    pub failed: u64,
-    /// Failures a later try made good.
-    pub recovered: u64,
-    pub archive_writes: u64,
-}
-
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Health {
     pub failures: u32,
@@ -92,7 +80,7 @@ struct Document {
     /// Failed writes in a row on the caller's thread, and when the next try is due.
     failures: u32,
     retry_at: Option<f64>,
-    report: SaveReport,
+    failed_writes: u64,
 }
 
 impl Saver {
@@ -109,10 +97,11 @@ impl Saver {
         }
         let error = match loaded {
             Ok(loaded) => {
+                let saver = Self::in_background(dir);
                 if loaded {
-                    crate::recovery::Preview::current(b).remember(&dir);
+                    saver.remember_on_launch(b);
                 }
-                return (Some(Self::in_background(dir)), None);
+                return (Some(saver), None);
             }
             Err(error) => error,
         };
@@ -161,11 +150,22 @@ impl Saver {
         saver
     }
 
+    fn remember_on_launch(&self, b: &Browser) {
+        let pending = crate::recovery::PendingPreview::capture(b);
+        if pending.is_empty() {
+            return;
+        }
+        match &self.session.writer {
+            Some(writer) => writer.remember(pending),
+            None => pending.into_preview().remember(&self.session.dir),
+        }
+    }
+
     pub fn writing_or_retrying(&self) -> bool {
         [&self.session, &self.downloads].iter().any(|doc| {
             doc.writer.as_ref().is_some_and(|writer| {
                 let queue = writer.lock();
-                queue.writing || queue.next.is_some()
+                queue.writing || queue.next.is_some() || queue.recovery.is_some()
             })
         })
     }
@@ -231,9 +231,9 @@ impl Saver {
         Ok(session? | downloads?)
     }
 
-    /// How the session's saves have gone since the last report.
-    pub fn take_report(&mut self) -> SaveReport {
-        self.session.take_report()
+    /// How many attempts to save the session have failed since the last report.
+    pub fn take_failed_writes(&mut self) -> u64 {
+        self.session.take_failed_writes()
     }
 }
 
@@ -271,7 +271,7 @@ impl Document {
             })),
             failures: 0,
             retry_at: None,
-            report: SaveReport::default(),
+            failed_writes: 0,
         }
     }
 
@@ -325,7 +325,6 @@ impl Document {
             {
                 self.labels_due = Some(limit);
                 self.changed = None;
-                self.report.page_saves_deferred += 1;
                 return Ok(false);
             }
         }
@@ -351,19 +350,15 @@ impl Document {
         if unwritten {
             self.last = None;
         }
-        let saved = self.save(b, true);
-        self.report.recovered += u64::from(unwritten && saved.is_ok());
-        saved
+        self.save(b, true)
     }
 
-    fn take_report(&mut self) -> SaveReport {
-        let mut report = std::mem::take(&mut self.report);
+    fn take_failed_writes(&mut self) -> u64 {
+        let mut failed = std::mem::take(&mut self.failed_writes);
         if let Some(writer) = &self.writer {
-            let theirs = std::mem::take(&mut writer.lock().report);
-            report.failed += theirs.failed;
-            report.recovered += theirs.recovered;
+            failed += std::mem::take(&mut writer.lock().failed_writes);
         }
-        report
+        failed
     }
 
     fn save(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
@@ -377,15 +372,12 @@ impl Document {
         }
         match &saved {
             Ok(_) => {
-                if self.failures > 0 {
-                    self.report.recovered += 1;
-                }
                 (self.changed, self.failures, self.retry_at) = (None, 0, None);
             }
             // The change still waits, for the next try.
             Err(_) => {
                 self.changed.get_or_insert((b.now(), b.now()));
-                self.report.failed += 1;
+                self.failed_writes += 1;
                 self.failures += 1;
                 self.retry_at = Some(b.now() + retry_after(self.failures).as_millis() as f64);
             }
@@ -406,7 +398,6 @@ impl Document {
             labels.remember(b);
         }
         if archive {
-            self.report.archive_writes += 1;
             self.last = Some(hash);
             return Ok(true);
         }
@@ -434,11 +425,13 @@ pub(crate) struct Writer {
 struct Queue {
     /// The newest document not yet written.
     next: Option<String>,
+    /// Launch recovery snapshot queued for this writer's thread.
+    recovery: Option<crate::recovery::PendingPreview>,
     writing: bool,
     /// Failed writes in a row, and when the next try is due.
     failures: u32,
     retry_at: Option<Instant>,
-    report: SaveReport,
+    failed_writes: u64,
     closed: bool,
 }
 
@@ -469,6 +462,17 @@ impl Writer {
                 let (queue, changed) = &*theirs;
                 let mut queue = locked(queue);
                 loop {
+                    if !queue.closed
+                        && let Some(pending) = queue.recovery.take()
+                    {
+                        queue.writing = true;
+                        drop(queue);
+                        pending.into_preview().remember(&dir);
+                        queue = locked(&theirs.0);
+                        queue.writing = false;
+                        changed.notify_all();
+                        continue;
+                    }
                     let wait = queue
                         .retry_at
                         .map(|at| at.saturating_duration_since(Instant::now()));
@@ -499,14 +503,11 @@ impl Writer {
                     queue.writing = false;
                     match written {
                         Ok(()) => {
-                            if queue.failures > 0 {
-                                queue.report.recovered += 1;
-                            }
                             (queue.failures, queue.retry_at) = (0, None);
                         }
                         Err(error) => {
                             eprintln!("bay: {name} couldn't be saved: {error}");
-                            queue.report.failed += 1;
+                            queue.failed_writes += 1;
                             queue.failures += 1;
                             queue.retry_at = Some(Instant::now() + retry_after(queue.failures));
                             // Anything newer already took its place.
@@ -524,19 +525,28 @@ impl Writer {
         locked(&self.shared.0)
     }
 
-    /// Queues the document in place of any older one still waiting. Returns whether an earlier one wasn't written yet.
-    pub(crate) fn send(&self, json: String) -> bool {
+    /// Queues the document in place of any older one still waiting.
+    pub(crate) fn send(&self, json: String) {
         let mut queue = self.lock();
-        let earlier = queue.next.replace(json).is_some() || queue.writing;
+        queue.next = Some(json);
         self.shared.1.notify_all();
-        earlier
+    }
+
+    /// Queues a launch recovery rotation on this writer's thread.
+    pub(crate) fn remember(&self, pending: crate::recovery::PendingPreview) {
+        let mut queue = self.lock();
+        queue.recovery = Some(pending);
+        self.shared.1.notify_all();
     }
 
     /// Waits for the write under way and any that's due, then takes back one that failed: the caller writes a newer
     /// document itself, and the old one must not land over it. Returns whether there was one.
     pub(crate) fn settle(&self) -> bool {
         let mut queue = self.lock();
-        while queue.writing || (queue.next.is_some() && queue.retry_at.is_none()) {
+        while queue.writing
+            || queue.recovery.is_some()
+            || (queue.next.is_some() && queue.retry_at.is_none())
+        {
             queue = self
                 .shared
                 .1
@@ -651,7 +661,7 @@ mod tests {
         });
         let writer = writer.unwrap();
         writer.send("first".into());
-        while writer.lock().report.failed == 0 {
+        while writer.lock().failed_writes == 0 {
             std::thread::sleep(Duration::from_millis(2));
         }
         std::fs::remove_dir_all(&path).unwrap();
@@ -661,7 +671,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
         assert!(!writer.settle(), "nothing is left to write");
-        assert_eq!(writer.lock().report.recovered, 1);
     }
 
     #[test]
@@ -687,5 +696,89 @@ mod tests {
     fn retries_back_off() {
         let waits: Vec<u64> = (1..=5).map(|n| retry_after(n).as_secs()).collect();
         assert_eq!(waits, [2, 10, 30, 30, 30]);
+    }
+
+    #[test]
+    fn launch_rotates_recovery_in_background_and_settles_before_flush_and_forget() {
+        use bay_state::model::CleanupSource;
+        use bay_state::store::{Clock, CreateWindow, NewTab, resolve_typed};
+        use std::cell::Cell;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(scratch.path());
+
+        let make_browser =
+            || Browser::with_clock(resolve_typed, Clock::Manual(Cell::new(1_790_000_000_000.)));
+
+        // Seed a session with tab /one and launch: background recovery writes session-recovery.json.
+        let mut seed = make_browser();
+        seed.update_settings([("launchTab".to_owned(), serde_json::json!("lastTab"))]);
+        let w = seed.create_window(CreateWindow {
+            url: Some("https://example.com/one".into()),
+            ..Default::default()
+        });
+        seed.to_session().save(&dir).unwrap();
+
+        let mut first = make_browser();
+        let (saver, problem) = Saver::launch(&mut first, dir.clone());
+        assert!(problem.is_none(), "{problem:?}");
+        let mut saver = saver.unwrap();
+        saver.flush_session(&first).unwrap();
+        assert!(!saver.writing_or_retrying());
+        let first_backup = crate::recovery::Preview::backup(&dir).unwrap().export();
+        assert!(first_backup.contains("https://example.com/one"));
+
+        // Save a mutated session with /two and relaunch: background recovery rotates both copies.
+        let tab_two = seed
+            .new_tab(
+                &w,
+                NewTab {
+                    url: Some("https://example.com/two".into()),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        seed.to_session().save(&dir).unwrap();
+
+        let mut second = make_browser();
+        let (saver, problem) = Saver::launch(&mut second, dir.clone());
+        assert!(problem.is_none(), "{problem:?}");
+        let mut saver = saver.unwrap();
+        saver.flush(&second).unwrap();
+        assert!(!saver.writing_or_retrying());
+        let current = dir.read("session-recovery.json").unwrap().unwrap();
+        let previous = dir.read("session-recovery-previous.json").unwrap().unwrap();
+        assert!(current.contains("https://example.com/two"));
+        assert!(previous.contains("https://example.com/one"));
+        assert!(!previous.contains("https://example.com/two"));
+
+        // Archiving + forgetting immediately after launch must wait for background recovery first,
+        // so launch recovery can never overwrite the scrubbed recovery copies.
+        let space = second.windows[&w].space_id.clone();
+        assert_eq!(
+            second.archive_checked(&w, &space, &[tab_two], 0., CleanupSource::Clear),
+            1
+        );
+        second.to_session().save(&dir).unwrap();
+
+        let mut third = make_browser();
+        let (saver, problem) = Saver::launch(&mut third, dir.clone());
+        assert!(problem.is_none(), "{problem:?}");
+        let mut saver = saver.unwrap();
+        let third_space = third.space_order[0].clone();
+        third.remove_history(&third_space, &["https://example.com/two".to_owned()]);
+        saver.changed(&third);
+        third.advance(SAVE_DELAY_MS);
+        assert!(saver.tick(&third).unwrap());
+        saver.prepare_quit(&third).unwrap();
+        for name in ["session-recovery.json", "session-recovery-previous.json"] {
+            if let Some(text) = dir.read(name).unwrap() {
+                assert!(
+                    !text.contains("https://example.com/two"),
+                    "{name} still contained forgotten URL"
+                );
+            }
+        }
     }
 }

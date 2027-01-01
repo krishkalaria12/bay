@@ -80,7 +80,6 @@ const FIRST_TOKEN: u64 = 1 << 40;
 enum Msg {
     Event(String, String),
     Listed {
-        period: Option<u64>,
         profile: String,
         changed: bool,
         answer: Option<String>,
@@ -141,7 +140,6 @@ pub struct InstallRequest {
     pub error: Option<String>,
     /// The engine's question: its request id and kind ("install", "re-enable", "permissions"…).
     pub prompt: Option<(String, String)>,
-    store_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,13 +156,6 @@ struct ExtensionPage {
     token: u64,
     url: String,
     profile: String,
-}
-
-struct PendingInstall {
-    profile: String,
-    id: String,
-    period: u64,
-    deadline: f64,
 }
 
 #[derive(PartialEq)]
@@ -190,8 +181,6 @@ struct ExtensionsState {
     store_pages: StorePages,
     /// Profiles whose list is being read.
     loading: HashSet<String>,
-    // An accepted store prompt is not a completed install. Await the updated list.
-    store_pending: Vec<PendingInstall>,
     /// Popup and side panel pages, by "popup:<window>" and "panel:<window>".
     pages: HashMap<String, ExtensionPage>,
     next_token: u64,
@@ -335,7 +324,6 @@ pub fn start(host: Host, cx: &mut App) {
         service: Service::default(),
         store_pages: StorePages::default(),
         loading: HashSet::new(),
-        store_pending: Vec::new(),
         pages: HashMap::new(),
         next_token: FIRST_TOKEN,
         active: HashMap::new(),
@@ -548,11 +536,10 @@ fn handle(msg: Msg, cx: &mut App) {
             event(&name, &payload, cx);
         }
         Msg::Listed {
-            period,
             profile,
             changed,
             answer,
-        } => listed(&profile, changed, answer, period, cx),
+        } => listed(&profile, changed, answer, cx),
         Msg::Engines { profile, answer } => engines(&profile, answer, cx),
         Msg::Changed { profile, answer } => {
             if let Some(error) = error_of(answer.as_deref()) {
@@ -672,10 +659,8 @@ pub fn refresh(profile: &str, changed: bool, cx: &mut App) {
         return;
     };
     let key = profile.to_owned();
-    let period = state(cx).and_then(|s| s.host.sharing_period());
     engine::call("list", profile, &json!({}), move |answer| {
         let _ = sender.unbounded_send(Msg::Listed {
-            period,
             profile: key,
             changed,
             answer,
@@ -683,7 +668,7 @@ pub fn refresh(profile: &str, changed: bool, cx: &mut App) {
     });
 }
 
-fn listed(profile: &str, changed: bool, answer: Option<String>, period: Option<u64>, cx: &mut App) {
+fn listed(profile: &str, changed: bool, answer: Option<String>, cx: &mut App) {
     let value: Option<Value> = answer.and_then(|a| serde_json::from_str(&a).ok());
     let list = value.as_ref().and_then(Extension::parse_list);
     let now = now(cx);
@@ -698,35 +683,6 @@ fn listed(profile: &str, changed: bool, answer: Option<String>, period: Option<u
         };
         model::sort_by_name(&mut list);
         let previous = s.lists.get(profile).cloned();
-        s.store_pending.retain(|pending| {
-            if pending.deadline < now || s.host.sharing_period() != Some(pending.period) {
-                return false;
-            }
-            if pending.profile == profile
-                && Some(pending.period) == period
-                && list
-                    .iter()
-                    .any(|ext| ext.id == pending.id && ext.from_web_store)
-            {
-                s.host.finished(
-                    period,
-                    bay_host::FeatureOutcome::ExtensionInstalled {
-                        unpacked: false,
-                        success: true,
-                    },
-                );
-                return false;
-            }
-            true
-        });
-        if previous.is_none() {
-            s.host.finished(
-                period,
-                bay_host::FeatureOutcome::ExtensionsLoaded(
-                    list.iter().filter(|e| e.enabled).count(),
-                ),
-            );
-        }
         s.service
             .listed(profile, previous.as_deref(), &list, changed, now);
         let differs = previous.as_ref() != Some(&list);

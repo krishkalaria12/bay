@@ -70,7 +70,6 @@ final class BrowserModel: ObservableObject {
     var count: Int?
     /// The current match, from 0.
     var index: Int?
-    var reportedMatch = false
   }
 
   #if BAY_LAB
@@ -110,7 +109,6 @@ final class BrowserModel: ObservableObject {
         linkOwner = nil
         if let preview {
           preview.cancel()
-          if !preview.parent.private { app.telemetry.browserAction(action: .previewDismissed, nowMs: AppModel.now()) }
         }
         preview = nil
         link = nil
@@ -216,7 +214,6 @@ final class BrowserModel: ObservableObject {
     guard downloadCue == item.id else { return false }
     downloadCue = nil
     guard item.state == .downloading || item.state == .finished else { return false }
-    if !item.private { app.telemetry.browserAction(action: .downloadCue, nowMs: AppModel.now()) }
     return true
   }
   @Published var translations: [String: PageTranslation] = [:]
@@ -288,6 +285,13 @@ final class BrowserModel: ObservableObject {
   /// Where each tab's card sits in the switcher, on screen: the page shrinks into it and grows out of it.
   var cardFrames: [String: CGRect] = [:]
   var stackFrames: [String: CGRect] = [:]
+  private let shares = Kept<[UInt64], ReadingShares>()
+  struct BookmarkRows: Equatable {
+    let revision: UInt64
+    let space: String
+    let open: Set<String>
+  }
+  let bookmarkRows = Kept<BookmarkRows, [BookmarkTreeRow]>()
   /// Where a space switched to from a page starts, beside the screen on the side its space sits; slid to 0 at once.
   @Published var spaceSlide: CGFloat = 0
   /// A tab card being dragged in the tab view: the space in the bar it's over, which lights up and takes it when let go.
@@ -329,9 +333,6 @@ final class BrowserModel: ObservableObject {
   func useSelection(_ value: PageSelection, preview: Bool = false) {
     guard value.tabId == app.activeTabId, let address = value.address, let tab = activeTab else { return }
     selection = nil
-    if !tab.private {
-      app.telemetry.browserAction(action: preview ? .selectionPreview : .selectionOpen, nowMs: AppModel.now())
-    }
     if preview {
       showLinkMenu(LinkPress(url: address.url, title: address.host, x: nil, y: nil, image: false))
     } else {
@@ -360,12 +361,6 @@ final class BrowserModel: ObservableObject {
     app.dispatch(.tipSeen(id: .bar))
     capture(app.activeTabId)
     activate(tab.id)
-  }
-
-  /// Counts how the bar is used, never from a private tab.
-  func count(_ action: BrowserAction) {
-    guard !inPrivate else { return }
-    app.telemetry.browserAction(action: action, nowMs: AppModel.now())
   }
 
   /// The tab closed last in this space.
@@ -404,9 +399,6 @@ final class BrowserModel: ObservableObject {
     if overlay == .none { capture(app.activeTabId) }
     if tab.snapshot != nil { tabSwipe.cover(tab) }
     activate(id)
-    if activeTab?.private == false {
-      app.telemetry.browserAction(action: .recentTabPicked, nowMs: AppModel.now())
-    }
   }
 
   func jumpTab(forward: Bool) {
@@ -416,9 +408,6 @@ final class BrowserModel: ObservableObject {
     guard app.jumpTab(forward: forward) else { return }
     if let activeTab, activeTab.snapshot != nil { tabSwipe.cover(activeTab) }
     didSelectTab()
-    if activeTab?.private == false {
-      app.telemetry.browserAction(action: .tabJump, nowMs: AppModel.now())
-    }
   }
 
   func leaveCurrentTab() {
@@ -454,7 +443,6 @@ final class BrowserModel: ObservableObject {
       scheduler.request(id: tab.id)
       refreshMounted()
     } else { didSelectTab() }
-    if !privately, target != source { app.telemetry.browserAction(action: .spaceRoute, nowMs: AppModel.now()) }
   }
 
   func openTab(_ url: String, privately: Bool = false, background: Bool = false) {
@@ -504,7 +492,6 @@ final class BrowserModel: ObservableObject {
     guard let close else { return }
     showToast(text, actionLabel: strings.t("toast.undo")) { [weak self] in
       guard let self else { return }
-      self.count(.cardUndo)
       self.app.undoClose(close)
       let restored = Set(ids)
       self.restoredCards = Dictionary(uniqueKeysWithValues: self.app.tabs.compactMap { tab in
@@ -523,7 +510,6 @@ final class BrowserModel: ObservableObject {
   func editTabs(_ action: Action, _ message: String) -> Bool {
     guard let edit = app.editTabs(action) else { return false }
     let missing = edit.pinFolderMissing()
-    if missing && !app.showingPrivate { app.telemetry.browserAction(action: .pinFolderMissing, nowMs: AppModel.now()) }
     let notice = missing ? strings.t("toast.pinFolderMissing") : message
     show(ToastMessage(text: notice, actionLabel: strings.t("toast.undo"), action: { [weak self] in
       self?.app.undoTabEdit(edit)
@@ -877,8 +863,26 @@ final class BrowserModel: ObservableObject {
 
   // MARK: Reading progress
 
-  func readingPercent(_ tab: BrowserTab, unfinishedOnly: Bool = false) -> Int32 {
-    app.reading.percent(tabId: tab.id, url: tab.url, privateTab: tab.private, unfinishedOnly: unfinishedOnly)
+  struct ReadingShares {
+    /// The percentage of each tab with a mark, by id.
+    var percents: [String: Int32] = [:]
+    /// The articles left part of the way through, the last three used.
+    var unfinished: [(tab: BrowserTab, percent: Int32)] = []
+
+    init(_ tabs: [BrowserTab], in reading: ReadingProgress) {
+      let pages = tabs.map { ReadingPage(tabId: $0.id, url: $0.url, privateTab: $0.private) }
+      for (tab, percent) in zip(tabs, reading.percents(pages: pages, unfinishedOnly: false)) where percent > 0 {
+        percents[tab.id] = percent
+      }
+      guard !percents.isEmpty else { return }
+      let left = zip(tabs, reading.percents(pages: pages, unfinishedOnly: true)).filter { $0.1 > 0 }
+      unfinished = left.sorted { $0.0.lastVisit > $1.0.lastVisit }.prefix(3).map { (tab: $0.0, percent: $0.1) }
+    }
+  }
+
+  /// How far the tabs on this side have been read, asked of the core once a change.
+  var readingShares: ReadingShares {
+    shares.value(for: [app.reading.revision(), app.revisions.tabs]) { ReadingShares(app.tabs, in: app.reading) }
   }
 
   func setReadingEnabled(_ enabled: Bool) {
@@ -896,8 +900,8 @@ final class BrowserModel: ObservableObject {
   }
 
   func continueReading(_ tab: BrowserTab) {
-    guard !tab.private, !inPrivate, readingPercent(tab, unfinishedOnly: true) > 0 else { return }
-    app.telemetry.browserAction(action: .readingResumed, nowMs: AppModel.now())
+    guard !tab.private, !inPrivate,
+      app.reading.percent(tabId: tab.id, url: tab.url, privateTab: false, unfinishedOnly: true) > 0 else { return }
     activate(tab.id)
   }
 }

@@ -3,6 +3,7 @@
 
 use super::handle::BrowserStore;
 use super::model::update_tab;
+use super::revisions::Parts;
 use super::{Action, BrowserData, BrowserTab};
 
 /// The `space_id` of every private tab. No space has it.
@@ -144,12 +145,16 @@ impl BrowserStore {
 
     /// Goes to Private: the private tab last shown, or its empty tab view when there is none.
     pub fn show_private(&self) -> bool {
-        self.edit(|data| !std::mem::replace(&mut data.private.showing, true))
+        self.edit_parts(Parts::TABS, |data| {
+            !std::mem::replace(&mut data.private.showing, true)
+        })
     }
 
     /// Goes back to the space and tab underneath. The private tabs stay open.
     pub fn leave_private(&self) -> bool {
-        self.edit(|data| std::mem::take(&mut data.private.showing))
+        self.edit_parts(Parts::TABS, |data| {
+            std::mem::take(&mut data.private.showing)
+        })
     }
 
     /// The private tabs, in the order they opened.
@@ -164,7 +169,7 @@ impl BrowserStore {
     /// Closes private tabs and says how many. There is no undo: Bay keeps nothing to bring back.
     pub fn close_private_tabs(&self, ids: Vec<String>) -> u32 {
         let mut closed = 0;
-        self.edit(|data| {
+        self.edit_parts(Parts::TABS, |data| {
             closed = data.private.close(&ids);
             closed > 0
         });
@@ -174,7 +179,7 @@ impl BrowserStore {
     /// Closes every private tab and goes back to the space underneath.
     pub fn close_all_private_tabs(&self) -> u32 {
         let mut closed = 0;
-        self.edit(|data| {
+        self.edit_parts(Parts::TABS, |data| {
             closed = data.private.tabs.len() as u32;
             let was = std::mem::take(&mut data.private);
             was != PrivateSide::default()

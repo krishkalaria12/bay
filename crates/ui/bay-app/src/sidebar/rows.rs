@@ -294,7 +294,11 @@ impl RowContext {
             RowKind::Tab(id) => self.tab(r, id, 0., cx),
             RowKind::Split { tabs, .. } => self.split(r, tabs, cx),
             RowKind::Group { id, collapsed } => self.group(r, id, *collapsed, cx),
-            RowKind::Folder { id, collapsed } => self.folder(r, id, *collapsed, cx),
+            RowKind::Folder {
+                id,
+                collapsed,
+                empty,
+            } => self.folder(r, id, *collapsed, *empty, cx),
             RowKind::EmptyFolder => div()
                 .h(px(self.metrics.row as f32))
                 .pl(px(LEAD))
@@ -338,6 +342,7 @@ impl RowContext {
             RowKind::Folder {
                 id,
                 collapsed: true,
+                ..
             } => Some(super::hover::HoverTarget::Folder(id.clone())),
             RowKind::Group {
                 id,
@@ -1331,18 +1336,15 @@ impl RowContext {
         r: &Row,
         folder_id: &str,
         collapsed: bool,
+        empty: bool,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
         let theme = &self.theme;
         let name_ink = ink(self.roles.text_second);
-        let (name, icon, empty) = {
+        let (name, icon) = {
             let b = &self.shell.read(cx).store;
             match b.pinned_folders.get(folder_id) {
-                Some(f) => (
-                    f.name.clone(),
-                    f.icon.clone(),
-                    b.folder_entries(folder_id).is_empty(),
-                ),
+                Some(f) => (f.name.clone(), f.icon.clone()),
                 None => return div().into_any_element(),
             }
         };
@@ -1803,25 +1805,6 @@ pub fn click_tab(
         }
         anchors.insert(w.clone(), t.clone());
         b.set_selection(&w, &[]);
-        if b.tabs.get(&t).is_some_and(|tab| {
-            tab.pinned
-                && b.windows
-                    .get(&w)
-                    .is_some_and(|win| tab.space_id != win.space_id)
-        }) {
-            crate::diagnostics::hit("shared_favorites_opened");
-        }
-        if b.windows.get(&w).is_some_and(|win| !win.incognito)
-            && b.tabs
-                .get(&t)
-                .and_then(super::tab_icon::pull_request)
-                .is_some()
-        {
-            crate::telemetry::record(
-                "browser_action",
-                serde_json::json!({"action":"pr_status_selected"}),
-            );
-        }
         b.activate(&t, Some(&w));
         shell.changed(cx);
     });

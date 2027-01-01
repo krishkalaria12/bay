@@ -8,6 +8,7 @@ mod integration {
     mod portable_space;
     mod sidebar;
     mod space_copy;
+    mod store_bookmarks;
     mod store_downloads;
     mod store_engines;
     mod store_folders;

@@ -1155,23 +1155,23 @@ impl BookmarkSync {
         self.started
     }
 
-    /// Serialize writes to the cache's single staging file. True if this save queued behind another.
+    /// Serialize writes to the cache's single staging file.
     pub fn write_cache(
         &mut self,
         b: &Browser,
         dir: &DataDir,
-    ) -> Result<bool, bay_state::DocumentError> {
+    ) -> Result<(), bay_state::DocumentError> {
         let Some(json) = self.take_cache(b) else {
-            return Ok(false);
+            return Ok(());
         };
         if self.cache_writer.is_none() {
             self.cache_writer = Writer::start(dir.clone(), CACHE_FILE, retry_after);
         }
         if let Some(writer) = &self.cache_writer {
-            return Ok(writer.send(json));
+            writer.send(json);
+            return Ok(());
         }
-        self.save_cache_now(dir, &json)?;
-        Ok(false)
+        self.save_cache_now(dir, &json)
     }
 
     fn save_cache_now(

@@ -17,7 +17,6 @@ const send = (data) => post("pageInteractions", JSON.stringify({ epoch: config.e
 function watchVideo() {
   const controller = new AbortController();
   const options = { capture: true, passive: true, signal: controller.signal };
-  const report = (outcome) => send({ outcome });
   const floating = (v) => document.pictureInPictureElement === v || v.webkitPresentationMode === "picture-in-picture";
   const playing = (v) => v.isConnected && !v.paused && !v.ended && v.readyState >= 2 && v.videoWidth > 0;
   const players = () => Array.from(document.querySelectorAll("video")).filter(playing);
@@ -60,7 +59,6 @@ function watchVideo() {
     if (!owned) return;
     owned = false;
     if (!returning) blocked.set(video, source);
-    report(returning ? "returned" : "dismissed");
     returning = false;
     if (!controller.signal.aborted) select();
   }
@@ -98,16 +96,13 @@ function watchVideo() {
       }
       if (dismissedDuringOpen) {
         blocked.set(video, source);
-        report("dismissed");
         return;
       }
       if (!floating(video)) throw new Error();
       owned = true;
-      report("opened");
       if (controller.signal.aborted || visible || video.currentSrc !== source || !video.isConnected) await inline();
     } catch {
       blocked.set(video, source);
-      report("denied");
     } finally {
       pending = false;
       if (!controller.signal.aborted) select();

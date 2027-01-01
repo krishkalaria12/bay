@@ -275,6 +275,8 @@ NNCORE_EXPORT
 + (void)setCnameFilter:(nullable NNCoreCnameFilter)filter;
 // The content blocker's scriptlets (NNCoreScriptletSource); NULL (the default) runs none.
 + (void)setScriptletSource:(nullable NNCoreScriptletSource)source;
+// Pass nil before replacing the engine, then its scriptlet host filter.
++ (void)setScriptletFilter:(nullable NSData*)bits;
 // Device choosers (engine:deviceChooser:tab:). index: an option, or -1 for a scanning
 // prompt's OK.
 + (void)selectDevice:(int)chooserId index:(int)index;

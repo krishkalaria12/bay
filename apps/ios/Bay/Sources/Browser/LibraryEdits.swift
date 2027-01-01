@@ -30,8 +30,7 @@ extension BrowserModel {
     let count = removal.count()
     let text = count == 1 ? strings.t("library.removedOne") : strings.t("library.removed", ["count": "\(count)"])
     showToast(text, actionLabel: strings.t("toast.undo")) { [weak self] in
-      guard let self, self.app.store.undoRemoval(removal: removal) else { return }
-      self.count(.listUndo)
+      _ = self?.app.store.undoRemoval(removal: removal)
     }
   }
 

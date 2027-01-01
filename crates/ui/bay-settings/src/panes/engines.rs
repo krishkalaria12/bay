@@ -440,10 +440,9 @@ pub(super) fn passkeys(
             !view.pane_state.asking_passkeys,
             roles,
             move |_, _, cx| {
-                let Ok(period) = this.update(cx, |view, cx| {
+                let Ok(()) = this.update(cx, |view, cx| {
                     view.pane_state.asking_passkeys = true;
                     cx.notify();
-                    view.host.sharing_period()
                 }) else {
                     return;
                 };
@@ -457,12 +456,6 @@ pub(super) fn passkeys(
                     let _ = this.update(cx, |view, cx| {
                         if let Some(access) = access {
                             view.pane_state.passkey_access = Some(access);
-                            view.host.finished(
-                                period,
-                                bay_host::FeatureOutcome::PasskeyAccessRequested(
-                                    access.status == PasskeyStatus::Authorized,
-                                ),
-                            );
                         } else {
                             view.pane_state.asked_passkeys = false;
                         }

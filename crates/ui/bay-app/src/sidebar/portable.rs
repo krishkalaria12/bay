@@ -11,10 +11,6 @@ use crate::{
 use bay_core::portable_space::{MAX_BYTES, SpacePreview};
 use gpui::{App, Entity, PathPromptOptions};
 
-fn record(action: &str) {
-    crate::telemetry::record("browser_action", serde_json::json!({"action":action}));
-}
-
 fn save(window: String, document: String, cx: &mut App) {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -30,9 +26,6 @@ fn save(window: String, document: String, cx: &mut App) {
             .spawn(async move { std::fs::write(path, document).is_ok() })
             .await;
         cx.update(|cx| {
-            if saved {
-                record("space_export");
-            }
             toast::show(
                 cx,
                 &window,
@@ -114,9 +107,6 @@ fn review(
                 shell.changed(cx);
                 true
             });
-            if added {
-                record("space_import");
-            }
             toast::show(
                 cx,
                 &window,

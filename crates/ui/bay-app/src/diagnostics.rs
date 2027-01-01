@@ -39,13 +39,11 @@ struct Diagnostics {
     launch_ms: Option<u64>,
     /// How the saved session loaded (session_loaded).
     session_load: Option<&'static str>,
-    /// Turns of the app's own clock since the last summary: an idle Bay has about one a minute.
-    wakeups: u64,
     memory: Value,
     next_probe: u64,
     next_engine: u64,
-    engine_usage: std::collections::BTreeMap<&'static str, u64>,
-    engine_speed: std::collections::BTreeMap<&'static str, u64>,
+    history_queries: u64,
+    history_query_us: u64,
     reports: Option<mpsc::Receiver<Report>>,
     sender: Option<mpsc::SyncSender<Report>>,
     navigation: Option<u64>,
@@ -98,14 +96,6 @@ pub fn session_loaded(problem: Option<&bay_runtime::saver::LaunchProblem>) {
         Some(LaunchProblem::NotSaving(_)) => "unreadable",
     };
     STATE.with_borrow_mut(|s| s.session_load = Some(found));
-}
-/// The app's clock turned.
-pub fn woke() {
-    STATE.with_borrow_mut(|s| {
-        if s.epoch.is_some() {
-            s.wakeups += 1;
-        }
-    });
 }
 pub fn hit(field: &'static str) {
     add(field, 1);
@@ -221,75 +211,37 @@ pub fn omnibox(start: bool) {
 }
 /// GPUI reports a frame after it is submitted to the platform. A draw
 /// superseded before submission has no callback, so track it at render entry.
-pub fn observe_frames(
-    window: &gpui::Window,
-    cx: &gpui::App,
-    browser: Option<(String, bool)>,
-) -> bay_widgets::frames::LayoutTiming {
-    let layout = bay_widgets::frames::LayoutTiming::default();
-    let submitted = layout.clone();
+pub fn observe_frames(window: &gpui::Window, cx: &gpui::App, browser: bool) {
     window
-        .on_frame_presented(move |timing, _, cx| {
-            let render = submitted.take();
-            let kind = match &browser {
-                None => "settings",
-                Some((_, true)) => "little",
-                Some((id, _)) if crate::onboarding::overlay(id, cx).is_some() => "welcome",
-                _ => "browser",
-            };
+        .on_frame_presented(move |timing, _, _| {
             STATE.with_borrow_mut(|s| {
-                if browser.is_some() {
+                if browser {
                     s.launch_ms.get_or_insert_with(elapsed);
                 }
                 if s.since.is_none_or(|since| timing.draw_start < since) {
                     return;
                 }
-                let phases = timing.phases;
-                let stages = [
-                    phases.request_layout,
-                    phases.prepaint,
-                    phases.paint,
-                    timing
-                        .submitted_at
-                        .saturating_duration_since(timing.draw_end),
-                ]
-                .map(|d| d.as_micros() as u64);
                 let duration = timing
                     .submitted_at
                     .saturating_duration_since(timing.draw_start);
                 let late = timing
                     .target_presented_at
                     .is_some_and(|target| timing.submitted_at > target);
-                s.performance
-                    .frame(kind, duration.as_millis() as u64, stages, render, late);
+                s.performance.frame(duration.as_millis() as u64, late);
             });
         })
         .detach();
     window
         .on_input_latency(cx, |sample, _, _| {
             STATE.with_borrow_mut(|s| {
-                if s.since.is_some_and(|since| sample.event_time >= since) {
-                    s.performance.input(
-                        sample.latency().as_millis() as u64,
-                        sample.kind == gpui::InputLatencyKind::Magnify,
-                        [
-                            sample
-                                .received_time
-                                .saturating_duration_since(sample.event_time),
-                            sample
-                                .frame_start
-                                .saturating_duration_since(sample.received_time),
-                            sample
-                                .presented_time
-                                .saturating_duration_since(sample.frame_start),
-                        ]
-                        .map(|d| d.as_micros() as u64),
-                    );
+                if sample.kind != gpui::InputLatencyKind::Magnify
+                    && s.since.is_some_and(|since| sample.event_time >= since)
+                {
+                    s.performance.scroll(sample.latency().as_millis() as u64);
                 }
             });
         })
         .detach();
-    layout
 }
 pub fn replaced_frame() {
     STATE.with_borrow_mut(|s| {
@@ -318,25 +270,7 @@ pub fn page_event(
                 s.navigation = None;
             }
         }),
-        PageEvent::ContentBlocked { count } if *count > 0 => hit("pages_blocked"),
-        PageEvent::Fullscreen(true) => hit("fullscreen_entered"),
-        PageEvent::FullscreenPip { frame: true } => hit("fullscreen_pip_with_frame"),
-        PageEvent::FullscreenPip { frame: false } => hit("fullscreen_pip_without_frame"),
-        PageEvent::FullscreenReturn { restored, live } => {
-            if *restored {
-                hit("fullscreen_restored");
-            } else {
-                hit("fullscreen_restore_failed");
-            }
-            if *live {
-                hit("fullscreen_returned_live");
-            }
-            if payload["pipClosedBeforeFocus"] == true {
-                hit("fullscreen_pip_closed_before_focus");
-            }
-        }
         PageEvent::PeekLink { .. } => hit("peeks_opened"),
-        PageEvent::SplitLink(_) => hit("split_links_opened"),
         PageEvent::Crashed => {
             let data = STATE.with_borrow_mut(|s| {
                 s.epoch?;
@@ -370,36 +304,19 @@ pub fn page_event(
     }
 }
 pub fn counts() -> Value {
-    STATE.with_borrow_mut(|s| {
-        let mut out = s.counts.take();
-        for (key, value) in std::mem::take(&mut s.engine_usage) {
-            out[key] = json!(value);
-        }
-        out
-    })
+    STATE.with_borrow_mut(|s| s.counts.take())
 }
 pub fn performance() -> Value {
     STATE.with_borrow_mut(|s| {
         let mut out = s.performance.take();
-        let responses = bay_adblock::metrics::take();
-        if s.epoch.is_some() && responses.checked > 0 {
-            out["blocker_responses"] = json!(responses.checked);
-            out["blocker_header_reads"] = json!(responses.headers);
+        if let Some(lookups) = bay_adblock::metrics::take()
+            && s.epoch.is_some()
+        {
+            out["blocker_scriptlet_lookups"] = json!(lookups);
         }
-        if s.epoch.is_some() && responses.scripts_rewritten > 0 {
-            out["blocker_scripts_rewritten"] = json!(responses.scripts_rewritten);
-        }
-        if s.epoch.is_some() && responses.cosmetic_frames > 0 {
-            out["blocker_cosmetic_frames"] = json!(responses.cosmetic_frames);
-            out["blocker_shared_sheets"] = json!(responses.shared_sheets);
-        }
-        let cookies = bay_adblock::cookie_metrics::take();
-        if s.epoch.is_some() && cookies.checks > 0 {
-            out["blocker_cookie_checks"] = json!(cookies.checks);
-            out["blocker_cookie_matches"] = json!(cookies.matches);
-        }
-        if let Some(max) = bay_adblock::take_max_prune_candidates() {
-            out["blocker_max_prune_candidates"] = json!(max);
+        if s.history_queries > 0 {
+            out["history_queries"] = json!(std::mem::take(&mut s.history_queries));
+            out["history_query_us"] = json!(std::mem::take(&mut s.history_query_us));
         }
         for (key, panics) in [
             ("blocker_panics_caught", bay_adblock::guard::take_caught()),
@@ -412,19 +329,12 @@ pub fn performance() -> Value {
                 out[key] = json!(panics);
             }
         }
-        let wakeups = std::mem::take(&mut s.wakeups);
-        if wakeups > 0 {
-            out["wakeups"] = json!(wakeups);
-        }
-        for (key, value) in std::mem::take(&mut s.engine_speed) {
-            out[key] = json!(value);
-        }
-        if let Some(memory) = s.memory.take().as_object() {
-            if let Some(props) = out.as_object_mut() {
-                props.extend(memory.clone());
-            }
-            out["memory_uptime_hours"] = json!(elapsed() / 3_600_000);
-            out["memory_tabs"] = json!(s.tabs);
+        if let Some(memory) = s.memory.take().as_object_mut()
+            && let Some(props) = out.as_object_mut()
+        {
+            // The CLI also uses this sample and displays the renderer count.
+            memory.remove("memory_renderers");
+            props.append(memory);
         }
         out
     })
@@ -505,8 +415,6 @@ pub fn period_changed(epoch: Option<u64>, cursor: f64) {
         };
     });
     bay_adblock::metrics::set_period(epoch);
-    bay_adblock::cookie_metrics::set_enabled(epoch.is_some());
-    bay_adblock::set_prune_diagnostics(epoch.is_some());
     watchdog::period(epoch);
     if let Ok(mut hook) = HOOK.lock() {
         *hook = None;
@@ -646,26 +554,20 @@ fn take_engine(force: bool) {
                 if s.epoch != Some(epoch) {
                     return;
                 }
-                for field in [
-                    "engine_rejected",
-                    "engine_process_gone",
-                    "engine_pip_skips",
-                    "omnibox_ok",
-                    "omnibox_failed",
-                    "omnibox_blocked",
-                    "omnibox_throttled",
-                ] {
-                    if let Some(n) = values[field]
+                let counter = |key: &str| {
+                    values[key]
                         .as_f64()
                         .filter(|n| *n > 0. && *n <= u32::MAX as f64)
-                    {
-                        let map = if field.starts_with("engine_") {
-                            &mut s.engine_usage
-                        } else {
-                            &mut s.engine_speed
-                        };
-                        *map.entry(field).or_default() += n as u64;
-                    }
+                        .unwrap_or_default() as u64
+                };
+                s.history_queries += counter("history_queries");
+                s.history_query_us += counter("history_query_us");
+                let field = "engine_process_gone";
+                if let Some(n) = values[field]
+                    .as_f64()
+                    .filter(|n| *n > 0. && *n <= u32::MAX as f64)
+                {
+                    s.counts.add(field, n as u64);
                 }
             });
         },
