@@ -2,7 +2,7 @@
 //!
 //! Pickers answer through a callback on every desktop: the Chromium host's pickers are asynchronous.
 
-use super::services::ServiceParent;
+use super::services::{ServiceParent, Verb};
 use bay_runtime::downloads::icons::Key;
 use bay_runtime::library::screenshots::Shot;
 
@@ -68,7 +68,7 @@ pub fn accept_drop(
 ) {
     let _ = parent;
     super::services::call(
-        "localFiles.grant",
+        Verb::LocalFilesGrant,
         &serde_json::json!({ "paths": paths }),
         done,
     );
@@ -115,7 +115,7 @@ pub fn screenshots(
     since_ms: i64,
 ) -> impl Future<Output = Result<Vec<Shot>, ScreenshotError>> + 'static {
     let result = super::services::answer(
-        "localFiles.screenshots",
+        Verb::LocalFilesScreenshots,
         serde_json::json!({"root": folder, "since": since_ms}),
     );
     let folder = folder.to_owned();
@@ -166,7 +166,7 @@ pub fn reconnect(
 ) {
     let _ = parent;
     super::services::call(
-        "localFiles.reconnect",
+        Verb::LocalFilesReconnect,
         &serde_json::json!({"root":root,"kind":kind}),
         move |answer| {
             if let Some(error) = answer.get("error") {

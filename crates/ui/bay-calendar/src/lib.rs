@@ -13,6 +13,7 @@ use std::time::SystemTime;
 use bay_host::{AppHost, HostExt};
 use bay_platform::calendar::{self as system_calendar, CalendarAccess};
 use bay_platform::data_dir;
+use bay_platform::services::Verb;
 use bay_runtime::live_doc::{self, CalendarSettings, MeetingGroups};
 use bay_runtime::meeting_groups::{self, Seen};
 use bay_runtime::meetings::{self, CalendarEvent, SystemCalendar};
@@ -142,7 +143,7 @@ fn change_live_for_person(
 
 /// CalendarPreview's date in the Mac's locale, as toLocaleDateString formats it.
 fn short_date(now: f64) -> String {
-    bay_platform::services::ask("calendar.shortDate", &serde_json::json!({"now": now}))
+    bay_platform::services::ask(Verb::CalendarShortDate, &serde_json::json!({"now": now}))
         .as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| meetings::short_date(now))

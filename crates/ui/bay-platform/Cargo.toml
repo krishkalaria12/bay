@@ -16,6 +16,7 @@ anyhow = "1"
 base64 = "0.22"
 bay-core.workspace = true
 bay-engine.workspace = true
+bay-engine-api.workspace = true
 bay-runtime.workspace = true
 bay-state.workspace = true
 bay-theme.workspace = true

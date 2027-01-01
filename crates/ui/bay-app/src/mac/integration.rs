@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::platform::services;
+use crate::platform::services::{self, Event, Verb};
 use bay_runtime::mac_integration::{self as logic, Action, Command};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -18,19 +18,22 @@ thread_local! {
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
-    services::call("integration.start", &json!({}), |_| {});
+    services::call(Verb::IntegrationStart, &json!({}), |_| {});
     publish(shell.read(cx));
     let (to, mut requests) = mpsc::unbounded();
     let reader = shell.downgrade();
     let app = cx.to_async();
-    services::subscribe("integration", move |name, payload| {
-        if name == "integration.readScripts" {
-            // AppKit resolves object specifiers synchronously on the main thread. Only
-            // commands can suspend and wait for the foreground task below.
-            let _ = reader.read_with(&app, |shell, _| publish_scripts(shell));
-        } else if name == "integration.command" || name == "integration.dock" {
-            let _ = to.unbounded_send((name == "integration.dock", payload));
-        }
+    services::subscribe(Event::IntegrationReadScripts, move |_| {
+        // AppKit resolves object specifiers synchronously on the main thread. Only
+        // commands can suspend and wait for the foreground task below.
+        let _ = reader.read_with(&app, |shell, _| publish_scripts(shell));
+    });
+    let dock = to.clone();
+    services::subscribe(Event::IntegrationDock, move |payload| {
+        let _ = dock.unbounded_send((true, payload));
+    });
+    services::subscribe(Event::IntegrationCommand, move |payload| {
+        let _ = to.unbounded_send((false, payload));
     });
     let shell = shell.clone();
     cx.spawn(async move |cx| {
@@ -73,13 +76,13 @@ pub fn publish(shell: &Shell) {
         true
     });
     if changed {
-        services::call("integration.publish", &state, |_| {});
+        services::call(Verb::IntegrationPublish, &state, |_| {});
     }
 }
 
 fn publish_scripts(shell: &Shell) {
     services::call(
-        "integration.scripts",
+        Verb::IntegrationScripts,
         &logic::script_state(&shell.store),
         |_| {},
     );
@@ -91,7 +94,7 @@ pub fn follow(cx: &mut Context<Shell>) {
     // A script can read again inside the debounce interval, even if the Dock and
     // Handoff didn't change. Drop private page details along with the stale view.
     if SCRIPTS_CACHED.replace(false) {
-        services::call("integration.invalidateScripts", &json!({}), |_| {});
+        services::call(Verb::IntegrationInvalidateScripts, &json!({}), |_| {});
     }
     if SCHEDULED.replace(true) {
         return;
@@ -112,7 +115,7 @@ fn reply(id: &str, result: Result<Value, String>) {
         Ok(result) => json!({ "id": id, "result": result }),
         Err(error) => json!({ "id": id, "error": error }),
     };
-    services::call("integration.reply", &args, |_| {});
+    services::call(Verb::IntegrationReply, &args, |_| {});
 }
 
 fn dispatch(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
@@ -196,5 +199,5 @@ pub fn dev(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     }
     publish(shell.read(cx));
     publish_scripts(shell.read(cx));
-    services::ask("integration.inspect", &json!({}))
+    services::ask(Verb::IntegrationInspect, &json!({}))
 }

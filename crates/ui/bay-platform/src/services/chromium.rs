@@ -1,20 +1,21 @@
 //! The service bus on the Chromium host (Windows, Linux): each verb goes through [`routes`] to the host session's
-//! modules, and the host's events come back to the area that subscribed. Main thread only.
+//! modules, and the host's events come back to their subscribers. Main thread only.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use bay_engine::chromium::services as host;
+use bay_engine_api::verbs::{Event, Verb};
 use serde_json::Value;
 
 use super::routes::{self, HostCall, HostEvent, Reply, Route};
 
-type Subscriber = Rc<dyn Fn(&str, Value)>;
+type Subscriber = Rc<dyn Fn(Value)>;
 type WatchDone = Box<dyn FnOnce(Value)>;
 
 thread_local! {
-    static SUBSCRIBERS: RefCell<HashMap<&'static str, Subscriber>> = RefCell::default();
+    static SUBSCRIBERS: RefCell<HashMap<Event, Subscriber>> = RefCell::default();
     static HOST_MODULES: RefCell<HashSet<&'static str>> = RefCell::default();
     static WATCHING: Cell<bool> = const { Cell::new(false) };
     static WATCH_QUEUE: RefCell<VecDeque<(Vec<String>, WatchDone)>> = RefCell::default();
@@ -42,20 +43,23 @@ fn send(
 }
 
 /// Asks `verb`; `done` hears the answer on the main thread, null when it failed or has no host service.
-pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
+pub fn call(verb: Verb, args: &Value, done: impl FnOnce(Value) + 'static) {
     dispatch(None, verb, args, done);
 }
 
 pub(super) fn dispatch(
     parent: Option<super::ServiceParent>,
-    verb: &str,
+    verb: Verb,
     args: &Value,
     done: impl FnOnce(Value) + 'static,
 ) {
     match routes::route(verb, args) {
         Route::Import => (crate::hooks::hooks().call)(verb, args, Box::new(done)),
         Route::Unsupported => {
-            eprintln!("bay: service {verb} is unavailable on this desktop");
+            eprintln!(
+                "bay: service {} is unavailable on this desktop",
+                verb.name()
+            );
             done(Value::Null);
         }
         Route::WatchFolders(next) => {
@@ -115,7 +119,7 @@ fn watch_finished(next: Vec<String>, done: WatchDone, ok: bool) {
 
 /// Asks a verb the host answers before returning; null when it can't (the host's async-only services included).
 /// Prefer [`call`] or `services::answer`: most Chromium services reply later.
-pub fn ask(verb: &str, args: &Value) -> Value {
+pub fn ask(verb: Verb, args: &Value) -> Value {
     match routes::route(verb, args) {
         Route::Import => (crate::hooks::hooks().ask)(verb, args),
         Route::Host {
@@ -130,30 +134,31 @@ pub fn ask(verb: &str, args: &Value) -> Value {
     }
 }
 
-fn deliver(name: &'static str, payload: Value) {
-    let subscriber = SUBSCRIBERS.with_borrow(|all| all.get(routes::area(name)).cloned());
+fn deliver(event: Event, payload: Value) {
+    let subscriber = SUBSCRIBERS.with_borrow(|all| all.get(&event).cloned());
     if let Some(subscriber) = subscriber {
-        subscriber(name, payload);
+        subscriber(payload);
     }
 }
 
-/// Hears every event of `area` by its full name ("updater" hears "updater.changed"); one subscriber an area.
-pub fn subscribe(area: &'static str, handler: impl Fn(&str, Value) + 'static) {
-    SUBSCRIBERS.with_borrow_mut(|all| all.insert(area, Rc::new(handler)));
-    for &module in routes::event_modules(area) {
-        if !HOST_MODULES.with_borrow_mut(|modules| modules.insert(module)) {
-            continue;
-        }
-        host::subscribe(module, move |event, payload| {
-            match routes::host_event(module, event, payload) {
-                Some(HostEvent::Deliver(name, payload)) => deliver(name, payload),
-                Some(HostEvent::Refresh(call, name)) => send(None, call, move |answer| {
-                    if let Some(payload) = answer {
-                        deliver(name, payload);
-                    }
-                }),
-                None => {}
-            }
-        });
+/// Hears `event` from now on, in place of who did.
+pub fn subscribe(event: Event, handler: impl Fn(Value) + 'static) {
+    SUBSCRIBERS.with_borrow_mut(|all| all.insert(event, Rc::new(handler)));
+    let Some(module) = routes::event_module(event) else {
+        return;
+    };
+    if !HOST_MODULES.with_borrow_mut(|modules| modules.insert(module)) {
+        return;
     }
+    host::subscribe(module, move |name, payload| {
+        match routes::host_event(module, name, payload) {
+            Some(HostEvent::Deliver(event, payload)) => deliver(event, payload),
+            Some(HostEvent::Refresh(call, event)) => send(None, call, move |answer| {
+                if let Some(payload) = answer {
+                    deliver(event, payload);
+                }
+            }),
+            None => {}
+        }
+    });
 }

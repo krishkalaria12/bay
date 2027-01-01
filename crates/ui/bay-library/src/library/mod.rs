@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bay_platform::data_dir;
+use bay_platform::services::{ServiceParent, Verb};
 use bay_runtime::library::boosts::BoostsDoc;
 use bay_runtime::library::doc::{CaptureSource, LibraryMedia};
 use bay_runtime::library::import::{add_or_discard, copy_images, media_of};
@@ -449,7 +450,7 @@ pub(crate) fn import_media(host: &Host, window_id: &str, cx: &mut App) {
     if library_window(host, Some(window_id), cx).is_none() {
         return;
     }
-    let parent = bay_platform::services::ServiceParent::capture(cx, Some(window_id));
+    let parent = ServiceParent::capture(cx, Some(window_id));
     let (host, window_id) = (host.clone(), window_id.to_owned());
     bay_platform::answer(
         cx,
@@ -894,8 +895,8 @@ pub fn export_pinned(host: &Host, window: &str, space: &str, choice: &str, cx: &
             if json { "json" } else { "html" },
         )
     };
-    let answer = bay_platform::services::ServiceParent::capture(cx, Some(window)).answer(
-        "sharing.saveText",
+    let answer = ServiceParent::capture(cx, Some(window)).answer(
+        Verb::SharingSaveText,
         serde_json::json!({"name":format!("{}.{}", name.replace(['/', ':'], "-"), ext), "text":text}),
     );
     let window = window.to_owned();

@@ -133,11 +133,15 @@ pub fn selected(
             "dark": theme.dark,
         });
         let pending_key = key.clone();
-        crate::platform::services::call("pinnedTile.render", &args, move |result| {
-            if finish_render(pending_key, asked, result) {
-                crate::app::refresh_later();
-            }
-        });
+        crate::platform::services::call(
+            crate::platform::services::Verb::PinnedTileRender,
+            &args,
+            move |result| {
+                if finish_render(pending_key, asked, result) {
+                    crate::app::refresh_later();
+                }
+            },
+        );
         // A synchronous stub (or unsupported host) may have already populated IMAGES inside `call`.
         if let Some(tile) = IMAGES.with_borrow(|images| images.get(&key).map(|(t, _)| t.clone())) {
             return tile;

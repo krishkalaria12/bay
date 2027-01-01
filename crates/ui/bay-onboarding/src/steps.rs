@@ -1,6 +1,7 @@
 //! The steps after the import (onboarding/steps.tsx, personalize.tsx, searchStep.tsx, privacyStep.tsx): each one's
 //! choices on the left, a picture of them on the right.
 
+use bay_platform::services::{self, Verb};
 use bay_runtime::onboarding::{
     self as logic, APPEARANCES, BAY_THEME, Look, PINNABLE_SITES, SHORTCUTS, Step, THEME_COLORS,
     TYPED,
@@ -47,7 +48,7 @@ pub struct StepState {
 impl StepState {
     pub fn new(b: &Browser, state: &logic::Onboarding, share: bool) -> Self {
         let system = if state.step == Step::DefaultBrowser {
-            bay_platform::services::ask("onboarding.system", &serde_json::json!({}))
+            services::ask(Verb::OnboardingSystem, &serde_json::json!({}))
         } else {
             Value::Null
         };
@@ -157,8 +158,8 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                 && bay_platform::capabilities::CURRENT.mac_integration
                 && s.dock
                 && !s.in_dock
-                && bay_platform::services::ask(
-                    "onboarding.system",
+                && services::ask(
+                    Verb::OnboardingSystem,
                     &serde_json::json!({"addDock": true}),
                 )["inDock"]
                     == true;

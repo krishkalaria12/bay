@@ -347,13 +347,16 @@ impl Shell {
                     // A native Swift service: `{"app": "swift", "name": "tidyNames.available",
                     // "args": {…}}`; its answer goes to the log.
                     "swift" => {
-                        let name = command.get("name").and_then(|v| v.as_str())?.to_owned();
+                        let name = command.get("name").and_then(|v| v.as_str())?;
+                        let Some(verb) = host::services::Verb::named(name) else {
+                            return Some(Err(format!("no service called {name}")));
+                        };
                         let args = command
                             .get("args")
                             .cloned()
                             .unwrap_or_else(|| serde_json::json!({}));
-                        host::services::call(&name.clone(), &args, move |answer| {
-                            eprintln!("bay-dev swift {name}: {answer}")
+                        host::services::call(verb, &args, move |answer| {
+                            eprintln!("bay-dev swift {}: {answer}", verb.name())
                         });
                         Some(Ok(serde_json::Value::Null))
                     }

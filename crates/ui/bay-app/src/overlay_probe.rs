@@ -71,7 +71,10 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
     match command["do"].as_str() {
         Some("reduceMotion") => cx.set_reduce_motion(command["value"] == true),
         Some("switcherNative") => {
-            return crate::platform::services::ask("switcher.fixture", command);
+            return crate::platform::services::ask(
+                crate::platform::services::Verb::SwitcherFixture,
+                command,
+            );
         }
         Some("modifiers") => {
             let shell = shell.clone();

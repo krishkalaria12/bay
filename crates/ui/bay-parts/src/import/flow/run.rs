@@ -58,7 +58,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
     );
     cx.spawn(async move |this, cx| {
         if source.family == "firefox" && kinds.contains("passwords") {
-            service("import.unlock", json!({"browser": source.id, "job": job})).await;
+            service(Verb::ImportUnlock, json!({"browser": source.id, "job": job})).await;
         }
         let mut used = Vec::new();
         // Arc's link rules are one list for all its profiles; each names the space it opens by Arc's id.
@@ -66,7 +66,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
         let mut became = HashMap::new();
         for (id, name) in profiles {
             if !active(&this, cx, &job, &cancel) { break }
-            let result = service("import.read", json!({"job": job, "browser": source.id, "profile": id, "kinds": kinds, "spaces": source.is_arc().then_some(&spaces)})).await;
+            let result = service(Verb::ImportRead, json!({"job": job, "browser": source.id, "profile": id, "kinds": kinds, "spaces": source.is_arc().then_some(&spaces)})).await;
             if !active(&this, cx, &job, &cancel) || result["code"] == "cancelled" { break }
             if result.get("error").is_some() || result.is_null() {
                 let _ = this.update(cx, |f, _| { for kind in &kinds { failure(f, kind, &name); } });
@@ -88,7 +88,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                     })).unwrap_or_default();
                     let _ = this.update(cx, |f, _| f.counts.add(&counts));
                     if let Some(t) = token.take() {
-                        let write = service("import.write", json!({"job": job, "token": t, "profile": profile, "kinds": kinds})).await;
+                        let write = service(Verb::ImportWrite, json!({"job": job, "token": t, "profile": profile, "kinds": kinds})).await;
                         if !active(&this, cx, &job, &cancel) { break }
                         token = write["token"].as_str().map(str::to_owned);
                         let _ = this.update(cx, |f, _| {
@@ -108,7 +108,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                     });
                     for ext in result["extensions"].as_array().into_iter().flatten() {
                         if !active(&this, cx, &job, &cancel) { break }
-                        let reply = service("import.extension", json!({"job": job, "browser": source.id, "source": id, "id": ext["id"], "profile": profile})).await;
+                        let reply = service(Verb::ImportExtension, json!({"job": job, "browser": source.id, "source": id, "id": ext["id"], "profile": profile})).await;
                         if !active(&this, cx, &job, &cancel) { break }
                         let _ = this.update(cx, |f, _| {
                             if reply.get("error").is_some() || reply.is_null() { failure(f, "extensions", &name); }
@@ -138,7 +138,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                 cx.notify();
             });
         }
-        service("import.forget", json!({"job": job})).await;
+        service(Verb::ImportForget, json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
             if cancel.load(Ordering::Relaxed) || f.choice != choice || f.job != job { return }
             let (added, skipped) = f.host.edit(cx, |store| import_apply::import_link_rules(store, &rules, &became));
@@ -326,7 +326,7 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
     );
     cx.spawn(async move |this, cx| {
         let opened = service(
-            "import.unlock",
+            Verb::ImportUnlock,
             json!({"job": job, "browser": source.id, "password": password}),
         )
         .await;
@@ -336,7 +336,7 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
             for p in &locked {
                 if !active(&this, cx, &job, &cancel) { break }
                 let result = service(
-                    "import.read",
+                    Verb::ImportRead,
                     json!({"job": job, "browser": source.id, "profile": p.id, "kinds": ["passwords"]}),
                 )
                 .await;
@@ -363,7 +363,7 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
         } else {
             still = locked.clone();
         }
-        service("import.forget", json!({"job": job})).await;
+        service(Verb::ImportForget, json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
             if f.job != job || f.choice != choice || cancel.load(Ordering::Relaxed) { return }
             f.unlocking = false;
@@ -400,7 +400,7 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
     begin(flow, &kinds, cx);
     let (job, cancel) = (flow.job.clone(), flow.cancel.clone());
     cx.spawn(async move |this, cx| {
-        let data = service("import.safari", json!({"job": job, "path": path})).await;
+        let data = service(Verb::ImportSafari, json!({"job": job, "path": path})).await;
         if !active(&this, cx, &job, &cancel) {
             return;
         }
@@ -421,7 +421,7 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
             });
         });
         if data.get("error").is_some() || data.is_null() {
-            service("import.forget", json!({"job": job})).await;
+            service(Verb::ImportForget, json!({"job": job})).await;
             return;
         }
         let profile = this
@@ -429,7 +429,7 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
             .unwrap_or_default();
         if let Some(token) = data["vaultToken"].as_str() {
             let write = service(
-                "import.write",
+                Verb::ImportWrite,
                 json!({"job": job, "token": token, "profile": profile, "kinds": kinds}),
             )
             .await;
@@ -446,7 +446,7 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
         }
         let (saved, expected) =
             passwords(&this, cx, &job, &profile, &data["credentials"], &cancel).await;
-        service("import.forget", json!({"job": job})).await;
+        service(Verb::ImportForget, json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
             if f.job != job || cancel.load(Ordering::Relaxed) {
                 return;
@@ -475,7 +475,7 @@ pub(super) fn dia(flow: &mut ImportFlow, ask: bool, cx: &mut Context<ImportFlow>
     flow.error = None;
     cx.notify();
     cx.spawn(async move |this, cx| {
-        let status = service("import.diaStatus", json!({"ask": ask})).await;
+        let status = service(Verb::ImportDiaStatus, json!({"ask": ask})).await;
         if !active(&this, cx, &job, &cancel) {
             return;
         }
@@ -508,7 +508,7 @@ pub(super) fn dia(flow: &mut ImportFlow, ask: bool, cx: &mut Context<ImportFlow>
                     if !waiting {
                         return;
                     }
-                    let status = service("import.diaStatus", json!({"ask": false})).await;
+                    let status = service(Verb::ImportDiaStatus, json!({"ask": false})).await;
                     if status != "notRunning" {
                         let _ = this.update(cx, |f, cx| {
                             if f.job == job && !cancel.load(Ordering::Relaxed) {
@@ -521,7 +521,7 @@ pub(super) fn dia(flow: &mut ImportFlow, ask: bool, cx: &mut Context<ImportFlow>
             }
             return;
         }
-        let result = service("import.diaTabs", json!({})).await;
+        let result = service(Verb::ImportDiaTabs, json!({})).await;
         let _ = this.update(cx, |f, cx| {
             if f.choice != choice || f.job != job || cancel.load(Ordering::Relaxed) {
                 return;
@@ -611,7 +611,7 @@ fn import_dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
                 });
             }
         }
-        service("import.forget", json!({"job": job})).await;
+        service(Verb::ImportForget, json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
             if f.job == job && !cancel.load(Ordering::Relaxed) {
                 for (_, state) in &mut f.status {

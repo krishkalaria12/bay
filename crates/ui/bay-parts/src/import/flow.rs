@@ -14,6 +14,7 @@ mod fixture;
 mod run;
 
 use bay_host::{AppHost, HostExt};
+use bay_platform::services::Verb;
 use bay_runtime::import_apply;
 use bay_runtime::import_flow::{
     self as logic, BrowserSource, Counts, DONE_DELAY_MS, DiaStatus, DiaTabs, Failure, Locked,
@@ -257,7 +258,7 @@ impl ImportFlow {
         let job = self.job.clone();
         cx.spawn(async move |this, cx| {
             let result = run::service(
-                "import.unlock",
+                Verb::ImportUnlock,
                 serde_json::json!({"browser": source.id, "job": job}),
             )
             .await;
@@ -331,7 +332,7 @@ impl ImportFlow {
     }
 
     pub fn open_dia(&mut self, cx: &mut Context<Self>) {
-        bay_platform::services::call("import.openDia", &serde_json::json!({}), |_| {});
+        bay_platform::services::call(Verb::ImportOpenDia, &serde_json::json!({}), |_| {});
         self.refresh_dia(cx);
     }
 
@@ -541,7 +542,7 @@ impl ImportFlow {
         self.unlocking = false;
         self.ready_job = None;
         bay_platform::services::call(
-            "import.forget",
+            Verb::ImportForget,
             &serde_json::json!({"job": self.job}),
             |_| {},
         );
@@ -551,7 +552,7 @@ impl ImportFlow {
         self.cancel();
         self.cancel = Arc::new(AtomicBool::new(false));
         self.job = format!("gpui-import-{}", NEXT_JOB.fetch_add(1, Ordering::Relaxed));
-        bay_platform::services::ask("import.begin", &serde_json::json!({"job": self.job}));
+        bay_platform::services::ask(Verb::ImportBegin, &serde_json::json!({"job": self.job}));
     }
 
     pub fn set_target(&mut self, space: &str, cx: &mut Context<Self>) {
@@ -642,7 +643,7 @@ impl ImportFlow {
 
 /// Whether Bay can read Safari's data (Full Disk Access).
 fn safari_access() -> bool {
-    bay_platform::services::ask("import.safariAccess", &serde_json::json!({})) == true
+    bay_platform::services::ask(Verb::ImportSafariAccess, &serde_json::json!({})) == true
 }
 
 impl Drop for ImportFlow {

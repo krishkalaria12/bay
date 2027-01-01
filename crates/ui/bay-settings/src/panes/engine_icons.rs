@@ -4,7 +4,8 @@
 use crate::Host;
 use crate::SettingsWindow;
 use base64::Engine as _;
-use bay_platform::{net, services};
+use bay_platform::net;
+use bay_platform::services::{self, Verb};
 use bay_theme::design::{Roles, corner};
 use gpui::{AnyElement, Context, Image, ImageFormat, prelude::*, px};
 use serde_json::{Value, json};
@@ -64,7 +65,7 @@ fn fetch(url: &str, cx: &mut Context<SettingsWindow>) {
             .and_then(Value::as_str);
         let Some(encoded) = encoded else { return };
         cx.update(|cx| {
-            let png = services::ask("settings.icon", &json!({"data": encoded}));
+            let png = services::ask(Verb::SettingsIcon, &json!({"data": encoded}));
             let image = png
                 .as_str()
                 .and_then(|png| base64::engine::general_purpose::STANDARD.decode(png).ok())

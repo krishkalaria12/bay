@@ -15,6 +15,7 @@ use bay_engine::api::calls::{
 use bay_engine::api::{Refused, Service};
 use bay_import::desktop::{self, Sensitive, Source, Unlocked};
 use bay_import::{Cancel, Failure};
+use bay_platform::services::Verb;
 use gpui::{BackgroundExecutor, ForegroundExecutor};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -43,15 +44,6 @@ thread_local! {
     static SESSIONS: RefCell<HashMap<String, Session>> = RefCell::default();
     static EXECUTORS: RefCell<Option<(ForegroundExecutor, BackgroundExecutor)>> = const { RefCell::new(None) };
     static NEXT_TOKEN: Cell<u64> = const { Cell::new(0) };
-}
-
-/// The verbs answered here rather than by Swift on macOS: all of import's but Dia's and the settings panes.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn handles(verb: &str) -> bool {
-    verb == "sync.readPasswords"
-        || verb
-            .strip_prefix("import.")
-            .is_some_and(|rest| !matches!(rest, "diaStatus" | "diaTabs" | "openDia" | "settings"))
 }
 
 /// Where reads run and their answers land; before this, they run in place.
@@ -192,9 +184,9 @@ fn kept(job: &str, cancel: &Arc<AtomicBool>, result: Result<(Value, Sensitive), 
 }
 
 /// What a verb answers at once: `import.begin`, `import.debug` and `import.safariAccess`.
-pub fn ask(verb: &str, args: &Value) -> Value {
+pub fn ask(verb: Verb, args: &Value) -> Value {
     match verb {
-        "import.begin" => {
+        Verb::ImportBegin => {
             let Some(job) = args["job"].as_str().filter(|j| !j.is_empty()) else {
                 return Value::Bool(false);
             };
@@ -202,12 +194,12 @@ pub fn ask(verb: &str, args: &Value) -> Value {
                 !all.contains_key(job) && all.insert(job.to_owned(), Session::default()).is_none()
             }))
         }
-        "import.debug" => {
+        Verb::ImportDebug => {
             let mut jobs: Vec<String> = SESSIONS.with_borrow(|all| all.keys().cloned().collect());
             jobs.sort();
             json!({"jobs": jobs})
         }
-        "import.safariAccess" => {
+        Verb::ImportSafariAccess => {
             Value::Bool(safari_home().is_some_and(|home| bay_import::safari::has_access(&home)))
         }
         _ => {
@@ -217,16 +209,18 @@ pub fn ask(verb: &str, args: &Value) -> Value {
 }
 
 /// Answers an import verb; `done` hears it here.
-pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
+pub fn call(verb: Verb, args: &Value, done: impl FnOnce(Value) + 'static) {
     let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
     let job = text("job");
     match verb {
-        "import.begin" | "import.debug" | "import.safariAccess" => return done(ask(verb, args)),
+        Verb::ImportBegin | Verb::ImportDebug | Verb::ImportSafariAccess => {
+            return done(ask(verb, args));
+        }
         #[cfg(not(target_os = "macos"))]
-        "import.list" => return on_worker(|| Value::Array(desktop::list(&sources())), done),
+        Verb::ImportList => return on_worker(|| Value::Array(desktop::list(&sources())), done),
         #[cfg(target_os = "macos")]
-        "sync.readPasswords" => return engine_passwords(&text("profile"), done),
-        "import.forget" => {
+        Verb::SyncReadPasswords => return engine_passwords(&text("profile"), done),
+        Verb::ImportForget => {
             if let Some(session) = SESSIONS.with_borrow_mut(|all| all.remove(&job)) {
                 session.cancel.store(true, Ordering::Relaxed);
             }
@@ -238,7 +232,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
         return done(cancelled());
     };
     match verb {
-        "import.unlock" => {
+        Verb::ImportUnlock => {
             let (browser, password) = (text("browser"), Zeroizing::new(text("password")));
             // Safari and Dia's tabs have nothing to unlock.
             let plain = bay_import::browsers::find(&browser)
@@ -278,7 +272,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 },
             );
         }
-        "import.read" => {
+        Verb::ImportRead => {
             let (browser, profile) = (text("browser"), text("profile"));
             let kinds: Vec<String> =
                 serde_json::from_value(args["kinds"].clone()).unwrap_or_default();
@@ -306,7 +300,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 move |result| done(kept(&job, &cancel, result)),
             );
         }
-        "import.safari" => {
+        Verb::ImportSafari => {
             let path = text("path");
             let flag = cancel.clone();
             on_worker(
@@ -321,7 +315,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 move |result| done(kept(&job, &cancel, result)),
             );
         }
-        "import.write" => {
+        Verb::ImportWrite => {
             let token = text("token");
             let expired =
                 || json!({"error": "The import took too long. Run it again", "code": "notFound"});
@@ -346,7 +340,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 done(written);
             });
         }
-        "import.extensions" => {
+        Verb::ImportExtensions => {
             let (browser, profile) = (text("browser"), text("profile"));
             on_worker(
                 move || {
@@ -366,7 +360,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                 },
             );
         }
-        "import.extension" => extension(args, job, cancel, Box::new(done)),
+        Verb::ImportExtension => extension(args, job, cancel, Box::new(done)),
         _ => done(
             json!({"error": "Bay can’t do this import step on this device", "code": "unsupported"}),
         ),
@@ -830,7 +824,7 @@ async fn write(
 mod tests {
     use super::*;
 
-    fn answer_of(verb: &str, args: Value) -> Value {
+    fn answer_of(verb: Verb, args: Value) -> Value {
         let got = std::rc::Rc::new(RefCell::new(Value::Null));
         let slot = got.clone();
         call(verb, &args, move |value| *slot.borrow_mut() = value);
@@ -839,38 +833,38 @@ mod tests {
 
     #[test]
     fn a_job_is_owned_once_and_ends_with_forget() {
-        assert_eq!(ask("import.begin", &json!({"job": ""})), false);
-        assert_eq!(ask("import.begin", &json!({"job": "b"})), true);
-        assert_eq!(ask("import.begin", &json!({"job": "a"})), true);
-        assert_eq!(ask("import.begin", &json!({"job": "a"})), false);
-        assert_eq!(ask("import.debug", &json!({})), json!({"jobs": ["a", "b"]}));
-        assert_eq!(answer_of("import.forget", json!({"job": "a"})), true);
-        assert_eq!(answer_of("import.forget", json!({"job": "a"})), true);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": ""})), false);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": "b"})), true);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": "a"})), true);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": "a"})), false);
         assert_eq!(
-            answer_of("import.read", json!({"job": "a", "kinds": []}))["code"],
+            ask(Verb::ImportDebug, &json!({})),
+            json!({"jobs": ["a", "b"]})
+        );
+        assert_eq!(answer_of(Verb::ImportForget, json!({"job": "a"})), true);
+        assert_eq!(answer_of(Verb::ImportForget, json!({"job": "a"})), true);
+        assert_eq!(
+            answer_of(Verb::ImportRead, json!({"job": "a", "kinds": []}))["code"],
             "cancelled"
         );
         assert_eq!(
-            answer_of("import.write", json!({"job": "b", "token": "none"}))["code"],
+            answer_of(Verb::ImportWrite, json!({"job": "b", "token": "none"}))["code"],
             "notFound"
         );
         assert_eq!(
-            answer_of("import.chooseFile", json!({"job": "b"}))["code"],
+            answer_of(Verb::ImportDiaTabs, json!({"job": "b"}))["code"],
             "unsupported"
         );
         assert_eq!(
-            answer_of("import.unlock", json!({"job": "b", "browser": "safari"})),
+            answer_of(Verb::ImportUnlock, json!({"job": "b", "browser": "safari"})),
             json!({"unlocked": true})
         );
-        answer_of("import.forget", json!({"job": "b"}));
-        assert!(
-            handles("import.safari") && handles("sync.readPasswords") && !handles("import.diaTabs")
-        );
+        answer_of(Verb::ImportForget, json!({"job": "b"}));
     }
 
     #[test]
     fn a_refused_write_keeps_the_data_under_a_successor_token() {
-        assert_eq!(ask("import.begin", &json!({"job": "w"})), true);
+        assert_eq!(ask(Verb::ImportBegin, &json!({"job": "w"})), true);
         let mut data = Sensitive::default();
         data.cookies.push(json!({"name": "a", "value": "secret"}));
         data.dropped_cookies = 2;
@@ -878,7 +872,7 @@ mod tests {
         assert!(keep("w", Sensitive::default(), Instant::now()).is_none());
         // No engine here: the engine call fails, the cookies stay for another try.
         let written = answer_of(
-            "import.write",
+            Verb::ImportWrite,
             json!({"job": "w", "token": token, "profile": "p", "kinds": ["cookies"]}),
         );
         assert_eq!(written["cookiesFailed"], 1);
@@ -887,15 +881,15 @@ mod tests {
         let next = written["token"].as_str().unwrap().to_owned();
         assert_ne!(next, token);
         assert_eq!(
-            answer_of("import.write", json!({"job": "w", "token": token}))["code"],
+            answer_of(Verb::ImportWrite, json!({"job": "w", "token": token}))["code"],
             "notFound"
         );
         let nothing = answer_of(
-            "import.write",
+            Verb::ImportWrite,
             json!({"job": "w", "token": next, "kinds": ["autofill"]}),
         );
         assert_eq!(nothing["cookies"], 0);
         assert!(nothing.get("error").is_none());
-        answer_of("import.forget", json!({"job": "w"}));
+        answer_of(Verb::ImportForget, json!({"job": "w"}));
     }
 }

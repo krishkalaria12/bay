@@ -9,7 +9,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use bay_platform::services;
+use bay_platform::services::{self, Event, Verb};
 
 use bay_runtime::sharing::folders::{
     BINDINGS, Binding, FolderStatus, LinkFormat, SyncPlan, bindings_json, folder_tabs,
@@ -112,10 +112,8 @@ pub fn start(host: &Host, cx: &mut App) {
         sync(host, &id, cx);
     }
     let (to, mut changed) = futures::channel::mpsc::unbounded::<String>();
-    services::subscribe("sharing", move |name, payload| {
-        if let Some(path) = payload.get("path").and_then(|p| p.as_str())
-            && name == "sharing.folderChanged"
-        {
+    services::subscribe(Event::SharingFolderChanged, move |payload| {
+        if let Some(path) = payload.get("path").and_then(|p| p.as_str()) {
             let _ = to.unbounded_send(path.to_owned());
         }
     });
@@ -146,7 +144,7 @@ fn watch(cx: &App) {
         .map(|s| s.bindings.values().map(|b| b.path.clone()).collect())
         .unwrap_or_default();
     services::call(
-        "sharing.watch",
+        Verb::SharingWatch,
         &serde_json::json!({ "paths": paths }),
         |_| (),
     );

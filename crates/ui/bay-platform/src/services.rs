@@ -1,7 +1,11 @@
-//! The JSON service bus: verbs asked by name ("area.method") with JSON in and out, and the events each area sends.
+//! The JSON service bus: [`Verb`]s with JSON in and out, and the [`Event`]s the desktop sends.
 //!
-//! On macOS the Swift services answer (bay_engine::macos::swift), but import, which runs in process. A failed or unknown verb answers null, and callers
-//! treat null as failure. Main thread only.
+//! On macOS the Swift services answer (bay_engine::macos::swift), but import, which runs in process. A failed or
+//! unsupported verb answers null, and callers treat null as failure. Main thread only.
+
+#[cfg(target_os = "macos")]
+use bay_engine_api::verbs::Support;
+pub use bay_engine_api::verbs::{Event, Verb};
 
 /// The native parent captured when a UI request is created. Never resolves a window later.
 #[derive(Clone)]
@@ -18,7 +22,7 @@ impl ServiceParent {
     /// Asks a UI service through the window that requested it.
     pub fn answer(
         self,
-        name: &str,
+        verb: Verb,
         args: serde_json::Value,
     ) -> impl Future<Output = serde_json::Value> + 'static {
         let (sender, answer) = futures::channel::oneshot::channel();
@@ -26,9 +30,9 @@ impl ServiceParent {
             let _ = sender.send(value);
         };
         #[cfg(target_os = "macos")]
-        call(name, &args, done);
+        call(verb, &args, done);
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        chromium::dispatch(Some(self), name, &args, done);
+        chromium::dispatch(Some(self), verb, &args, done);
         async move { answer.await.unwrap_or_default() }
     }
 
@@ -107,24 +111,21 @@ impl ServiceParent {
 #[cfg(target_os = "macos")]
 pub use bay_engine::macos::swift::subscribe;
 
-/// Import runs in process (import::native); Swift answers the rest, Dia's tabs among them.
 #[cfg(target_os = "macos")]
-pub fn call(name: &str, args: &serde_json::Value, done: impl FnOnce(serde_json::Value) + 'static) {
-    let hooks = crate::hooks::hooks();
-    if (hooks.handles)(name) {
-        (hooks.call)(name, args, Box::new(done))
+pub fn call(verb: Verb, args: &serde_json::Value, done: impl FnOnce(serde_json::Value) + 'static) {
+    if verb.declared().on.macos == Support::InProcess {
+        (crate::hooks::hooks().call)(verb, args, Box::new(done))
     } else {
-        bay_engine::macos::swift::call(name, args, done)
+        bay_engine::macos::swift::call(verb, args, done)
     }
 }
 
 #[cfg(target_os = "macos")]
-pub fn ask(name: &str, args: &serde_json::Value) -> serde_json::Value {
-    let hooks = crate::hooks::hooks();
-    if (hooks.handles)(name) {
-        (hooks.ask)(name, args)
+pub fn ask(verb: Verb, args: &serde_json::Value) -> serde_json::Value {
+    if verb.declared().on.macos == Support::InProcess {
+        (crate::hooks::hooks().ask)(verb, args)
     } else {
-        bay_engine::macos::swift::ask(name, args)
+        bay_engine::macos::swift::ask(verb, args)
     }
 }
 
@@ -154,11 +155,11 @@ pub use chromium::{ask, call, subscribe};
 
 /// [`call`]'s answer as a future: null when it failed.
 pub fn answer(
-    name: &str,
+    verb: Verb,
     args: serde_json::Value,
 ) -> impl std::future::Future<Output = serde_json::Value> + 'static {
     let (sender, answer) = futures::channel::oneshot::channel();
-    call(name, &args, move |value| {
+    call(verb, &args, move |value| {
         let _ = sender.send(value);
     });
     async move { answer.await.unwrap_or_default() }

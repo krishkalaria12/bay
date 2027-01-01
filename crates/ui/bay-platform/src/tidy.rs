@@ -8,7 +8,7 @@ pub fn model_status() -> ModelStatus {
         return ModelStatus::Unavailable;
     }
     ModelStatus::parse(&crate::services::ask(
-        "tidyTabs.status",
+        crate::services::Verb::TidyTabsStatus,
         &serde_json::json!({}),
     ))
 }

@@ -65,7 +65,7 @@ fn name(shell: Entity<Shell>, id: &str, cx: &mut App) {
     };
     cx.spawn(async move |cx: &mut AsyncApp| {
         let answer = if super::model_status() == ModelStatus::Available {
-            super::services::answer("tidyNames.suggest", suggest_args(&job)).await
+            super::services::answer(super::Verb::TidyNamesSuggest, suggest_args(&job)).await
         } else {
             Value::Null
         };

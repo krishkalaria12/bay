@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use bay_platform::services::{self, Verb};
 use bay_plugins::manifest::Manifest;
 use bay_plugins::protocol::{self, Call, MAX_FETCH_BODY, MAX_STORAGE};
 use bay_runtime::plugin_host;
@@ -225,8 +226,8 @@ pub(super) async fn execute(
             if allowed.is_none() {
                 return Err("A plugin notifies at most every 10 seconds".into());
             }
-            bay_platform::services::call(
-                "notifications.post",
+            services::call(
+                Verb::NotificationsPost,
                 &json!({
                     "id": format!("plugin:{id}:{}", bay_platform::now_ms()),
                     "title": manifest.name,

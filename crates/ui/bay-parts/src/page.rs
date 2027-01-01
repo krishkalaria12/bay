@@ -92,7 +92,8 @@ pub fn page_behind(
 pub fn date_style() -> DateStyle {
     DateStyle::of(|at, time| {
         let args = json!({ "now": at, "time": time });
-        let written = bay_platform::services::ask("pages.dateText", &args);
+        let written =
+            bay_platform::services::ask(bay_platform::services::Verb::PagesDateText, &args);
         written.as_str().map(str::to_owned)
     })
 }

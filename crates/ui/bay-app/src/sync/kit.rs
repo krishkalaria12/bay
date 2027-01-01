@@ -11,6 +11,7 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use super::{handle, when};
+use crate::platform::services::{self, Verb};
 
 /// The kit's date, as the Mac's long style writes it ("December 4, 2026").
 fn today() -> String {
@@ -60,7 +61,7 @@ pub fn qr_image(entropy: &[u8; 32], scale: u32) -> Option<Arc<Image>> {
 fn pdf(words: &[String], entropy: &[u8; 32]) -> Option<Vec<u8>> {
     let (side, modules) = modules(entropy);
     let args = json!({ "words": words, "device": device(), "side": side, "modules": &*modules });
-    let answer = crate::platform::services::ask("syncKit.pdf", &args);
+    let answer = services::ask(Verb::SyncKitPdf, &args);
     base64::engine::general_purpose::STANDARD
         .decode(answer.as_str()?)
         .ok()
@@ -70,7 +71,7 @@ fn pdf(words: &[String], entropy: &[u8; 32]) -> Option<Vec<u8>> {
 pub fn preview(words: &[String], entropy: &[u8; 32], width: f32) -> Option<Arc<Image>> {
     let (side, modules) = modules(entropy);
     let args = json!({ "words": words, "device": device(), "side": side, "modules": &*modules, "width": width, "scale": 2 });
-    let answer = crate::platform::services::ask("syncKit.preview", &args);
+    let answer = services::ask(Verb::SyncKitPreview, &args);
     let png = base64::engine::general_purpose::STANDARD
         .decode(answer.as_str()?)
         .ok()?;

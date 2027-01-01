@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bay_host::HostExt;
+use bay_platform::services::Verb;
 use bay_runtime::import_flow::{
     self as logic, BrowserSource, DIA_NOT_SHARED, DiaStatus, KINDS, Status, Step, kind_symbol,
     kind_title, listed,
@@ -1518,7 +1519,7 @@ fn open_settings(roles: &Roles, pane: &'static str) -> (AnyElement, Option<Press
         true,
         Rc::new(move |_, _| {
             bay_platform::services::call(
-                "import.settings",
+                Verb::ImportSettings,
                 &serde_json::json!({"pane": pane}),
                 |_| {},
             );

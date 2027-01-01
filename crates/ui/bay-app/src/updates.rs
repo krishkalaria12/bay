@@ -1,6 +1,6 @@
 //! The existing Swift AppUpdater, shared by General's controls and the pending-update row.
 
-use crate::platform::services;
+use crate::platform::services::{self, Event, Verb};
 use bay_engine::host::AppEvent;
 pub use bay_runtime::updates::{Action, State};
 use futures::{StreamExt, channel::mpsc};
@@ -39,7 +39,7 @@ fn request(answer: impl Future<Output = Value> + 'static, cx: &mut App) {
 
 #[cfg(feature = "harness")]
 pub fn refresh(cx: &mut App) {
-    request(services::answer("updater.state", json!({})), cx);
+    request(services::answer(Verb::UpdaterState, json!({})), cx);
 }
 
 pub fn action(action: Action, parent: services::ServiceParent, cx: &mut App) {
@@ -52,32 +52,31 @@ pub fn action(action: Action, parent: services::ServiceParent, cx: &mut App) {
         Action::Channel(channel) => json!({"action": "channel", "channel": channel}),
     };
     if manual {
-        request(parent.answer("updater.action", args), cx);
+        request(parent.answer(Verb::UpdaterAction, args), cx);
     } else {
-        request(services::answer("updater.action", args), cx);
+        request(services::answer(Verb::UpdaterAction, args), cx);
     }
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let queue = shell.read(cx).queue();
     let (to, mut changes) = mpsc::unbounded();
-    services::subscribe("updater", move |name, payload| {
-        if name == "updater.openUrls" {
-            let urls = payload["urls"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
-            let _ = queue.unbounded_send(Inbound::App(AppEvent::OpenUrls {
-                urls,
-                source_app: None,
-            }));
-        } else if name == "updater.changed" {
-            let _ = to.unbounded_send(payload);
-        }
+    services::subscribe(Event::UpdaterOpenUrls, move |payload| {
+        let urls = payload["urls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let _ = queue.unbounded_send(Inbound::App(AppEvent::OpenUrls {
+            urls,
+            source_app: None,
+        }));
     });
-    request(services::answer("updater.start", json!({})), cx);
+    services::subscribe(Event::UpdaterChanged, move |payload| {
+        let _ = to.unbounded_send(payload);
+    });
+    request(services::answer(Verb::UpdaterStart, json!({})), cx);
     cx.spawn(async move |cx| {
         while let Some(value) = changes.next().await {
             cx.update(|cx| publish(value, cx));
@@ -89,7 +88,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 pub fn last_check_text(last_check: Option<f64>) -> String {
     last_check
         .and_then(|date| {
-            services::ask("updater.lastCheck", &json!({"date":date}))
+            services::ask(Verb::UpdaterLastCheck, &json!({"date":date}))
                 .as_str()
                 .map(str::to_owned)
         })
@@ -105,15 +104,15 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
     match command["do"].as_str() {
         Some("fixture") => {
             publish(
-                services::ask("updater.fixture", &json!({"state":command["state"]})),
+                services::ask(Verb::UpdaterFixture, &json!({"state":command["state"]})),
                 cx,
             );
         }
         Some("action") => {
             let parent = services::ServiceParent::capture(cx, None);
-            request(parent.answer("updater.action", command.clone()), cx);
+            request(parent.answer(Verb::UpdaterAction, command.clone()), cx);
         }
         _ => refresh(cx),
     }
-    json!({"state":state(cx),"actions":services::ask("updater.actions", &json!({}))})
+    json!({"state":state(cx),"actions":services::ask(Verb::UpdaterActions, &json!({}))})
 }

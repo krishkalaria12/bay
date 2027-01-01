@@ -22,7 +22,6 @@ pub(crate) fn install_hooks() {
                 .downcast::<crate::settings::SettingsWindow>()
                 .is_some()
         },
-        handles: crate::import::native::handles,
         call: |verb, args, done| crate::import::native::call(verb, args, done),
         ask: crate::import::native::ask,
     });

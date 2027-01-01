@@ -6,6 +6,7 @@ use super::choice_cards;
 use crate::SettingsWindow;
 use crate::controls::{centered, section_header};
 use bay_platform::desktop;
+use bay_platform::services::{self, Verb};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, space};
 use bay_widgets::ui::RadioCard;
@@ -110,8 +111,8 @@ pub(super) fn section(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<An
         .on_click(cx.listener(move |_, _, _, cx| {
             desktop::set_default_string(DEFAULTS_KEY, &id);
             apply(&id);
-            bay_platform::services::call(
-                "integration.iconChanged",
+            services::call(
+                Verb::IntegrationIconChanged,
                 &serde_json::json!({ "icon": id }),
                 |_| {},
             );

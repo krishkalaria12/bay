@@ -1247,6 +1247,7 @@ dependencies = [
  "base64 0.22.1",
  "bay-core",
  "bay-engine",
+ "bay-engine-api",
  "bay-runtime",
  "bay-secrets",
  "bay-state",

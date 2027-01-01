@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 use gpui::AnyWindowHandle;
 use serde_json::Value;
 
+use crate::services::Verb;
+
 /// Hears an in-process service's answer.
 pub type Done = Box<dyn FnOnce(Value)>;
 
@@ -22,10 +24,9 @@ pub struct Hooks {
     /// The Settings window's logical name in service requests, and whether a GPUI window is Settings.
     pub settings_name: &'static str,
     pub is_settings_window: fn(AnyWindowHandle) -> bool,
-    /// The service verbs the app answers in process (import), and its answers to them.
-    pub handles: fn(verb: &str) -> bool,
-    pub call: fn(verb: &str, args: &Value, done: Done),
-    pub ask: fn(verb: &str, args: &Value) -> Value,
+    /// The app's answers to the service verbs declared in process (import).
+    pub call: fn(verb: Verb, args: &Value, done: Done),
+    pub ask: fn(verb: Verb, args: &Value) -> Value,
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();

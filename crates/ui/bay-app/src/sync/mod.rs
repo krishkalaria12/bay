@@ -32,6 +32,7 @@ use gpui::{App, Entity};
 use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
+use crate::platform::services::{self, Verb};
 
 /// Work sync's thread hands the main thread.
 type MainWork = Box<dyn FnOnce(&Entity<Shell>, &mut App) + Send>;
@@ -168,8 +169,8 @@ impl Host for AppHost {
         let (tx, rx) = channel();
         let profile = profile.to_owned();
         if !self.on_main(move |_, _| {
-            crate::platform::services::call(
-                "sync.readPasswords",
+            services::call(
+                Verb::SyncReadPasswords,
                 &json!({"profile": profile}),
                 move |v| {
                     let _ = tx.send(v);
