@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Relay};
 use bay_core::sync::stand_in::StandInRelay;
+use bay_engine_api::calls::HistoryAdd;
+use bay_engine_api::{Call, Service};
 use bay_state::{Browser, DataDir};
 use serde_json::{Value, json};
 
@@ -43,6 +45,16 @@ impl TestHost {
     }
 }
 
+/// What the engine answers a change it made.
+pub(crate) fn engine_answer(call: &Call) -> Value {
+    if call.name != HistoryAdd::NAME {
+        return json!({ "ok": true });
+    }
+    let pages = call.args["pages"].as_array().into_iter().flatten();
+    let visits = pages.filter_map(|page| page["v"].as_array()).map(Vec::len);
+    json!({ "added": visits.sum::<usize>() })
+}
+
 impl Host for TestHost {
     fn on_store(&self, work: StoreWork) {
         self.with(work);
@@ -52,8 +64,8 @@ impl Host for TestHost {
         false
     }
 
-    fn engine(&self, _name: &str, _profile: &str, _args: Value) -> Value {
-        json!({})
+    fn engine(&self, call: Call) -> Value {
+        engine_answer(&call)
     }
 
     fn logins(&self, _profile: &str) -> Option<Vec<SavedLogin>> {

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
+use bay_engine_api::{Call, Refused, Service};
 use bay_state::Browser;
 use serde_json::{Map, Value};
 
@@ -21,8 +22,8 @@ pub trait Host: Send + Sync {
     fn on_store(&self, work: StoreWork);
     /// Edits Boosts on the owning thread; false leaves the sync update pending.
     fn change_boosts(&self, work: BoostsWork) -> bool;
-    /// An engine call's answer (bay_engine_api), waited for; `{"error": …}` when it failed.
-    fn engine(&self, name: &str, profile: &str, args: Value) -> Value;
+    /// An engine call's answer, waited for; `{"error": …}` when it failed. `ask` reads it.
+    fn engine(&self, call: Call) -> Value;
     /// The engine profile's saved passwords, as Chrome has them on disk; None when they can't be read now.
     fn logins(&self, profile: &str) -> Option<Vec<SavedLogin>>;
     /// This device's name, as the others show it.
@@ -73,6 +74,15 @@ pub fn on_store<T: Send + 'static>(
             Err(RecvTimeoutError::Disconnected) => Some(None),
         }
     })
+}
+
+/// One engine call for a profile ("" the default one), its answer waited for.
+pub(crate) fn ask<S: Service>(
+    host: &Arc<dyn Host>,
+    profile: &str,
+    service: S,
+) -> Result<S::Answer, Refused> {
+    S::read(host.engine(service.to(profile)))
 }
 
 /// Polls `answer` until it says (Some), or the app is going (None).

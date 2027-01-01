@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::scope::{Adapter, Extraction};
+use bay_engine_api::calls::{PasswordsAdd, PasswordsRemove};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
 
 use super::text;
-use crate::host::{Host, on_store};
+use crate::host::{Host, ask, on_store};
 
 const PREFIX: &str = "pw:";
 
@@ -142,12 +143,6 @@ impl Adapter for PasswordsAdapter {
         let Some(local) = self.read(&profile) else {
             return false;
         };
-        let change = |name: &str, args: Value| {
-            self.host
-                .engine(name, &profile, args)
-                .get("error")
-                .is_none()
-        };
         let mut ok = true;
         let mut applying = IndexSet::new();
         for key in changed {
@@ -163,31 +158,39 @@ impl Adapter for PasswordsAdapter {
             if have.is_some() && password(wanted) == password(have) {
                 continue;
             }
-            let login = |password: &str| json!({ "origin": origin, "username": username, "password": password });
             let replacement = match (wanted, password(wanted)) {
                 (None, _) => None,
-                (Some(_), Some(password)) if !password.is_empty() => Some(login(password)),
+                (Some(_), Some(password)) if !password.is_empty() => Some(password),
                 // Not a whole login, which Chrome would refuse: the one saved here stays.
                 (Some(_), _) => continue,
             };
             applying.insert(key);
+            let add = |password: &str| {
+                let login = PasswordsAdd {
+                    origin: origin.to_owned(),
+                    username: username.to_owned(),
+                    password: password.to_owned().into(),
+                };
+                ask(&self.host, &profile, login).is_ok()
+            };
             // Chrome refuses a second password for a login it has, so the old one goes first, and comes back when the
             // new one isn't taken.
-            if have.is_some()
-                && !change(
-                    "nn_passwords_remove",
-                    json!({ "origin": origin, "username": username }),
-                )
-            {
-                ok = false;
-                continue;
+            if have.is_some() {
+                let remove = PasswordsRemove {
+                    origin: origin.to_owned(),
+                    username: username.to_owned(),
+                };
+                if ask(&self.host, &profile, remove).is_err() {
+                    ok = false;
+                    continue;
+                }
             }
             if let Some(replacement) = replacement
-                && !change("nn_passwords_add", replacement)
+                && !add(replacement)
             {
                 ok = false;
                 if let Some(old) = password(have)
-                    && !change("nn_passwords_add", login(old))
+                    && !add(old)
                 {
                     eprintln!("[sync] a saved password couldn't be put back");
                 }

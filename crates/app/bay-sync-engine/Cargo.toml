@@ -10,6 +10,7 @@ description = "The desktop app's sync: the store's spaces, bookmarks, history, t
 # The chain's merge, clocks, order keys, sealed files, relay and pairing: one Rust copy with the phones.
 bay-core.workspace = true
 bay-sync.workspace = true
+bay-engine-api.workspace = true
 bay-import.workspace = true
 bay-secrets.workspace = true
 bay-state.workspace = true

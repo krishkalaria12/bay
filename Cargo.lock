@@ -1478,6 +1478,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bay-core",
+ "bay-engine-api",
  "bay-import",
  "bay-secrets",
  "bay-state",
