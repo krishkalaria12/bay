@@ -61,14 +61,6 @@ pub trait AppHost {
     /// Apply the change exactly once and schedule persistence and redraw.
     fn edit_store(&self, cx: &mut App, change: &mut dyn FnMut(&mut Browser));
     fn subscribe(&self, cx: &mut App, changed: Box<dyn FnMut(&mut App)>) -> Subscription;
-    fn call_engine(
-        &self,
-        name: &str,
-        profile: &str,
-        args: Value,
-        cx: &App,
-        reply: Box<dyn FnOnce(Value)>,
-    );
     /// Sends an engine call; `HostExt::ask_engine` reads its answer too.
     fn send_engine(&self, call: Call, cx: &App, reply: Reply);
     fn tab_command(&self, tab: &str, command: &str, cx: &App);

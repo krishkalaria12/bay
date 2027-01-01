@@ -29,17 +29,6 @@ impl AppHost for ShellHost {
         update_store(&self.0, cx, change);
     }
 
-    fn call_engine(
-        &self,
-        name: &str,
-        profile: &str,
-        args: Value,
-        cx: &App,
-        reply: Box<dyn FnOnce(Value)>,
-    ) {
-        self.0.read(cx).engine.send(name, profile, args, reply);
-    }
-
     fn send_engine(&self, call: Call, cx: &App, reply: Reply) {
         self.0.read(cx).engine.send_call(call, reply);
     }
