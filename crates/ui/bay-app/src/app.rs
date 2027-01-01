@@ -594,8 +594,9 @@ pub struct Shell {
     /// The app is quitting: the session is saved, and what closes now stays in it.
     quitting: bool,
     sync_due: bool,
-    menu_installed: bool,
+    /// A refresh of the menu bar is queued.
     menu_dirty: bool,
+    /// `finish_deferred_start` has run: the menu bar is up, and the secondary features follow the store.
     deferred_started: bool,
     /// Counts the store's changes: caches of what's drawn from the store are kept while it stays the same.
     revision: u64,
@@ -654,7 +655,6 @@ impl Shell {
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
-            menu_installed: false,
             menu_dirty: false,
             deferred_started: false,
             revision: 0,
@@ -715,8 +715,6 @@ impl Shell {
         self.menu.refresh(&self.store, &app, &|id| {
             open.get(id).map(|o| o.handle.into())
         });
-        self.menu_installed = true;
-        self.menu_dirty = false;
         self.follow_bookmarks(cx);
     }
 
@@ -1528,14 +1526,11 @@ impl Shell {
             self.follow_bookmarks(cx);
         }
         crate::adaptive_dark::follow(self, cx);
-        if self.menu_installed && !self.menu_dirty {
+        if self.deferred_started && !self.menu_dirty {
             self.menu_dirty = true;
             let shell = cx.entity();
             cx.defer(move |cx| {
                 shell.update(cx, |shell, cx| {
-                    if !shell.menu_dirty || !shell.menu_installed {
-                        return;
-                    }
                     shell.menu_dirty = false;
                     let (pages, open) = (&shell.pages, &shell.open);
                     let app = crate::commands::AppFacts {
