@@ -165,6 +165,13 @@ inline std::shared_ptr<const Live> Filtering(const char* top, const char* fallba
   return live->engine && OrdinaryFiltering(*live, top, fallback) ? live : nullptr;
 }
 
+// Look up current rules for every frame and every subsequent batch, including after a list or pause change.
+inline std::shared_ptr<const Live> ForFrame(const char* frame, const char* page) {
+  std::string_view url = Or(frame, "");
+  if (!url.starts_with("http://") && !url.starts_with("https://")) return nullptr;
+  return Filtering(page, nullptr);
+}
+
 // A library string as the engine's to free.
 inline char* CopyOf(char* text) {
   char* copy = text ? strdup(text) : nullptr;

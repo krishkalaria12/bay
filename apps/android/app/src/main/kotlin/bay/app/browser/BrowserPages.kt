@@ -238,6 +238,7 @@ internal fun BrowserModel.clearSiteData(url: String, tabId: String, space: Strin
     if (!current()) return
     scope.launch {
         if (!current()) return@launch
+        app.store.clearIconChecks()
         val result = runCatching { view.runScript(PageScript.CLEAR_SITE_DATA, mapOf("url" to url)) }.getOrNull()
         if (!current()) return@launch
         if (result != "true") showToast(strings.t("site.repair.incomplete"))

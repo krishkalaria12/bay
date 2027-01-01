@@ -1271,6 +1271,96 @@ fn prop_1_9_tab_cleanup_protection_invariant() {
     }
 }
 
+#[test]
+fn prop_1_10_archived_tabs_keep_their_original_order_and_positions() {
+    let seed = 0x51a7_0110;
+    let mut rng = Rng::new(seed);
+    let (mut archived, mut protected_groups) = (0, 0);
+
+    for case in 0..96 {
+        let mut b = browser();
+        let work = b.create_space("Work", None, None, None, None);
+        let main = b.create_window(CreateWindow::default());
+        b.create_window(CreateWindow {
+            space_id: Some(work.clone()),
+            ..Default::default()
+        });
+        let private = b.create_window(CreateWindow {
+            incognito: true,
+            ..Default::default()
+        });
+        for i in 0..8 + rng.usize(40) {
+            let window = *rng.pick(&[&main, &main, &private]);
+            if window == &main && rng.usize(4) == 0 {
+                let space = *rng.pick(&[DEFAULT_SPACE_ID, work.as_str()]);
+                b.switch_space(&main, space);
+            }
+            let id = b
+                .new_tab(
+                    window,
+                    NewTab {
+                        url: Some(format!("https://a.test/{i}")),
+                        background: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            if rng.usize(6) == 0 {
+                b.pin_tabs(std::slice::from_ref(&id), true);
+            }
+            if rng.usize(3) == 0 {
+                b.move_tab(&id, rng.usize(6));
+            }
+        }
+        for window in [&main, &private] {
+            let mut ids = b.view_tab_ids(window, None);
+            rng.shuffle(&mut ids);
+            if ids.len() >= 6 {
+                b.create_group(&ids[..2], None, None, None);
+                b.create_split(&ids[2..4], "horizontal");
+                if window == &main {
+                    b.new_pinned_folder(window, &ids[4..6], "Folder", None, None, None);
+                }
+            }
+        }
+        protected_groups += b.groups.len();
+
+        for (window, space) in [
+            (&main, Some(DEFAULT_SPACE_ID)),
+            (&main, Some(work.as_str())),
+            (&private, None),
+        ] {
+            let ids = b.clean_up_candidates(window, 0., b.now(), space);
+            let mut after = b.clone();
+            let count = after.clean_up_tabs(window, Some(0.), space);
+            let entries = after.cleaned_tabs_for(window);
+            assert_eq!(count, ids.len(), "seed={seed:#x} case={case}");
+            assert_eq!(entries.len(), count);
+            archived += count;
+            for (entry, id) in entries.iter().zip(&ids) {
+                // Compare with the original per-tab lookups before any removals.
+                let list = b.list_of_tab(id).unwrap().tab_ids;
+                let at = list.iter().position(|x| x == id).unwrap_or(0);
+                assert_eq!(entry.tab_id.as_ref(), Some(id));
+                assert_eq!(
+                    entry.index,
+                    JsNumber(at as f64),
+                    "seed={seed:#x} case={case} tab {id}"
+                );
+                assert_eq!(entry.tab, bay_state::store::snapshot_tab(&b.tabs[id]));
+                assert_eq!(
+                    entry.group.as_ref().map(|g| &g.id),
+                    b.group_of(id).map(|g| &g.id)
+                );
+            }
+            for group in b.groups.values() {
+                assert!(group.tab_ids.iter().all(|id| after.tabs.contains_key(id)));
+            }
+        }
+    }
+    assert!(archived > 500 && protected_groups > 50);
+}
+
 // 6ff04839f: rejecting a stale drop must not detach even a deeply nested subtree.
 #[test]
 fn invalid_bookmark_drops_preserve_every_sibling_and_the_revision() {

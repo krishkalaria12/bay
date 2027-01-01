@@ -53,6 +53,7 @@ extension BrowserModel {
         guard let self, let web, self.activeView?.webView === web, web.url == url, self.activeView?.profile == profile else { return }
         self.panel = nil
         if self.activeTab?.private == false { self.app.telemetry.browserAction(action: .repairClear, nowMs: AppModel.now()) }
+        self.app.store.clearIconChecks()
         store.removeData(ofTypes: types, for: [record]) { [weak self, weak web] in
           guard let self, let web, self.activeView?.webView === web, web.url == url, self.activeView?.profile == profile else { return }
           web.reloadFromOrigin()

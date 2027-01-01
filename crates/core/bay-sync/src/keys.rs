@@ -112,6 +112,15 @@ impl SyncKeys {
         base32(&random_bytes::<16>())
     }
 
+    fn sealed_len(len: usize) -> usize {
+        MAGIC.len() + NONCE + (4 + len).next_multiple_of(PADDING) + TAG
+    }
+
+    /// Check the wire size before allocating or encrypting a file for the relay.
+    pub fn fits_relay(payload: &str) -> bool {
+        Self::sealed_len(payload.len()) <= bay_sync_protocol::MAX_FILE
+    }
+
     /// A payload sealed as a sync file: its length, the payload, zeros to the next kilobyte (so sizes say little), all
     /// AES-GCM sealed under the file key, the tag after the ciphertext.
     pub fn seal(&self, payload: &[u8], scope_tag: &str, file_id: &str) -> Vec<u8> {
@@ -125,15 +134,14 @@ impl SyncKeys {
         file_id: &str,
         nonce: &[u8; NONCE],
     ) -> Vec<u8> {
-        let length = 4 + payload.len();
-        let padded = length + (PADDING - length % PADDING) % PADDING;
-        let mut out = Vec::with_capacity(MAGIC.len() + NONCE + padded + TAG);
+        let sealed_len = Self::sealed_len(payload.len());
+        let mut out = Vec::with_capacity(sealed_len);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(nonce);
         let body_start = out.len();
         out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
         out.extend_from_slice(payload);
-        out.resize(body_start + padded, 0);
+        out.resize(sealed_len - TAG, 0);
         let aad = self.associated_data(scope_tag, file_id);
         let nonce = Nonce::try_from(nonce.as_slice()).expect("a 12-byte nonce");
         let tag = self
@@ -264,6 +272,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn relay_limit_includes_padding_and_framing() {
+        let mut payload = "x".repeat(bay_sync_protocol::MAX_FILE - PADDING - 4);
+        assert!(SyncKeys::fits_relay(&payload));
+        payload.push('x');
+        assert!(!SyncKeys::fits_relay(&payload));
+    }
+
+    #[test]
     fn seeded_sealed_files_roundtrip_and_bind_their_payload_scope_and_name() {
         const SEED: u64 = 0x5ea1_2026_1208;
         let mut state = SEED;
@@ -278,6 +294,7 @@ pub(crate) mod tests {
             let length: usize = [0, 1, 1019, 1020, 1021, 2044, 2045, 4096][case % 8];
             let payload: Vec<u8> = (0..length).map(|_| byte()).collect();
             let sealed = keys.seal_with_nonce(&payload, &scope, &file_id, &nonce);
+            assert_eq!(sealed.len(), SyncKeys::sealed_len(length));
             assert_eq!(
                 keys.open(&sealed, &scope, &file_id),
                 Ok(payload),

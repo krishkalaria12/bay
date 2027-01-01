@@ -37,6 +37,15 @@ typedef struct nncore_gpui_placement {
   float corner_radii[4];
 } nncore_gpui_placement;
 
+// One pulse, including both endpoints. Sizes in DIP already include the
+// interface scale. The compositor supplies the monitor scale.
+typedef struct nncore_gpui_loading_pill {
+  float rgba[4];
+  float height;
+  uint32_t duration_ms;
+  double widths[73];
+} nncore_gpui_loading_pill;
+
 typedef struct nncore_gpui_frame {
   uint32_t abi_version;
   // Strictly increasing, nonzero, per CompositionHost. A rejected submission

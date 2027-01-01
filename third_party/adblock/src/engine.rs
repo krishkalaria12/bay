@@ -1,7 +1,7 @@
 //! The adblock [`Engine`] is the primary interface for adblocking.
 
 use crate::blocker::{Blocker, BlockerResult};
-use crate::cosmetic_filter_cache::{CosmeticFilterCache, UrlSpecificResources};
+use crate::cosmetic_filter_cache::{CosmeticFilterCache, CosmeticQuery, UrlSpecificResources};
 use crate::cosmetic_filter_cache_builder::CosmeticFilterCacheBuilder;
 use crate::data_format::{
     DatFilePayload, HEADER_PREFIX_LENGTH, deserialize_dat_file, serialize_dat_file,
@@ -382,18 +382,30 @@ impl Engine {
     /// `hidden_class_id_selectors` to obtain any stylesheets consisting of generic rules (if the
     /// returned `generichide` value is false).
     pub fn url_cosmetic_resources(&self, url: &str) -> UrlSpecificResources {
-        let request = if let Ok(request) = Request::new(url, url, "document", "get") {
-            request
-        } else {
-            return UrlSpecificResources::empty();
-        };
+        self.cosmetic_rules(url, CosmeticQuery::Full)
+            .unwrap_or_default()
+    }
 
+    /// Select just the resources needed at this stage. Invalid URLs have no initial sheet.
+    pub fn cosmetic_rules(&self, url: &str, query: CosmeticQuery) -> Option<UrlSpecificResources> {
+        let request = Request::new(url, url, "document", "get").ok()?;
         let generichide = self.blocker.check_generic_hide(&request);
-        self.cosmetic_cache.hostname_cosmetic_resources(
+        Some(self.cosmetic_cache.hostname_cosmetic_resources(
             &self.resources,
             &request.hostname,
             generichide,
-        )
+            query,
+        ))
+    }
+
+    /// Generic selectors that apply before any classes or ids have been observed.
+    pub fn generic_selectors(&self) -> impl Iterator<Item = &str> {
+        self.filter_data_context
+            .memory
+            .root()
+            .cosmetic_filters()
+            .misc_generic_selectors()
+            .iter()
     }
 
     /// Returns only the injected scriptlet code for `url`, avoiding `$generichide` checks and

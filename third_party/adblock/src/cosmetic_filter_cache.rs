@@ -26,6 +26,17 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+/// Which parts of the cosmetic rules to collect for a URL.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CosmeticQuery {
+    /// All selectors, procedural actions and scriptlets.
+    Full,
+    /// Site selectors, procedural actions and exceptions. The caller supplies the generic sheet.
+    Site,
+    /// Only the exclusions needed for class and id lookups.
+    Exceptions,
+}
+
 /// Contains cosmetic filter information intended to be used on a particular URL.
 #[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct UrlSpecificResources {
@@ -235,6 +246,7 @@ impl CosmeticFilterCache {
         resources: &ResourceStorage,
         hostname: &str,
         generichide: bool,
+        query: CosmeticQuery,
     ) -> UrlSpecificResources {
         let domain_str = {
             let (start, end) = crate::url_parser::get_host_domain(hostname);
@@ -269,33 +281,37 @@ impl CosmeticFilterCache {
             cosmetic_filters.hostname_inject_script_values(),
         );
 
-        for hash in hashes.iter() {
-            // Handle top-level hide selectors
-            if let Some(hide_iterator) = hostname_hide_view.get(**hash) {
-                for hide_selector in hide_iterator {
-                    if !exceptions.contains(hide_selector) {
-                        specific_hide_selectors.insert(hide_selector.to_owned());
+        if query != CosmeticQuery::Exceptions {
+            for hash in hashes.iter() {
+                // Handle top-level hide selectors
+                if let Some(hide_iterator) = hostname_hide_view.get(**hash) {
+                    for hide_selector in hide_iterator {
+                        if !exceptions.contains(hide_selector) {
+                            specific_hide_selectors.insert(hide_selector.to_owned());
+                        }
                     }
                 }
-            }
 
-            // Handle top-level inject scripts with encoded permissions
-            if let Some(script_iterator) = hostname_inject_script_view.get(**hash) {
-                for encoded_script in script_iterator {
-                    let (permission, script) = decode_script_with_permission(encoded_script);
-                    script_injections
-                        .entry(script)
-                        .and_modify(|entry| *entry |= permission)
-                        .or_insert(permission);
+                // Handle top-level inject scripts with encoded permissions
+                if query == CosmeticQuery::Full
+                    && let Some(script_iterator) = hostname_inject_script_view.get(**hash)
+                {
+                    for encoded_script in script_iterator {
+                        let (permission, script) = decode_script_with_permission(encoded_script);
+                        script_injections
+                            .entry(script)
+                            .and_modify(|entry| *entry |= permission)
+                            .or_insert(permission);
+                    }
                 }
-            }
 
-            // Handle remaining rule types from HostnameSpecificRules
-            if let Some(hostname_rules) = hostname_rules_view.get(**hash) {
-                // Process procedural actions
-                if let Some(procedural_actions_rules) = hostname_rules.procedural_action() {
-                    for action in procedural_actions_rules.iter() {
-                        procedural_actions.insert(action.to_owned());
+                // Handle remaining rule types from HostnameSpecificRules
+                if let Some(hostname_rules) = hostname_rules_view.get(**hash) {
+                    // Process procedural actions
+                    if let Some(procedural_actions_rules) = hostname_rules.procedural_action() {
+                        for action in procedural_actions_rules.iter() {
+                            procedural_actions.insert(action.to_owned());
+                        }
                     }
                 }
             }
@@ -312,6 +328,9 @@ impl CosmeticFilterCache {
                     }
                 }
 
+                if query == CosmeticQuery::Exceptions {
+                    continue;
+                }
                 // Process procedural action exceptions
                 if let Some(procedural_exceptions) = hostname_rules.procedural_action_exception() {
                     for action in procedural_exceptions.iter() {
@@ -320,7 +339,9 @@ impl CosmeticFilterCache {
                 }
 
                 // Process script uninjects
-                if let Some(uninject_scripts) = hostname_rules.uninject_script() {
+                if query == CosmeticQuery::Full
+                    && let Some(uninject_scripts) = hostname_rules.uninject_script()
+                {
                     for script in uninject_scripts.iter() {
                         if script.is_empty() {
                             except_all_scripts = true;
@@ -335,7 +356,7 @@ impl CosmeticFilterCache {
             }
         }
 
-        let hide_selectors = if generichide {
+        let hide_selectors = if generichide || query != CosmeticQuery::Full {
             specific_hide_selectors
         } else {
             let cosmetic_filters = self.filter_data_context.memory.root().cosmetic_filters();
@@ -354,7 +375,11 @@ impl CosmeticFilterCache {
             hide_selectors
         };
 
-        let injected_script = resources.get_scriptlet_resources(script_injections);
+        let injected_script = if query == CosmeticQuery::Full {
+            resources.get_scriptlet_resources(script_injections)
+        } else {
+            String::new()
+        };
 
         UrlSpecificResources {
             hide_selectors,

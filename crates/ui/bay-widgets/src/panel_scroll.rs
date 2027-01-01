@@ -8,7 +8,7 @@ use gpui::{
     Div, InteractiveElement, ScrollHandle, Stateful, StatefulInteractiveElement, div, point, px,
 };
 
-use crate::ListItem;
+use crate::{ListItem, ListLayout};
 
 fn digest(key: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -16,7 +16,34 @@ fn digest(key: impl Hash) -> u64 {
     hasher.finish()
 }
 
-type Rows = Vec<(u64, f32)>;
+type Rows = Rc<[(u64, f32)]>;
+
+/// A virtual list's rows, laid out once. A long list keeps this between frames and makes it again when its rows change.
+pub struct ListRows {
+    pub layout: Rc<ListLayout>,
+    places: Rows,
+}
+
+impl ListRows {
+    pub fn new(items: &[ListItem]) -> Self {
+        Self {
+            layout: Rc::new(ListLayout::from_heights(items.iter().map(|i| i.height))),
+            places: places(items),
+        }
+    }
+}
+
+fn places(items: &[ListItem]) -> Rows {
+    let mut top = 0.;
+    items
+        .iter()
+        .map(|item| {
+            let row = (digest(&item.key), top);
+            top += item.height;
+            row
+        })
+        .collect()
+}
 
 #[derive(Clone, Default)]
 pub struct PanelScroll {
@@ -79,11 +106,15 @@ impl PanelScroll {
     }
 
     pub fn clear(&self) {
-        self.rows.borrow_mut().clear();
+        *self.rows.borrow_mut() = Rows::default();
         self.handle.set_offset(point(px(0.), px(0.)));
     }
 
     fn update(&self, rows: Rows) -> bool {
+        // The very rows it showed last.
+        if Rc::ptr_eq(&self.rows.borrow(), &rows) {
+            return false;
+        }
         let top = -f32::from(self.handle.offset().y);
         let target = restore(&self.rows.borrow(), &rows, top);
         *self.rows.borrow_mut() = rows;
@@ -96,17 +127,13 @@ impl PanelScroll {
 
     /// Virtual lists already know each row's height before layout.
     pub fn list(&self, items: &[ListItem]) -> &ScrollHandle {
-        let mut top = 0.;
-        self.update(
-            items
-                .iter()
-                .map(|item| {
-                    let row = (digest(&item.key), top);
-                    top += item.height;
-                    row
-                })
-                .collect(),
-        );
+        self.update(places(items));
+        &self.handle
+    }
+
+    /// `list` for rows kept between frames: nothing to do while they're the same ones.
+    pub fn rows(&self, rows: &ListRows) -> &ScrollHandle {
+        self.update(rows.places.clone());
         &self.handle
     }
 
@@ -161,6 +188,39 @@ mod tests {
         assert_eq!(restore(&rows, &[(1, 0.)], 89.), 9.);
         assert_eq!(restore(&rows, &[(5, 0.)], 89.), 0.);
         assert_eq!(restore(&rows, &[(1, 50.)], 0.), 0.);
+    }
+
+    #[test]
+    fn rows_kept_between_frames_scroll_as_rows_made_again() {
+        let items = |ids: std::ops::Range<u32>| -> Vec<ListItem> {
+            ids.map(|i| ListItem::new(i.to_string(), 30. + (i % 3) as f32))
+                .collect()
+        };
+        let (kept, made) = (PanelScroll::default(), PanelScroll::default());
+        let offset = |scroll: &PanelScroll| f32::from(scroll.handle().offset().y);
+        for (ids, top) in [
+            (0..500, -7_000.),
+            // Scrolled to the end, then its last rows go.
+            (0..500, -15_000.),
+            (0..400, -12_000.),
+            // New rows above.
+            (100..400, -900.),
+            (90..400, 0.),
+        ] {
+            let list = items(ids);
+            let rows = ListRows::new(&list);
+            for _ in 0..3 {
+                assert_eq!(kept.rows(&rows).offset(), made.list(&list).offset());
+            }
+            assert_eq!(rows.layout.total_height(), {
+                list.iter().map(|i| i.height).sum::<f32>()
+            });
+            for scroll in [&kept, &made] {
+                scroll.handle().set_offset(point(px(0.), px(top)));
+            }
+            kept.rows(&rows);
+            assert_eq!(offset(&kept), top, "the same rows never move it");
+        }
     }
 
     #[test]
