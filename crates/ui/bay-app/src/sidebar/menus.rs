@@ -9,7 +9,7 @@ use bay_widgets::MenuItem;
 use gpui::{App, Entity};
 
 use super::tab_title;
-use crate::app::{Shell, update_store};
+use crate::app::{Shell, SpaceEdit, update_store};
 use bay_widgets::tokens::GROUP_COLORS;
 
 /// Resolve only the captured browser and revalidate its current space before applying a stale choice.
@@ -1085,7 +1085,11 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
                 "rename" | "look" => {
                     let w = window_id.to_owned();
                     return shell.update(cx, |shell, cx| {
-                        shell.edit_space = Some((w, space, choice == "look"));
+                        shell.sheets.space = Some(SpaceEdit {
+                            window: w,
+                            space: Some(space),
+                            at_look: choice == "look",
+                        });
                         shell.changed(cx);
                     });
                 }
@@ -1232,7 +1236,11 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
                 let w = window_id.to_owned();
                 return shell.update(cx, |shell, cx| {
                     if let Some(space) = shell.store.windows.get(&w).map(|w| w.space_id.clone()) {
-                        shell.edit_space = Some((w, space, true));
+                        shell.sheets.space = Some(SpaceEdit {
+                            window: w,
+                            space: Some(space),
+                            at_look: true,
+                        });
                         shell.changed(cx);
                     }
                 });

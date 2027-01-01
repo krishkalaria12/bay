@@ -605,7 +605,7 @@ impl Shell {
             let space = window
                 .as_ref()
                 .map(|w| bay_runtime::bookmarks_page::bookmark_space_id(&self.store, w));
-            self.bookmark_dialog = bay_runtime::bookmark_dialog::edit_bookmark(
+            self.sheets.bookmark = bay_runtime::bookmark_dialog::edit_bookmark(
                 &self.store,
                 id.as_deref(),
                 window.as_deref(),

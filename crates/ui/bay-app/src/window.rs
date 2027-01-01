@@ -409,19 +409,18 @@ impl BrowserWindow {
         let wanted = self
             .shell
             .read(cx)
-            .edit_space
+            .sheets
+            .space
             .clone()
-            .filter(|(w, _, _)| *w == self.id);
+            .filter(|edit| edit.window == self.id);
         match wanted {
-            Some((_, space, at_look)) if self.space_panel.is_none() => {
-                let w = self.id.clone();
-                let space = (!space.is_empty()).then_some(space);
+            Some(edit) if self.space_panel.is_none() => {
                 self.space_panel = Some(cx.new(|cx| {
                     crate::space_panel::SpacePanel::new(
                         self.host.clone(),
-                        w,
-                        space,
-                        at_look,
+                        edit.window,
+                        edit.space,
+                        edit.at_look,
                         window,
                         cx,
                     )
@@ -437,7 +436,8 @@ impl BrowserWindow {
         let wanted = self
             .shell
             .read(cx)
-            .bookmark_dialog
+            .sheets
+            .bookmark
             .clone()
             .filter(|r| r.window_id == self.id);
         let shown = self

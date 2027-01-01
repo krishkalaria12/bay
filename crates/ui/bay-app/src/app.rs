@@ -14,7 +14,9 @@ mod page_interactions;
 mod portal;
 mod recovery;
 mod resources;
+mod sheets;
 use resources::SleepRequest;
+pub use sheets::{Sheets, SpaceEdit};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -577,10 +579,7 @@ pub struct Shell {
     reopening: (Vec<String>, f64),
     /// What menus and commands asked of the windows, for each to act on.
     pub requests: WindowRequests,
-    /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
-    pub edit_space: Option<(String, String, bool)>,
-    /// The bookmark sheet or panel a window shows.
-    pub bookmark_dialog: Option<bay_runtime::bookmark_dialog::DialogRequest>,
+    pub sheets: Sheets,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
     appearance: String,
     /// Adaptive Dark Mode's plan as the engine last heard it; None before it's first used.
@@ -646,8 +645,7 @@ impl Shell {
             next_clean_up: 0.,
             cleanup: Default::default(),
             reopening: (Vec::new(), 0.),
-            edit_space: None,
-            bookmark_dialog: None,
+            sheets: Default::default(),
             appearance: String::new(),
             adaptive_dark_sent: None,
             lights: Default::default(),

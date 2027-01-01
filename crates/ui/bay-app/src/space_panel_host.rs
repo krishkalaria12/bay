@@ -1,5 +1,8 @@
 //! Connect the space editor to the window that owns it.
-use crate::{app::Shell, host::ShellHost};
+use crate::{
+    app::{Shell, SpaceEdit},
+    host::ShellHost,
+};
 use bay_space_panel::{SpacePanel, SpacePanelHost};
 use gpui::{App, AppContext, Entity};
 #[cfg(feature = "harness")]
@@ -9,11 +12,12 @@ impl SpacePanelHost for ShellHost {
     fn close_panel(&self, w: &str, cx: &mut App) {
         self.0.update(cx, |shell, cx| {
             if shell
-                .edit_space
+                .sheets
+                .space
                 .as_ref()
-                .is_some_and(|(win, _, _)| win == w)
+                .is_some_and(|edit| edit.window == w)
             {
-                shell.edit_space = None;
+                shell.sheets.space = None;
             }
             shell.changed(cx);
         });
@@ -51,7 +55,11 @@ fn open_panel(
     };
     let window = window_id.to_owned();
     shell.update(cx, |s, cx| {
-        s.edit_space = Some((window.clone(), space.clone().unwrap_or_default(), false));
+        s.sheets.space = Some(SpaceEdit {
+            window: window.clone(),
+            space: space.clone(),
+            at_look: false,
+        });
         s.changed(cx);
     });
     cx.defer(move |cx| {
@@ -100,16 +108,15 @@ pub fn dev(request: &Value, shell: &Entity<Shell>, cx: &mut App) {
     if let Some(kind) = request["open"].as_str() {
         shell.update(cx, |shell, cx| {
             let space = if kind == "look" {
-                shell
-                    .store
-                    .windows
-                    .get(&window)
-                    .map(|w| w.space_id.clone())
-                    .unwrap_or_default()
+                shell.store.windows.get(&window).map(|w| w.space_id.clone())
             } else {
-                String::new()
+                None
             };
-            shell.edit_space = Some((window.clone(), space, kind == "look"));
+            shell.sheets.space = Some(SpaceEdit {
+                window: window.clone(),
+                space,
+                at_look: kind == "look",
+            });
             shell.changed(cx);
         });
         return;

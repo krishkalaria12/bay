@@ -6,7 +6,7 @@ use bay_library::{BoostPages, Host, LibraryHost};
 use bay_state::Browser;
 use gpui::{App, Entity};
 
-use crate::app::Shell;
+use crate::app::{Shell, SpaceEdit};
 use crate::host::ShellHost;
 
 pub fn host(shell: &Entity<Shell>) -> Host {
@@ -36,7 +36,7 @@ impl LibraryHost for ShellHost {
 
     fn new_space(&self, window: &str, cx: &mut App) {
         self.0.update(cx, |shell, cx| {
-            shell.edit_space = Some((window.to_owned(), String::new(), false));
+            shell.sheets.space = Some(SpaceEdit::new_space(window.to_owned()));
             cx.notify();
         });
     }

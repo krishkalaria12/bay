@@ -11,7 +11,7 @@ use bay_widgets::MenuState;
 use gpui::Context;
 use serde_json::json;
 
-use crate::app::Shell;
+use crate::app::{Shell, SpaceEdit};
 use crate::prompts::PromptOptions;
 
 /// The commands this build runs.
@@ -358,7 +358,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
             bay_runtime::bookmark_dialog::bookmark_all_tabs(b, owner)
         };
         if request.is_some() {
-            shell.bookmark_dialog = request;
+            shell.sheets.bookmark = request;
         }
         return;
     }
@@ -838,7 +838,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
                 shell.requests.ask(&window_id, WindowRequest::Rename(key));
             }
         }
-        "newSpace" => shell.edit_space = Some((window_id.clone(), String::new(), false)),
+        "newSpace" => shell.sheets.space = Some(SpaceEdit::new_space(window_id)),
         "searchTabs" if b.window_ui.get(&window_id).is_some_and(|ui| ui.panel.open) => {
             // Keep the existing panel and its new-tab group destination intact.
             shell
@@ -1339,9 +1339,13 @@ impl PopupReply {
         match self.action {
             PopupAction::Space { current } => match self.choice.as_str() {
                 "overview" => shell.requests.ask(&self.window, WindowRequest::Overview),
-                "new" => shell.edit_space = Some((self.window, String::new(), false)),
+                "new" => shell.sheets.space = Some(SpaceEdit::new_space(self.window)),
                 "theme" if shell.store.spaces.contains_key(&current) => {
-                    shell.edit_space = Some((self.window, current, true));
+                    shell.sheets.space = Some(SpaceEdit {
+                        window: self.window,
+                        space: Some(current),
+                        at_look: true,
+                    });
                 }
                 other => {
                     if let Some(space) = other.strip_prefix("space:")

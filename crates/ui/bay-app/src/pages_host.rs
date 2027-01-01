@@ -51,14 +51,14 @@ impl PagesHost for ShellHost {
     }
     fn show_bookmark_dialog(&self, request: DialogRequest, cx: &mut App) {
         self.0.update(cx, |shell, cx| {
-            shell.bookmark_dialog = Some(request);
+            shell.sheets.bookmark = Some(request);
             cx.notify();
         })
     }
     fn close_bookmark_dialog(&self, request: &DialogRequest, cx: &mut App) {
         self.0.update(cx, |shell, cx| {
-            if shell.bookmark_dialog.as_ref() == Some(request) {
-                shell.bookmark_dialog = None;
+            if shell.sheets.bookmark.as_ref() == Some(request) {
+                shell.sheets.bookmark = None;
                 cx.notify();
             }
         })
