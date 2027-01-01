@@ -771,6 +771,11 @@ def archive(root, output, platform="win"):
     print(artifact)
 
 
+def linked_identity(path):
+    """What crash reports and the loader know an ELF file by: its build ID and dynamic symbols."""
+    return subprocess.check_output(["readelf", "--notes", "--dyn-syms", "--wide", path], text=True)
+
+
 def archive_linux(root, output):
     """Package a completed Linux build, extracting symbols from copies of ELF files."""
     require_tools(("zstd", "objcopy", "strip", "readelf"), os.environ)
@@ -837,15 +842,20 @@ def archive_linux(root, output):
                 raise RuntimeError(f"Linux executable is not ELF: {source}")
             if is_elf:
                 sections = subprocess.check_output(["readelf", "--sections", "--wide", source], text=True)
-                if ".debug_info" not in sections:
-                    if symbols_required and name.removeprefix("runtime/") in executables:
-                        raise RuntimeError(f"no debug info in {source}; rebuild with symbol_level=1")
+                has_debug_info = ".debug_info" in sections
+                if symbols_required and not has_debug_info and name.removeprefix("runtime/") in executables:
+                    raise RuntimeError(f"no debug info in {source}; rebuild with symbol_level=1")
+                if not has_debug_info and ".symtab" not in sections:
                     continue
                 debug = symbols / pathlib.Path(name).parent / ".debug" / (target.name + ".debug")
                 debug.parent.mkdir(parents=True, exist_ok=True)
                 run(["objcopy", "--only-keep-debug", source, debug])
                 debug.chmod(0o644)
-                run(["strip", "--strip-debug", target])
+                # The symbol table goes too: --strip-debug would leave it, a third of the browser's size.
+                before = linked_identity(target)
+                run(["strip", "--strip-unneeded", target])
+                if linked_identity(target) != before:
+                    raise RuntimeError(f"stripping changed the build ID or dynamic symbols of {source}")
                 run(["objcopy", f"--add-gnu-debuglink={debug}", target])
         manifest = {"schemaVersion": 1, "id": identifier, **identity,
                     "files": {name: sha256(engine_tree / name) for name in sorted(files)}}

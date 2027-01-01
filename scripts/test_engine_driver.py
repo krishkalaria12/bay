@@ -1036,6 +1036,44 @@ class LinuxArchiveTests(unittest.TestCase):
             with tarfile.open(output / "fixture-linux-symbols.tar.zst") as archive:
                 self.assertEqual(archive.getnames(), [])
 
+    def test_ci_archive_moves_every_symbol_table_to_the_symbol_archive(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
+             mock.patch.object(engine, "require_tools"), mock.patch.object(engine, "source_digest", return_value="digest"), \
+             mock.patch.object(engine, "artifact_id", return_value="fixture-linux"), \
+             mock.patch.object(engine, "run", side_effect=self.fake_run) as run, \
+             mock.patch.object(engine.subprocess, "check_output", return_value=".dynsym .symtab .strtab"):
+            root = Path(directory)
+            (self.make_build(root) / "args.gn").write_text("symbol_level = 0\n")
+            engine.archive(root, root / "archive", "linux")
+            binaries = ("bay", "chrome_sandbox", "chrome_crashpad_handler", "libvendor.so")
+            with tarfile.open(root / "archive/fixture-linux.tar.zst") as archive:
+                for name in binaries:
+                    self.assertEqual(archive.extractfile(f"runtime/{name}").read(), b"\x7fELF stripped fixture")
+            with tarfile.open(root / "archive/fixture-linux-symbols.tar.zst") as archive:
+                self.assertEqual(set(archive.getnames()), {f"runtime/.debug/{name}.debug" for name in binaries})
+            # --strip-debug keeps the symbol table.
+            self.assertEqual({call.args[0][1] for call in run.call_args_list if call.args[0][0] == "strip"},
+                             {"--strip-unneeded"})
+
+    def test_archive_refuses_a_strip_that_changes_the_build_id_or_exports(self):
+        stripped = []
+
+        def fake_run(command, **kwargs):
+            self.fake_run(command, **kwargs)
+            if command[0] == "strip":
+                stripped.append(command[2])
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
+             mock.patch.object(engine, "require_tools"), mock.patch.object(engine, "source_digest", return_value="digest"), \
+             mock.patch.object(engine, "run", side_effect=fake_run), \
+             mock.patch.object(engine.subprocess, "check_output", side_effect=lambda command, **kwargs:
+                               ".debug_info" if "--sections" in command else f"exports {len(stripped)}"):
+            root = Path(directory)
+            self.make_build(root)
+            with self.assertRaisesRegex(RuntimeError, "stripping changed the build ID or dynamic symbols"):
+                engine.archive(root, root / "archive", "linux")
+            self.assertFalse((root / "archive").exists())
+
     def test_archive_refuses_build_stamp_with_stale_sysroot_provenance(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "verify_checkout"), \
              mock.patch.object(engine, "source_digest", return_value="digest"), \
