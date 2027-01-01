@@ -1,5 +1,5 @@
 //! TabStripIncomingGap: native sidebar drags make room for their eventual top-strip placement.
-use super::{Entry, WINDOWS};
+use super::{Entry, main_entries};
 use crate::{
     app::update_store,
     sidebar::{SidebarDrag, drag_motion},
@@ -84,12 +84,7 @@ pub fn pointer(
     RUNS.with_borrow_mut(|runs| {
         let s = runs.entry(view.id.clone()).or_default();
         if s.basis.is_empty() {
-            s.basis = WINDOWS.with_borrow(|windows| {
-                windows
-                    .get(&view.id)
-                    .map(|s| s.entries.values().cloned().collect())
-                    .unwrap_or_default()
-            });
+            s.basis = main_entries(&view.id, b);
         }
         let mut row = s
             .basis
