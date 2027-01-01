@@ -35,7 +35,6 @@ pub fn move_tab_to_space(tab: &str, space: &str, window: &str, cx: &mut App) {
                 if suppressed { b.update_settings([("warnBeforeMovingTabsToSpace".into(), json!(false))]); }
                 if confirmed {
                     b.move_tab_to_space(&tab, &space, Some(&target_window));
-                    crate::telemetry::record("browser_action", json!({"action":"space_move"}));
                 }
             });
         };

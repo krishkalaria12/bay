@@ -287,7 +287,7 @@ const spaces = [
 </style>
 
 <script>
-  import { reducedMotion, scrollToTarget, track } from "../scripts/site-motion";
+  import { reducedMotion, scrollToTarget } from "../scripts/site-motion";
 
   function initSpaces() {
     const root = document.querySelector<HTMLElement>("[data-spaces]");
@@ -349,7 +349,6 @@ const spaces = [
     // Go to a Space: on desktop by scrolling to its stretch of the track, elsewhere directly.
     const go = (i: number) => {
       i = Math.max(0, Math.min(n - 1, i));
-      if (i !== current) track("space_switch");
       if (!desktop.matches) {
         select(i);
         return;

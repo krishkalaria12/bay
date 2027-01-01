@@ -187,7 +187,7 @@ impl CommandBar {
 
     pub(super) fn stale_handoff(&mut self, cx: &mut Context<Self>) {
         self.refresh(cx);
-        self.mark_stale_target(cx);
+        self.mark_stale_target();
         self.host.toast(
             cx,
             &self.window_id,
@@ -227,7 +227,6 @@ impl CommandBar {
                 handoff.open(b, w, action, disposition, self.new_tab)
             });
             if let Some((id, outcome)) = opened {
-                self.record_choice(row, cx);
                 self.host.synced_tab_opened(&id, outcome, cx);
                 return true;
             }

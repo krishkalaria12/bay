@@ -1,5 +1,5 @@
 <script>
-  import { onCLS, onFCP, onINP, onLCP, onTTFB, type Metric } from "web-vitals";
+  import { onLCP } from "web-vitals";
   import { capture, downloadPlatform, pageCategory } from "../lib/telemetry";
 
   if (import.meta.env.PROD && location.origin === "https://baybrowser.in" && typeof crypto.randomUUID === "function") {
@@ -28,16 +28,11 @@
     document.addEventListener("auxclick", download);
 
     // Do not pass PerformanceEntry objects to capture. They can contain URLs, user text and DOM elements.
-    const vital = ({ name, value }: Metric) => {
+    onLCP(({ value }) => {
       if (Number.isFinite(value) && value >= 0) {
-        capture({ event: "site_vital", metric: name, value: name === "CLS" ? Math.round(value * 1000) / 1000 : Math.round(value) });
+        capture({ event: "site_vital", metric: "LCP", value: Math.round(value) });
       }
-    };
-    onCLS(vital);
-    onFCP(vital);
-    onINP(vital);
-    onLCP(vital);
-    onTTFB(vital);
+    });
 
     const errors = new Set<string>();
     function error(kind: "script" | "promise") {

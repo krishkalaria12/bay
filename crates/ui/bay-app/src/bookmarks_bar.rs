@@ -504,9 +504,6 @@ fn children_of(shell: &Entity<Shell>, folder: &str, cx: &App) -> Vec<String> {
 }
 
 fn open(shell: &Entity<Shell>, window_id: &str, url: &str, mode: OpenMode, cx: &mut App) {
-    if crate::feature_metrics::counted(&shell.read(cx).store, window_id) {
-        crate::diagnostics::hit("bookmarks_bar_opened");
-    }
     update_store(shell, cx, |b| open_url(b, url, Some(window_id), mode));
 }
 

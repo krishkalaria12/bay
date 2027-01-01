@@ -53,10 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import bay.app.AppModel
 import bay.app.Strings
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.BrowserTab
 import bay.core.TabPair
 import bay.core.pageTitle
@@ -96,7 +94,6 @@ internal fun BrowserModel.pairTabs(left: String, right: String): Boolean {
     if (!canPair(left, right) || !app.dispatch(Action.PairTabs(left, right))) return false
     organizer.cancel()
     activate(if (app.activeTabId == right) right else left)
-    app.telemetry.browserAction(BrowserAction.TAB_PAIRED, AppModel.now())
     return true
 }
 

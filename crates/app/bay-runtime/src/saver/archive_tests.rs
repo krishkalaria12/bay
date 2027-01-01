@@ -73,7 +73,6 @@ fn ordinary_saves_skip_the_archive_even_before_first_use() {
     }
     saver.flush(&b).unwrap();
     assert_eq!(dir.read(SESSION).unwrap().unwrap().len(), original.len());
-    assert_eq!(saver.take_report().archive_writes, 2);
     let mut b = restart(&dir);
     let mut saver = Saver::new(dir.clone());
     for i in 0..10 {
@@ -84,7 +83,6 @@ fn ordinary_saves_skip_the_archive_even_before_first_use() {
         assert!(saver.tick(&b).unwrap());
     }
     saver.prepare_quit(&b).unwrap();
-    assert_eq!(saver.take_report().archive_writes, 0);
     assert!(!b.cleaned_tabs.is_loaded());
     assert_eq!(restart(&dir).cleaned_tabs.len(), 2701);
 }
@@ -222,7 +220,6 @@ fn forgetting_before_first_use_scrubs_the_archive_and_recovery_copies() {
         saver.changed(&b);
         b.advance(SAVE_DELAY_MS);
         assert!(saver.tick(&b).unwrap());
-        assert_eq!(saver.take_report().archive_writes, 1);
         assert!(restart(&dir).cleaned_tabs.is_empty());
         // Downloads are still saved in the background, through a temporary file in this folder.
         while saver.writing_or_retrying() {

@@ -184,16 +184,16 @@ pub fn divider_sizes(split: &SplitView, kind: DividerKind) -> (Vec<f64>, usize) 
     }
 }
 
-/// Moves a split's divider, along `total` points. False when it was there already.
+/// Moves a split's divider, along `total` points.
 pub fn move_divider(
     b: &mut Browser,
     split_id: &str,
     kind: DividerKind,
     to: DividerMove,
     total: f64,
-) -> bool {
+) {
     let Some(split) = b.splits.get(split_id) else {
-        return false;
+        return;
     };
     let (sizes, at) = divider_sizes(split, kind);
     let next = match to {
@@ -203,10 +203,9 @@ pub fn move_divider(
         DividerMove::Even => vec![1. / sizes.len().max(1) as f64; sizes.len()],
     };
     if next == sizes {
-        return false;
+        return;
     }
     set_divider(b, split_id, kind, next);
-    true
 }
 
 /// Gives a split's panes the shares `divider_sizes` reads.
@@ -273,39 +272,33 @@ mod tests {
         let (mut b, id) = split(&[SplitSide::Right]);
         let root = DividerKind::Root(0);
         let mut go = |to| {
-            let moved = move_divider(&mut b, &id, root, to, TOTAL);
-            (moved, widths(&b, &id))
+            move_divider(&mut b, &id, root, to, TOTAL);
+            widths(&b, &id)
         };
-        assert_eq!(go(DividerMove::By(DIVIDER_STEP)), (true, vec![516., 484.]));
-        assert_eq!(go(DividerMove::By(-DIVIDER_LEAP)), (true, vec![436., 564.]));
-        assert_eq!(go(DividerMove::Smallest), (true, vec![220., 780.]));
-        assert!(!go(DividerMove::By(-DIVIDER_STEP)).0);
-        assert_eq!(go(DividerMove::Largest), (true, vec![780., 220.]));
-        assert_eq!(go(DividerMove::Even), (true, vec![500., 500.]));
-        assert!(!go(DividerMove::Even).0);
+        assert_eq!(go(DividerMove::By(DIVIDER_STEP)), vec![516., 484.]);
+        assert_eq!(go(DividerMove::By(-DIVIDER_LEAP)), vec![436., 564.]);
+        assert_eq!(go(DividerMove::Smallest), vec![220., 780.]);
+        assert_eq!(go(DividerMove::By(-DIVIDER_STEP)), vec![220., 780.]);
+        assert_eq!(go(DividerMove::Largest), vec![780., 220.]);
+        assert_eq!(go(DividerMove::Even), vec![500., 500.]);
+        assert_eq!(go(DividerMove::Even), vec![500., 500.]);
     }
 
     #[test]
     fn a_divider_moves_only_the_panes_beside_it() {
         let (mut b, id) = split(&[SplitSide::Right, SplitSide::Right]);
         let before = b.splits[&id].sizes.clone();
-        assert!(move_divider(
+        move_divider(
             &mut b,
             &id,
             DividerKind::Root(1),
             DividerMove::By(40.),
-            TOTAL
-        ));
+            TOTAL,
+        );
         let after = b.splits[&id].sizes.clone();
         assert_eq!(after[0], before[0]);
         assert!(after[1].0 > before[1].0 && after[2].0 < before[2].0);
-        assert!(move_divider(
-            &mut b,
-            &id,
-            DividerKind::Root(1),
-            DividerMove::Even,
-            TOTAL
-        ));
+        move_divider(&mut b, &id, DividerKind::Root(1), DividerMove::Even, TOTAL);
         assert_eq!(
             divider_sizes(&b.splits[&id], DividerKind::Root(0)).0,
             [1. / 3.; 3]
@@ -316,13 +309,13 @@ mod tests {
     fn a_stacked_pairs_divider_leaves_the_split_alone() {
         let (mut b, id) = split(&[SplitSide::Right, SplitSide::Bottom]);
         let root = b.splits[&id].sizes.clone();
-        assert!(move_divider(
+        move_divider(
             &mut b,
             &id,
             DividerKind::Stack { index: 1, at: 0 },
             DividerMove::Smallest,
-            TOTAL
-        ));
+            TOTAL,
+        );
         assert_eq!(b.splits[&id].sizes, root);
         let (sizes, at) = divider_sizes(&b.splits[&id], DividerKind::Stack { index: 1, at: 0 });
         assert_eq!(divider_share(&sizes, at, TOTAL), Some([22., 22., 78.]));
@@ -374,13 +367,7 @@ mod tests {
         for divider in g.dividers {
             let before = split_geometry(&b.splits[&id], TOTAL, 807.);
             let total = if divider.vertical { TOTAL } else { 807. };
-            assert!(move_divider(
-                &mut b,
-                &id,
-                divider.kind,
-                DividerMove::By(40.),
-                total
-            ));
+            move_divider(&mut b, &id, divider.kind, DividerMove::By(40.), total);
             let after = split_geometry(&b.splits[&id], TOTAL, 807.);
             let moved = before
                 .panes

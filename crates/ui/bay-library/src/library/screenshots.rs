@@ -1,7 +1,7 @@
 //! Optional, local-only source for the Library popover. Query on opening, never at startup.
 use super::recent;
 use crate::Host;
-use bay_host::{FeatureOutcome, Toast};
+use bay_host::Toast;
 use bay_platform::{capabilities::CURRENT, files::ScreenshotError, services};
 use bay_runtime::library::lists::public_window;
 use bay_runtime::library::screenshots::{DAY_MS, FILE, Shot, Source};
@@ -62,7 +62,7 @@ pub fn enabled(cx: &mut App) -> bool {
     !cx.global::<Feed>().source.folder.is_empty()
 }
 
-fn save(host: &Host, window: &str, action: &'static str, cx: &mut App) {
+fn save(host: &Host, window: &str, cx: &mut App) {
     let source = &cx.global::<Feed>().source;
     let saved = bay_platform::data_dir().is_some_and(|dir| {
         serde_json::to_string(source).is_ok_and(|data| dir.write(FILE, &data).is_ok())
@@ -75,10 +75,6 @@ fn save(host: &Host, window: &str, action: &'static str, cx: &mut App) {
                 .message("This change only applies until you quit."),
         );
     }
-    host.finished(
-        host.sharing_period(),
-        FeatureOutcome::ScreenshotTray(action),
-    );
     cx.refresh_windows();
 }
 
@@ -89,7 +85,7 @@ pub fn toggle(host: &Host, window: &str, cx: &mut App) {
     if enabled(cx) {
         clear(cx);
         cx.global_mut::<Feed>().source = Source::default();
-        save(host, window, "disabled", cx);
+        save(host, window, cx);
         return;
     }
     let parent = services::ServiceParent::capture(cx, Some(window));
@@ -110,7 +106,7 @@ pub fn toggle(host: &Host, window: &str, cx: &mut App) {
             {
                 clear(cx);
                 cx.global_mut::<Feed>().source = Source::selected(folder);
-                save(&host, &window, "enabled", cx);
+                save(&host, &window, cx);
             }
         },
     );
@@ -149,7 +145,7 @@ fn hide(host: &Host, window: &str, shot: &Shot, cx: &mut App) {
     }
     feed.source.hide(shot, now);
     super::images::forget(&shot.path, cx);
-    save(host, window, "hidden", cx);
+    save(host, window, cx);
 }
 
 pub fn rows(
@@ -190,16 +186,8 @@ pub fn rows(
             let picture = recent::thumbnail(&shot.path, roles, view, cx);
             let row = recent::file_row(id.clone(), name, &shot.path, picture, window, roles, cx);
             let (pages, w, path) = (host.pages(), window.to_owned(), shot.path.clone());
-            let row = row.dress(move |row| {
-                bay_parts::downloads::draggable(row, &pages, &w, &id, &path, |host, w, cx| {
-                    if public_window(host.store(cx), w) {
-                        host.finished(
-                            host.sharing_period(),
-                            FeatureOutcome::ScreenshotTray("dragged"),
-                        );
-                    }
-                })
-            });
+            let row =
+                row.dress(move |row| bay_parts::downloads::draggable(row, &pages, &w, &id, &path));
             let (host, w) = (host.clone(), window.to_owned());
             Some(row.on_menu(move |_, cx| {
                 let shot = shot.clone();

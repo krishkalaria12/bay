@@ -18,10 +18,8 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.window.Dialog
 import bay.app.AppModel
 import bay.app.Strings
-import bay.app.featureOutcome
 import bay.core.SpaceCopyPreview
 import bay.core.SpaceCopyUndo
-import bay.core.BrowserAction
 import bay.core.SpacePreview
 import bay.design.*
 import java.io.ByteArrayOutputStream
@@ -84,8 +82,7 @@ internal fun SpaceTransfer(app: AppModel, spaceId: String, strings: Strings) {
                 }.isSuccess
             }
             busy = false
-            if (saved) app.telemetry.browserAction(BrowserAction.SPACE_EXPORT, AppModel.now())
-            else status = "spaceTransfer.error"
+            if (!saved) status = "spaceTransfer.error"
         }
     }
 
@@ -139,7 +136,6 @@ internal fun SpaceTransfer(app: AppModel, spaceId: String, strings: Strings) {
                             }
                         } else if (app.store.importSpace(p.document, p.name, AppModel.now())) {
                             status = "spaceTransfer.done"
-                            app.telemetry.browserAction(BrowserAction.SPACE_IMPORT, AppModel.now())
                         } else status = "spaceTransfer.error"
                     }
                     ActionRow(strings.t("tabs.cancel"), "space-transfer-cancel") { review = null }
@@ -160,19 +156,13 @@ internal fun SpaceCopyDialog(app: AppModel, strings: Strings, spaceId: String, f
     var failed by remember { mutableStateOf(false) }
     val title = strings.t(if (folderId == null) "spaceCopy.save" else "spaceCopy.create")
 
-    fun record(outcome: String) {
-        if (!app.showingPrivate) app.telemetry.featureOutcome("space_copy_result", outcome)
-    }
-
     fun cancel() {
         if (busy) return
-        if (!failed && undo == null) record("skipped")
         close()
     }
 
     fun fail() {
         failed = true
-        record("failed")
     }
 
     LaunchedEffect(spaceId, folderId) {
@@ -189,9 +179,8 @@ internal fun SpaceCopyDialog(app: AppModel, strings: Strings, spaceId: String, f
             val receipt = undo
             if (receipt == null) {
                 undo = withContext(Dispatchers.IO) { app.store.commitSpaceCopy(plan, AppModel.now()) }
-                if (undo != null) record("created") else fail()
+                if (undo == null) fail()
             } else if (withContext(Dispatchers.IO) { app.store.undoSpaceCopy(receipt, AppModel.now()) }) {
-                record("undone")
                 close()
             } else {
                 val updated = withContext(Dispatchers.Default) { app.store.reviewSpaceCopyUndo(receipt) }

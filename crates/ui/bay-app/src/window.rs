@@ -137,7 +137,6 @@ pub struct BrowserWindow {
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
     launch_tabs: HashSet<String>,
     bar_was_open: bool,
-    layout_timing: bay_widgets::frames::LayoutTiming,
     activation_frame: Rc<std::cell::Cell<Option<(u64, u64)>>>,
     frame_pending: Rc<std::cell::Cell<Option<u64>>>,
     /// The rename field's placeholder color and text size, once given.
@@ -193,14 +192,7 @@ impl BrowserWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let small = shell
-            .read(cx)
-            .store
-            .windows
-            .get(&id)
-            .is_some_and(|w| w.is_small());
-        let layout_timing =
-            crate::diagnostics::observe_frames(window, cx, Some((id.clone(), small)));
+        crate::diagnostics::observe_frames(window, cx, true);
         let frame_pending = Rc::new(std::cell::Cell::new(None));
         let submitted = frame_pending.clone();
         window
@@ -363,7 +355,6 @@ impl BrowserWindow {
             motion: Default::default(),
             launch_tabs,
             bar_was_open: false,
-            layout_timing,
             activation_frame,
             frame_pending,
             last_rename_style: None,
@@ -638,7 +629,6 @@ impl BrowserWindow {
             self.caption_hide = None;
             if !self.caption_hover {
                 self.caption_hover = true;
-                crate::diagnostics::hit("window_controls_revealed");
                 cx.notify();
             }
         } else if self.caption_hover && self.caption_hide.is_none() {
@@ -790,9 +780,6 @@ impl BrowserWindow {
                 .unwrap_or(0)
         };
         let next = bay_runtime::desktop_shortcuts::adjacent_region(current, pages, reverse);
-        if crate::telemetry::sharing() && crate::feature_metrics::counted(b, &self.id) {
-            crate::diagnostics::hit("focus_region_cycle");
-        }
         self.sidebar.keyboard_row = None;
         if next == pages + 1 {
             let top = b.windows.get(&self.id).is_some_and(|w| {
@@ -845,9 +832,6 @@ impl BrowserWindow {
         });
         if !top {
             return self.focus_sidebar(window, cx);
-        }
-        if crate::feature_metrics::counted(b, &self.id) {
-            crate::diagnostics::hit("tab_strip_focus");
         }
         self.shell.update(cx, |shell, cx| {
             let b = &mut shell.store;
@@ -1054,7 +1038,6 @@ impl Focusable for BrowserWindow {
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::onboarding::tour::begin_frame(&self.id, cx);
-        let mut timing = self.layout_timing.begin();
         let _render = crate::diagnostics::span("render");
         self.activation_frame
             .set(crate::diagnostics::rendering(&self.id));
@@ -1427,7 +1410,7 @@ impl Render for BrowserWindow {
         };
         let sidebar =
             (dock_mounted && !small && !tab_layout_top && settling.is_none()).then(|| {
-                let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
+                let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
                 let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
                 self.sidebar_swipe_area(slide, cx)
             });
@@ -1436,7 +1419,7 @@ impl Render for BrowserWindow {
                 let width = (f32::from(viewport.width) - 13.).max(0.);
                 crate::tab_strip::render_floating(self, &theme, width, window, cx)
             } else {
-                let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
+                let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
                 let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
                 self.sidebar_swipe_area(slide, cx)
             }
@@ -1452,10 +1435,10 @@ impl Render for BrowserWindow {
         if crate::little_bay::moving(&self.id) {
             window.request_animation_frame();
         }
-        let card = timing.content(|| {
+        let card = {
             self.make_pages(window, cx);
             card::render(self, &theme, &card_layout, window, cx)
-        });
+        };
         // New Tab starts its motions as it draws.
         if bay_widgets::motion::moving(&self.id, cx) {
             window.request_animation_frame();
@@ -1644,7 +1627,6 @@ impl Render for BrowserWindow {
                             if event.click_count == 2 {
                                 window.zoom_window();
                             } else {
-                                crate::diagnostics::hit("top_edge_move_requests");
                                 window.start_window_move();
                             }
                         })

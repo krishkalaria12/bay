@@ -11,4 +11,4 @@ overrides:
   "css-select@6>domutils": 4.1.0
   "sharp@<0.35.5": 0.35.5
   "undici@7.29.1": 7.30.1
-  "ws@8.21.0": 8.23.0
+  "ws@8.21.0": 8.23.4

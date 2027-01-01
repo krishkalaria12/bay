@@ -40,7 +40,6 @@ pub fn prompt(host: &Host, window: &str, cx: &mut App) {
                 return;
             }
             if let Some(id) = change(cx, |s| s.subscribe(&space, &value, now())).flatten() {
-                host.feed_subscribed();
                 refresh(&id, false, cx);
             } else {
                 let toast = Toast::plain("Couldn’t subscribe")

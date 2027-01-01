@@ -101,7 +101,6 @@ fn save_action(
         None
     };
     if let Some(problem) = problem {
-        host.pin_shortcut_rejected(b, missing);
         view.pane_state.shortcut_error = Some((item.id.clone(), problem));
         return;
     }
