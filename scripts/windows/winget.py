@@ -105,6 +105,7 @@ def manifests(version, sha256, url, release_date, code):
             ('Publisher', 'Bay'),
             ('PublisherUrl', 'https://baybrowser.in'),
             ('PublisherSupportUrl', f'https://github.com/{GITHUB}/issues'),
+            ('PrivacyUrl', 'https://baybrowser.in/privacy'),
             ('Author', 'Krish Kalaria'),
             ('PackageName', 'Bay'),
             ('PackageUrl', 'https://baybrowser.in'),

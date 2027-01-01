@@ -43,6 +43,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("\nProductCode: '{C345791D-67B8-4C97-AB2B-D6DDE1F93B72}_is1'\n", text)
         self.assertIn('\nInstallerType: inno\nScope: user\n', text)
         self.assertIn('\nReleaseDate: 2026-11-21\n', text)
+        self.assertIn('\nPrivacyUrl: https://baybrowser.in/privacy\n', files['BayBrowser.Bay.locale.en-US.yaml'])
         self.assertIn('ReleaseNotesUrl: https://github.com/krishkalaria12/bay/releases/tag/windows-v1.7.0\n',
                       files['BayBrowser.Bay.locale.en-US.yaml'])
         for name, kind in (('BayBrowser.Bay.yaml', 'version'), ('BayBrowser.Bay.installer.yaml', 'installer'),
