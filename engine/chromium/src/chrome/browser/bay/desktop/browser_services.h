@@ -15,6 +15,7 @@ class BrowserWindowInterface;
 class Profile;
 
 namespace bay {
+class ActionUpdates;
 
 // UI-sequence services for Chrome's browser features. Profile IDs supplied to
 // EngineInvoker are logical Bay IDs, resolved and validated by the host. The
@@ -56,6 +57,7 @@ class BrowserServices {
   const HostContext context_;
   EngineInvoker engine_;
   EventSink events_;
+  std::unique_ptr<ActionUpdates> action_updates_;
   std::unique_ptr<FolderPicker> folder_picker_;
   std::map<Profile*, std::unique_ptr<RoutesWatcher>> route_watchers_;
   base::WeakPtrFactory<BrowserServices> weak_factory_{this};

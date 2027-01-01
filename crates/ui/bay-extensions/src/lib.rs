@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use bay_platform::extensions as engine;
 use bay_platform::shell::PageView;
-use bay_runtime::extensions::service::Service;
+use bay_runtime::extensions::service::{ActionPoll, Service};
 use bay_runtime::extensions::side_panels::{PanelContext, SidePanels};
 use bay_runtime::extensions::web_store::{
     STORE_SCRIPT, StoreContext, StorePages, StoreRequest, removed_id,
@@ -47,6 +47,7 @@ pub trait ExtensionsHost: AppHost {
     fn browser_id(&self, tab: &str, cx: &App) -> i64;
     fn changed(&self, cx: &mut App);
     fn manage_extensions(&self, cx: &mut App);
+    fn action_requests(&self, count: usize);
     fn plugin_count(&self) -> usize;
     fn plugin_buttons(&self, window: &str, r: &bay_theme::design::Roles) -> Vec<gpui::AnyElement>;
 }
@@ -166,6 +167,12 @@ struct PendingInstall {
     deadline: f64,
 }
 
+#[derive(PartialEq)]
+struct ActivePage {
+    tab: Option<String>,
+    token: Option<u64>,
+}
+
 struct ExtensionsState {
     host: Host,
     sender: UnboundedSender<Msg>,
@@ -189,8 +196,10 @@ struct ExtensionsState {
     pages: HashMap<String, ExtensionPage>,
     next_token: u64,
     /// Each window's active tab as last seen.
-    active: HashMap<String, Option<String>>,
-    last_poll: f64,
+    active: HashMap<String, ActivePage>,
+    last_panel_poll: f64,
+    action_poll: ActionPoll,
+    focused: Option<String>,
     app_active: bool,
     /// Each window's panel as drawn, and the drag of its edge.
     drawn: HashMap<String, side_panel::Drawn>,
@@ -330,7 +339,9 @@ pub fn start(host: Host, cx: &mut App) {
         pages: HashMap::new(),
         next_token: FIRST_TOKEN,
         active: HashMap::new(),
-        last_poll: 0.,
+        last_panel_poll: 0.,
+        action_poll: ActionPoll::default(),
+        focused: None,
         app_active: std::env::var("BAY_BACKGROUND").as_deref() != Ok("1"),
         drawn: HashMap::new(),
         resize: HashMap::new(),
@@ -382,36 +393,23 @@ fn wake(cx: &App) {
     }
 }
 
-/// Whether the actions and panels are polled: the app is active and a window shows an action or a panel.
-fn polling(s: &ExtensionsState, b: &Browser) -> bool {
-    if !s.app_active {
-        return false;
-    }
-    if !s.panels.wanted().is_empty() {
-        return true;
-    }
-    b.window_order.iter().any(|w| {
-        let open = s
-            .popup
-            .as_ref()
-            .filter(|p| p.window_id == *w)
-            .map(|p| p.extension_id.as_str());
-        !polled_actions(b, w, &model::window_extensions(&s.lists, b, w), open).is_empty()
-    })
-}
-
 /// How long the clock sleeps; None until woken.
 fn next_wait(cx: &App) -> Option<Duration> {
     let s = state(cx)?;
     let b = s.host.store(cx);
-    let polls = polling(s, b);
-    POLLING.set(polls);
-    let at = model::service::next_wake(s.service.next_due(), polls, s.last_poll)?;
+    let panels = s.app_active && !s.panels.wanted().is_empty();
+    let actions = s.app_active
+        && model::action_windows(&s.lists, b, popup_ids(s), true)
+            .next()
+            .is_some();
+    POLLING.set(panels || actions);
+    let at = model::service::next_wake(s.service.next_due(), panels, s.last_panel_poll)
+        .into_iter()
+        .chain(actions.then_some(s.action_poll.next))
+        .reduce(f64::min)?;
     Some(Duration::from_secs_f64((at - b.now()).max(0.) / 1000.) + Duration::from_millis(1))
 }
 
-/// The service's clock: reads and reconciliations due, and the actions and panels looked at again every 1.5 s (the
-/// engine has no event for them).
 fn tick(cx: &mut App) {
     let now = now(cx);
     let Some(due) = with(cx, |s| s.service.due(now)) else {
@@ -423,15 +421,18 @@ fn tick(cx: &mut App) {
     for profile in due.reconcile {
         reconcile(&profile, cx);
     }
-    let poll = with(cx, |s| {
-        let due = model::service::actions_due(s.app_active, s.last_poll, now);
+    if state(cx).is_some_and(|s| s.app_active && now >= s.action_poll.next) {
+        read_actions(cx, true);
+    }
+    let poll_panels = with(cx, |s| {
+        let due = !s.panels.wanted().is_empty()
+            && model::service::actions_due(s.app_active, s.last_panel_poll, now);
         if due {
-            s.last_poll = now;
+            s.last_panel_poll = now;
         }
         due
     });
-    if poll == Some(true) {
-        refresh_actions(cx);
+    if poll_panels == Some(true) {
         sync_panels(cx);
     }
 }
@@ -442,7 +443,7 @@ pub fn set_active(active: bool, cx: &mut App) {
         let resumed = active && !s.app_active;
         s.app_active = active;
         if resumed {
-            s.last_poll = 0.;
+            s.last_panel_poll = 0.;
         }
         resumed
     });
@@ -459,10 +460,15 @@ pub fn follow<'a>(b: &Browser, page: impl Fn(&str) -> Option<LivePage<'a>>, cx: 
     if !cx.has_global::<ExtensionsState>() {
         return;
     }
-    let active: HashMap<String, Option<String>> = b
+    let active: HashMap<_, _> = b
         .windows
         .keys()
-        .map(|w| (w.clone(), b.active_tab_id(w, None)))
+        .map(|w| {
+            let tab = b.active_tab_id(w, None);
+            // A page can mount or be replaced without changing the tab ID.
+            let token = tab.as_deref().and_then(&page).map(|live| live.document.0);
+            (w.clone(), ActivePage { tab, token })
+        })
         .collect();
     let (due, sender) = cx.update_global::<ExtensionsState, _>(|s, _| {
         (
@@ -484,13 +490,14 @@ pub fn follow<'a>(b: &Browser, page: impl Fn(&str) -> Option<LivePage<'a>>, cx: 
     }
     let (profiles, needs_refresh) = cx.update_global::<ExtensionsState, _>(|s, _| {
         let profiles = s.service.profiles_to_read(b);
-        let moved = active != s.active;
+        let moved = active != s.active || s.focused != b.ui.focused_window_id;
         let had_ui = s.popup.is_some()
             || !s.pages.is_empty()
             || !s.actions.is_empty()
             || !s.held.is_empty()
             || s.lists.values().any(|l| !l.is_empty());
         if moved {
+            s.focused.clone_from(&b.ui.focused_window_id);
             // A window gone takes its popup, panel and pages with it.
             let gone: Vec<String> = s
                 .active
@@ -508,7 +515,10 @@ pub fn follow<'a>(b: &Browser, page: impl Fn(&str) -> Option<LivePage<'a>>, cx: 
                 s.pages.remove(&format!("panel:{w}"));
             }
             if let Some(p) = &s.popup
-                && active.get(&p.window_id).cloned().flatten() != p.opened_on
+                && active
+                    .get(&p.window_id)
+                    .and_then(|page| page.tab.as_deref())
+                    != p.opened_on.as_deref()
             {
                 s.popup = None;
             }
@@ -575,6 +585,7 @@ fn error_of(answer: Option<&str>) -> Option<String> {
 
 fn event(name: &str, payload: &Value, cx: &mut App) {
     match name {
+        "actionsChanged" if state(cx).is_some_and(|s| s.app_active) => refresh_actions(cx),
         "changed" => {
             let profile = payload
                 .get("profile")
@@ -729,6 +740,10 @@ fn listed(profile: &str, changed: bool, answer: Option<String>, period: Option<u
         return;
     };
     if !changed_list {
+        // The optimistic pin or enable change may already match this reply.
+        if changed {
+            refresh_actions(cx);
+        }
         return;
     }
     // A panel or popup whose extension the window no longer shows closes (bridge.ts startSidePanels).
@@ -907,70 +922,63 @@ fn engines(profile: &str, answer: Option<String>, cx: &mut App) {
 
 // MARK: Action states (actions.ts)
 
-// Include unpinned actions in the existing poll only while the palette can display them.
-fn polled_actions(
-    b: &Browser,
-    window: &str,
-    shown: &[&Extension],
-    popup: Option<&str>,
-) -> Vec<String> {
-    if b.window_ui
-        .get(window)
-        .is_some_and(|ui| ui.panel.open && ui.panel.mode.as_deref() != Some("searchTabs"))
-    {
-        shown
-            .iter()
-            .filter(|ext| ext.has_action != Some(false))
-            .map(|ext| ext.id.clone())
-            .collect()
-    } else {
-        model::action_ids(shown, popup)
-    }
+fn popup_ids(s: &ExtensionsState) -> Option<(&str, &str)> {
+    s.popup
+        .as_ref()
+        .map(|p| (p.window_id.as_str(), p.extension_id.as_str()))
 }
 
-/// The toolbar's action states for each window's active tab, asked of the engine at once (it answers in the call).
+/// Events, focus changes and tab switches update every visible toolbar.
 pub fn refresh_actions(cx: &mut App) {
+    read_actions(cx, false);
+}
+
+fn read_actions(cx: &mut App, fallback: bool) {
     let Some(s) = state(cx) else {
         return;
     };
     let host = &s.host;
     let b = host.store(cx);
-    let popup = s
-        .popup
-        .as_ref()
-        .map(|p| (p.window_id.clone(), p.extension_id.clone()));
-    let mut asked: Vec<(i64, Vec<String>)> = Vec::new();
-    for window_id in &b.window_order {
-        let shown = model::window_extensions(&s.lists, b, window_id);
-        let open = popup
-            .as_ref()
-            .filter(|(w, _)| w == window_id)
-            .map(|(_, e)| e.as_str());
-        let ids = polled_actions(b, window_id, &shown, open);
-        let browser_id = b
-            .active_tab_id(window_id, None)
-            .map_or(0, |t| host.browser_id(&t, cx));
-        if !ids.is_empty() && browser_id != 0 {
-            asked.push((browser_id, ids));
-        }
-    }
-    let answers: Vec<(i64, HashMap<String, ActionState>)> = asked
-        .into_iter()
-        .filter_map(|(browser_id, ids)| Some((browser_id, search::states(browser_id, &ids)?)))
+    let now = b.now();
+    let mut ready = true;
+    let mut requests = 0;
+    let asked: Vec<_> = model::action_windows(&s.lists, b, popup_ids(s), fallback)
+        .filter_map(|(window, ids)| {
+            let tab = b.active_tab_id(window, None)?;
+            let id = host.browser_id(&tab, cx);
+            ready &= id != 0;
+            if id != 0 && !model::is_private(b, window) {
+                requests += 1;
+            }
+            (id != 0).then_some((id, ids))
+        })
         .collect();
-    let pages: HashSet<i64> = b.tabs.keys().map(|id| host.browser_id(id, cx)).collect();
+    if requests != 0 {
+        host.action_requests(requests);
+    }
+    let answers: Vec<_> = asked
+        .iter()
+        .filter_map(|(id, ids)| Some((*id, search::states(*id, ids)?)))
+        .collect();
+    ready &= answers.len() == asked.len();
     let changed = with(cx, |s| {
         let before = s.actions.len();
-        s.actions.retain(|id, _| pages.contains(id));
+        // Only the current page in each window draws an action. A fallback
+        // reads just one window and cannot evict the other windows' answers.
+        if !fallback && before != 0 {
+            s.actions
+                .retain(|id, _| asked.iter().any(|(page, _)| page == id));
+        }
         let mut changed = s.actions.len() != before;
         for (browser_id, states) in answers {
             if s.actions.get(&browser_id) != Some(&states) {
                 s.actions.insert(browser_id, states);
-                s.action_revision += 1;
                 changed = true;
             }
         }
+        s.action_poll.refreshed(now, fallback && ready && !changed);
         if changed {
+            s.action_revision += 1;
             let current: HashSet<_> = s
                 .actions
                 .values()

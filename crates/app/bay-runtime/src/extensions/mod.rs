@@ -325,6 +325,49 @@ pub fn action_ids(shown: &[&Extension], popup_extension: Option<&str>) -> Vec<St
         .collect()
 }
 
+/// Windows that need a toolbar read. The idle fallback only asks the focused
+/// window. The palette also needs unpinned actions while it is open.
+pub fn action_windows<'a>(
+    lists: &'a Lists,
+    b: &'a Browser,
+    popup: Option<(&'a str, &'a str)>,
+    fallback: bool,
+) -> impl Iterator<Item = (&'a str, Vec<String>)> {
+    let focus = fallback
+        .then(|| b.resolve_window_id(b.ui.focused_window_id.as_deref()))
+        .flatten();
+    b.window_order.iter().filter_map(move |window| {
+        if fallback && focus.as_ref() != Some(window) {
+            return None;
+        }
+        let shown = window_extensions(lists, b, window);
+        let open = popup.filter(|(w, _)| *w == window).map(|(_, id)| id);
+        let ids = polled_actions(b, window, &shown, open);
+        (!ids.is_empty()).then_some((window.as_str(), ids))
+    })
+}
+
+// Include unpinned actions in the existing poll only while the palette can display them.
+fn polled_actions(
+    b: &Browser,
+    window: &str,
+    shown: &[&Extension],
+    popup: Option<&str>,
+) -> Vec<String> {
+    if b.window_ui
+        .get(window)
+        .is_some_and(|ui| ui.panel.open && ui.panel.mode.as_deref() != Some("searchTabs"))
+    {
+        shown
+            .iter()
+            .filter(|ext| ext.has_action != Some(false))
+            .map(|ext| ext.id.clone())
+            .collect()
+    } else {
+        action_ids(shown, popup)
+    }
+}
+
 // MARK: Action popups (state.ts activateExtension, geometry.ts)
 
 /// Where a toolbar button is in the window (its frame from the window's top-left).
