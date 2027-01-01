@@ -708,22 +708,8 @@ fn a_report_says_how_far_it_reached() {
         Change::Nothing
     );
     assert_eq!(
-        event("fullscreenPip", json!({ "frame": true })),
-        PageEvent::FullscreenPip { frame: true }
-    );
-    assert_eq!(
         apply(&mut b, "fullscreenPip", json!({ "frame": false })),
         Change::Nothing
-    );
-    assert_eq!(
-        event(
-            "fullscreenReturn",
-            json!({ "restored": true, "live": true })
-        ),
-        PageEvent::FullscreenReturn {
-            restored: true,
-            live: true
-        }
     );
     assert_eq!(
         apply(
@@ -1178,7 +1164,6 @@ fn a_big_folder_loads_its_first_tabs_and_the_rest_when_opened() {
     let made = load_all(&mut pages, &mut b);
     let first: Vec<String> = (0..6).map(|i| at(&b, i).id).collect();
     assert_eq!(made, first, "the shown one and five behind it");
-    assert_eq!(b.tabs_held_back, 6);
     for i in 6..12 {
         let t = at(&b, i);
         assert!(t.is_unloaded() && t.navigation.is_none());
@@ -1207,7 +1192,6 @@ fn a_small_folder_and_links_opened_one_by_one_all_load() {
         pages.apply(&mut b, &tab, event("openWindow", link), false);
     }
     assert_eq!(load_all(&mut pages, &mut b).len(), 20);
-    assert_eq!(b.tabs_held_back, 0);
 }
 
 #[test]
@@ -1222,7 +1206,6 @@ fn many_links_from_another_app_are_one_batch() {
         .collect();
     bay_runtime::little_bay::open_external(&mut b, &urls, None);
     assert_eq!(load_all(&mut pages, &mut b).len(), 6);
-    assert_eq!(b.tabs_held_back, 6);
 }
 
 #[test]

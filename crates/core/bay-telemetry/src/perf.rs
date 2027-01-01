@@ -35,29 +35,12 @@ impl Counts {
     pub fn command(&mut self, command: &str) {
         // Never retain arguments, page names, arbitrary plugin command IDs or text.
         let field = match command {
-            "closeTab" | "closeOtherTabs" | "closeAllTabs" => "tabs_closed",
-            "togglePin" | "togglePinRow" => "tabs_pinned",
-            "moveTabDown" | "moveTabUp" | "moveTabToSpace" | "moveTabToWindow" => "tabs_moved",
-            "duplicateTab" => "tabs_duplicated",
-            "toggleSidebar" => "sidebar_toggled",
             "switchSpace" | "nextSpace" | "previousSpace" => "spaces_switched",
             "openSplitPane" => "splits_opened",
             "focusCommandBar" | "searchTabs" => "command_bar_opened",
             "newLittleBay" => "little_windows_opened",
             "newEasel" => "easels_created",
             "openLibrary" => "library_opened",
-            "importBrowserData" => "import_opened",
-            "openExtension" | "manageExtensions" => "extensions_opened",
-            "downloads" => "downloads_opened",
-            "toggleMute" => "media_toggled",
-            "bookmarkPage" | "bookmarkAllTabs" | "addBookmarkToFolder" => "bookmarks_added",
-            "toggleBookmarksBar" | "setBookmarksBar" => "bookmarks_bar_toggled",
-            "newGroupWithTabs" => "groups_created",
-            "openSettings" => "settings_opened",
-            "devTools" | "toggleDevTools" | "javaScriptConsole" => "tools_opened",
-            "reopenClosedTab" | "restoreClosed" => "tabs_reopened",
-            "reload" | "forceReload" => "pages_reloaded",
-            "keyboardShortcuts" => "shortcuts_opened",
             "capture" | "captureFullPage" | "capturePortrait" => "screenshots_taken",
             _ => return,
         };
@@ -274,16 +257,16 @@ mod tests {
     #[test]
     fn add_accumulates_nonzero_counts_only() {
         let mut c = Counts::default();
-        c.add("open_tabs_menu_tabs", 0);
-        c.add("open_tabs_menu_tabs", 4);
-        c.add("open_tabs_menu_favicons", 3);
-        c.hit("open_tabs_menu_selected");
+        c.add("passwords_not_imported", 0);
+        c.add("passwords_not_imported", 4);
+        c.add("session_saves_failed", 3);
+        c.hit("library_saves_failed");
         assert_eq!(
             c.take(),
             json!({
-                "open_tabs_menu_tabs": 4,
-                "open_tabs_menu_favicons": 3,
-                "open_tabs_menu_selected": 1
+                "passwords_not_imported": 4,
+                "session_saves_failed": 3,
+                "library_saves_failed": 1
             })
         );
     }

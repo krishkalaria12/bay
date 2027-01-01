@@ -371,9 +371,6 @@ impl BarState {
             headers.dedup();
             self.replace_ids("header|", headers);
         }
-        if bookmarks {
-            crate::diagnostics::hit("bookmark_menu_refreshes");
-        }
         true
     }
 

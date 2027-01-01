@@ -37,22 +37,11 @@ pub enum DownloadPlace {
 /// Completed browser operations. Feature implementations never pass a URL,
 /// profile name, extension ID, translated text or a native error message.
 pub enum FeatureOutcome {
-    DefaultBrowserConfirmed(bool),
-    PreviousWorkOpened,
-    CheckInHelp,
+    DefaultBrowserConfirmed,
     ExtensionInstallFailed,
-    ArchiveRestored(bay_runtime::cleanup::Restored),
-    DownloadAction(DownloadPlace),
-    /// The tour of the window, and whether it was seen to its end.
-    TourEnded {
-        seen: bool,
-    },
     TranslationFailed,
     ImportFailed,
-    /// A save of the Library or of Boosts that failed, or one that worked after failing.
-    LibrarySave {
-        saved: bool,
-    },
+    LibrarySaveFailed,
     /// A document of Bay's that couldn't be read.
     DocumentUnreadable,
     /// A change that wasn't saved, so as not to write over a document that couldn't be read.

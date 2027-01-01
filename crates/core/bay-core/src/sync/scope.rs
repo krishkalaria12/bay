@@ -1334,7 +1334,6 @@ pub struct CycleResult {
     pub changed: usize,
     pub pending: i64,
     pub compacted: bool,
-    pub snapshot_deferred: bool,
     /// Whether any persisted field of `ScopeState` was mutated during this cycle.
     pub mutated: bool,
 }
@@ -1437,7 +1436,6 @@ pub async fn sync_scope(
         changed: changed_count,
         pending: state.pending,
         compacted,
-        snapshot_deferred,
         mutated,
     })
 }

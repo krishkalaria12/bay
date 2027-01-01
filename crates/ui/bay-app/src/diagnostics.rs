@@ -42,7 +42,6 @@ struct Diagnostics {
     memory: Value,
     next_probe: u64,
     next_engine: u64,
-    engine_usage: std::collections::BTreeMap<&'static str, u64>,
     reports: Option<mpsc::Receiver<Report>>,
     sender: Option<mpsc::SyncSender<Report>>,
     navigation: Option<u64>,
@@ -269,25 +268,7 @@ pub fn page_event(
                 s.navigation = None;
             }
         }),
-        PageEvent::ContentBlocked { count } if *count > 0 => hit("pages_blocked"),
-        PageEvent::Fullscreen(true) => hit("fullscreen_entered"),
-        PageEvent::FullscreenPip { frame: true } => hit("fullscreen_pip_with_frame"),
-        PageEvent::FullscreenPip { frame: false } => hit("fullscreen_pip_without_frame"),
-        PageEvent::FullscreenReturn { restored, live } => {
-            if *restored {
-                hit("fullscreen_restored");
-            } else {
-                hit("fullscreen_restore_failed");
-            }
-            if *live {
-                hit("fullscreen_returned_live");
-            }
-            if payload["pipClosedBeforeFocus"] == true {
-                hit("fullscreen_pip_closed_before_focus");
-            }
-        }
         PageEvent::PeekLink { .. } => hit("peeks_opened"),
-        PageEvent::SplitLink(_) => hit("split_links_opened"),
         PageEvent::Crashed => {
             let data = STATE.with_borrow_mut(|s| {
                 s.epoch?;
@@ -321,13 +302,7 @@ pub fn page_event(
     }
 }
 pub fn counts() -> Value {
-    STATE.with_borrow_mut(|s| {
-        let mut out = s.counts.take();
-        for (key, value) in std::mem::take(&mut s.engine_usage) {
-            out[key] = json!(value);
-        }
-        out
-    })
+    STATE.with_borrow_mut(|s| s.counts.take())
 }
 pub fn performance() -> Value {
     STATE.with_borrow_mut(|s| {
@@ -567,13 +542,12 @@ fn take_engine(force: bool) {
                 if s.epoch != Some(epoch) {
                     return;
                 }
-                for field in ["engine_rejected", "engine_process_gone", "engine_pip_skips"] {
-                    if let Some(n) = values[field]
-                        .as_f64()
-                        .filter(|n| *n > 0. && *n <= u32::MAX as f64)
-                    {
-                        *s.engine_usage.entry(field).or_default() += n as u64;
-                    }
+                let field = "engine_process_gone";
+                if let Some(n) = values[field]
+                    .as_f64()
+                    .filter(|n| *n > 0. && *n <= u32::MAX as f64)
+                {
+                    s.counts.add(field, n as u64);
                 }
             });
         },

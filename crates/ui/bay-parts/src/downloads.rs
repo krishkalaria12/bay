@@ -79,7 +79,7 @@ impl DownloadsList {
             .iter()
             .any(|a| a.id == choice);
         if can {
-            actions::run_in_list(&self.host, &self.window_id, d, choice, self.place, cx);
+            actions::run_in_list(&self.host, &self.window_id, d, choice, cx);
         }
     }
 }

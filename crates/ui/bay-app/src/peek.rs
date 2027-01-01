@@ -448,9 +448,6 @@ pub fn layer(
                     .tip(help)
                     .on_click(move |_, _, cx| {
                         update_store(&keep, cx, |b| {
-                            if first_use && crate::feature_metrics::counted(b, &w1) {
-                                crate::diagnostics::hit("peek_action_labels_used");
-                            }
                             b.keep_peek(&w1);
                         })
                     })
@@ -470,9 +467,6 @@ pub fn layer(
                     .tip("Open beside in Split View")
                     .on_click(move |_, _, cx| {
                         update_store(&split, cx, |b| {
-                            if first_use && crate::feature_metrics::counted(b, &w2) {
-                                crate::diagnostics::hit("peek_action_labels_used");
-                            }
                             b.split_peek(&w2);
                         })
                     }),

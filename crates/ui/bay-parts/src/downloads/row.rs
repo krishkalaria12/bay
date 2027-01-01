@@ -138,7 +138,7 @@ pub fn download_row(
 
     let does = |choice: &'static str| {
         let (host, w, d) = (host.clone(), window_id.to_owned(), d.clone());
-        move |cx: &mut App| run_in_list(&host, &w, &d, choice, place, cx)
+        move |cx: &mut App| run_in_list(&host, &w, &d, choice, cx)
     };
     let button = |choice: &'static str, icon: &'static str, title: &'static str| {
         let act = does(choice);

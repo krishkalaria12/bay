@@ -246,7 +246,6 @@ impl crate::window::BrowserWindow {
                     .unwrap_or(this.motion.pager.selected);
                 if this.finish_swipe(sample, false, cx) {
                     this.motion.paused_from = Some(origin);
-                    crate::diagnostics::hit("space_swipes_recovered");
                     cx.notify();
                 }
             });
@@ -273,17 +272,12 @@ impl crate::window::BrowserWindow {
             {
                 if open {
                     crate::library::close_sidebar(&self.id, cx);
-                    crate::diagnostics::hit("library_swipes_closed");
                 } else {
                     crate::library::show_sidebar(
                         &self.id,
                         bay_runtime::library::Section::Media,
                         cx,
                     );
-                    crate::diagnostics::hit("library_swipes_opened");
-                }
-                if drag.short_swipe(travel) {
-                    crate::diagnostics::hit("library_short_swipes");
                 }
             }
             return true;
@@ -298,7 +292,6 @@ impl crate::window::BrowserWindow {
 
     pub fn cancel_swipe(&mut self, cx: &mut gpui::Context<Self>) {
         if self.finish_swipe(now(), true, cx) {
-            crate::diagnostics::hit("space_swipes_recovered");
             cx.notify();
         }
     }
@@ -459,9 +452,6 @@ impl crate::window::BrowserWindow {
         };
         let still = cx.reduce_motion();
         self.motion.flight = (!hidden).then(|| {
-            if !window.incognito {
-                crate::diagnostics::hit("download_flights");
-            }
             // With reduced motion, just light the button and announce the transfer in the toast.
             let skipped = if still {
                 bay_runtime::motion::DOWNLOAD_ARRIVAL_SECONDS

@@ -1,6 +1,6 @@
 //! Browser commands, plugins and engine state used by the palette.
 use crate::host::ShellHost;
-use bay_command_bar::{CommandBarHost, LinkedTab, RowKind};
+use bay_command_bar::{CommandBarHost, LinkedTab};
 use bay_runtime::bar_actions::{BarAction, addons};
 use bay_runtime::command_bar::handoff::Outcome;
 use gpui::App;
@@ -132,60 +132,6 @@ impl CommandBarHost for ShellHost {
 
     fn query_timing(&self, started: bool) {
         crate::diagnostics::omnibox(started);
-    }
-    fn completion_opened(&self) {
-        crate::diagnostics::hit("command_bar_completions_opened");
-    }
-    fn completion_rejected(&self) {
-        crate::diagnostics::hit("command_bar_completions_rejected");
-    }
-    fn tab_search_event(&self, window: &str, event: bay_command_bar::TabSearchEvent, cx: &App) {
-        use bay_command_bar::TabSearchEvent;
-        if crate::telemetry::sharing()
-            && crate::feature_metrics::counted(&self.0.read(cx).store, window)
-        {
-            match event {
-                TabSearchEvent::Expanded => crate::diagnostics::hit("tab_search_expanded"),
-                TabSearchEvent::ShowMore => crate::diagnostics::hit("tab_search_show_more"),
-                TabSearchEvent::StaleTarget => crate::diagnostics::hit("tab_search_stale_target"),
-            }
-        }
-    }
-    fn row_chosen(&self, kind: RowKind, rank: usize) {
-        match kind {
-            RowKind::Page => crate::diagnostics::hit("command_bar_chosen_page"),
-            RowKind::History => crate::diagnostics::hit("command_bar_chosen_history"),
-            RowKind::Tab => crate::diagnostics::hit("command_bar_chosen_tab"),
-            RowKind::Archived => crate::diagnostics::hit("command_bar_chosen_archived"),
-            RowKind::Bookmark => crate::diagnostics::hit("command_bar_chosen_bookmark"),
-            RowKind::PastSearch => crate::diagnostics::hit("command_bar_chosen_past_search"),
-            RowKind::Search => crate::diagnostics::hit("command_bar_chosen_search"),
-            RowKind::Prediction => crate::diagnostics::hit("command_bar_chosen_prediction"),
-            RowKind::Command => crate::diagnostics::hit("command_bar_chosen_command"),
-            RowKind::Create => crate::diagnostics::hit("command_bar_chosen_create"),
-            RowKind::Calculator => crate::diagnostics::hit("command_bar_chosen_calculator"),
-            RowKind::Emoji => crate::diagnostics::hit("command_bar_chosen_emoji"),
-            RowKind::Scope => crate::diagnostics::hit("command_bar_chosen_scope"),
-            RowKind::Result => crate::diagnostics::hit("command_bar_chosen_result"),
-        }
-        match rank {
-            0 => crate::diagnostics::hit("command_bar_rank_first"),
-            1..=2 => crate::diagnostics::hit("command_bar_rank_top"),
-            3..=5 => crate::diagnostics::hit("command_bar_rank_mid"),
-            _ => crate::diagnostics::hit("command_bar_rank_low"),
-        }
-    }
-    fn new_tab_panel_switched(&self) {
-        crate::diagnostics::hit("command_bar_new_tab_switches");
-    }
-    fn suggestions_failed(&self) {
-        crate::diagnostics::hit("command_bar_suggestions_failed");
-    }
-    fn tabs_searched_web(&self) {
-        crate::diagnostics::hit("command_bar_tabs_searched_web");
-    }
-    fn history_search_opened(&self) {
-        crate::diagnostics::hit("command_bar_history_searches_opened");
     }
     fn revision(&self, cx: &App) -> u64 {
         self.0.read(cx).revision()

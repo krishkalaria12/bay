@@ -89,16 +89,9 @@ impl CommandBar {
         self.network.failed = true;
         // An engine's predictions weren't asked for, so they just stay out.
         if self.scope.is_some() {
-            self.suggestions_failed(cx);
+            self.asked = Asked::Failed;
         }
         cx.notify();
-    }
-
-    fn suggestions_failed(&mut self, cx: &App) {
-        self.asked = Asked::Failed;
-        if self.regular_window(cx) {
-            self.host.suggestions_failed();
-        }
     }
 
     /// Asks the plugin the typed text names for its suggestions.
@@ -136,7 +129,8 @@ impl CommandBar {
         let held = self.requests.take_held();
         cx.notify();
         let Some(rows) = rows else {
-            return self.suggestions_failed(cx);
+            self.asked = Asked::Failed;
+            return;
         };
         self.asked = Asked::Answered;
         self.note_arrival(&rows);

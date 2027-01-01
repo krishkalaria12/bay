@@ -39,14 +39,13 @@ impl Instance {
     pub(super) fn approved(&self) -> bool {
         approvals().is_some_and(|path| plugin_install::still_approved(&path, &self.package))
     }
-    fn flush_event(&mut self, desktop: &dyn super::PluginHost) {
+    fn flush_event(&mut self) {
         if self.event_pending.is_none()
             && let Some(event) = self.dirty.as_ref()
             && let Ok(n) = self.host.send(json!({"kind":"event","event":event}), false)
         {
             self.event_pending = Some(n);
             self.dirty = None;
-            desktop.count("plugin_changes_sent");
         }
     }
 }
@@ -217,7 +216,7 @@ pub(super) fn start(
                             if p.event_pending == Some(turn.id) {
                                 p.event_pending = None;
                             }
-                            p.flush_event(desktop.as_ref());
+                            p.flush_event();
                         }
                     });
                     if turn.kind != "event" || error.is_some() {
@@ -378,11 +377,8 @@ pub(super) fn changed(host: &dyn super::PluginHost, cx: &App) {
                 continue;
             }
             p.last = Some(hash);
-            if p.dirty.is_some() {
-                host.count("plugin_changes_coalesced");
-            }
             p.dirty = Some(p.journal.changed());
-            p.flush_event(host);
+            p.flush_event();
         }
     });
 }

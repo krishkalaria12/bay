@@ -324,7 +324,6 @@ impl Browser {
             extra: Default::default(),
         };
         let id = space.id.clone();
-        self.opened.spaces += 1;
         let engine = engine_id_of(&space).to_owned();
         self.spaces.insert(id.clone(), space);
         self.space_order.push(id.clone());
