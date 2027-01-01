@@ -1,12 +1,13 @@
 [package]
 name = "xtask"
 version = "0.1.0"
-description = "Repository checks run as `cargo xtask`: the crate layers, and the C headers against the Rust FFI they declare."
+description = "Repository checks run as `cargo xtask`: the crate layers, the C headers against the Rust FFI they declare, and the engine calls' C++ side."
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
 [dependencies]
+bay-engine-api.workspace = true
 cbindgen = { version = "0.28", default-features = false }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 regex.workspace = true

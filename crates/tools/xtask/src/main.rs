@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 mod clocks;
 mod design;
+mod engine_calls;
 mod harness;
 mod headers;
 mod layers;
@@ -13,6 +14,7 @@ const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
   design    find design values typed into the desktop app's screens (--update shortens the list of old ones)
+  engine-calls  check that the engine calls' C++ side matches bay-engine-api (--update writes it)
   headers   check the C headers in crates/*/*/include against the Rust FFI they declare
   harness   check that what ships has no dev harness
   layers    check that each crate depends only on its own layer and the ones below, and that the core
@@ -27,6 +29,10 @@ fn main() -> ExitCode {
             Some("--update") => design::update(&repo()),
             _ => design::check(&repo()),
         },
+        Some("engine-calls") => match std::env::args().nth(2).as_deref() {
+            Some("--update") => engine_calls::update(&repo()),
+            _ => engine_calls::check(&repo()),
+        },
         Some("headers") => headers::check(&repo()),
         Some("harness") => harness::check(&repo()),
         Some("layers") => layers::check(&repo()),
@@ -34,6 +40,7 @@ fn main() -> ExitCode {
         Some("check") => layers::check(&repo())
             .and_then(|()| harness::check(&repo()))
             .and_then(|()| headers::check(&repo()))
+            .and_then(|()| engine_calls::check(&repo()))
             .and_then(|()| design::check(&repo()))
             .and_then(|()| plugin_contract()),
         _ => {

@@ -1003,7 +1003,9 @@ dependencies = [
 name = "bay-engine-api"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -9892,6 +9894,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "bay-engine-api",
  "cbindgen",
  "proc-macro2",
  "regex",

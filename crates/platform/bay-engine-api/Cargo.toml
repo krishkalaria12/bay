@@ -7,7 +7,9 @@ license.workspace = true
 description = "The engine's interface for the desktop app: its service calls and events, and a stand-in engine for tests."
 
 [dependencies]
+serde.workspace = true
 serde_json.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true
