@@ -782,6 +782,43 @@ struct SelectorQuery {
     exceptions: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct CosmeticQuery {
+    classes: Vec<String>,
+    ids: Vec<String>,
+    first: bool,
+}
+
+/// Android's CSS for one frame message, across all active groups.
+///
+/// # Safety
+/// blockers must point to count live blocker pointers for this call. The strings
+/// must be null or NUL-terminated. Free the result with bay_string_free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_blocker_cosmetic_css(
+    blockers: *const *const Blocker,
+    count: usize,
+    url: *const c_char,
+    query: *const c_char,
+) -> *mut c_char {
+    if blockers.is_null() || count == 0 || url.is_null() || query.is_null() {
+        return std::ptr::null_mut();
+    }
+    guard(std::ptr::null_mut(), || unsafe {
+        let Ok(names) = serde_json::from_str::<CosmeticQuery>(borrow(query)) else {
+            return std::ptr::null_mut();
+        };
+        let blockers = std::slice::from_raw_parts(blockers, count);
+        give_style(Blocker::cosmetic_css(
+            blockers.iter().filter_map(|p| p.as_ref()),
+            borrow(url),
+            &names.classes,
+            &names.ids,
+            names.first,
+        ))
+    })
+}
+
 /// Generic hiding selectors (a JSON array) for a page's classes and ids. `query` is JSON: `{"classes": [name],
 /// "ids": [name], "exceptions": [selector]}`, the exceptions from `bay_blocker_cosmetic`.
 ///
@@ -1192,6 +1229,43 @@ mod tests {
             bits,
             one.iter().zip(two).map(|(a, b)| a | b).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn android_css_combines_groups_and_respects_site_and_generic_exceptions() {
+        let first = Blocker::new(
+            "site.example##.local\n##.ad\n##.keep\nsite.example#@#.keep\n##aside.banner\nsite.example##+js(noop.js)\n",
+        );
+        let second = Blocker::new("site.example##.local\n###sponsor\n##.ad\n");
+        let exempt = Blocker::new("@@||site.example^$generichide\n##.ad\nsite.example##.site\n");
+        let query = c"{\"classes\":[\"ad\",\"keep\"],\"ids\":[\"sponsor\"],\"first\":true}";
+        let later = c"{\"classes\":[\"ad\",\"keep\"],\"ids\":[\"sponsor\"],\"first\":false}";
+        let ask = |group: &[*const Blocker], query: &CStr| unsafe {
+            bay_blocker_cosmetic_css(group.as_ptr(), group.len(), SITE, query.as_ptr())
+        };
+        assert_eq!(
+            take(ask(&[&first, &second], query)),
+            ".local,aside.banner,.ad,#sponsor{display:none!important}\n"
+        );
+        assert_eq!(
+            take(ask(&[&first, &second], later)),
+            ".ad,#sponsor{display:none!important}\n"
+        );
+        assert_eq!(
+            take(ask(&[&exempt], query)),
+            ".site{display:none!important}\n"
+        );
+        assert!(ask(&[&exempt], later).is_null());
+        assert!(ask(&[], later).is_null());
+        assert!(ask(&[&first], c"{").is_null());
+        let many = Blocker::new(
+            &(0..401)
+                .map(|n| format!("site.example##.item{n}\n"))
+                .collect::<String>(),
+        );
+        let css = take(ask(&[&many, &many], query));
+        assert_eq!(css.lines().count(), 3);
+        assert_eq!(css.matches(".item").count(), 401);
     }
 
     #[test]
@@ -1672,6 +1746,10 @@ mod tests {
             ("add_scriptlet_hosts", |b, _| {
                 let mut bits = vec![0; 32768];
                 !bay_blocker_add_scriptlet_hosts(b, bits.as_mut_ptr(), bits.len())
+            }),
+            ("cosmetic_css", |b, _| {
+                let query = c"{\"classes\":[\"ad-slot\"],\"ids\":[],\"first\":true}";
+                no_text(bay_blocker_cosmetic_css(&b, 1, SITE, query.as_ptr()))
             }),
             ("scriptlets", |b, _| {
                 no_text(bay_blocker_scriptlets(b, SITE))

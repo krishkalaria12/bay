@@ -103,6 +103,56 @@ impl Blocker {
         frame
     }
 
+    /// Android combines group engines in order. Keep each engine's exceptions
+    /// local, then deduplicate across groups before chunking the resulting CSS.
+    pub(crate) fn cosmetic_css<'a>(
+        blockers: impl Iterator<Item = &'a Blocker>,
+        url: &str,
+        classes: &[String],
+        ids: &[String],
+        first: bool,
+    ) -> String {
+        let mut seen = HashSet::new();
+        let mut css = String::new();
+        let mut add = |selector: String| {
+            if seen.contains(&selector) {
+                return;
+            }
+            if !seen.len().is_multiple_of(200) {
+                css.push(',');
+            }
+            css.push_str(&selector);
+            seen.insert(selector);
+            if seen.len().is_multiple_of(200) {
+                css.push_str("{display:none!important}\n");
+            }
+        };
+        for blocker in blockers {
+            let engine = blocker.engine();
+            let query = if first {
+                CosmeticQuery::Hide
+            } else {
+                CosmeticQuery::Exceptions
+            };
+            let mut site = engine.cosmetic_rules(url, query).unwrap_or_default();
+            let mut hide: Vec<_> = site.hide_selectors.into_iter().collect();
+            hide.sort_unstable();
+            hide.into_iter().for_each(&mut add);
+            if !site.generichide && (!classes.is_empty() || !ids.is_empty()) {
+                site.exceptions
+                    .extend(blocker.modifiers.cosmetic_exceptions().iter().cloned());
+                engine
+                    .hidden_class_id_selectors(classes, ids, &site.exceptions)
+                    .into_iter()
+                    .for_each(&mut add);
+            }
+        }
+        if !seen.len().is_multiple_of(200) {
+            css.push_str("{display:none!important}\n");
+        }
+        css
+    }
+
     pub(crate) fn generic_style(&self, url: &str, classes: &[String], ids: &[String]) -> String {
         let engine = self.engine();
         let mut site = engine

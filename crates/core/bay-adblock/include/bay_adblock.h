@@ -133,6 +133,9 @@ char *bay_blocker_generic_style(const BayBlocker *blocker, const char *url, cons
 // {"hide": [selector], "exceptions": [selector], "generichide": bool, "script": scriptlet code,
 //  "procedural": [parsed adblock-rust procedural/action AST]}
 char *bay_blocker_cosmetic(const BayBlocker *blocker, const char *url);
+// Android frame {classes: [name], ids: [name], first: bool} across the selected group engines.
+// Returns CSS or NULL. Free with bay_string_free.
+char *bay_blocker_cosmetic_css(const BayBlocker *const *blockers, size_t count, const char *url, const char *query);
 // query {"classes": [name], "ids": [name], "exceptions": [selector]} → [selector]
 char *bay_blocker_hidden_selectors(const BayBlocker *blocker, const char *query);
 // [{"networkFilters": n, "cosmeticFilters": n}] in bay_blocker_new's list order

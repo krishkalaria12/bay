@@ -283,9 +283,9 @@ RequestContext ContextOf(const network::ResourceRequest& request,
   return {std::move(source), std::move(top)};
 }
 
-// Desktop hosts supply a process-lifetime table. Keep the request with its
+// Hosts supply a process-lifetime table. Keep the request with its
 // creator even when the loader is cancelled while a body worker is running.
-// Android and hosts without the table use the standalone callbacks.
+// Hosts without the table use the standalone callbacks.
 struct FilterHop {
   raw_ptr<const NNFilterHooks> hooks = nullptr;
   std::unique_ptr<const BayFilterRequest, void (*)(const BayFilterRequest*)> request{nullptr,
@@ -926,11 +926,9 @@ class FilteringLoader : public network::mojom::URLLoader,
 
   void FollowTargetRedirect(network::HttpRequestHeadersUpdateParams headers,
                             const std::optional<GURL>& new_url) {
-#if !BUILDFLAG(IS_ANDROID)
     // FollowRedirect has applied any client URL override. Keep Chromium's
     // redirect checks, CORS state and upload stream on the existing loader.
     headers.use_header_client_for_hop = NeedsCookieClient();
-#endif
     target_->FollowRedirect(std::move(headers), new_url);
   }
 
@@ -1421,15 +1419,10 @@ void FilteringLoader::StartNetwork() {
     credentialless_request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   }
   uint32_t options = options_;
-#if BUILDFLAG(IS_ANDROID)
-  // Android uses upstream Chromium without the per-hop option.
-  options |= network::mojom::kURLLoadOptionUseHeaderClient;
-#else
   // Chrome's kURLLoadOptionUseHeaderClient applies to the whole chain.
   if (NeedsCookieClient()) {
     options |= network::mojom::kURLLoadOptionUseHeaderClientForHop;
   }
-#endif
   factory_->target()->CreateLoaderAndStart(
       target_.BindNewPipeAndPassReceiver(), request_id_, options,
       credentialless_request ? *credentialless_request : request_,

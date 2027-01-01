@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -136,6 +137,9 @@ Engines EnginesFor(const char* top, const char* fallback) {
   if (!live->engine) {
     return {};
   }
+  if (live->paused.empty() && live->groups_off.empty()) {
+    return {live->engine};
+  }
   const std::string host = HostOf(top && *top ? top : fallback);
   for (const std::string& paused : live->paused) {
     if (Covers(paused, host)) {
@@ -167,13 +171,16 @@ char* Copy(char* owned) {
   return copy;
 }
 
-bool Filter(const char* url,
-            const char* source,
-            const char* top,
-            const char* type,
-            const char* method,
-            char** redirect,
-            bool* any_origin) {
+// All stages select engines from the current policy. Only the parsed request
+// lives across stages. Standalone callers (notably popups) still supply strings.
+bool Match(const BayFilterRequest* hop,
+           const char* url,
+           const char* source,
+           const char* top,
+           const char* type,
+           const char* method,
+           char** redirect,
+           bool* any_origin) {
   if (redirect) {
     *redirect = nullptr;
   }
@@ -183,8 +190,8 @@ bool Filter(const char* url,
   // A request is blocked when any group's engine blocks it, with that engine's stand-in; an allowed one takes the
   // first rewrite (tracking parameters, $urlskip) an engine offers.
   for (const std::shared_ptr<Engine>& engine : EnginesFor(top, source)) {
-    BayBlockerMatch match =
-        bay_blocker_match(engine->blocker, url, source ? source : "", type ? type : "other", method ? method : "GET");
+    BayBlockerMatch match = hop ? bay_filter_match(engine->blocker, hop)
+                                : bay_blocker_match(engine->blocker, url, source, type, method);
     const bool blocked = match.blocked;
     if (blocked) {
       if (redirect) {
@@ -209,18 +216,26 @@ bool Filter(const char* url,
   return false;
 }
 
-char* Response(const char* url,
-               const char* source,
-               const char* top,
-               const char* type,
-               const char* method,
-               const char* ip,
-               const char* headers) {
+char* Response(const BayFilterRequest* hop, const char* top, const char* ip, void* context,
+               const char* (*headers)(void*)) {
+  // Several groups can match the same header rule. Ask the loader for its
+  // borrowed header string at most once, and only if a rule needs it.
+  struct HeaderSource {
+    void* context;
+    const char* (*read)(void*);
+    std::optional<const char*> value;
+  } source{context, headers, std::nullopt};
+  auto read = [](void* data) {
+    auto& source = *static_cast<HeaderSource*>(data);
+    if (!source.value) {
+      source.value = source.read(source.context);
+    }
+    return *source.value;
+  };
   // The first engine that blocks the response answers; otherwise the first that changes its headers.
   char* answer = nullptr;
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(top, source)) {
-    char* next = Copy(bay_blocker_response(engine->blocker, url, source ? source : "", type ? type : "other",
-                                           method ? method : "GET", ip, headers ? headers : "[]"));
+  for (const auto& engine : EnginesFor(top, nullptr)) {
+    char* next = Copy(bay_filter_response(engine->blocker, hop, ip, &source, read));
     if (!next) {
       continue;
     }
@@ -238,29 +253,18 @@ char* Response(const char* url,
   return answer;
 }
 
-bool BodyFilterApplies(const char* url,
-                       const char* source,
-                       const char* top,
-                       const char* type,
-                       const char* method,
-                       int status,
-                       const char* content_type,
-                       const char* content_disposition) {
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(top, url)) {
-    if (bay_blocker_body_filter_applies(engine->blocker, url, source ? source : "", type ? type : "other",
-                                        method ? method : "GET", status, content_type ? content_type : "",
-                                        content_disposition ? content_disposition : "")) {
+bool BodyFilterApplies(const BayFilterRequest* hop, const char* top, int status,
+                       const char* content_type, const char* disposition) {
+  for (const auto& engine : EnginesFor(top, nullptr)) {
+    if (bay_filter_wants_body(engine->blocker, hop, status, content_type, disposition)) {
       return true;
     }
   }
   return false;
 }
 
-uint8_t* BodyFiltered(const char* url,
-                      const char* source,
+uint8_t* BodyFiltered(const BayFilterRequest* hop,
                       const char* top,
-                      const char* type,
-                      const char* method,
                       const char* content_type,
                       const uint8_t* body,
                       size_t length,
@@ -269,13 +273,11 @@ uint8_t* BodyFiltered(const char* url,
   // Each engine's body rules apply in turn, each to what the one before it left.
   std::vector<uint8_t> current;
   bool changed = false;
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(top, url)) {
+  for (const auto& engine : EnginesFor(top, nullptr)) {
     const uint8_t* input = changed ? current.data() : body;
     const size_t input_length = changed ? current.size() : length;
     size_t filtered_length = 0;
-    uint8_t* filtered = bay_blocker_body_filter(engine->blocker, url, source ? source : "", type ? type : "other",
-                                                method ? method : "GET", content_type ? content_type : "", input,
-                                                input_length, &filtered_length);
+    uint8_t* filtered = bay_filter_body(engine->blocker, hop, content_type, input, input_length, &filtered_length);
     if (!filtered) {
       continue;
     }
@@ -296,13 +298,15 @@ uint8_t* BodyFiltered(const char* url,
   return copy;
 }
 
-char* RequestHeaderNames(const char* url, const char* source, const char* top, const char* type, const char* method) {
+char* RequestHeaderNames(const BayFilterRequest* hop, const char* top) {
   // Every header any engine's rules read, once.
   std::set<std::string> names;
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(top, url)) {
-    char* json = bay_blocker_request_header_names(engine->blocker, url, source ? source : "", type ? type : "other",
-                                                  method ? method : "GET");
-    std::optional<base::Value> parsed = base::JSONReader::Read(json ? json : "[]", base::JSON_PARSE_RFC);
+  for (const auto& engine : EnginesFor(top, nullptr)) {
+    char* json = bay_filter_request_header_names(engine->blocker, hop);
+    if (!json) {
+      continue;
+    }
+    std::optional<base::Value> parsed = base::JSONReader::Read(json, base::JSON_PARSE_RFC);
     bay_string_free(json);
     if (parsed && parsed->is_list()) {
       for (const base::Value& name : parsed->GetList()) {
@@ -322,48 +326,61 @@ char* RequestHeaderNames(const char* url, const char* source, const char* top, c
   return strdup(base::WriteJson(list).value_or("[]").c_str());
 }
 
-bool RequestHeadersBlocked(const char* url,
-                           const char* source,
-                           const char* top,
-                           const char* type,
-                           const char* method,
-                           const char* headers) {
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(top, url)) {
-    if (bay_blocker_request_headers_blocked(engine->blocker, url, source ? source : "", type ? type : "other",
-                                            method ? method : "GET", headers ? headers : "[]")) {
-      return true;
-    }
-  }
-  return false;
+bool RequestHeadersBlocked(const BayFilterRequest* hop, const char* top, const char* headers) {
+  return std::ranges::any_of(EnginesFor(top, nullptr), [&](const auto& engine) {
+    return bay_filter_request_headers_blocked(engine->blocker, hop, headers);
+  });
 }
 
-bool CnameBlocked(const char* url,
-                  const char* alias,
-                  const char* source,
-                  const char* top,
-                  const char* type,
-                  const char* method) {
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(top, url)) {
-    if (bay_blocker_cname_blocked(engine->blocker, url, alias, source ? source : "", type ? type : "other",
-                                  method ? method : "GET")) {
-      return true;
-    }
-  }
-  return false;
+bool CnameBlocked(const BayFilterRequest* hop, const char* top, const char* alias) {
+  return std::ranges::any_of(EnginesFor(top, nullptr), [&](const auto& engine) {
+    return bay_filter_cname_blocked(engine->blocker, hop, alias);
+  });
 }
 
-char* ContentSecurityPolicy(const char* url, const char* source, const char* top, const char* type) {
+char* ContentSecurityPolicy(const BayFilterRequest* hop, const char* top) {
   // Policies joined with commas are separate policies, each enforced.
   std::vector<std::string> policies;
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(top, url)) {
-    char* policy = bay_blocker_content_security_policy(engine->blocker, url, source ? source : "",
-                                                       type ? type : "document");
+  for (const auto& engine : EnginesFor(top, nullptr)) {
+    char* policy = bay_filter_csp(engine->blocker, hop);
     if (policy && *policy) {
       policies.push_back(policy);
     }
     bay_string_free(policy);
   }
   return policies.empty() ? nullptr : strdup(base::JoinString(policies, ", ").c_str());
+}
+
+constexpr NNFilterHooks kFilterHooks{
+    .prepare = bay_filter_new,
+    .release = bay_filter_free,
+    .match = [](const BayFilterRequest* hop, const char* url, const char* top, const char* type,
+                char** redirect, bool* any_origin) {
+      // Temporary tab repair requests only security lists. Android has none.
+      return top && Match(hop, url, nullptr, top, type, nullptr, redirect, any_origin);
+    },
+    .names = RequestHeaderNames,
+    .blocked = RequestHeadersBlocked,
+    .cname = CnameBlocked,
+    .csp = ContentSecurityPolicy,
+    .response = Response,
+    .discards_cookies = [](const char* url, const char* top) {
+      return std::ranges::any_of(EnginesFor(top, url), [&](const auto& engine) {
+        return bay_blocker_discards_cookies(engine->blocker, url);
+      });
+    },
+    .wants_body = BodyFilterApplies,
+    .body = BodyFiltered,
+};
+
+// The shared loader can also call a standalone hook without a prepared hop.
+auto Prepare(const char* url, const char* source, const char* type, const char* method) {
+  return std::unique_ptr<const BayFilterRequest, decltype(&bay_filter_free)>(
+      bay_filter_new(url, source, type, method, 0), bay_filter_free);
+}
+
+const char* TopOr(const char* top, const char* fallback) {
+  return top && *top ? top : fallback;
 }
 
 char* Scriptlets(const char* frame_url, const char* top_origin) {
@@ -450,12 +467,44 @@ void LoadGroupsIfNeeded() {
 
 // static
 void BayContentBlocker::Install() {
-  nncore::SetRequestFilter(&Filter);
-  nncore::SetContentSecurityPolicySource(&ContentSecurityPolicy);
-  nncore::SetResponseFilter(&Response);
-  nncore::SetBodyFilter(&BodyFilterApplies, &BodyFiltered);
-  nncore::SetRequestHeaderFilter(&RequestHeaderNames, &RequestHeadersBlocked);
-  nncore::SetCnameFilter(&CnameBlocked);
+  nncore::SetFilterHooks(&kFilterHooks);
+  nncore::SetResponseCookieGate([](const char* host, const char* top) {
+    return std::ranges::any_of(EnginesFor(top, nullptr), [&](const auto& engine) {
+      return bay_blocker_discards_response_cookies(engine->blocker, host);
+    });
+  });
+  nncore::SetRequestFilter([](const char* url, const char* source, const char* top, const char* type,
+                              const char* method, char** redirect, bool* any_origin) {
+    return Match(nullptr, url, source, top, type, method, redirect, any_origin);
+  });
+  nncore::SetContentSecurityPolicySource([](const char* url, const char* source, const char* top, const char* type) {
+    return ContentSecurityPolicy(Prepare(url, source, type, "GET").get(), TopOr(top, url));
+  });
+  nncore::SetResponseFilter([](const char* url, const char* source, const char* top, const char* type,
+                               const char* method, const char* ip, const char* headers) {
+    return Response(Prepare(url, source, type, method).get(), TopOr(top, source), ip, &headers,
+                    [](void* data) { return *static_cast<const char**>(data); });
+  });
+  nncore::SetBodyFilter(
+      [](const char* url, const char* source, const char* top, const char* type, const char* method,
+         int status, const char* mime, const char* disposition) {
+        return BodyFilterApplies(Prepare(url, source, type, method).get(), TopOr(top, url), status, mime, disposition);
+      },
+      [](const char* url, const char* source, const char* top, const char* type, const char* method,
+         const char* mime, const uint8_t* body, size_t length, size_t* out_length) {
+        return BodyFiltered(Prepare(url, source, type, method).get(), TopOr(top, url), mime, body, length, out_length);
+      });
+  nncore::SetRequestHeaderFilter(
+      [](const char* url, const char* source, const char* top, const char* type, const char* method) {
+        return RequestHeaderNames(Prepare(url, source, type, method).get(), TopOr(top, url));
+      },
+      [](const char* url, const char* source, const char* top, const char* type, const char* method, const char* headers) {
+        return RequestHeadersBlocked(Prepare(url, source, type, method).get(), TopOr(top, url), headers);
+      });
+  nncore::SetCnameFilter([](const char* url, const char* alias, const char* source, const char* top,
+                            const char* type, const char* method) {
+    return CnameBlocked(Prepare(url, source, type, method).get(), TopOr(top, url), alias);
+  });
   nncore::SetScriptletSource(&Scriptlets);
 }
 
@@ -553,58 +602,16 @@ std::string BayContentBlocker::CleanUrl(const std::string& url) {
 // static
 std::string BayContentBlocker::CosmeticCss(const std::string& page_url,
                                            const std::string& top_url,
-                                           const std::string& classes_json,
-                                           const std::string& ids_json,
-                                           bool site_rules) {
-  // Every engine's rules for the page, each selector once.
-  std::vector<std::string> selectors;
-  std::set<std::string> seen;
-  auto add = [&](const base::Value& selector) {
-    if (selector.is_string() && seen.insert(selector.GetString()).second) {
-      selectors.push_back(selector.GetString());
-    }
-  };
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(top_url.c_str(), page_url.c_str())) {
-    char* page_json = bay_blocker_cosmetic(engine->blocker, page_url.c_str());
-    std::optional<base::Value> page = base::JSONReader::Read(page_json ? page_json : "{}", base::JSON_PARSE_RFC);
-    bay_string_free(page_json);
-    if (!page || !page->is_dict()) {
-      continue;
-    }
-    if (site_rules) {
-      if (const base::ListValue* hide = page->GetDict().FindList("hide")) {
-        for (const base::Value& selector : *hide) {
-          add(selector);
-        }
-      }
-    }
-    const bool generic_hide = page->GetDict().FindBool("generichide").value_or(false);
-    if (generic_hide || (classes_json == "[]" && ids_json == "[]")) {
-      continue;
-    }
-    base::DictValue query;
-    query.Set("classes", base::JSONReader::Read(classes_json, base::JSON_PARSE_RFC).value_or(base::Value(base::ListValue())));
-    query.Set("ids", base::JSONReader::Read(ids_json, base::JSON_PARSE_RFC).value_or(base::Value(base::ListValue())));
-    if (const base::ListValue* exceptions = page->GetDict().FindList("exceptions")) {
-      query.Set("exceptions", exceptions->Clone());
-    }
-    char* generic = bay_blocker_hidden_selectors(engine->blocker, base::WriteJson(query).value_or("{}").c_str());
-    std::optional<base::Value> found = base::JSONReader::Read(generic ? generic : "[]", base::JSON_PARSE_RFC);
-    bay_string_free(generic);
-    if (found && found->is_list()) {
-      for (const base::Value& selector : found->GetList()) {
-        add(selector);
-      }
-    }
+                                           const std::string& query) {
+  const Engines engines = EnginesFor(top_url.c_str(), page_url.c_str());
+  std::vector<const BayBlocker*> blockers;
+  for (const auto& engine : engines) {
+    blockers.push_back(engine->blocker);
   }
-  // One rule per chunk, so a selector the browser can't parse only drops its own chunk (as Android's WebView engine).
-  std::string css;
-  for (size_t start = 0; start < selectors.size(); start += 200) {
-    const size_t end = std::min(selectors.size(), start + 200);
-    std::vector<std::string> chunk(selectors.begin() + start, selectors.begin() + end);
-    css += base::JoinString(chunk, ",") + "{display:none!important}\n";
-  }
-  return css;
+  char* css = bay_blocker_cosmetic_css(blockers.data(), blockers.size(), page_url.c_str(), query.c_str());
+  std::string result = css ? css : "";
+  bay_string_free(css);
+  return result;
 }
 
 }  // namespace bay
