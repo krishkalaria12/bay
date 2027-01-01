@@ -17,6 +17,7 @@ use bay_runtime::control::{
 };
 use bay_runtime::library::doc::{LibraryData, easel_url};
 use bay_runtime::prompts::dialog::ConfirmOptions;
+use bay_runtime::settings_panes::extensions::site_access_named;
 use bay_state::model::Download;
 use gpui::{App, BorrowAppContext, Entity};
 use serde_json::{Map, Value, json};
@@ -1271,13 +1272,13 @@ fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App)
                 body.insert("pinned".into(), json!(pinned));
             }
             if let Some(access) = str_opt(&ctx.params, "siteAccess") {
-                if !matches!(access, "ON_ALL_SITES" | "ON_SPECIFIC_SITES" | "ON_CLICK") {
+                let Some(access) = site_access_named(access) else {
                     ctx.err(ControlError::bad_request(
                         "siteAccess must be ON_ALL_SITES, ON_SPECIFIC_SITES, or ON_CLICK.",
                     ));
                     return;
-                }
-                body.insert("siteAccess".into(), json!(access));
+                };
+                body.insert("siteAccess".into(), json!(access.as_str()));
             }
             engine_call_reply(
                 ctx,
