@@ -8,12 +8,12 @@
 //! `boosts.*`, `easels.*`, `live.*`, `sync.*`, `passwords.summary`, `autofill.summary`).
 
 use std::collections::HashMap;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bay_runtime::control::{
-    CallerKind, ControlError, ControlPostEffect, ControlReply, TabRuntimeFacts, UsageSnapshot,
-    check_command, dispatch_store_method, execute_apply, is_public_tab, list_commands_json,
-    reply_ok, resolve_public_space, resolve_public_window,
+    ControlError, ControlPostEffect, ControlReply, TabRuntimeFacts, UsageSnapshot, check_command,
+    dispatch_store_method, execute_apply, is_public_tab, list_commands_json, reply_ok,
+    resolve_public_space, resolve_public_window,
 };
 use bay_runtime::library::doc::{LibraryData, easel_url};
 use bay_runtime::prompts::dialog::ConfirmOptions;
@@ -21,7 +21,7 @@ use bay_state::model::Download;
 use gpui::{App, BorrowAppContext, Entity};
 use serde_json::{Map, Value, json};
 
-use super::socket::{record_telemetry, send_error};
+use super::socket::send_error;
 use super::{control_on, state};
 use crate::app::{Shell, update_store};
 
@@ -31,10 +31,7 @@ pub(super) struct DispatchContext {
     pub method: String,
     pub params: Value,
     pub reply: ControlReply,
-    pub area: &'static str,
     pub mutates: bool,
-    pub started: Instant,
-    pub caller_kind: CallerKind,
 }
 
 impl DispatchContext {
@@ -58,26 +55,11 @@ impl DispatchContext {
     }
 
     fn ok(&self, value: Value) {
-        record_telemetry(
-            self.area,
-            self.mutates,
-            self.started.elapsed().as_millis(),
-            self.caller_kind,
-            "ok",
-        );
         let _ = self.reply.try_send(reply_ok(self.id.clone(), value));
     }
 
     fn err(&self, error: ControlError) {
-        send_error(
-            self.id.clone(),
-            error,
-            &self.reply,
-            self.area,
-            self.mutates,
-            self.started,
-            self.caller_kind,
-        );
+        send_error(self.id.clone(), error, &self.reply);
     }
 }
 

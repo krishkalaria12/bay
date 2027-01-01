@@ -212,7 +212,6 @@ extension BrowserModel {
     guard !opened.isEmpty else { return }
     scheduler.requestMany(ids: opened)
     refreshMounted()
-    if opened.count > 1 { count(.tabBatchEdit) }
     let key = opened.count == 1 ? "toast.openedTab" : "toast.openedTabs"
     showToast(strings.t(key, ["count": "\(opened.count)"]))
   }
@@ -222,14 +221,12 @@ extension BrowserModel {
     closeDrawer()
     guard !ids.isEmpty else { return }
     if ids.count == 1 { return restoreArchived(ids[0]) }
-    let wasPrivate = inPrivate
     panel = nil
     overlay = .none
     let restored = app.restoreTabs(ids)
     guard restored > 0 else { return }
     // The store keeps the whole jump trail. Mount only the final selection.
     refreshMounted()
-    if restored > 1 && !wasPrivate { count(.tabBatchEdit) }
   }
 
   /// The bookmarks and folders in view, top to bottom.

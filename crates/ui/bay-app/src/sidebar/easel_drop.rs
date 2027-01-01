@@ -199,7 +199,7 @@ fn drop_image(view: &BrowserWindow, drag: &ImageDrag, id: &str, cx: &mut App) {
             },
         ),
     };
-    report(&view.id, id, saved, "easel_image_drop", cx);
+    report(&view.id, id, saved, cx);
 }
 
 fn drop_tab(view: &mut BrowserWindow, drag: &SidebarDrag, id: &str, cx: &mut App) {
@@ -216,12 +216,11 @@ fn drop_tab(view: &mut BrowserWindow, drag: &SidebarDrag, id: &str, cx: &mut App
     let saved = library::change(cx, |data| {
         data.add_link_to_easel(id, &url, &title, item, at)
     });
-    report(&view.id, id, saved, "easel_link_drop", cx);
+    report(&view.id, id, saved, cx);
 }
 
-fn report(window: &str, id: &str, saved: bool, action: &str, cx: &mut App) {
+fn report(window: &str, id: &str, saved: bool, cx: &mut App) {
     let toast = if saved {
-        crate::telemetry::record("browser_action", serde_json::json!({"action": action}));
         let title = library::state(cx)
             .and_then(|s| s.data.easels.get(id))
             .map(|e| e.title.as_str())

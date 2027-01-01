@@ -163,7 +163,6 @@ function page({ native = true, releaseByDefault = false, webkit = false } = {}) 
     messages,
     leave,
     location,
-    outcomes: () => messages.map((m) => m.outcome),
     phases: () => messages.map((m) => m.phase),
     deferred: () => defer,
     captured: () => captured,
@@ -185,9 +184,7 @@ test("a previously visible player has to stay below 55% for 250 ms after scrolli
   assert.deepEqual(p.calls, ["scrollPip", "open"]);
   p.ratio(0.6);
   await p.tick(249);
-  assert.deepEqual(p.outcomes(), ["opened"]);
   await p.tick(1);
-  assert.deepEqual(p.outcomes(), ["opened", "returned"]);
   assert.equal(p.calls.at(-1), "exit");
 });
 
@@ -257,7 +254,6 @@ test("manual windows, including a same-player reopen, are never returned", async
   p.document.pictureInPictureElement = null;
   p.ratio(0);
   await p.tick(300);
-  assert.deepEqual(p.outcomes(), ["opened", "dismissed"]);
   assert.deepEqual(p.calls, ["scrollPip", "open"]);
 });
 
@@ -271,13 +267,11 @@ test("a rejected request cannot loop or re-arm for the same source", async () =>
     p.ratio(0);
     await p.tick(300);
   }
-  assert.deepEqual(p.outcomes(), ["denied"]);
   p.video.currentSrc = "b";
   p.emit("playing");
   p.ratio(1);
   p.ratio(0);
   await p.tick(300);
-  assert.deepEqual(p.outcomes(), ["denied", "denied"]);
 });
 
 // A page whose video asked for picture in picture and still waits for the answer.
@@ -300,7 +294,6 @@ test("stopping a pending observer returns its own late window and disconnects", 
   p.document.pictureInPictureElement = p.video;
   resolve();
   await p.tick(0);
-  assert.deepEqual(p.outcomes(), ["opened", "returned"]);
   p.ratio(1);
   p.ratio(0);
   await p.tick(300);
@@ -437,7 +430,6 @@ test("a manual replacement while the request is settling is not claimed", async 
   await p.tick(0);
   p.ratio(1);
   await p.tick(300);
-  assert.deepEqual(p.outcomes(), ["dismissed"]);
   assert.equal(p.calls.includes("exit"), false);
 });
 
@@ -470,7 +462,6 @@ test("unsupported Chromium stays inert and WebKit uses only its own media permis
     await p.tick(300);
     p.emit("pointerdown");
     assert.deepEqual(p.calls, webkit ? ["open"] : []);
-    assert.deepEqual(p.outcomes(), webkit ? ["opened"] : []);
   }
 });
 
@@ -488,5 +479,4 @@ test("host-reported PiP in a child frame blocks a pending request without closin
   p.install(true, true, 7, true);
   p.ratio(1);
   await p.tick(300);
-  assert.deepEqual(p.outcomes(), ["opened", "returned"]);
 });

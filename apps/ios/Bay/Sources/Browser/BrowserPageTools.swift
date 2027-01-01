@@ -52,7 +52,6 @@ extension BrowserModel {
       ready(SiteRemoval(domain: record.displayName) { [weak self, weak web] in
         guard let self, let web, self.activeView?.webView === web, web.url == url, self.activeView?.profile == profile else { return }
         self.panel = nil
-        if self.activeTab?.private == false { self.app.telemetry.browserAction(action: .repairClear, nowMs: AppModel.now()) }
         self.app.store.clearIconChecks()
         store.removeData(ofTypes: types, for: [record]) { [weak self, weak web] in
           guard let self, let web, self.activeView?.webView === web, web.url == url, self.activeView?.profile == profile else { return }
@@ -125,7 +124,6 @@ extension BrowserModel {
   func translate() {
     let page = translations[app.activeTabId]
     if let page, page.status == .running {
-      if page.automatic && page.reported { page.record(self, "reverted") }
       stopTranslation(app.activeTabId)
     } else {
       translate(to: page?.target ?? strings.locale)
@@ -266,9 +264,6 @@ extension BrowserModel {
           return
         }
         setHidden(next)
-        if activeTab?.private == false {
-          app.telemetry.browserAction(action: op == .save ? .elementLayout : .elementHidden, nowMs: AppModel.now())
-        }
       case .begin:
         editingLayout = result == .accepted
         if !editingLayout { showNotice(strings.t("picker.paused")) }

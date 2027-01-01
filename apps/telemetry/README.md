@@ -14,7 +14,9 @@ Run `node scripts/telemetry/contract.mjs` from the repository root to send synth
 
 ## Cutover
 
-Every request needs a registered public app key. For OTLP the key is the exact `service.name` followed by `-v1`. Registered services are `bay-desktop`, `bay-cli`, `bay-site`, `bay-ios` and `bay-android`. The key labels the sender and is public. It grants no read access. The Worker rejects missing keys, unknown events and legacy batches. Upgraded clients retain valid saved consent and discard the old queue. Older binaries can keep retrying until upgraded. Deploy the Worker before releasing clients.
+Every request needs a registered public app key. For OTLP the key is the exact `service.name` followed by `-v1`. Registered services are `bay-desktop`, `bay-cli`, `bay-site`, `bay-ios` and `bay-android`. The key labels the sender and is public. It grants no read access. The Worker rejects missing keys and malformed batches. It validates every record, including those it skips. Unregistered events, usage summaries with no recognized counters and obsolete website timings are skipped so valid records in the same batch still reach D1. Skipped records count toward the 100-record limit. A valid batch returns 200 even if every record was skipped.
+
+The CLI key supports explicit feedback. Old command and computer-action events are acknowledged and discarded. The CLI cannot write OTLP events. Deploy the Worker before releasing clients.
 
 The schema in `crates/core/bay-telemetry/events.json` feeds the Rust sanitizer, disclosure UI and Worker. Event UUIDs deduplicate delivery. Daily counts deliberately have no persistent key and can overcount when acknowledgements are lost. The limiter uses the connecting address transiently. The application stores no address. Keep request logging disabled and review zone-level logging separately.
 

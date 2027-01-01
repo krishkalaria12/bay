@@ -93,7 +93,6 @@ final class TabLift: ObservableObject {
     guard time != nil, Self.opens(up: from + up, speed: velocity) else { return drop(velocity) }
     Haptics.commit()
     browser.app.dispatch(.tipSeen(id: .bar))
-    browser.count(.tabsLift)
     open(velocity)
   }
 

@@ -16,12 +16,10 @@ function fixture(nativeIndex = 0, key: string | null = mark.entry, address = url
   for (let index = 0; index < 4; index++) window.history.pushState({}, "", address);
   const messages: (typeof mark & { row?: number; sessionOnly?: boolean })[] = [];
   const requests: string[] = [];
-  const corrections: string[] = [];
   const jumps: number[] = [];
   const accept = (message: typeof mark & { type: string }) => {
     if (message.type === "reading") messages.push(message);
     if (message.type === "readingEntry") requests.push(JSON.stringify(message));
-    if (message.type === "scrollCorrected") corrections.push(JSON.stringify(message));
   };
   const pending = new Map<number, () => void>();
   let timer = 0;
@@ -80,7 +78,6 @@ function fixture(nativeIndex = 0, key: string | null = mark.entry, address = url
   return {
     install,
     emit,
-    corrections,
     requests,
     manual: () => {
       window.history.scrollRestoration = "manual";
@@ -217,7 +214,6 @@ test("capture the visible issue before a route change and wait for its late row 
     assert.deepEqual(back.jumps, []);
     back.advance();
     assert.deepEqual(back.jumps, [1810]);
-    assert.deepEqual(back.corrections, ['{"type":"scrollCorrected"}']);
   }
 });
 
@@ -230,7 +226,6 @@ test("a native or site-owned restore wins even if it chooses another offset", ()
     page.advance();
     assert.equal(page.y(), target);
     assert.deepEqual(page.jumps, []);
-    assert.deepEqual(page.corrections, []);
   }
 });
 

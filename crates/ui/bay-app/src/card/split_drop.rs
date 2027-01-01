@@ -99,12 +99,6 @@ fn released(
     update_store(&view.shell, cx, |b| commit(b, &view.id, preview.plan));
 }
 
-pub(super) fn metric(b: &Browser, window: &str, action: &'static str) {
-    if b.windows.get(window).is_some_and(|w| !w.incognito) {
-        crate::telemetry::record("browser_action", serde_json::json!({"action":action}));
-    }
-}
-
 pub(super) fn commit(b: &mut Browser, window: &str, plan: Landing) {
     let Landing {
         source,
@@ -130,13 +124,11 @@ pub(super) fn commit(b: &mut Browser, window: &str, plan: Landing) {
             if let (Some(i), Some(j)) = (index(&source), index(&anchor)) {
                 b.move_pane(&source, j as isize - i as isize);
                 b.activate(&source, Some(window));
-                metric(b, window, "split_reordered");
             }
         }
         Placement::Detach => {
             b.remove_tab_from_split(&source);
             b.activate(&source, Some(window));
-            metric(b, window, "split_detached");
         }
     });
 }

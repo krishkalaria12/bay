@@ -238,9 +238,6 @@ impl Shell {
                 && job.source == CleanupSource::Clear
                 && let Some(handle) = self.open.get(&job.window).map(|open| open.handle)
             {
-                if count_metrics {
-                    crate::diagnostics::hit("tabs_cleared");
-                }
                 ids.retain(|id| !self.store.tabs.contains_key(id));
                 // The outgoing frame is still on screen before the deferred page sync.
                 cx.defer(move |cx| {
@@ -249,12 +246,8 @@ impl Shell {
                     });
                 });
             }
-            if count_metrics {
-                crate::diagnostics::add("cleanup_archived", count as u64);
-                crate::diagnostics::add("cleanup_skipped", skipped as u64);
-                if result.is_none() {
-                    crate::diagnostics::hit("cleanup_save_failed");
-                }
+            if count_metrics && result.is_none() {
+                crate::diagnostics::hit("cleanup_save_failed");
             }
             if job.source != CleanupSource::Automatic
                 && self.store.windows.contains_key(&job.window)
@@ -374,15 +367,8 @@ impl Shell {
         .stays_ms(10000)
         .action(format!("Restore {count}"), move |cx| {
             update_store(&shell, cx, |b| {
-                let period = crate::telemetry::epoch()
-                    .filter(|_| crate::feature_metrics::counted(b, &window));
                 for batch in &batches {
-                    let result =
-                        cleanup::restore(b, &window, Some((&space, batch)), period.is_some());
-                    crate::feature_metrics::finished(
-                        period,
-                        bay_host::FeatureOutcome::ArchiveRestored(result),
-                    );
+                    cleanup::restore(b, &window, Some((&space, batch)));
                 }
             })
         });

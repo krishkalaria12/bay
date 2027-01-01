@@ -82,7 +82,6 @@ impl Shell {
                     && live.document.epoch() == epoch
                 {
                     live.markdown_epoch = Some(epoch);
-                    self.tab_metric(tab, "markdown_opened");
                     self.changed(cx);
                 }
             }

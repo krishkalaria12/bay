@@ -6,7 +6,6 @@ use adblock::Engine;
 use adblock::cosmetic_filter_cache::CosmeticQuery;
 
 use super::Blocker;
-use crate::metrics;
 
 #[derive(Default)]
 pub(crate) struct FrameStyle<'a> {
@@ -61,7 +60,7 @@ pub(super) fn procedural_rules(actions: HashSet<String>) -> Vec<serde_json::Valu
 
 impl Blocker {
     pub(crate) fn frame_style(&self, url: &str) -> FrameStyle<'_> {
-        let ticket = metrics::period();
+        let ticket = crate::metrics::period();
         let engine = self.engine();
         let Some(site) = engine.cosmetic_rules(url, CosmeticQuery::Site) else {
             return FrameStyle {
@@ -99,7 +98,7 @@ impl Blocker {
         for selector in hide {
             append_rule(&mut frame.css, &selector);
         }
-        metrics::frame(ticket, frame.shared.is_some());
+        crate::metrics::frame(ticket);
         frame
     }
 

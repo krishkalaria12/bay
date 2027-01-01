@@ -15,7 +15,7 @@ use bay_widgets::MenuItem;
 use bay_widgets::ui::{IconButton, IconButtonSize, text};
 use gpui::{AnyElement, App, MouseButton, WindowHandle, div, prelude::*, px};
 
-use super::split_drop::{commit, metric};
+use super::split_drop::commit;
 use crate::{
     app::update_store,
     sidebar::{SidebarDrag, tab_title},
@@ -367,11 +367,9 @@ fn apply(b: &mut Browser, w: &str, tab: &str, size: (f64, f64), choice: &str) {
             "separate" => b.separate_split(&split.id),
             "detach" => {
                 b.remove_tab_from_split(tab);
-                metric(b, w, "split_detached");
             }
             "close" => {
                 b.close_pane(w, tab);
-                metric(b, w, "split_pane_closed");
             }
             _ => {
                 let Some(index) = split.tab_ids.iter().position(|id| id == tab) else {
@@ -384,7 +382,6 @@ fn apply(b: &mut Browser, w: &str, tab: &str, size: (f64, f64), choice: &str) {
                 };
                 if let Some(to) = to.filter(|&i| i < split.tab_ids.len() && i != index) {
                     b.move_pane(tab, to as isize - index as isize);
-                    metric(b, w, "split_reordered");
                 }
             }
         }
