@@ -61,6 +61,7 @@ source_set("bay") {
     "nn_process.h",
     "nn_reauth.cc",
     "nn_reauth.h",
+    "nn_recent_pages.h",
     "nn_scripts_policy.cc",
     "nn_scripts_policy.h",
     "nn_search_engines.cc",
@@ -291,5 +292,22 @@ test("search_suggestions_policy_unittests") {
     ":search_suggestions_policy",
     "//base/test:run_all_unittests",
     "//testing/gtest",
+  ]
+}
+
+test("recent_pages_unittests") {
+  sources = [
+    "nn_recent_pages.h",
+    "nn_recent_pages_unittest.cc",
+  ]
+  deps = [
+    "//base",
+    "//base/test:run_all_unittests",
+    "//components/history/core/browser",
+    "//components/history/core/test",
+    "//sql",
+    "//testing/gtest",
+    "//ui/base",
+    "//url",
   ]
 }

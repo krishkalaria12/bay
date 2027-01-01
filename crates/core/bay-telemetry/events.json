@@ -95,9 +95,12 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Bay reports stall counts by duration, the longest stall and frame, and counts of frames, late frames, dropped frames, scrolls and scroll delays of at least 250 ms. It reports counts and 95th percentile times for switching tabs, opening new tabs, loading pages and showing address bar suggestions. It also reports CPU and memory use and counts errors caught by the content blocker and plugins.",
+      "line": "Bay reports stall counts by duration, the longest stall and frame, and counts of frames, late frames, dropped frames, scrolls and scroll delays of at least 250 ms. It reports counts and 95th percentile times for switching tabs, opening new tabs, loading pages and showing address bar suggestions. It also reports CPU and memory use and counts errors caught by the content blocker and plugins. It reports history query counts and total query time in microseconds, and counts content blocker scriptlet lookups. No addresses or page contents.",
       "fields": {
         "stall_250_500": "number",
+        "history_queries": "number",
+        "history_query_us": "number",
+        "blocker_scriptlet_lookups": "number",
         "stall_500_1000": "number",
         "stall_1000_2000": "number",
         "stall_2000_5000": "number",

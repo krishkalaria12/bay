@@ -3,5 +3,6 @@
 import("//mojo/public/tools/bindings/mojom.gni")
 
 mojom("mojom") {
+  public_deps = [ "//mojo/public/mojom/base" ]
   sources = [ "scriptlets.mojom" ]
 }

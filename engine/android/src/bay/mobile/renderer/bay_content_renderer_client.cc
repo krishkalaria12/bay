@@ -6,14 +6,11 @@
 
 #include <string>
 
-#include "base/no_destructor.h"
 #include "bay/mobile/renderer/bay_render_frame_observer.h"
-#include "bay/filter/mojom/scriptlets.mojom.h"
+#include "bay/filter/nn_scriptlet_client.h"
 #include "components/js_injection/common/interfaces.mojom.h"
 #include "components/js_injection/renderer/js_communication.h"
 #include "content/public/renderer/render_frame.h"
-#include "content/public/renderer/render_thread.h"
-#include "mojo/public/cpp/bindings/remote.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/platform/web_url.h"
 #include "third_party/blink/public/platform/web_url_response.h"
@@ -42,14 +39,9 @@ void RunScriptlets(blink::WebLocalFrame* frame) {
   if (!url.SchemeIsHTTPOrHTTPS()) {
     return;
   }
-  static base::NoDestructor<mojo::Remote<nncore::mojom::NNScriptlets>> scriptlets;
-  if (!scriptlets->is_bound()) {
-    content::RenderThread::Get()->BindHostReceiver(scriptlets->BindNewPipeAndPassReceiver());
-  }
   const url::Origin top = frame->Top()->GetSecurityOrigin();
-  std::string script;
-  if (!(*scriptlets)->Get(url.spec(), top.opaque() ? std::string() : top.GetURL().spec(), &script) ||
-      script.empty()) {
+  const std::string script = nncore::ScriptletClient::Get().Lookup(url, top);
+  if (script.empty()) {
     return;
   }
   frame->ExecuteScript(
@@ -61,6 +53,10 @@ void RunScriptlets(blink::WebLocalFrame* frame) {
 BayContentRendererClient::BayContentRendererClient() = default;
 
 BayContentRendererClient::~BayContentRendererClient() = default;
+
+void BayContentRendererClient::RenderThreadStarted() {
+  nncore::ScriptletClient::Get();
+}
 
 void BayContentRendererClient::RenderFrameCreated(content::RenderFrame* render_frame) {
   // Both owned by the frame (RenderFrameObservers): deleted with it.
