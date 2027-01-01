@@ -182,8 +182,14 @@ hop. Isolated instances with `BAY_DATA_DIR` do not update an installed copy.
 
 `windows-checks.yml` runs Node, artifact/patch and updater-policy tests on Windows.
 The app build job runs when repository variables `BAY_WINDOWS_ENGINE_URL` and
-`BAY_WINDOWS_ENGINE_SHA256` point to a matching engine artifact. Engine changes
-use the dedicated self-hosted `bay-engine` runner. The package workflow accepts
+`BAY_WINDOWS_ENGINE_SHA256` point to a matching engine artifact.
+
+`windows-engine.yml` uses a dedicated self-hosted Windows x64 runner with the
+`bay-engine` label. After registering the runner, set the repository variable
+`BAY_WINDOWS_ENGINE_RUNNER` to `true` to build engine changes on pushes to
+`main`. Manual dispatch uses the same runner regardless of this variable.
+
+The package workflow accepts
 an explicit version/channel and supports certificate secrets in the
 `windows-release` environment. It only uploads build artifacts.
 

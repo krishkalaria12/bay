@@ -17,6 +17,8 @@ jobs:
   engine:
     # Large Windows 11 x64 machine with VS 2026, ATL/MFC, SDK 28000.2270,
     # at least 64 GiB RAM and 300 GiB free NTFS storage. Never run untrusted PRs.
+    # Opt in after registering the runner so pushes don't queue indefinitely.
+    if: github.event_name == 'workflow_dispatch' || vars.BAY_WINDOWS_ENGINE_RUNNER == 'true'
     runs-on: [self-hosted, Windows, X64, bay-engine]
     timeout-minutes: 1440
     steps:
