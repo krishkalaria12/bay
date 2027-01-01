@@ -586,9 +586,9 @@ pub fn when<T: Send + 'static>(
     .detach();
 }
 
-/// The folder sync uses or would: the one chosen, else the default.
+/// The cached state of the folder sync uses or would, probed on sync's worker thread.
 pub fn folder_info() -> bay_sync_engine::FolderInfo {
-    Folders::for_process().info(ui().folder.as_deref())
+    with_ui(|ui| ui.folder_info.clone()).unwrap_or_else(|| Folders::for_process().info(None))
 }
 
 #[cfg(feature = "harness")]
@@ -617,9 +617,10 @@ fn remember(value: Value) {
 
 #[cfg(feature = "harness")]
 pub fn describe() -> Value {
-    let info = folder_info();
+    let ui = ui();
+    let info = &ui.folder_info;
     json!({
-        "ui": ui_json(&ui()),
+        "ui": ui_json(&ui),
         "folder": {"path": info.path, "isDefault": info.is_default, "exists": info.exists, "hasSyncData": info.has_sync_data},
         "last": LAST.with_borrow(Clone::clone),
     })

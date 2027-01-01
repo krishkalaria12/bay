@@ -13,6 +13,7 @@ use bay_sync::{SyncKeys, phrase_words};
 use futures::channel::oneshot;
 
 use crate::engine::{Engine, Found, PhraseOutcome, Setup, SyncStatus, SyncUi};
+use crate::folder::FolderInfo;
 use crate::host::Host;
 use crate::{AFTER_EDIT_MS, CYCLE_MS};
 
@@ -28,6 +29,7 @@ enum Request {
     SetProfile(String, bool),
     AddRemoteProfile(String, Reply<Option<String>>),
     SetFolder(String),
+    RefreshFolderInfo,
     SetRelay(bool),
     FindPhone(String, Reply<Result<String, Found>>),
     LetPhoneIn(Reply<bool>),
@@ -90,6 +92,11 @@ impl SyncHandle {
         self.with_ui(|ui| ui.enabled)
     }
 
+    /// Cached folder info last probed on the worker thread (zero disk I/O).
+    pub fn folder_info(&self) -> FolderInfo {
+        self.with_ui(|ui| ui.folder_info.clone())
+    }
+
     fn send(&self, request: Request) {
         if request.changes_recovery_access() {
             self.recovery
@@ -147,6 +154,11 @@ impl SyncHandle {
 
     pub fn set_folder(&self, folder: &str) {
         self.send(Request::SetFolder(folder.to_owned()));
+    }
+
+    /// Re-probes the sync folder on the worker thread so external filesystem changes are reflected.
+    pub fn refresh_folder_info(&self) {
+        self.send(Request::RefreshFolderInfo);
     }
 
     pub fn set_relay(&self, on: bool) {
@@ -212,6 +224,7 @@ impl SyncHandle {
 /// Starts sync on its own thread: reads its files and, with sync on, unlocks and schedules the first cycle.
 pub fn start(host: Arc<dyn Host>, setup: Setup) -> SyncHandle {
     let ui = Arc::new(Mutex::new(SyncUi {
+        folder_info: setup.folders.placeholder_info(None),
         relay_available: setup.relay.is_some(),
         ..SyncUi::default()
     }));
@@ -408,6 +421,7 @@ impl Worker {
                 let _ = reply.send(id);
             }
             Request::SetFolder(folder) => self.engine.set_folder(&folder),
+            Request::RefreshFolderInfo => self.engine.refresh_folder_info(),
             Request::SetRelay(on) => {
                 self.engine.set_relay(on);
                 self.schedule(0);
@@ -497,5 +511,76 @@ mod tests {
         worker.handle(Request::Now(reply));
         worker.handle(Request::Schedule(AFTER_EDIT_MS));
         assert_eq!(answer.try_recv().unwrap(), Some(()));
+    }
+
+    #[test]
+    fn cached_folder_info_updates_on_worker_without_disk_io_on_read() {
+        use crate::folder::Folders;
+        use crate::tests::{MemoryKeys, TestHost};
+        use bay_state::DataDir;
+        use futures::executor::block_on;
+
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let folders = Folders::new(root.path(), Some(&data), None, true);
+        let setup = Setup {
+            dir: DataDir::new(&data),
+            folders: folders.clone(),
+            keys: Arc::new(MemoryKeys::default()),
+            relay: None,
+        };
+        let handle = start(TestHost::new("Mac"), setup);
+
+        // Startup barrier: recovery_words queues behind Engine::start() when recovery.pending == 1.
+        assert!(block_on(handle.recovery_words()).unwrap().is_none());
+        let initial = handle.folder_info();
+        assert_eq!(initial, folders.info(None));
+        assert!(initial.is_default);
+        assert!(!initial.exists);
+        assert!(!initial.has_sync_data);
+
+        // Choose a folder that already contains a sync tag file.
+        let with_data = root.path().join("with-data");
+        std::fs::create_dir_all(&with_data).unwrap();
+        std::fs::write(with_data.join(SyncKeys::new_file_id()), b"x").unwrap();
+        let with_data_str = with_data.to_string_lossy().into_owned();
+        handle.set_folder(&with_data_str);
+        block_on(handle.sync_now()).unwrap();
+        let info = handle.folder_info();
+        assert_eq!(info.path, with_data_str);
+        assert!(!info.is_default);
+        assert!(info.exists);
+        assert!(info.has_sync_data);
+
+        // Switch to an empty folder, turn sync on, then stop with delete_data=true.
+        let fresh = root.path().join("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        let fresh_str = fresh.to_string_lossy().into_owned();
+        handle.set_folder(&fresh_str);
+        block_on(handle.sync_now()).unwrap();
+        assert!(handle.folder_info().exists);
+        assert!(!handle.folder_info().has_sync_data);
+
+        block_on(handle.turn_on(&fresh_str)).unwrap().unwrap();
+        assert!(handle.ui().enabled);
+        assert!(handle.folder_info().has_sync_data);
+
+        block_on(handle.stop(true)).unwrap();
+        assert!(!handle.ui().enabled);
+        assert!(!handle.folder_info().has_sync_data);
+
+        // An external file created while sync is off is NOT read synchronously by folder_info()
+        // (proving zero read_dir on render), and IS picked up once refresh_folder_info() runs on the worker.
+        std::fs::write(fresh.join(SyncKeys::new_file_id()), b"x").unwrap();
+        assert!(
+            !handle.folder_info().has_sync_data,
+            "reading cached folder_info must not hit the filesystem"
+        );
+        handle.refresh_folder_info();
+        block_on(handle.sync_now()).unwrap();
+        assert!(handle.folder_info().has_sync_data);
+
+        handle.close();
     }
 }
