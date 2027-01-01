@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use bay_host::FeatureOutcome;
 use bay_runtime::motion::Tween;
 use bay_runtime::tour::{BEAK, Beak, Edge, Frame, Target, note_width};
 use bay_theme::design::{Roles, TextRole, corner, motion, space};
@@ -258,10 +257,7 @@ pub(super) fn start(window: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Puts the tour away, `seen` to its end or skipped.
-fn stop(window: &str, seen: bool, cx: &mut App) {
-    let host = bay_host::host(cx);
-    host.finished(host.sharing_period(), FeatureOutcome::TourEnded { seen });
+fn stop(window: &str, cx: &mut App) {
     let window = window.to_owned();
     cx.default_global::<Onboard>().tour = None;
     cx.defer(move |cx| {
@@ -277,7 +273,7 @@ impl Tour {
     pub fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let next = self.index as isize + delta;
         if next >= self.stops.len() as isize {
-            return stop(&self.window, true, cx);
+            return stop(&self.window, cx);
         }
         let next = next.max(0) as usize;
         if next != self.index {
@@ -332,7 +328,7 @@ impl Tour {
             return;
         }
         match event.keystroke.key.as_str() {
-            "escape" => stop(&self.window, self.index + 1 == self.stops.len(), cx),
+            "escape" => stop(&self.window, cx),
             "tab" => window.focus_next_in(&self.focus, modifiers.shift, cx),
             "enter" if self.focus.is_focused(window) && !event.is_held => self.step(1, cx),
             "right" => self.step(1, cx),
@@ -375,7 +371,7 @@ impl Render for Tour {
                     div().ml(px(-space::ROW)).child(
                         Button::new("tour-skip", "Skip Tour", &r)
                             .kind(ButtonKind::Plain)
-                            .on_click(cx.listener(|this, _, _, cx| stop(&this.window, false, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| stop(&this.window, cx))),
                     ),
                 )
             })

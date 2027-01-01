@@ -2,9 +2,11 @@
 //! never leaves this device: scripts sit beside Boosts in boosts.json, not in them, so no record carries one, and a
 //! record another device sends can't bring code either (`normalize_boost` keeps only what a Boost has).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use bay_core::sync::scope::{Adapter, Extraction};
+use bay_core::sync::scope::{Adapter, BaseToken, Extraction, PublishPlan};
 use bay_state::DataDir;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
@@ -47,30 +49,44 @@ fn is_space(c: char) -> bool {
 /// A selector safe to put in a rule (cleanSelector): balanced, with no unescaped rule delimiters or comments.
 pub fn clean_selector(value: &Value) -> Option<String> {
     let sel = value.as_str()?.trim_start_matches(is_space);
-    let chars: Vec<char> = sel.chars().collect();
-    let mut end = chars.len();
-    // A final escaped space is identifier text, unlike padding.
-    while end > 0 && is_space(chars[end - 1]) {
-        let slashes = chars[..end - 1]
-            .iter()
-            .rev()
-            .take_while(|c| **c == '\\')
-            .count();
-        if slashes % 2 == 1 {
-            break;
+    let has_backslash = sel.contains('\\');
+    let sel = if has_backslash {
+        let chars: Vec<char> = sel.chars().collect();
+        let mut end = chars.len();
+        // A final escaped space is identifier text, unlike padding.
+        while end > 0 && is_space(chars[end - 1]) {
+            let slashes = chars[..end - 1]
+                .iter()
+                .rev()
+                .take_while(|c| **c == '\\')
+                .count();
+            if slashes % 2 == 1 {
+                break;
+            }
+            end -= 1;
         }
-        end -= 1;
-    }
-    let sel: String = chars[..end].iter().collect();
+        chars[..end].iter().collect::<String>()
+    } else {
+        sel.trim_end_matches(is_space).to_owned()
+    };
     if sel.is_empty() || sel.encode_utf16().count() > MAX_SELECTOR || sel.contains('\0') {
         return None;
     }
-    let escapes = Regex::new(r"(?i)\\(?:[0-9a-f]{1,6}(?:\r\n|[ \t\r\n\x0c])?|[^\r\n\x0c])")
-        .expect("the escape pattern compiles");
-    let syntax: Vec<char> = escapes.replace_all(&sel, "x").chars().collect();
+    let replaced;
+    let syntax: &str = if has_backslash {
+        static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)\\(?:[0-9a-f]{1,6}(?:\r\n|[ \t\r\n\x0c])?|[^\r\n\x0c])")
+                .expect("the escape pattern compiles")
+        });
+        replaced = ESCAPES.replace_all(&sel, "x");
+        replaced.as_ref()
+    } else {
+        &sel
+    };
     let mut closing = Vec::new();
     let mut quote = None;
-    for (i, &c) in syntax.iter().enumerate() {
+    let mut chars = syntax.chars().peekable();
+    while let Some(c) = chars.next() {
         if let Some(open) = quote {
             if matches!(c, '\r' | '\n' | '\u{c}') {
                 return None;
@@ -80,12 +96,12 @@ pub fn clean_selector(value: &Value) -> Option<String> {
             }
             continue;
         }
-        let pair = (c, syntax.get(i + 1).copied());
+        let next = chars.peek().copied();
         if c == '"' || c == '\'' {
             quote = Some(c);
         } else if matches!(c, '{' | '}' | '<' | '\\' | ';' | '@')
-            || pair == ('/', Some('*'))
-            || pair == ('*', Some('/'))
+            || (c == '/' && next == Some('*'))
+            || (c == '*' && next == Some('/'))
         {
             return None;
         } else if c == '(' || c == '[' {
@@ -98,12 +114,10 @@ pub fn clean_selector(value: &Value) -> Option<String> {
 }
 
 fn selectors(value: Option<&Value>) -> Vec<Value> {
-    let mut out: Vec<String> = Vec::new();
+    let mut out: IndexSet<String> = IndexSet::new();
     for s in value.and_then(Value::as_array).into_iter().flatten() {
-        if let Some(sel) = clean_selector(s)
-            && !out.contains(&sel)
-        {
-            out.push(sel);
+        if let Some(sel) = clean_selector(s) {
+            out.insert(sel);
         }
         if out.len() >= MAX_SELECTORS {
             break;
@@ -202,16 +216,21 @@ pub fn normalize_boost(value: &Value) -> Option<Map<String, Value>> {
     Some(boost)
 }
 
-/// boosts.json as an object; None when it isn't one (an unreadable file is left alone).
-fn read(dir: &DataDir) -> Option<Map<String, Value>> {
-    match dir.read(DOC).ok()? {
-        None => Some(Map::new()),
-        Some(text) if text.is_empty() => Some(Map::new()),
-        Some(text) => match serde_json::from_str(&text).ok()? {
+/// Parses boosts.json text as an object; None when it isn't one (an unreadable file is left alone).
+fn parse_doc(raw: Option<&str>) -> Option<Map<String, Value>> {
+    match raw {
+        None | Some("") => Some(Map::new()),
+        Some(text) => match serde_json::from_str(text).ok()? {
             Value::Object(map) => Some(map),
             _ => None,
         },
     }
+}
+
+/// boosts.json as an object; None when it isn't one (an unreadable file is left alone).
+fn read(dir: &DataDir) -> Option<Map<String, Value>> {
+    let raw = dir.read(DOC).ok()?;
+    parse_doc(raw.as_deref())
 }
 
 fn boosts_of(doc: &Map<String, Value>) -> IndexMap<String, Map<String, Value>> {
@@ -224,14 +243,36 @@ fn boosts_of(doc: &Map<String, Value>) -> IndexMap<String, Map<String, Value>> {
         .collect()
 }
 
+fn extract_values(doc: &Map<String, Value>) -> IndexMap<String, Value> {
+    boosts_of(doc)
+        .into_iter()
+        .map(|(id, mut boost)| {
+            boost.remove("id");
+            (format!("{PREFIX}{id}"), Value::Object(boost))
+        })
+        .collect()
+}
+
+type BoostsSyncCache = HashMap<PathBuf, (Option<String>, BaseToken)>;
+
+/// Last synced raw `boosts.json` content and `BaseToken` per data directory path, so idle 15-second
+/// sync cycles skip re-parsing and normalizing boosts when neither the file nor `base` changed.
+static BOOSTS_SYNC_CACHE: LazyLock<Mutex<BoostsSyncCache>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 pub struct BoostsAdapter {
     host: Arc<dyn Host>,
     dir: DataDir,
+    pending: Option<(PathBuf, Option<String>)>,
 }
 
 impl BoostsAdapter {
     pub fn new(host: Arc<dyn Host>, dir: DataDir) -> Self {
-        Self { host, dir }
+        Self {
+            host,
+            dir,
+            pending: None,
+        }
     }
 }
 
@@ -240,18 +281,52 @@ impl Adapter for BoostsAdapter {
         PREFIX
     }
 
+    fn plan_publish(&mut self, _base: &IndexMap<String, String>, token: BaseToken) -> PublishPlan {
+        let Ok(path) = self.dir.path(DOC) else {
+            return PublishPlan::Skip;
+        };
+        let Ok(raw) = self.dir.read(DOC) else {
+            return PublishPlan::Skip;
+        };
+        {
+            let cache = BOOSTS_SYNC_CACHE
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some((last_raw, last_token)) = cache.get(&path)
+                && *last_token == token
+                && *last_raw == raw
+            {
+                return PublishPlan::Skip;
+            }
+        }
+        let Some(doc) = parse_doc(raw.as_deref()) else {
+            return PublishPlan::Skip;
+        };
+        let values = extract_values(&doc);
+        self.pending = Some((path, raw));
+        PublishPlan::Full(Extraction {
+            values,
+            ignore: None,
+        })
+    }
+
+    fn on_base_synced(&mut self, token: BaseToken) {
+        if let Some((path, raw)) = self.pending.take() {
+            let mut cache = BOOSTS_SYNC_CACHE
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if cache.len() >= 64 && !cache.contains_key(&path) {
+                cache.clear();
+            }
+            cache.insert(path, (raw, token));
+        }
+    }
+
     fn extract(&mut self, _base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
         // Unreadable here: publish nothing rather than deletions.
         let doc = read(&self.dir)?;
-        let values = boosts_of(&doc)
-            .into_iter()
-            .map(|(id, mut boost)| {
-                boost.remove("id");
-                (format!("{PREFIX}{id}"), Value::Object(boost))
-            })
-            .collect();
         Some(Extraction {
-            values,
+            values: extract_values(&doc),
             ignore: None,
         })
     }
@@ -369,9 +444,38 @@ mod tests {
             "\"open",
             "a<b",
             "",
+            "   ",
+            "a\0b",
+            "a\\\nb",
+            "\"line\nbreak\"",
+            "a */ b",
         ] {
             assert_eq!(ok(bad), None, "{bad}");
         }
+        // Even number of trailing backslashes before spaces: spaces are padding and stripped.
+        assert_eq!(ok(r"#a\\   ").as_deref(), Some(r"#a\\"));
+        // Quoted comments and delimiters remain valid.
+        assert_eq!(
+            ok(r#"a[data-x="/*ok;*/"]"#).as_deref(),
+            Some(r#"a[data-x="/*ok;*/"]"#)
+        );
+        // Hex escape with CRLF terminator.
+        assert_eq!(ok(".\\000031\r\nfoo").as_deref(), Some(".\\000031\r\nfoo"));
+        // Selector exceeding MAX_SELECTOR UTF-16 units is refused.
+        let too_long = "a".repeat(MAX_SELECTOR + 1);
+        assert_eq!(ok(&too_long), None);
+        let exact_max = "a".repeat(MAX_SELECTOR);
+        assert_eq!(ok(&exact_max).as_deref(), Some(exact_max.as_str()));
+        // Deduplication preserves order and caps at MAX_SELECTORS.
+        let mut raw = vec![json!(".z"), json!(".a"), json!(".z")];
+        for i in 0..MAX_SELECTORS + 20 {
+            raw.push(json!(format!(".s{i}")));
+        }
+        let cleaned = selectors(Some(&Value::Array(raw)));
+        assert_eq!(cleaned.len(), MAX_SELECTORS);
+        assert_eq!(cleaned[0], json!(".z"));
+        assert_eq!(cleaned[1], json!(".a"));
+        assert_eq!(cleaned[2], json!(".s0"));
     }
 
     #[test]

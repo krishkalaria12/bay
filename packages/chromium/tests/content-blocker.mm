@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #include "../macos/NNCoreContentBlocker.mm"
+#include "../../../engine/shared/src/bay/filter/nn_scriptlet_filter.h"
 
 static NSString *testRoot;
 static NSBundle *testBundle;
@@ -18,7 +19,14 @@ static NNCoreBodyFilter gBodyFilter;
 static NNCoreRequestHeaderNames gHeaderNames;
 static NNCoreRequestHeaderFilter gHeaderFilter;
 static NNCoreCnameFilter gCnameFilter;
+static nncore::ScriptletFilter gScriptletFilter;
 @implementation NNCoreEngine
++ (void)setScriptletFilter:(NSData *)bits {
+  if (bits.length == gScriptletFilter.bits.size()) {
+    [bits getBytes:gScriptletFilter.bits.data() length:bits.length];
+  }
+  gScriptletFilter.valid = bits != nil;
+}
 + (void)setRequestFilter:(NNCoreRequestFilter)filter {}
 + (void)setResponseCookieGate:(NNCoreResponseCookieGate)gate { gCookieGate = gate; }
 + (void)setResponseFilter:(NNCoreResponseFilter)filter { gResponseFilter = filter; }
@@ -309,6 +317,8 @@ int main(int argc, char **argv) {
             "scriptlet resources load");
     gEngine = std::make_shared<Engine>(blocker);
     PublishLive();
+    Require(gScriptletFilter.valid && !gScriptletFilter.MayInject("clean.example"), "a clean host skips IPC");
+    Require(gScriptletFilter.MayInject("a.news.example"), "a parent rule needs the exact query");
     const char *tracked = "https://news.example/story?id=1&fbclid=abc";
     char *rewrite = nullptr;
     Require(!Filter(tracked, tracked, tracked, "document", "GET", &rewrite, nullptr), "a tracked document isn't blocked");
@@ -333,6 +343,22 @@ int main(int argc, char **argv) {
     const char *policies = "||pop.example^$popup\n||policy.example^$doc,csp=worker-src 'none'\n";
     gEngine = std::make_shared<Engine>(bay_blocker_new(&policies, nullptr, 1));
     PublishLive();
+    Require(!gScriptletFilter.MayInject("news.example"), "rebuilding replaces the scriptlet filter");
+    nncore::ScriptletFilter probe;
+    std::string hosts = "video.*##+js(bay-probe)\n";
+    for (size_t n = 1; n <= 48; ++n)
+      hosts += std::string(n, 'a') + ".example##+js(bay-probe)\n";
+    const char *hostRules = hosts.c_str();
+    BayBlocker *other = bay_blocker_new(&hostRules, nullptr, 1);
+    Require(bay_blocker_add_scriptlet_hosts(other, probe.bits.data(), probe.bits.size()), "filter export");
+    bay_blocker_free(other);
+    probe.valid = 1;
+    Require(probe.MayInject("sub.video.co.uk"), "entity before a multi-label suffix");
+    for (size_t n = 1; n <= 48; ++n)
+      Require(probe.MayInject(std::string(n, 'a') + ".example"), "hash agrees with Rust for all word lengths");
+    Require(probe.MayInject("odd.example.") && probe.MayInject("a.b.c.d.e.f.g.h.i"), "unusual hosts ask exactly");
+    probe.valid = 0;
+    Require(probe.MayInject("clean.example"), "an invalidated filter always asks");
     const char *opener = "https://opener.example/";
     Require(Filter("https://pop.example/ad", opener, opener, "popup", "GET", nullptr, nullptr), "a popup rule refuses the page");
     Require(!Filter("https://pop.example/a.png", opener, opener, "image", "GET", nullptr, nullptr), "and not the host's other requests");

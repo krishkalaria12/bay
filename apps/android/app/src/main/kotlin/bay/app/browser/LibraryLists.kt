@@ -52,7 +52,7 @@ internal fun HistoryList(browser: BrowserModel, strings: Strings, list: LibraryL
     val app = browser.app
     val space = app.activeSpaceId
     val needle = browser.library.query.trim()
-    val entries = remember(app.revision, space, needle, list.shown) { app.store.history(space, needle, 0u, list.shown.toUInt()) }
+    val entries = remember(app.revisions.history, space, needle, list.shown) { app.store.history(space, needle, 0u, list.shown.toUInt()) }
     val groups = remember(entries) { dayGroups(entries) { it.lastVisit } }
     LaunchedEffect(list, entries.size) {
         if (entries.size < list.shown) return@LaunchedEffect

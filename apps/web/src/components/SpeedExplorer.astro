@@ -333,7 +333,6 @@ const data = views.map((v) => {
 
 <script>
   import { setOdo } from "../scripts/odo";
-  import { track } from "../scripts/site-motion";
 
   type View = { context: string; figure: string; unit: string; claim: string; detail: string; runs: string; values: Record<string, { text: string; w: number } | null> };
 
@@ -371,7 +370,6 @@ const data = views.map((v) => {
     tabs.forEach((t, i) =>
       t.addEventListener("click", () => {
         show(i);
-        track("bench_metric");
       }),
     );
     root.querySelector('[role="tablist"]')?.addEventListener("keydown", (e) => {

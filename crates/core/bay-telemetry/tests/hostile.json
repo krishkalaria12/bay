@@ -1,10 +1,10 @@
 [
   {
     "event": "usage_counts",
-    "input": { "tabs_opened": 9, "__proto__": "secret", "constructor": "secret", "name": "secret", "toString": 1, "prototype": "secret", "tabs_closed": false },
+    "input": { "tabs_opened": 9, "__proto__": "secret", "constructor": "secret", "name": "secret", "toString": 1, "prototype": "secret", "pip_shown": false },
     "expected": { "tabs_opened": 9 }
   },
-  { "event": "settings_section_opened", "input": { "section": "https://secret.invalid" }, "expected": {} },
+  { "event": "app_launched", "input": { "previous_session": "https://secret.invalid" }, "expected": {} },
   {
     "event": "app_launched",
     "input": { "previous_session": "clean", "memory_gb": "16", "launch_ms": 83, "tabs": 9007199254740992, "windows": 1, "token": "Bearer secret" },
@@ -21,5 +21,5 @@
     "expected": { "kind": "bug", "bytes": 234, "watch": true }
   },
   { "event": "usage_counts", "input": { "tabs": 12, "profiles": 3, "windows": 1 }, "expected": {} },
-  { "event": "app_updated", "input": { "from_version": "file:///Users/secret" }, "expected": {} }
+  { "event": "app_session_ended", "input": { "duration_minutes": "file:///Users/secret" }, "expected": {} }
 ]

@@ -32,30 +32,6 @@ use std::rc::Rc;
 
 pub type Host = Rc<dyn CommandBarHost>;
 
-/// Only the kind and position of a choice cross the diagnostics boundary.
-pub enum TabSearchEvent {
-    Expanded,
-    ShowMore,
-    StaleTarget,
-}
-
-pub enum RowKind {
-    Page,
-    History,
-    Tab,
-    Archived,
-    Bookmark,
-    PastSearch,
-    Search,
-    Prediction,
-    Command,
-    Create,
-    Calculator,
-    Emoji,
-    Scope,
-    Result,
-}
-
 /// App commands, plugin contributions and profile-specific browser state.
 pub trait CommandBarHost: AppHost {
     fn query_timing(&self, started: bool);
@@ -76,16 +52,6 @@ pub trait CommandBarHost: AppHost {
         prefix: bool,
         cx: &App,
     ) -> Option<SearchScope>;
-    fn site_search_used(&self, window: &str, cx: &App);
-    fn completion_opened(&self);
-    fn completion_rejected(&self);
-    fn tab_search_event(&self, window: &str, event: TabSearchEvent, cx: &App);
-    fn row_chosen(&self, kind: RowKind, rank: usize);
-    fn history_search_opened(&self);
-    fn new_tab_panel_switched(&self);
-    /// A site's or a plugin's suggestions couldn't load.
-    fn suggestions_failed(&self);
-    fn tabs_searched_web(&self);
     fn source_reused(&self, reused: bool);
     fn revision(&self, cx: &App) -> u64;
     fn runs(&self, command: &str) -> bool;
@@ -368,10 +334,6 @@ impl CommandBar {
             return;
         }
         self.previous_search = None;
-        if panel.mode.as_deref() == Some("searchTabs") {
-            self.host
-                .tab_search_event(&self.window_id, TabSearchEvent::Expanded, cx);
-        }
         self.available_actions.clear();
         self.actions_revision = None;
         self.tab_limit = TAB_BATCH;
@@ -533,8 +495,6 @@ impl CommandBar {
             return;
         }
         let field = self.field.read(cx);
-        self.host
-            .tab_search_event(&self.window_id, TabSearchEvent::Expanded, cx);
         self.previous_search = Some(PreviousSearch {
             typed: self.typed.clone(),
             edited: self.edited,
@@ -925,11 +885,7 @@ impl CommandBar {
         self.show_completion(cx);
     }
 
-    fn mark_stale_target(&mut self, cx: &App) {
-        if !self.missing_target {
-            self.host
-                .tab_search_event(&self.window_id, TabSearchEvent::StaleTarget, cx);
-        }
+    fn mark_stale_target(&mut self) {
         self.missing_target = true;
         self.selected = None;
     }
@@ -951,7 +907,7 @@ impl CommandBar {
                 } | Suggestion::Result { .. }
             )
         ) {
-            self.mark_stale_target(cx);
+            self.mark_stale_target();
         } else if !self.search_tabs && !self.missing_target {
             self.selected = typed_row(&self.items);
         }
@@ -1126,26 +1082,7 @@ impl CommandBar {
         self.show_typed(cx);
     }
 
-    // Backspace is handled inside TextInput. Observe its action before deletion so
-    // pasting, undoing, or editing a different selection never counts as rejection.
-    fn record_rejection(&self, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui::EntityInputHandler;
-        if self.selected != Some(0) || self.completion.is_empty() || !self.regular_window(cx) {
-            return;
-        }
-        let start = self.typed.encode_utf16().count();
-        let suffix = start..start + self.completion.encode_utf16().count();
-        if self.field.update(cx, |field, cx| {
-            !field.is_composing()
-                && field
-                    .selected_text_range(false, window, cx)
-                    .is_some_and(|s| s.reversed && s.range == suffix)
-        }) {
-            self.host.completion_rejected();
-        }
-    }
-
-    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+    fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(saved) = self.previous_search.take() {
             self.search_tabs = false;
             self.typed = saved.typed;
@@ -1171,7 +1108,6 @@ impl CommandBar {
             return self.leave_scope(false, cx);
         }
         if self.keyboard_selection || !self.completion.is_empty() {
-            self.record_rejection(window, cx);
             self.restore_typed(cx);
             // Enter now submits the original text, even if the top row is a page. Search Tabs and plugins only open
             // what they found, so their first row stays selected.
@@ -1325,10 +1261,9 @@ impl CommandBar {
     /// ⇧↩: a site search's top result, else the row in a new window.
     fn open_shift(&mut self, _: &OpenShift, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.current_row();
-        if let Some(row @ Suggestion::Search { query, .. }) = &current
+        if let Some(Suggestion::Search { query, .. }) = &current
             && self.scope.is_none()
         {
-            self.record_choice(row, cx);
             return self.go(&top_result_url(query), Disposition::Current, false, cx);
         }
         self.choose(current, Disposition::NewWindow, false, window, cx);
@@ -1406,52 +1341,6 @@ impl CommandBar {
 
     // MARK: Opening
 
-    fn record_choice(&self, row: &Suggestion, cx: &App) {
-        if !self.regular_window(cx) {
-            return;
-        }
-        // Clicks need not target the keyboard selection.
-        let Some(rank) = self.items.iter().position(|item| item == row) else {
-            return;
-        };
-        let past_search = self.history_search(row).is_some();
-        let kind = match row {
-            Suggestion::Page {
-                tab_id: Some(_), ..
-            } => RowKind::Tab,
-            Suggestion::Page {
-                cleaned_id: Some(_),
-                ..
-            } => RowKind::Archived,
-            Suggestion::Page {
-                bookmarked: true, ..
-            } => RowKind::Bookmark,
-            Suggestion::Page { .. } if past_search => RowKind::PastSearch,
-            Suggestion::Page { visited: true, .. } => RowKind::History,
-            Suggestion::Page { .. } => RowKind::Page,
-            Suggestion::Search {
-                suggested: true, ..
-            } => RowKind::Prediction,
-            Suggestion::Search { .. } => RowKind::Search,
-            Suggestion::Create { id, .. } if id.starts_with(ACTION) => RowKind::Command,
-            Suggestion::Create { .. } => RowKind::Create,
-            Suggestion::Calc { .. } => RowKind::Calculator,
-            Suggestion::Emoji { .. } => RowKind::Emoji,
-            Suggestion::Scope { .. } => RowKind::Scope,
-            Suggestion::Result { .. } => RowKind::Result,
-        };
-        self.host.row_chosen(kind, rank);
-        if self.searches_web(row) {
-            self.host.tabs_searched_web();
-        }
-        if rank == 0 && self.selected == Some(0) && !self.completion.is_empty() {
-            self.host.completion_opened();
-        }
-        if past_search {
-            self.host.history_search_opened();
-        }
-    }
-
     fn choose(
         &mut self,
         row: Option<Suggestion>,
@@ -1508,7 +1397,6 @@ impl CommandBar {
             .action_of(&row)
             .is_some_and(|action| action.id == "allDevices")
         {
-            self.record_choice(&row, cx);
             return self.host.show_devices(&self.window_id, window, cx);
         }
         if let Some(tab) = self.synced_row(&row) {
@@ -1544,14 +1432,11 @@ impl CommandBar {
         background: bool,
         cx: &mut Context<Self>,
     ) {
-        self.record_choice(&row, cx);
         if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
             if id == "searchTabs" {
                 return self.expand_tabs(cx);
             }
             if id == "moreOpenTabs" {
-                self.host
-                    .tab_search_event(&self.window_id, TabSearchEvent::ShowMore, cx);
                 let first = self.tab_limit;
                 self.tab_limit += TAB_BATCH;
                 self.refresh_typed(cx);
@@ -1570,11 +1455,8 @@ impl CommandBar {
                 .edit(cx, |b| switch_to_tab(b, &self.window_id, target));
             if !switched {
                 self.refresh(cx);
-                self.mark_stale_target(cx);
+                self.mark_stale_target();
                 return;
-            }
-            if self.new_tab && self.regular_window(cx) {
-                self.host.new_tab_panel_switched();
             }
             return;
         }
@@ -1635,13 +1517,6 @@ impl CommandBar {
     ) {
         if url.is_empty() {
             return;
-        }
-        if !self.typed.trim().is_empty()
-            && let Some(scope) = self.scope.as_ref()
-            && scope.engine_id.as_deref() == Some("opensearch")
-            && url == scoped_search_url(scope.clone(), self.typed.clone(), String::new())
-        {
-            self.host.site_search_used(&self.window_id, cx);
         }
         let (w, url, new_tab) = (self.window_id.clone(), url.to_owned(), self.new_tab);
         self.host.edit(cx, |b| {

@@ -11,7 +11,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::{SearchEnd, SettingsWindow, controls, section_tile};
+use crate::{SettingsWindow, controls, section_tile};
 
 gpui::actions!(settings_search, [OpenFound, NextFound, PreviousFound]);
 
@@ -35,8 +35,6 @@ pub(crate) struct Search {
     query: String,
     /// Which of what it found Return opens.
     highlighted: usize,
-    /// How this search ended is told, so giving it up isn't told again.
-    told: bool,
     /// What a search asked for that needs a setting first.
     wanted: Option<Found>,
     /// When the marked row was marked.
@@ -62,7 +60,6 @@ impl Search {
             field,
             query: String::new(),
             highlighted: 0,
-            told: false,
             wanted: None,
             marked: None,
         }
@@ -116,12 +113,10 @@ impl SettingsWindow {
         shown && capabilities::settings_pane(found.page().id)
     }
 
-    fn find(&self, query: &str, cx: &App) -> Vec<Found> {
-        find(query, |found| self.offers(found, cx))
-    }
-
     fn found(&self, cx: &App) -> Vec<Found> {
-        self.find(self.search.field.read(cx).text(), cx)
+        find(self.search.field.read(cx).text(), |found| {
+            self.offers(found, cx)
+        })
     }
 
     pub(crate) fn unmet(&self, found: Found, cx: &App) -> Option<Need> {
@@ -129,32 +124,14 @@ impl SettingsWindow {
         found.unmet(&self.host.store(cx).settings, syncing)
     }
 
-    fn tell_search(&mut self, end: SearchEnd) {
-        if !std::mem::replace(&mut self.search.told, true) {
-            self.host.search_ended(end);
-        }
-    }
-
-    /// The window closes: a search that found nothing was given up.
-    pub(crate) fn give_up_search(&mut self, cx: &App) {
-        let searching = !self.search.field.read(cx).text().trim().is_empty();
-        if searching && self.found(cx).is_empty() {
-            self.tell_search(SearchEnd::NotFound);
-        }
-    }
-
-    /// A changed search starts at its first result; one emptied without having found anything was given up.
+    /// A changed search starts at its first result.
     pub(crate) fn follow_search(&mut self, cx: &App) {
         let query = self.search.field.read(cx).text().to_owned();
         if query == self.search.query {
             return;
         }
-        let last = std::mem::replace(&mut self.search.query, query);
-        if self.search.query.trim().is_empty() && self.find(&last, cx).is_empty() {
-            self.tell_search(SearchEnd::NotFound);
-        }
+        self.search.query = query;
         self.search.highlighted = 0;
-        self.search.told = false;
     }
 
     fn highlight(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -173,19 +150,9 @@ impl SettingsWindow {
 
     fn open_highlighted(&mut self, cx: &mut Context<Self>) {
         self.follow_search(cx);
-        match self.found(cx).get(self.search.highlighted) {
-            Some(&found) => self.open_found(found, cx),
-            None => self.give_up_search(cx),
+        if let Some(&found) = self.found(cx).get(self.search.highlighted) {
+            self.go_found(found, cx);
         }
-    }
-
-    fn open_found(&mut self, found: Found, cx: &mut Context<Self>) {
-        self.tell_search(if self.unmet(found, cx).is_some() {
-            SearchEnd::NeedsAnother
-        } else {
-            SearchEnd::Opened
-        });
-        self.go_found(found, cx);
     }
 
     /// To what a search found: a page, or a setting's row. One that needs a setting goes to that first.
@@ -319,7 +286,7 @@ impl SettingsWindow {
         .when_some(under, MenuRow::under);
         row.role(gpui::Role::ListBoxOption)
             .selected(highlighted)
-            .on_click(cx.listener(move |this, _, _, cx| this.open_found(found, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.go_found(found, cx)))
     }
 
     /// Above the page of a setting something needs, however far that's scrolled: what needs it, and the way back once it's so.

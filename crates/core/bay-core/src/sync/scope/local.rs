@@ -242,7 +242,6 @@ impl LocalState {
         Ok((Self(Some(head)), scopes))
     }
 
-    /// Returns the number of encrypted bytes written, including the commit.
     /// Mutate scopes through the sync operations, which track records, base and files.
     /// A new scope without tracking always forces a checkpoint.
     pub fn save(
@@ -252,7 +251,7 @@ impl LocalState {
         device: &str,
         scopes: &mut Scopes,
         now: i64,
-    ) -> io::Result<u64> {
+    ) -> io::Result<()> {
         // Setup starts empty. Keep a readable baseline even if the first checkpoint is interrupted.
         if scopes.is_empty() {
             return self.finish(dir, Some((keys, scopes)));
@@ -316,12 +315,12 @@ impl LocalState {
         }
         self.0 = Some(next);
         track(scopes);
-        Ok(len + head.len() as u64)
+        Ok(())
     }
 
     /// On clean quit older builds can read the complete state again. Passing no
     /// state turns sync off. Always replace the head before retiring either log.
-    pub fn finish(&mut self, dir: &Path, state: Option<(&SyncKeys, &Scopes)>) -> io::Result<u64> {
+    pub fn finish(&mut self, dir: &Path, state: Option<(&SyncKeys, &Scopes)>) -> io::Result<()> {
         let sealed = match state {
             Some((keys, scopes)) => {
                 base64(&keys.seal(&serde_json::to_vec(scopes)?, "local", "state"))
@@ -336,7 +335,7 @@ impl LocalState {
                 _ => {}
             }
         }
-        Ok(sealed.len() as u64)
+        Ok(())
     }
 }
 
@@ -369,13 +368,16 @@ mod tests {
                 },
             );
         }
-        let full = local
+        local
             .save(dir.path(), &keys, "a", &mut scopes, CHECKPOINT_MS)
             .unwrap();
+        let head_size = || fs::metadata(dir.path().join(STATE_FILE)).unwrap().len();
+        let full = local.0.as_ref().unwrap().end + head_size();
         let mut bytes = 0;
         for i in 1..=160 {
             scopes["app"].base_insert("tabs".into(), "x".repeat(4096));
-            bytes += local
+            let before = local.0.as_ref().unwrap().end;
+            local
                 .save(
                     dir.path(),
                     &keys,
@@ -384,6 +386,13 @@ mod tests {
                     CHECKPOINT_MS + i * 15_000,
                 )
                 .unwrap();
+            let head = local.0.as_ref().unwrap();
+            let start = if head.end == head.checkpoint {
+                0
+            } else {
+                before
+            };
+            bytes += head.end - start + head_size();
         }
         assert!(
             bytes < full * 16,

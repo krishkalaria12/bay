@@ -89,7 +89,7 @@ struct PrivateTabs: View {
       ForEach(0..<leading, id: \.self) { _ in Color.clear.frame(height: 1).accessibilityHidden(true) }
       ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
         TabCard(
-          tab: tab, name: names[tab.id], index: index, count: tabs.count, layout: layout, active: tab.id == app.activeTabId,
+          tab: tab, name: names[tab.id], index: index, count: tabs.count, layout: layout, active: tab.id == app.activeTabId, percent: 0,
           browser: browser, lift: browser.lift, groupColor: nil, cardDrag: cardDrag
         )
         .transition(.opacity)

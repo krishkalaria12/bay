@@ -14,8 +14,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import bay.app.AppModel
-import bay.core.BrowserAction
 import bay.core.BrowserTab
 import bay.core.DownloadEvent
 import bay.core.DownloadEventState
@@ -135,7 +133,6 @@ internal class TabLifecycle(
         if (value) {
             kept[id] = true
             request(id)
-            count(id, BrowserAction.TAB_KEEP_AWAKE)
         } else kept.remove(id)
         browser.refreshMounted()
     }
@@ -143,7 +140,6 @@ internal class TabLifecycle(
     fun wake(id: String) {
         if (id !in app.tabSpaces || reason(id) != "sleeping") return
         request(id)
-        count(id, BrowserAction.TAB_WAKE)
         browser.refreshMounted()
     }
 
@@ -153,18 +149,11 @@ internal class TabLifecycle(
         browser.refreshMounted()
     }
 
-    private fun count(id: String, action: BrowserAction) {
-        if (app.allTabs.any { it.id == id && !it.private }) app.telemetry.browserAction(action, AppModel.now())
-    }
-
     fun rendererChanged(id: String, state: RendererState) {
-        val previous = renderers[id]
         when (state) {
             RendererState.RECOVERING, RendererState.STOPPED -> renderers[id] = state
             RendererState.RECOVERED, RendererState.NAVIGATED -> renderers.remove(id)
         }
-        if (state == RendererState.STOPPED && previous != state) count(id, BrowserAction.RENDERER_STOPPED)
-        if (state == RendererState.RECOVERED) count(id, BrowserAction.RENDERER_RECOVERED)
         changed()
     }
 
@@ -230,9 +219,6 @@ internal class TabLifecycle(
         val plan = scheduler.plan(pages, pressure, memoryMb, power?.isPowerSaveMode == true, now)
         reasons = plan.reasons.mapValues { (id, reason) -> if (reason == "kept" && held(id) && !kept(id)) "protected" else reason }
         val active = app.activeTabId
-        for (id in plan.live) {
-            if (id != active && id !in browser.mounted && id !in views) count(id, BrowserAction.BACKGROUND_LOAD)
-        }
         val id = plan.retire
         if (id != null && retirement?.isActive != true) {
             val view = views[id]
@@ -259,7 +245,6 @@ internal class TabLifecycle(
                 if (plan.snapshot && pressure != PagePressure.CRITICAL && view != null) capture(id)
                 if (isActive && eligible()) {
                     release(id)
-                    count(id, BrowserAction.TAB_SLEEP)
                 }
             }.also { job -> job.invokeOnCompletion { if (!job.isCancelled) changed() } }
         }

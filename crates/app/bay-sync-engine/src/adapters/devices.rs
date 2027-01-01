@@ -1,6 +1,7 @@
 //! This device on the chain (adapters.ts deviceAdapter, deviceTabsAdapter): its name, and each space's open tabs, for
 //! the other devices to show. A device reads the others' records from the chain and puts none in its store.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use bay_core::sync::canon::canonical;
@@ -97,15 +98,26 @@ pub struct DeviceTabsAdapter {
 /// The space's open tabs, the last shown first. Pinned tabs sync as pinned tabs; closed windows' tabs and
 /// peeks aren't open, one still waiting to load is, and a private window's tabs are never told.
 pub fn device_tabs(b: &Browser, space: &str, host: &dyn Host) -> Vec<Value> {
+    if is_incognito_space(space) {
+        return Vec::new();
+    }
+    let pinned_group_tabs: HashSet<&str> = b
+        .groups
+        .values()
+        .filter(|g| g.pinned)
+        .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+        .collect();
     let mut open: Vec<&bay_state::model::Tab> = b
         .tabs
         .values()
         .filter(|t| {
             t.space_id == space
                 && !t.pinned
-                && !(t.is_unloaded() && (t.window_id.is_empty() || b.in_pinned_container(&t.id)))
+                && !(t.is_unloaded()
+                    && (t.window_id.is_empty()
+                        || t.pinned_page()
+                        || pinned_group_tabs.contains(t.id.as_str())))
                 && t.peek_of.as_ref().is_none_or(String::is_empty)
-                && !is_incognito_space(&t.space_id)
                 && bay_core::input::address::is_web_url(&t.url)
                 && !b.windows.get(&t.window_id).is_some_and(|w| w.incognito)
         })

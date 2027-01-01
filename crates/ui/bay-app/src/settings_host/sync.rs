@@ -58,6 +58,7 @@ pub struct SyncPane {
     pub sheet: Option<SyncSheet>,
     pub failure: Option<String>,
     pub busy: bool,
+    pub folder_refreshed: bool,
 }
 
 /// A sheet over the pane (SyncSheets.tsx).
@@ -218,6 +219,9 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
     let Some(handle) = crate::sync::handle() else {
         return;
     };
+    if name == "phrase" {
+        handle.refresh_folder_info();
+    }
     if !wants_key {
         return;
     }
@@ -308,12 +312,18 @@ pub(super) fn section(
     if ui.status == SyncStatus::Unavailable {
         return Vec::new();
     }
-    let info = crate::sync::folder_info();
+    if !view.slot::<SyncPane>().folder_refreshed {
+        view.slot::<SyncPane>().folder_refreshed = true;
+        if let Some(handle) = crate::sync::handle() {
+            handle.refresh_folder_info();
+        }
+    }
+    let info = &ui.folder_info;
     let mut out = vec![section_header(roles, "Sync", Some(INTRO))];
     if ui.enabled {
-        out.extend(on(&ui, &info, roles, cx));
+        out.extend(on(&ui, info, roles, cx));
     } else {
-        out.extend(off(view, &ui, &info, roles, cx));
+        out.extend(off(view, &ui, info, roles, cx));
     }
     out
 }

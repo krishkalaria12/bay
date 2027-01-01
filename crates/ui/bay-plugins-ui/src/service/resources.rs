@@ -14,6 +14,18 @@ pub(crate) fn deliver(id: &str, generation: u64, event: Value) -> bool {
     .unwrap_or(false)
 }
 
+fn bound_scope(store: &Browser, id: &str, generation: u64) -> bool {
+    let Ok(scope) = plugin_browser::scope(store) else {
+        return false;
+    };
+    with_live(id, generation, |l| {
+        l.portable
+            .as_ref()
+            .is_some_and(|p| p.scope.as_ref() == Some(&scope))
+    })
+    .unwrap_or(false)
+}
+
 fn bound(store: &Browser, id: &str, generation: u64) -> bool {
     let Ok(scope) = plugin_browser::scope(store) else {
         return false;
@@ -26,6 +38,8 @@ fn bound(store: &Browser, id: &str, generation: u64) -> bool {
     .unwrap_or(false)
 }
 
+/// Caller (`portable::dispatch`) has just synchronously verified `valid(id, turn)`
+/// (including approval). Returns `(answer, approval_verified_on_return)`.
 pub(super) async fn dispatch(
     desktop: &Desktop,
     id: &str,
@@ -33,78 +47,98 @@ pub(super) async fn dispatch(
     method: &str,
     args: Value,
     cx: &mut AsyncApp,
-) -> Answer {
-    if !args.is_object() || !cx.update(|cx| bound(desktop.store(cx), id, turn.generation)) {
-        return Err("Resource unavailable in this window or profile".into());
+) -> (Answer, bool) {
+    if !args.is_object() || !cx.update(|cx| bound_scope(desktop.store(cx), id, turn.generation)) {
+        return (
+            Err("Resource unavailable in this window or profile".into()),
+            true,
+        );
     }
-    let (resources, host, package) = with_live(id, turn.generation, |l| {
+    let Some((resources, host, package)) = with_live(id, turn.generation, |l| {
         let p = l.portable.as_ref()?;
         Some((p.resources.clone(), p.host.clone(), p.package.clone()))
     })
-    .flatten()
-    .ok_or("Plugin stopped")?;
+    .flatten() else {
+        return (Err("Plugin stopped".into()), false);
+    };
     let name = args["name"].as_str().unwrap_or_default();
-    resources.authorize(method, name, turn.user_activation)?;
-    let grants = approvals().ok_or("Approval unavailable")?;
+    if let Err(e) = resources.authorize(method, name, turn.user_activation) {
+        return (Err(e), true);
+    }
+    let Some(grants) = approvals() else {
+        return (Err("Approval unavailable".into()), false);
+    };
     let turn = turn.clone();
     let active = turn.user_activation;
     let generation = turn.generation;
     let turn_id = turn.id;
     let check = move || host.is_current(&turn) && plugin_install::still_approved(&grants, &package);
+    let mut awaited = false;
     let result = match method {
         "clipboard.read" => {
+            awaited = true;
             let read = cx.update(|cx| cx.read_from_clipboard_async());
             let text = read.await.ok().flatten().and_then(|item| item.text());
             // Reading can take a while on Linux: the plugin may have stopped or lost its approval meanwhile.
             if !check() {
-                return Err("Stale request".into());
+                return (Err("Stale request".into()), false);
             }
             if text.as_ref().is_some_and(|s| s.len() > 65536) {
-                return Err("Clipboard text exceeds limit".into());
+                return (Err("Clipboard text exceeds limit".into()), false);
             }
             Ok(json!(text))
         }
         "clipboard.write" => {
-            let text = args["text"]
+            let text = match args["text"]
                 .as_str()
                 .filter(|s| s.len() <= 65536)
-                .ok_or("Invalid clipboard text")?;
+                .ok_or("Invalid clipboard text")
+            {
+                Ok(text) => text,
+                Err(e) => return (Err(e.into()), true),
+            };
             cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned())));
             Ok(json!(true))
         }
-        "files.pick" => with_live(id, generation, |l| {
+        "files.pick" => match with_live(id, generation, |l| {
             let p = l.portable.as_mut().ok_or("Plugin stopped")?;
             if p.picker.is_some() {
                 return Err("A folder request is already open".into());
             }
             p.picker = Some((turn_id, name.to_owned()));
             Ok(json!(true))
-        })
-        .ok_or("Plugin stopped")?,
+        }) {
+            Some(result) => result,
+            None => return (Err("Plugin stopped".into()), false),
+        },
         "secrets.get" | "secrets.set" | "secrets.delete" => {
+            awaited = true;
             let key = format!("@v2:{name}");
             let account = secret_account(id, &key);
             let value = match method {
-                "secrets.set" => Some(
-                    args["value"]
-                        .as_str()
-                        .filter(|s| !s.is_empty() && s.len() <= 4096)
-                        .ok_or("Invalid secret")?
-                        .to_owned(),
-                ),
+                "secrets.set" => match args["value"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 4096)
+                    .ok_or("Invalid secret")
+                {
+                    Ok(v) => Some(v.to_owned()),
+                    Err(e) => return (Err(e.into()), true),
+                },
                 _ => None,
             };
             // Record only the account name before writing so uninstall can clean up
             // even if a generation stops between the keychain write and its reply.
-            if value.is_some() {
-                change_saved(|saved| {
+            if value.is_some()
+                && let Err(e) = change_saved(|saved| {
                     saved.mark_secret(id, &key, true);
                     Ok(())
-                })?;
+                })
+            {
+                return (Err(e), true);
             }
             let read = method == "secrets.get";
             let queue = MODEL.with_borrow(|m| m.secret_jobs.clone());
-            let result = queue
+            let result = match queue
                 .run(cx.background_executor(), move || -> Answer {
                     if !resources.active() || !check() {
                         return Err("Plugin stopped".into());
@@ -122,16 +156,24 @@ pub(super) async fn dispatch(
                     }
                 })
                 .await
-                .map_err(|_| "Secret request canceled")?;
-            if result.is_ok() && method == "secrets.delete" && current(id, generation) {
-                change_saved(|saved| {
+            {
+                Ok(r) => r,
+                Err(_) => return (Err("Secret request canceled".into()), false),
+            };
+            if result.is_ok()
+                && method == "secrets.delete"
+                && current(id, generation)
+                && let Err(e) = change_saved(|saved| {
                     saved.mark_secret(id, &key, false);
                     Ok(())
-                })?;
+                })
+            {
+                return (Err(e), false);
             }
             result
         }
         _ => {
+            awaited = true;
             let method = method.to_owned();
             cx.background_executor()
                 .spawn(async move {
@@ -143,10 +185,10 @@ pub(super) async fn dispatch(
                 .await
         }
     };
-    if !cx.update(|cx| bound(desktop.store(cx), id, generation)) {
-        return Err("Profile changed".into());
+    if awaited && !cx.update(|cx| bound(desktop.store(cx), id, generation)) {
+        return (Err("Profile changed".into()), false);
     }
-    result
+    (result, true)
 }
 
 // Opening a native panel can take longer than a JavaScript turn. Only open

@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use futures::future::join_all;
+use futures::stream::{self, StreamExt};
 use serde_json::{Value, json};
 
 use crate::documents::{
@@ -16,7 +17,8 @@ use crate::github::{
     map_github, variables, with_details,
 };
 use crate::gitlab::{
-    gitlab_base, gitlab_gone, gitlab_ids, gitlab_stats, gitlab_stats_query, map_gitlab,
+    gitlab_base, gitlab_gone, gitlab_gone_query, gitlab_gone_states, gitlab_ids,
+    gitlab_is_complexity_error, gitlab_item_project, gitlab_stats, gitlab_stats_query, map_gitlab,
     merge_gitlab_lists,
 };
 use crate::net::{Endpoints, Http, Request, basic, encode_component, notion_headers, request};
@@ -27,6 +29,21 @@ use crate::types::{
 
 /// How many PRs one details query asks for (DETAILS_PAGE).
 pub const DETAILS_PAGE: usize = 10;
+
+/// Maximum concurrent in-flight HTTP requests issued by a single source fan-out.
+/// Matches standard per-origin HTTP/1.1 connection pools and prevents rate-limit bursts.
+pub const MAX_CONCURRENT_REQUESTS: usize = 6;
+
+/// Maximum merge requests batched into one GitLab GraphQL query.
+pub const GITLAB_GRAPHQL_PAGE: usize = 50;
+
+/// Minimum batch size when adaptively splitting a GitLab GraphQL query after a complexity error.
+const GITLAB_GRAPHQL_MIN_PAGE: usize = 10;
+
+fn is_transient_error(err: &LiveError) -> bool {
+    err.kind == LiveErrorKind::Network
+        || (err.kind == LiveErrorKind::Other && err.message.starts_with('5'))
+}
 
 /// A source's name, the kind of folder it fills, and the site its icon comes from (LiveSource).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,7 +240,11 @@ async fn github(folder: &LiveFolder, env: &SourceEnv<'_>) -> Result<Vec<LiveItem
         }
     });
     let mut details = Vec::new();
-    for answer in join_all(pages).await {
+    let answers: Vec<_> = stream::iter(pages)
+        .buffered(MAX_CONCURRENT_REQUESTS)
+        .collect()
+        .await;
+    for answer in answers {
         details.extend(answer?);
     }
     Ok(map_github(&with_details(&json, &details), folder.filters))
@@ -295,8 +316,10 @@ async fn bitbucket(folder: &LiveFolder, env: &SourceEnv<'_>) -> Result<Vec<LiveI
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let rate_limited = AtomicBool::new(false);
     let items = prs.iter().map(|pr| {
         let (auth, base) = (auth.clone(), base.clone());
+        let rate_limited = &rate_limited;
         async move {
             let repo = pr
                 .get("destination")
@@ -305,19 +328,35 @@ async fn bitbucket(folder: &LiveFolder, env: &SourceEnv<'_>) -> Result<Vec<LiveI
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let id = pr.get("id").map(Value::to_string).unwrap_or_default();
-            let statuses = request(
-                env.http,
-                Request::get(format!(
-                    "{base}/repositories/{repo}/pullrequests/{id}/statuses?pagelen=50"
-                ))
-                .header("Authorization", auth),
-            )
-            .await
-            .ok();
+            let statuses =
+                if repo.is_empty() || id.is_empty() || rate_limited.load(Ordering::Relaxed) {
+                    None
+                } else {
+                    match request(
+                        env.http,
+                        Request::get(format!(
+                            "{base}/repositories/{repo}/pullrequests/{id}/statuses?pagelen=50"
+                        ))
+                        .header("Authorization", auth),
+                    )
+                    .await
+                    {
+                        Ok(val) => Some(val),
+                        Err(e) => {
+                            if e.kind == LiveErrorKind::RateLimited {
+                                rate_limited.store(true, Ordering::Relaxed);
+                            }
+                            None
+                        }
+                    }
+                };
             map_bitbucket(pr, statuses.as_ref())
         }
     });
-    Ok(join_all(items).await)
+    Ok(stream::iter(items)
+        .buffered(MAX_CONCURRENT_REQUESTS)
+        .collect()
+        .await)
 }
 
 // MARK: GitLab
@@ -336,6 +375,79 @@ fn gitlab_access(env: &SourceEnv<'_>) -> Result<GitlabAccess, LiveError> {
         graphql: env.endpoints.gitlab_graphql(&base),
         token: env.secret("gitlab")?,
     })
+}
+
+/// Retries for transient network/5xx errors on a single batched GitLab GraphQL POST
+/// (far cheaper than exploding into N REST fallback requests on a lossy connection).
+const GITLAB_GRAPHQL_TRANSIENT_RETRIES: usize = 2;
+
+async fn gitlab_graphql_post(
+    env: &SourceEnv<'_>,
+    access: &GitlabAccess,
+    query: String,
+) -> Result<Value, LiveError> {
+    let body = json!({ "query": query }).to_string();
+    let mut attempt = 0;
+    loop {
+        let res = request(
+            env.http,
+            Request::post(access.graphql.clone(), body.clone())
+                .header("Authorization", format!("Bearer {}", access.token))
+                .header("Content-Type", "application/json"),
+        )
+        .await;
+        match res {
+            Err(e) if attempt < GITLAB_GRAPHQL_TRANSIENT_RETRIES && is_transient_error(&e) => {
+                attempt += 1;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Runs a batched GitLab GraphQL query for one chunk, adaptively splitting on complexity errors
+/// and short-circuiting on HTTP 429 rate limits.
+async fn gitlab_graphql_chunk<T, R>(
+    env: &SourceEnv<'_>,
+    access: &GitlabAccess,
+    chunk: &[T],
+    rate_limited: &AtomicBool,
+    build_query: &impl Fn(&[T]) -> String,
+    parse: &impl Fn(&Value, usize) -> Vec<Option<R>>,
+) -> Vec<Option<R>> {
+    let mut out: Vec<Option<R>> = (0..chunk.len()).map(|_| None).collect();
+    let mut pending: Vec<(usize, usize)> = vec![(0, chunk.len())];
+    while let Some((start, end)) = pending.pop() {
+        if rate_limited.load(Ordering::Relaxed) || start >= end {
+            continue;
+        }
+        let slice = &chunk[start..end];
+        let query = build_query(slice);
+        match gitlab_graphql_post(env, access, query).await {
+            Ok(answer) => {
+                let parsed = parse(&answer, slice.len());
+                let any_some = parsed.iter().any(Option::is_some);
+                if !any_some
+                    && slice.len() > GITLAB_GRAPHQL_MIN_PAGE
+                    && gitlab_is_complexity_error(&answer)
+                {
+                    let mid = start + slice.len() / 2;
+                    pending.push((mid, end));
+                    pending.push((start, mid));
+                    continue;
+                }
+                for (offset, val) in parsed.into_iter().enumerate() {
+                    out[start + offset] = val;
+                }
+            }
+            Err(e) => {
+                if e.kind == LiveErrorKind::RateLimited {
+                    rate_limited.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+    out
 }
 
 async fn gitlab(folder: &LiveFolder, env: &SourceEnv<'_>) -> Result<Vec<LiveItem>, LiveError> {
@@ -371,44 +483,89 @@ async fn gitlab(folder: &LiveFolder, env: &SourceEnv<'_>) -> Result<Vec<LiveItem
         }
     };
     let (authored, review) = futures::join!(authored, review);
-    // The list leaves out the head pipeline and the size: each merge request's own answer has them. Line counts and
-    // approvals come from one GraphQL query for them all; without it the items still show.
     let lists = merge_gitlab_lists(&authored?, &review?);
-    let full = join_all(lists.iter().map(|(mr, _)| {
-        let req = Request::get(format!(
-            "{}/projects/{}/merge_requests/{}",
-            access.api,
-            mr.get("project_id")
-                .map(Value::to_string)
-                .unwrap_or_default(),
-            mr.get("iid").map(Value::to_string).unwrap_or_default()
-        ))
-        .header("PRIVATE-TOKEN", access.token.clone());
-        async move { request(env.http, req).await.ok() }
-    }));
-    let stats = async {
-        if lists.is_empty() {
-            return Vec::new();
+    if lists.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Batched GraphQL fetches line counts, changed files, approvals and head pipelines in 1-2 requests
+    // instead of N individual REST detail calls.
+    let mrs: Vec<Value> = lists.iter().map(|(mr, _)| mr.clone()).collect();
+    let rate_limited = AtomicBool::new(false);
+    let stats_chunks: Vec<Vec<Option<_>>> =
+        stream::iter(mrs.chunks(GITLAB_GRAPHQL_PAGE).map(|chunk| {
+            gitlab_graphql_chunk(
+                env,
+                &access,
+                chunk,
+                &rate_limited,
+                &gitlab_stats_query,
+                &gitlab_stats,
+            )
+        }))
+        .buffered(MAX_CONCURRENT_REQUESTS)
+        .collect()
+        .await;
+    let stats: Vec<Option<_>> = stats_chunks.into_iter().flatten().collect();
+
+    // Graceful, concurrency-bounded REST fallback only for MRs where GraphQL failed or omitted
+    // detail fields (e.g. older self-managed GitLab), and never when already rate-limited.
+    let mut full: Vec<Option<Value>> = vec![None; lists.len()];
+    if !rate_limited.load(Ordering::Relaxed) {
+        let missing: Vec<usize> = (0..lists.len())
+            .filter(|&i| {
+                stats
+                    .get(i)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|s| !s.has_details())
+            })
+            .collect();
+        if !missing.is_empty() {
+            let fallback: Vec<(usize, Option<Value>)> =
+                stream::iter(missing.into_iter().map(|i| {
+                    let mr = &lists[i].0;
+                    let project_id = mr
+                        .get("project_id")
+                        .map(Value::to_string)
+                        .unwrap_or_default();
+                    let iid = mr.get("iid").map(Value::to_string).unwrap_or_default();
+                    let rate_limited = &rate_limited;
+                    let access = &access;
+                    async move {
+                        if rate_limited.load(Ordering::Relaxed) {
+                            return (i, None);
+                        }
+                        let req = Request::get(format!(
+                            "{}/projects/{project_id}/merge_requests/{iid}",
+                            access.api
+                        ))
+                        .header("PRIVATE-TOKEN", access.token.clone());
+                        match request(env.http, req).await {
+                            Ok(val) => (i, Some(val)),
+                            Err(e) => {
+                                if e.kind == LiveErrorKind::RateLimited {
+                                    rate_limited.store(true, Ordering::Relaxed);
+                                }
+                                (i, None)
+                            }
+                        }
+                    }
+                }))
+                .buffered(MAX_CONCURRENT_REQUESTS)
+                .collect()
+                .await;
+            for (i, mr) in fallback {
+                full[i] = mr;
+            }
         }
-        let mrs: Vec<Value> = lists.iter().map(|(mr, _)| mr.clone()).collect();
-        let req = Request::post(
-            access.graphql.clone(),
-            json!({ "query": gitlab_stats_query(&mrs) }).to_string(),
-        )
-        .header("Authorization", format!("Bearer {}", access.token))
-        .header("Content-Type", "application/json");
-        match request(env.http, req).await {
-            Ok(answer) => gitlab_stats(&answer, lists.len()),
-            Err(_) => Vec::new(),
-        }
-    };
-    let (full, stats) = futures::join!(full, stats);
+    }
+
     Ok(lists
         .iter()
         .enumerate()
         .map(|(i, (mr, section))| {
-            let mr = full.get(i).cloned().flatten().unwrap_or_else(|| mr.clone());
-            map_gitlab(&mr, *section, stats.get(i).and_then(Option::as_ref))
+            let mr = full[i].as_ref().unwrap_or(mr);
+            map_gitlab(mr, *section, stats.get(i).and_then(Option::as_ref))
         })
         .collect())
 }
@@ -426,20 +583,90 @@ async fn gitlab_gone_all(
         return Ok(BTreeMap::new());
     }
     let access = gitlab_access(env)?;
-    let answers = join_all(gone.iter().map(|(item, (project, iid))| {
-        let req = Request::get(format!(
-            "{}/projects/{project}/merge_requests/{iid}",
-            access.api
-        ))
-        .header("PRIVATE-TOKEN", access.token.clone());
-        async move {
-            let mr = request(env.http, req).await.ok()?;
-            let state = mr.get("state").and_then(Value::as_str)?;
-            gitlab_gone(state, item.section).map(|s| (item.id.clone(), s))
+    let rate_limited = AtomicBool::new(false);
+    let mut out = BTreeMap::new();
+
+    // Partition into items with a known project fullPath (batched via GraphQL) and any without (REST fallback).
+    let mut gql_entries: Vec<(&LiveItem, (u64, u64), String)> = Vec::new();
+    let mut rest_fallback: Vec<(&LiveItem, (u64, u64))> = Vec::new();
+    for (item, ids) in gone {
+        if let Some(project) = gitlab_item_project(item) {
+            gql_entries.push((item, ids, project));
+        } else {
+            rest_fallback.push((item, ids));
         }
-    }))
-    .await;
-    Ok(answers.into_iter().flatten().collect())
+    }
+
+    if !gql_entries.is_empty() {
+        let state_chunks: Vec<Vec<Option<String>>> =
+            stream::iter(gql_entries.chunks(GITLAB_GRAPHQL_PAGE).map(|chunk| {
+                gitlab_graphql_chunk(
+                    env,
+                    &access,
+                    chunk,
+                    &rate_limited,
+                    &|slice: &[(&LiveItem, (u64, u64), String)]| {
+                        let pairs: Vec<(&str, u64)> = slice
+                            .iter()
+                            .map(|(_, (_, iid), proj)| (proj.as_str(), *iid))
+                            .collect();
+                        gitlab_gone_query(&pairs)
+                    },
+                    &gitlab_gone_states,
+                )
+            }))
+            .buffered(MAX_CONCURRENT_REQUESTS)
+            .collect()
+            .await;
+
+        for ((item, ids, _), state) in gql_entries
+            .into_iter()
+            .zip(state_chunks.into_iter().flatten())
+        {
+            if let Some(state) = state {
+                if let Some(completed) = gitlab_gone(&state, item.section) {
+                    out.insert(item.id.clone(), completed);
+                }
+            } else {
+                rest_fallback.push((item, ids));
+            }
+        }
+    }
+
+    if !rest_fallback.is_empty() && !rate_limited.load(Ordering::Relaxed) {
+        let answers: Vec<Option<(String, CompletionState)>> =
+            stream::iter(rest_fallback.into_iter().map(|(item, (project, iid))| {
+                let rate_limited = &rate_limited;
+                let access = &access;
+                async move {
+                    if rate_limited.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    let req = Request::get(format!(
+                        "{}/projects/{project}/merge_requests/{iid}",
+                        access.api
+                    ))
+                    .header("PRIVATE-TOKEN", access.token.clone());
+                    let mr = match request(env.http, req).await {
+                        Ok(val) => val,
+                        Err(e) => {
+                            if e.kind == LiveErrorKind::RateLimited {
+                                rate_limited.store(true, Ordering::Relaxed);
+                            }
+                            return None;
+                        }
+                    };
+                    let state = mr.get("state").and_then(Value::as_str)?;
+                    gitlab_gone(state, item.section).map(|s| (item.id.clone(), s))
+                }
+            }))
+            .buffered(MAX_CONCURRENT_REQUESTS)
+            .collect()
+            .await;
+        out.extend(answers.into_iter().flatten());
+    }
+
+    Ok(out)
 }
 
 // MARK: Notion, Confluence, Google Drive

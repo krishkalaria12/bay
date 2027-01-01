@@ -48,4 +48,4 @@ Write logic once for macOS, Windows and Linux (the layers are in ARCHITECTURE.md
 
 # Telemetry
 
-- For features and fixes, add consent-gated counters, timings, enums or flags where they measure the behavior. Register fields and their What's Sent disclosure in `crates/core/bay-telemetry/events.json`. Name the metric to watch in the PR. Keep URLs, user text, paths and secrets out of diagnostics.
+- Add a metric only if a dashboard report uses it and it would change a decision. Gate collection on consent and register the metric and its What's Sent disclosure in `crates/core/bay-telemetry/events.json`. Keep URLs, user text, paths and secrets out of diagnostics.

@@ -19,8 +19,6 @@ public struct ContentBlockingError: LocalizedError {
 final class BayContentBlocker {
   static let shared = BayContentBlocker()
 
-  // WebKit rejects a rule list above roughly 150,000 rules; smaller lists also compile faster.
-  private static let rulesPerList = 50_000
   private static let identifierPrefix = "bay-blocker-"
   /// Each group's compiled lists (C3): "ads", "trackers", "cookies", or "all" when the lists came without groups.
   private var ruleLists: [String: [WKContentRuleList]] = [:]
@@ -42,7 +40,9 @@ final class BayContentBlocker {
     guard let url else { return ruleLists.values.flatMap { $0 } }
     guard let host = url.host?.lowercased(), !isPaused(host) else { return [] }
     let off = groupsOff(host)
-    return ruleLists.filter { !off.contains($0.key) }.flatMap { $0.value }
+    return ruleLists.reduce(into: []) { result, group in
+      if !off.contains(group.key) { result.append(contentsOf: group.value) }
+    }
   }
 
   /// The groups each site turns off (C3), as `{ host: [group] }` JSON.
@@ -317,15 +317,14 @@ final class BayContentBlocker {
         finish(.failure(ContentBlockingError("the filter lists couldn't be converted")))
         return
       }
-      let json = String(cString: pointer)
-      bay_string_free(pointer)
-      guard let rules = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any] else {
+      defer { bay_string_free(pointer) }
+      let bytes = UnsafeRawBufferPointer(start: pointer, count: strlen(pointer))
+      guard let rules = ContentRuleChunks(bytes) else {
         finish(.failure(ContentBlockingError("the converted rules couldn't be read")))
         return
       }
-      let chunks = stride(from: 0, to: rules.count, by: rulesPerList).map { Array(rules[$0..<min($0 + rulesPerList, rules.count)]) }
       DispatchQueue.main.async {
-        compileChunks(chunks, index: 0, prefix: prefix, store: store, compiled: []) { result in
+        compileChunks(rules.lists, index: 0, prefix: prefix, store: store, compiled: []) { result in
           if case .success(let compiled) = result {
             UserDefaults.standard.set(compiled.count, forKey: countKey)
             UserDefaults.standard.set(rules.count, forKey: countKey + ".rules")
@@ -336,17 +335,13 @@ final class BayContentBlocker {
     }
   }
 
-  private static func compileChunks(_ chunks: [[Any]], index: Int, prefix: String, store: WKContentRuleListStore, compiled: [WKContentRuleList],
+  private static func compileChunks(_ chunks: [String], index: Int, prefix: String, store: WKContentRuleListStore, compiled: [WKContentRuleList],
                                     completion: @escaping (Result<[WKContentRuleList], Error>) -> Void) {
     guard index < chunks.count else {
       completion(.success(compiled))
       return
     }
-    guard let data = try? JSONSerialization.data(withJSONObject: chunks[index]), let encoded = String(data: data, encoding: .utf8) else {
-      completion(.failure(ContentBlockingError("a rule chunk couldn't be encoded")))
-      return
-    }
-    store.compileContentRuleList(forIdentifier: "\(prefix)\(index)", encodedContentRuleList: encoded) { list, error in
+    store.compileContentRuleList(forIdentifier: "\(prefix)\(index)", encodedContentRuleList: chunks[index]) { list, error in
       if let error {
         completion(.failure(error))
       } else if let list {

@@ -16,13 +16,11 @@ extension BrowserModel {
         recovering.insert(tabId)
       case .recovered:
         recovering.remove(tabId)
-        recordLifecycle(.rendererRecovered, tabId)
         capture(tabId)
       case .stopped:
         stopTranslation(tabId)
         recovering.remove(tabId)
         rendererStopped.insert(tabId)
-        recordLifecycle(.rendererStopped, tabId)
       case .cancelled:
         recovering.remove(tabId)
         rendererStopped.remove(tabId)
@@ -50,12 +48,6 @@ extension BrowserModel {
       }
       if message == "{\"type\":\"readingEntry\"}" {
         if let tab = app.allTabs.first(where: { $0.id == tabId }) { observeReading(tab) }
-        return
-      }
-      if message == "{\"type\":\"scrollCorrected\"}" {
-        if app.allTabs.contains(where: { $0.id == tabId && !$0.private }) {
-          app.telemetry.browserAction(action: .scrollCorrected, nowMs: AppModel.now())
-        }
         return
       }
       if message.hasPrefix("{\"type\":\"reading\"") {
@@ -155,10 +147,7 @@ extension BrowserModel {
     if finished, let view = views[tabId] {
       let contents = strings.t("markdown.contents")
       Task {
-        if (try? await view.runScript(.markdownDocument, args: ["contents": contents])) == "true",
-           views[tabId] === view, !view.isPrivate, !isPrivate(tabId) {
-          app.telemetry.browserAction(action: .markdownOpened, nowMs: AppModel.now())
-        }
+        _ = try? await view.runScript(.markdownDocument, args: ["contents": contents])
       }
       // The site's icon, unless the tab is private: its icon would say what was opened privately.
       if !isPrivate(tabId) { fetchIcon(view, pageUrl: state.url) }

@@ -12,7 +12,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import bay.app.AppModel
 import bay.app.Strings
-import bay.core.BrowserAction
 import bay.core.BrowserSpace
 import bay.core.BrowserTab
 import bay.core.InspectedElement
@@ -64,7 +63,6 @@ data class FindState(
     val wholeWords: Boolean = false,
     val count: Int? = null,
     val index: Int? = null,
-    val reportedMatch: Boolean = false,
 )
 
 /** A card growing into its page: the tab and where its card sat on screen, in pixels. */
@@ -105,7 +103,6 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
                 preview?.let { page ->
                     preview = null
                     page.cancel()
-                    if (!page.parent.private) app.telemetry.browserAction(BrowserAction.PREVIEW_DISMISSED, AppModel.now())
                 }
             }
             // The prompts sheet swiped away (or covered by another): the page's question is cancelled.

@@ -33,6 +33,8 @@ pub enum CosmeticQuery {
     Full,
     /// Site selectors, procedural actions and exceptions. The caller supplies the generic sheet.
     Site,
+    /// Site and generic hiding selectors, without procedural actions or scripts.
+    Hide,
     /// Only the exclusions needed for class and id lookups.
     Exceptions,
 }
@@ -306,7 +308,9 @@ impl CosmeticFilterCache {
                 }
 
                 // Handle remaining rule types from HostnameSpecificRules
-                if let Some(hostname_rules) = hostname_rules_view.get(**hash) {
+                if query != CosmeticQuery::Hide
+                    && let Some(hostname_rules) = hostname_rules_view.get(**hash)
+                {
                     // Process procedural actions
                     if let Some(procedural_actions_rules) = hostname_rules.procedural_action() {
                         for action in procedural_actions_rules.iter() {
@@ -328,7 +332,7 @@ impl CosmeticFilterCache {
                     }
                 }
 
-                if query == CosmeticQuery::Exceptions {
+                if matches!(query, CosmeticQuery::Exceptions | CosmeticQuery::Hide) {
                     continue;
                 }
                 // Process procedural action exceptions
@@ -356,7 +360,8 @@ impl CosmeticFilterCache {
             }
         }
 
-        let hide_selectors = if generichide || query != CosmeticQuery::Full {
+        let include_generic = matches!(query, CosmeticQuery::Full | CosmeticQuery::Hide);
+        let hide_selectors = if generichide || !include_generic {
             specific_hide_selectors
         } else {
             let cosmetic_filters = self.filter_data_context.memory.root().cosmetic_filters();

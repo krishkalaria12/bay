@@ -124,13 +124,13 @@ struct TabViewHeader: View {
 
   /// The pages left half read, and whether Bay remembers the place.
   @ViewBuilder private var reading: some View {
-    let unfinished = app.tabs.filter { browser.readingPercent($0, unfinishedOnly: true) > 0 }
+    let unfinished = browser.readingShares.unfinished
     if !unfinished.isEmpty {
       Section(header: Text(verbatim: strings.t("reading.continue"))) {
-        ForEach(unfinished.sorted { $0.lastVisit > $1.lastVisit }.prefix(3), id: \.id) { tab in
+        ForEach(unfinished, id: \.tab.id) { tab, percent in
           Button { browser.continueReading(tab) } label: {
             Text(verbatim: tab.title.isEmpty ? displayUrl(url: tab.url) : tab.title)
-            Text(verbatim: strings.t("reading.percent", ["percent": "\(browser.readingPercent(tab))"]))
+            Text(verbatim: strings.t("reading.percent", ["percent": "\(percent)"]))
           }
           .accessibilityIdentifier("reading-continue-\(tab.id)")
         }
