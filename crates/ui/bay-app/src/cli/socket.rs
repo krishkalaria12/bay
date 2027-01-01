@@ -347,7 +347,7 @@ fn handle_request(inbound: InboundRequest, cx: &mut App) {
                 endpoint: Some(true),
                 ..Default::default()
             };
-            shell.read(cx).engine.send_call(
+            shell.read(cx).engine.send(
                 endpoint.to(""),
                 Box::new(move |answer| {
                     if inbound.reply.is_closed() {

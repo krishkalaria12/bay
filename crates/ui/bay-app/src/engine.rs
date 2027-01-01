@@ -152,27 +152,8 @@ impl EngineLink {
         }
     }
 
-    /// One engine call, its answer to `reply`.
-    pub fn send(
-        &self,
-        name: &str,
-        profile: &str,
-        args: Value,
-        reply: impl FnOnce(Value) + 'static,
-    ) {
-        call(
-            &self.engine,
-            Call {
-                name: name.to_owned(),
-                profile: profile.to_owned(),
-                args,
-            },
-            Box::new(reply),
-        );
-    }
-
     /// One engine call; `reply` gets its answer as the engine sent it.
-    pub fn send_call(&self, request: Call, reply: Reply) {
+    pub fn send(&self, request: Call, reply: Reply) {
         call(&self.engine, request, reply);
     }
 

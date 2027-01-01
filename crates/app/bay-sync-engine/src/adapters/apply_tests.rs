@@ -19,7 +19,7 @@ struct TestHost {
     store: Mutex<Browser>,
     boosts: Mutex<Map<String, Value>>,
     dir: DataDir,
-    calls: Mutex<Vec<String>>,
+    calls: Mutex<Vec<&'static str>>,
 }
 
 impl TestHost {

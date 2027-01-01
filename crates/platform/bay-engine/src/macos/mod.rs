@@ -625,7 +625,7 @@ impl bay_engine_api::Engine for NativeEngine {
 
     fn send(&self, mut call: bay_engine_api::Call, reply: bay_engine_api::Reply) {
         // Cookies and card numbers: neither the bridge's copy nor these outlive the call.
-        let secret = SECRET_CALLS.contains(&call.name.as_str());
+        let secret = SECRET_CALLS.contains(&call.name);
         // JSON escapes a NUL in a string, so only the name and profile can hold one.
         let mut args = zeroize::Zeroizing::new(call.args.to_string().into_bytes());
         wipe(&mut call.args);

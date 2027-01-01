@@ -1024,7 +1024,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             let (tx, rx) = futures::channel::oneshot::channel();
             let (tx_never, rx_never) = futures::channel::oneshot::channel();
             let engine = &shell.read(cx).engine;
-            engine.send_call(
+            engine.send(
                 PasswordsList {}.to(profile.as_str()),
                 Box::new(move |answer| {
                     let _ = tx.send(answer);
@@ -1973,7 +1973,7 @@ fn engine_call_reply(
     cx: &mut App,
 ) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    shell.read(cx).engine.send_call(
+    shell.read(cx).engine.send(
         service.to(profile),
         Box::new(move |answer| {
             let _ = tx.send(answer);

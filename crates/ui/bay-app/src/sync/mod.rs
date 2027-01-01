@@ -156,7 +156,7 @@ impl Host for AppHost {
             let reply = Box::new(move |value| {
                 let _ = answer.send(value);
             });
-            shell.read(cx).engine.send_call(call, reply);
+            shell.read(cx).engine.send(call, reply);
         });
         if !sent {
             return json!({ "error": "Bay is quitting" });

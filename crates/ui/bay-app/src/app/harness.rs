@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use bay_engine::api::Call;
 use bay_engine::host::AppEvent;
 use gpui::{AppContext, Context};
 
@@ -324,11 +325,7 @@ impl Shell {
                     // An engine call for a test's data: `{"app": "engine", "name": "nn_…", "profile": "", "args": {…}}`;
                     // its answer goes to the log.
                     "engine" => {
-                        let name = command
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_owned();
+                        let name = command.get("name").and_then(|v| v.as_str())?;
                         let profile = command
                             .get("profile")
                             .and_then(|v| v.as_str())
@@ -337,10 +334,14 @@ impl Shell {
                             .get("args")
                             .cloned()
                             .unwrap_or_else(|| serde_json::json!({}));
-                        self.engine
-                            .send(&name.clone(), profile, args, move |answer| {
-                                eprintln!("bay-dev engine {name}: {answer}")
-                            });
+                        let Some(call) = Call::named(name, profile, args) else {
+                            return Some(Err(format!("not an engine call: {name}")));
+                        };
+                        let name = call.name;
+                        self.engine.send(
+                            call,
+                            Box::new(move |answer| eprintln!("bay-dev engine {name}: {answer}")),
+                        );
                         Some(Ok(serde_json::Value::Null))
                     }
                     // A native Swift service: `{"app": "swift", "name": "tidyNames.available",

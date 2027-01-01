@@ -63,7 +63,7 @@ pub trait Service: schema::Sent {
     /// The call for an engine profile ("" the default one).
     fn to(self, profile: impl Into<String>) -> Call {
         Call {
-            name: Self::NAME.to_owned(),
+            name: Self::NAME,
             profile: profile.into(),
             args: self.json().unwrap_or_default(),
         }
@@ -103,10 +103,25 @@ impl Refused {
 /// A service call on its way: its name, the engine profile ("" the default one) and its arguments (a JSON object).
 /// `Service::to` makes one.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Call {
-    pub name: String,
+    pub name: &'static str,
     pub profile: String,
     pub args: Value,
+}
+
+impl Call {
+    /// A call typed by a person, as the dev harness takes them; None when the app has no such call.
+    pub fn named(name: &str, profile: &str, args: Value) -> Option<Self> {
+        let service = calls::SERVICES
+            .iter()
+            .find(|service| service.name == name)?;
+        Some(Self {
+            name: service.name,
+            profile: profile.to_owned(),
+            args,
+        })
+    }
 }
 
 /// An event the engine sends: its topic and payload, whose "profile" is the app's name for the profile.
@@ -174,12 +189,12 @@ pub fn ask<S: Service>(
     );
 }
 
-/// An engine for tests: it records calls, answers each from what it was told for its name (`{"ok": true}` otherwise),
-/// and sends events when told to.
+/// An engine for tests: it records calls, answers each as it was told to (`{"ok": true}` otherwise), and sends events
+/// when told to.
 #[derive(Default)]
 pub struct StandIn {
     pub calls: RefCell<Vec<Call>>,
-    answers: RefCell<HashMap<String, Value>>,
+    answers: RefCell<HashMap<&'static str, Value>>,
     sink: RefCell<Option<Sink>>,
 }
 
@@ -189,8 +204,8 @@ impl StandIn {
     }
 
     /// What the service answers from now on.
-    pub fn answer(&self, name: &str, value: Value) {
-        self.answers.borrow_mut().insert(name.to_owned(), value);
+    pub fn answer<S: Service>(&self, value: Value) {
+        self.answers.borrow_mut().insert(S::NAME, value);
     }
 
     /// The engine sends an event.
@@ -214,7 +229,7 @@ impl Engine for StandIn {
         let answer = self
             .answers
             .borrow()
-            .get(&call.name)
+            .get(call.name)
             .cloned()
             .unwrap_or_else(|| json!({ "ok": true }));
         self.calls.borrow_mut().push(call);
@@ -248,7 +263,7 @@ mod tests {
     #[test]
     fn only_the_apps_services_and_never_a_private_profile_reach_the_engine() {
         let engine = StandIn::new();
-        engine.answer(PrefsGet::NAME, json!({ "value": true, "managed": false }));
+        engine.answer::<PrefsGet>(json!({ "value": true, "managed": false }));
         let name = "x".to_owned();
         let pref = answer(&engine, "", PrefsGet { name }).unwrap();
         assert_eq!(pref.value, true);
@@ -256,9 +271,9 @@ mod tests {
         let refused = answer(&engine, "", PasswordsExport { path }).unwrap_err();
         assert!(refused.contains("not an engine call"), "the glue's own");
         answer(&engine, "incognito:w1", HistoryWatch {}).unwrap_err();
-        let mut list = HistoryWatch {}.to("");
-        list.args = json!([1]);
+        let list = Call::named("nn_history_watch", "", json!([1])).unwrap();
         assert!(refusal(&list).is_some(), "arguments are an object");
+        assert_eq!(Call::named("nn_passwords_export", "", json!({})), None);
         assert_eq!(
             engine.calls.borrow().len(),
             1,
@@ -286,7 +301,7 @@ mod tests {
         }
         .to("work");
         assert_eq!(
-            (call.name.as_str(), call.profile.as_str()),
+            (call.name, call.profile.as_str()),
             ("nn_history_add", "work")
         );
         assert_eq!(

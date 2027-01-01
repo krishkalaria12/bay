@@ -117,6 +117,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use bay_engine_api::calls::HistoryImport;
     use bay_engine_api::{Call, StandIn};
     use bay_state::store::{Effect, HistoryRow};
     use serde_json::{Value, json};
@@ -161,10 +162,7 @@ mod tests {
     #[test]
     fn dispatch_sends_the_stores_requests_and_returns_the_apps() {
         let engine = StandIn::new();
-        engine.answer(
-            "nn_history_import",
-            json!({ "error": "profile not loaded" }),
-        );
+        engine.answer::<HistoryImport>(json!({ "error": "profile not loaded" }));
         let failures = Rc::new(RefCell::new(Vec::new()));
         let seen = failures.clone();
         let left = dispatch(
@@ -188,7 +186,7 @@ mod tests {
                 },
             ],
             Rc::new(move |c: &Call, answer: &Value| {
-                seen.borrow_mut().push((c.name.clone(), answer.clone()))
+                seen.borrow_mut().push((c.name, answer.clone()))
             }),
         );
         assert_eq!(
@@ -197,12 +195,7 @@ mod tests {
                 space_id: "incognito:w".into()
             }]
         );
-        let names: Vec<String> = engine
-            .calls
-            .borrow()
-            .iter()
-            .map(|c| c.name.clone())
-            .collect();
+        let names: Vec<_> = engine.calls.borrow().iter().map(|c| c.name).collect();
         assert_eq!(names, ["nn_history_import"], "an empty delete isn't sent");
         assert_eq!(failures.borrow()[0].0, "nn_history_import");
     }
@@ -225,7 +218,7 @@ mod tests {
         assert!(left.is_empty());
         let calls = engine.calls.borrow();
         assert_eq!(
-            calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            calls.iter().map(|c| c.name).collect::<Vec<_>>(),
             ["nn_history_import", "nn_history_delete_urls"]
         );
         assert_eq!(calls[0].profile, "", "the default space's engine profile");

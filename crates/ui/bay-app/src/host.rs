@@ -30,7 +30,7 @@ impl AppHost for ShellHost {
     }
 
     fn send_engine(&self, call: Call, cx: &App, reply: Reply) {
-        self.0.read(cx).engine.send_call(call, reply);
+        self.0.read(cx).engine.send(call, reply);
     }
 
     fn tab_command(&self, tab: &str, command: &str, cx: &App) {
