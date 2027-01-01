@@ -306,7 +306,7 @@ fn cleanup_never_overrides_age_groups_other_windows_or_splits_for_duplicates() {
         s.hydrate(base.to_session(), false);
         s.tabs = c.tabs.iter().map(|t| (t.id.clone(), t.clone())).collect();
         s.tab_lists =
-            IndexMap::from([(space.clone(), c.tabs.iter().map(|t| t.id.clone()).collect())]);
+            IndexMap::from([(space.clone(), c.tabs.iter().map(|t| t.id.clone()).collect())]).into();
         s.windows[&window].active_tab_ids = IndexMap::from([(space.clone(), "active".to_owned())]);
         s.windows[&other].active_tab_ids = IndexMap::from([(space.clone(), "other".to_owned())]);
         s.groups = c.groups.into_iter().map(|g| (g.id.clone(), g)).collect();

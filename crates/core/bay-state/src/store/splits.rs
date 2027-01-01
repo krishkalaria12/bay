@@ -6,6 +6,7 @@ use indexmap::IndexMap;
 
 use super::groups::{leave_groups, sync_group_order};
 use super::model::TabList;
+use super::tracked_map::TrackedMap;
 use super::{Browser, MAX_SPLIT_PANES};
 use crate::model::{SplitStack, SplitView, Tab};
 
@@ -141,19 +142,24 @@ fn keeping(split: &SplitView, mut keep: impl FnMut(&str) -> bool) -> Option<Spli
 }
 
 /// The splits without these tabs; a split left with one pane goes.
-pub(crate) fn remove_from_splits(splits: &mut IndexMap<String, SplitView>, gone: &HashSet<String>) {
-    splits.retain(|_, split| {
-        if !split.tab_ids.iter().any(|id| gone.contains(id)) {
-            return true;
+pub(crate) fn remove_from_splits(splits: &mut TrackedMap<SplitView>, gone: &HashSet<String>) {
+    if splits.is_empty() || gone.is_empty() {
+        return;
+    }
+    let affected: Vec<String> = splits
+        .iter()
+        .filter(|(_, split)| split.tab_ids.iter().any(|id| gone.contains(id)))
+        .map(|(sid, _)| sid.clone())
+        .collect();
+    for sid in affected {
+        let next = splits
+            .get(&sid)
+            .and_then(|split| keeping(split, |id| !gone.contains(id)));
+        match next {
+            Some(left) => splits.set(sid, left),
+            None => splits.remove_discard(&sid),
         }
-        match keeping(split, |id| !gone.contains(id)) {
-            Some(left) => {
-                *split = left;
-                true
-            }
-            None => false,
-        }
-    });
+    }
 }
 
 /// Saved splits less their broken panes: a tab that's gone, of another space, or already in a split.

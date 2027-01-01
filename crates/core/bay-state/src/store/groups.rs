@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 
 use super::model::{TabList, is_incognito_space, snapshot_tab};
+use super::tracked_map::TrackedMap;
 use super::{Browser, DELETED_GROUP_MS, MAX_CLOSED_GROUPS, NewTab, keep_last};
 use crate::model::{ClosedGroup, ClosedGroupRef, PinnedFolder, Tab, TabGroup};
 use crate::number::JsNumber;
@@ -21,21 +22,48 @@ pub struct GroupPatch {
 }
 
 /// The groups' members, in the list's order.
-pub(crate) fn sync_group_order(groups: &mut IndexMap<String, TabGroup>, list: &TabList) {
+pub(crate) fn sync_group_order(groups: &mut TrackedMap<TabGroup>, list: &TabList) {
     sync_group_order_ids(groups, &list.tab_ids);
 }
 
 /// The groups' members, in `tab_ids`'s order.
-pub(crate) fn sync_group_order_ids(groups: &mut IndexMap<String, TabGroup>, tab_ids: &[String]) {
+pub(crate) fn sync_group_order_ids(groups: &mut TrackedMap<TabGroup>, tab_ids: &[String]) {
     if groups.is_empty() || tab_ids.is_empty() {
         return;
     }
-    let pos: HashMap<&str, usize> = tab_ids
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (id.as_str(), i))
-        .collect();
-    for g in groups.values_mut() {
+    let total_members: usize = groups.values().map(|g| g.tab_ids.len()).sum();
+    if total_members == 0 {
+        return;
+    }
+    // When group members are a small fraction of the list, index only member IDs so the lookup
+    // table stays tiny instead of hashing every ungrouped tab in a 3,000-tab space.
+    let pos: HashMap<&str, usize> = if total_members * 2 < tab_ids.len() {
+        let mut m: HashMap<&str, usize> = HashMap::with_capacity(total_members);
+        for g in groups.values() {
+            for id in &g.tab_ids {
+                m.insert(id.as_str(), usize::MAX);
+            }
+        }
+        for (i, id) in tab_ids.iter().enumerate() {
+            if let Some(slot) = m.get_mut(id.as_str()) {
+                *slot = i;
+            }
+        }
+        m.retain(|_, p| *p != usize::MAX);
+        m
+    } else {
+        tab_ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.as_str(), i))
+            .collect()
+    };
+    if pos.is_empty() {
+        return;
+    }
+    // Scan immutably first so untouched groups are never cloned into the undo log.
+    let mut updates: Vec<(String, Vec<String>)> = Vec::new();
+    for (gid, g) in groups.iter() {
         let mut any_in_list = false;
         let mut all_in_list = true;
         let mut prev_pos: Option<usize> = None;
@@ -61,7 +89,12 @@ pub(crate) fn sync_group_order_ids(groups: &mut IndexMap<String, TabGroup>, tab_
             .collect();
         ordered.sort_unstable_by_key(|(p, _)| *p);
         ordered.dedup_by_key(|(p, _)| *p);
-        g.tab_ids = ordered.into_iter().map(|(_, id)| id).collect();
+        updates.push((gid.clone(), ordered.into_iter().map(|(_, id)| id).collect()));
+    }
+    for (gid, new_ids) in updates {
+        if let Some(g) = groups.get_mut(&gid) {
+            g.tab_ids = new_ids;
+        }
     }
 }
 
@@ -72,6 +105,18 @@ pub(crate) fn order_sections(
     groups: &IndexMap<String, TabGroup>,
     folders: &IndexMap<String, PinnedFolder>,
 ) -> Vec<String> {
+    let mut out = ids.to_vec();
+    order_sections_in_place(&mut out, tabs, groups, folders);
+    out
+}
+
+/// In-place `order_sections` with a zero-allocation fast path when `ids` is already ordered.
+pub(crate) fn order_sections_in_place(
+    ids: &mut [String],
+    tabs: &IndexMap<String, Tab>,
+    groups: &IndexMap<String, TabGroup>,
+    folders: &IndexMap<String, PinnedFolder>,
+) {
     let has_pinned_group = groups.values().any(|g| g.pinned);
     let pinned_group: HashSet<&str> = if has_pinned_group {
         groups
@@ -82,15 +127,63 @@ pub(crate) fn order_sections(
     } else {
         HashSet::new()
     };
-    let rank = |id: &String| match tabs.get(id) {
-        Some(t) if t.pinned => 0,
-        Some(t) if t.is_row() => 1,
-        _ if !pinned_group.is_empty() && pinned_group.contains(id.as_str()) => 2,
-        _ => 3,
+    let rank = |id: &String| -> u8 {
+        match tabs.get(id) {
+            Some(t) if t.pinned => 0,
+            Some(t) if t.is_row() => 1,
+            _ if !pinned_group.is_empty() && pinned_group.contains(id.as_str()) => 2,
+            _ => 3,
+        }
     };
-    let mut out = ids.to_vec();
-    out.sort_by_key(rank);
-    place_folders_owned(out, tabs, folders)
+    let mut already_sorted = true;
+    let mut prev = 0u8;
+    let mut folder_span: Option<(usize, usize)> = None;
+    for (i, id) in ids.iter().enumerate() {
+        let (r, has_folder) = match tabs.get(id) {
+            Some(t) if t.pinned => (0, t.is_row() && t.folder_id.is_some()),
+            Some(t) if t.is_row() => (1, t.folder_id.is_some()),
+            _ if !pinned_group.is_empty() && pinned_group.contains(id.as_str()) => (2, false),
+            _ => (3, false),
+        };
+        if r < prev {
+            already_sorted = false;
+        }
+        prev = r;
+        if has_folder {
+            folder_span = Some(match folder_span {
+                Some((first, _)) => (first, i),
+                None => (i, i),
+            });
+        }
+    }
+    if !already_sorted {
+        ids.sort_by_key(rank);
+        // Recompute folder span after sorting, or pass the whole slice when sorted changed order.
+        if folder_span.is_some() {
+            folder_span = Some((0, ids.len() - 1));
+        }
+    }
+    let Some((first, last)) = folder_span else {
+        return;
+    };
+    if first == last {
+        return;
+    }
+    let slice = &ids[first..=last];
+    match place_folders_order(slice, tabs, folders) {
+        Ok(None) => {}
+        Ok(Some(order)) => {
+            let mut slots: Vec<Option<String>> =
+                ids[first..=last].iter().cloned().map(Some).collect();
+            for (dst, src) in (first..=last).zip(order) {
+                ids[dst] = slots[src].take().expect("valid permutation index");
+            }
+        }
+        Err(()) => {
+            let fixed = place_folders_fallback(slice, tabs, folders);
+            ids[first..=last].clone_from_slice(&fixed);
+        }
+    }
 }
 
 enum FolderSlot {
@@ -245,24 +338,6 @@ fn place_folders_order(
     Ok(Some(order))
 }
 
-fn place_folders_owned(
-    ids: Vec<String>,
-    tabs: &IndexMap<String, Tab>,
-    folders: &IndexMap<String, PinnedFolder>,
-) -> Vec<String> {
-    match place_folders_order(&ids, tabs, folders) {
-        Ok(None) => ids,
-        Ok(Some(order)) => {
-            let mut slots: Vec<Option<String>> = ids.into_iter().map(Some).collect();
-            order
-                .into_iter()
-                .map(|i| slots[i].take().expect("valid permutation index"))
-                .collect()
-        }
-        Err(()) => place_folders_fallback(&ids, tabs, folders),
-    }
-}
-
 /// Keeps each folder's rows together, its own rows free to sit before and after its child folders.
 pub(crate) fn place_folders(
     ids: &[String],
@@ -302,12 +377,26 @@ pub(crate) fn place_block(
 }
 
 /// The tabs leave their groups; a group left empty goes, as does a group made for a link left with one tab.
-pub(crate) fn leave_groups(groups: &mut IndexMap<String, TabGroup>, ids: &HashSet<String>) {
-    groups.retain(|_, g| {
-        let before = g.tab_ids.len();
-        g.tab_ids.retain(|id| !ids.contains(id));
-        g.tab_ids.len() == before || g.tab_ids.len() > usize::from(g.auto_ungroup == Some(true))
-    });
+pub(crate) fn leave_groups(groups: &mut TrackedMap<TabGroup>, ids: &HashSet<String>) {
+    if groups.is_empty() || ids.is_empty() {
+        return;
+    }
+    let affected: Vec<String> = groups
+        .iter()
+        .filter(|(_, g)| g.tab_ids.iter().any(|id| ids.contains(id)))
+        .map(|(gid, _)| gid.clone())
+        .collect();
+    for gid in affected {
+        let drop_group = groups.get(&gid).is_some_and(|g| {
+            let kept = g.tab_ids.iter().filter(|id| !ids.contains(*id)).count();
+            kept <= usize::from(g.auto_ungroup == Some(true))
+        });
+        if drop_group {
+            groups.remove_discard(&gid);
+        } else if let Some(g) = groups.get_mut(&gid) {
+            g.tab_ids.retain(|id| !ids.contains(id));
+        }
+    }
 }
 
 /// The deleted groups that can still be brought back.
@@ -915,7 +1004,9 @@ mod tests {
         let fast = place_folders(&ids, &tabs, &folders);
         let legacy = place_folders_fallback(&ids, &tabs, &folders);
         assert_eq!(fast, legacy);
-        assert_eq!(place_folders_owned(ids.clone(), &tabs, &folders), legacy);
+        let mut in_place = ids.clone();
+        order_sections_in_place(&mut in_place, &tabs, &IndexMap::new(), &folders);
+        assert_eq!(in_place, legacy);
     }
 
     #[test]
@@ -943,7 +1034,7 @@ mod tests {
 
     #[test]
     fn sync_group_order_ids_orders_and_deduplicates_members() {
-        let mut groups: IndexMap<String, TabGroup> = [(
+        let mut groups: TrackedMap<TabGroup> = [(
             "g1".to_owned(),
             serde_json::from_value(json!({
                 "id": "g1",

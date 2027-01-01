@@ -266,12 +266,13 @@ impl Browser {
             group.color.clone_from(&value.color);
             group.pinned = true;
         }
-        normalize_pinned_folders(&mut self.pinned_folders);
-        // The synced order includes empty folders too, so it also defines their sibling order.
         let place: HashMap<&String, usize> =
             order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-        self.pinned_folders
-            .sort_by_key(|id, _| place.get(id).map_or(0, |i| i + 1));
+        self.pinned_folders.mutate_all(|folders| {
+            normalize_pinned_folders(folders);
+            // The synced order includes empty folders too, so it also defines their sibling order.
+            folders.sort_by_key(|id, _| place.get(id).map_or(0, |i| i + 1));
+        });
     }
 
     /// The synced pins in this device's tabs; the new ones' ids (not shown in a window yet: a page loads in the first
