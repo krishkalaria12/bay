@@ -57,7 +57,6 @@ struct WallpaperTuning: View {
   private func choose(_ color: WallpaperColor) {
     picking = nil
     app.dispatch(.wallpaperColor(hue: color.hue, saturation: color.saturation))
-    app.telemetry.browserAction(action: .wallpaperColor, nowMs: AppModel.now())
   }
 
   private func keepGrain() {
@@ -65,7 +64,6 @@ struct WallpaperTuning: View {
     graining = nil
     guard level != app.preferences.wallpaperGrain else { return }
     app.dispatch(.wallpaperGrain(level: level))
-    app.telemetry.browserAction(action: .wallpaperGrain, nowMs: AppModel.now())
   }
 }
 

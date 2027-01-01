@@ -458,14 +458,6 @@ fn pane(
                 && view.shell.read(cx).live(tab_id).is_some_and(|live| {
                     bay_platform::animate_loading_pill(&live.native, color, window)
                 });
-            #[cfg(not(target_os = "macos"))]
-            if !cx.reduce_motion() && !bay_state::store::is_incognito_space(&tab.space_id) {
-                if composited {
-                    crate::diagnostics::hit("hosted_pill_renders");
-                } else {
-                    crate::diagnostics::hit("hosted_pill_fallback_renders");
-                }
-            }
             if !composited {
                 body = body.child(bay_widgets::loading_pill::drawn(color));
             }
@@ -1030,11 +1022,6 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
             &r,
             move |_, _, cx| {
                 update_store(&shell, cx, |b| {
-                    if cfg!(target_os = "linux")
-                        && b.windows.get(&window_id).is_some_and(|w| !w.incognito)
-                    {
-                        crate::diagnostics::hit("new_tab_search_activations");
-                    }
                     b.open_panel(&window_id, "");
                 });
             },

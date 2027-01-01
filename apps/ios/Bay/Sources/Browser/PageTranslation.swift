@@ -38,11 +38,6 @@ final class PageTranslation: ObservableObject {
     return browser.translations[tab] === self && browser.views[tab] === view && browser.navigation[tab]?.url == url
   }
 
-  func record(_ browser: BrowserModel, _ outcome: String) {
-    guard !view.isPrivate, current(browser) else { return }
-    browser.app.telemetry.featureOutcome("translation_rule_result", outcome)
-  }
-
   func restore() {
     Task { _ = try? await view.translate(.restore(id: id)) }
   }
@@ -90,9 +85,7 @@ final class PageTranslation: ObservableObject {
         browser.objectWillChange.send()
         return
       }
-      if rule.excluded { record(browser, "excluded") }
       guard rule.target == target else { browser.stopTranslation(tab); return }
-      record(browser, "unsupported")
     }
     switch availability {
     case .installed: status = .installed
@@ -112,7 +105,6 @@ final class PageTranslation: ObservableObject {
     guard availability == .installed else {
       restore()
       status = availability == .supported ? .download : .unavailable
-      if !reported { record(browser, "unsupported") }
       browser.objectWillChange.send()
       return false
     }
@@ -148,8 +140,6 @@ final class PageTranslation: ObservableObject {
   func applied(_ browser: BrowserModel) {
     guard !reported, current(browser), !Task.isCancelled else { return }
     reported = true
-    if automatic { record(browser, "applied") }
-    if !view.isPrivate { browser.app.telemetry.browserAction(action: .translationApplied, nowMs: AppModel.now()) }
   }
 }
 
@@ -192,9 +182,7 @@ struct TranslationWorker: View {
           guard !Task.isCancelled, page.current(browser) else { return }
           page.restore()
           page.status = .failed
-          if page.automatic {
-            if !page.reported { page.record(browser, "unsupported") }
-          } else if browser.app.activeTabId == page.tab && browser.panel == nil {
+          if !page.automatic && browser.app.activeTabId == page.tab && browser.panel == nil {
             browser.panel = .translation
           }
         }
@@ -279,7 +267,6 @@ struct TranslationPanel: View {
             ActionRow(strings.t("translation.web"), testID: "translation-web") {
               guard page.current(browser), !page.automatic else { return }
               browser.panel = nil
-              browser.app.telemetry.browserAction(action: .translationWeb, nowMs: AppModel.now())
               browser.navigate(page.tab, fallback)
             }
           }
@@ -296,7 +283,6 @@ extension BrowserModel {
   func considerTranslation(_ tab: String, url: String) {
     guard #available(iOS 18, *), let view = views[tab], translations[tab] == nil else { return }
     let rule = app.store.translationPlan(tabId: tab, url: url, source: "", installedTarget: nil)
-    if rule.excluded && !view.isPrivate { app.telemetry.featureOutcome("translation_rule_result", "excluded") }
     guard rule.detect else { return }
     translations[tab] = PageTranslation(view: view, tab: tab, url: url, target: strings.locale, automatic: true)
   }

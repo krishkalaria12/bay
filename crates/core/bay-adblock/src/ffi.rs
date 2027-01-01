@@ -529,11 +529,9 @@ pub unsafe extern "C" fn bay_blocker_discards_response_cookies(
     }
     unsafe {
         with_blocker(blocker, false, |blocker| {
-            let discard = CStr::from_ptr(host)
+            CStr::from_ptr(host)
                 .to_str()
-                .is_ok_and(|host| blocker.discards_response_cookies(host));
-            crate::cookie_metrics::record(discard);
-            discard
+                .is_ok_and(|host| blocker.discards_response_cookies(host))
         })
     }
 }
@@ -583,13 +581,7 @@ pub unsafe extern "C" fn bay_filter_response(
     };
     unsafe {
         with_hop(blocker, hop, std::ptr::null_mut(), |blocker, hop| {
-            let mut requested = false;
-            let result = response(blocker, hop, ip, || {
-                requested = true;
-                borrow(headers(context))
-            });
-            crate::metrics::response(hop.period, requested);
-            result
+            response(blocker, hop, ip, || borrow(headers(context)))
         })
     }
 }

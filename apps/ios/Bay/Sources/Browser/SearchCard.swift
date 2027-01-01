@@ -518,7 +518,6 @@ struct SearchCard: View {
       browser.selectSpace(place.spaceId)
       open(.url(url))
     default:
-      if case .search = row { recordSiteSearch() }
       open(target(for: row))
     }
   }
@@ -549,7 +548,6 @@ struct SearchCard: View {
     }
     guard confirmSpace == nil else { return }
     if let scope = words.scope {
-      recordSiteSearch()
       open(.url(scopedSearchUrl(scope: scope, query: words.text, defaultEngineUrl: browser.engine.url)))
       return
     }
@@ -583,7 +581,6 @@ struct SearchCard: View {
   }
 
   private func run(_ command: AddressCommand) {
-    if !privately { app.telemetry.browserAction(action: .commandRun, nowMs: AppModel.now()) }
     switch command.action {
     case .searchTabs, .searchHistory, .searchSpaces: return fill(command.keyword + " ")
     case .commands: return fill(">")
@@ -605,12 +602,6 @@ struct SearchCard: View {
     case .copyLink: browser.copyLink()
     case .share: browser.share()
     case .searchTabs, .searchHistory, .searchSpaces, .commands, .clearHistory: break
-    }
-  }
-
-  private func recordSiteSearch() {
-    if !privately, words.scope?.engineId == "opensearch", !words.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      app.telemetry.browserAction(action: .siteSearchUsed, nowMs: AppModel.now())
     }
   }
 

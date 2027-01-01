@@ -112,8 +112,8 @@ impl AppHost for ShellHost {
     fn ask_done(&self) -> bool {
         crate::telemetry::ask_done()
     }
-    fn set_sharing(&self, on: bool, source: &'static str, cx: &mut App) {
-        crate::telemetry::set_sharing_from(on, source, cx)
+    fn set_sharing(&self, on: bool, cx: &mut App) {
+        crate::telemetry::set_sharing(on, cx)
     }
     fn import(&self, browser: Option<&str>, cx: &mut App) {
         crate::import::open(browser.map(str::to_owned), cx);

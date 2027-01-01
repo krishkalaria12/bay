@@ -17,8 +17,6 @@ pub struct Hooks {
     pub run_loop_busy: fn(bool),
     /// Queues a redraw after a native or background callback, including one delivered during a GPUI update.
     pub refresh_later: fn(),
-    /// Counts a native UI request missing its originating window.
-    pub picker_without_window: fn(),
     /// Shows a toast with `title` and `message` in browser window `window`.
     pub toast: fn(cx: &mut gpui::App, window: &str, title: &'static str, message: &'static str),
     /// The Settings window's logical name in service requests, and whether a GPUI window is Settings.

@@ -58,10 +58,7 @@ struct SpaceTransfer: View {
     }
     .fileExporter(isPresented: $saving, document: file, contentType: .json, defaultFilename: "Bay Space") { result in
       file = nil
-      switch result {
-      case .success: app.telemetry.browserAction(action: .spaceExport, nowMs: AppModel.now())
-      case .failure: status = "spaceTransfer.error"
-      }
+      if case .failure = result { status = "spaceTransfer.error" }
     }
     .onChange(of: saving) { if !$0 { file = nil } }
   }
@@ -109,7 +106,6 @@ struct SpaceTransfer: View {
               file = PreferencesFile(bytes: Data(p.document.utf8))
             } else if app.store.importSpace(document: p.document, expectedName: p.name, now: AppModel.now()) {
               status = "spaceTransfer.done"
-              app.telemetry.browserAction(action: .spaceImport, nowMs: AppModel.now())
             } else {
               status = "spaceTransfer.error"
             }
@@ -194,19 +190,13 @@ struct SpaceCopySheet: View {
     }
   }
 
-  private func record(_ outcome: String) {
-    if !app.showingPrivate { app.telemetry.featureOutcome("space_copy_result", outcome) }
-  }
-
   private func cancel() {
     guard !busy else { return }
-    if !failed && undo == nil { record("skipped") }
     close()
   }
 
   private func fail() {
     failed = true
-    record("failed")
   }
 
   private func apply() {
@@ -218,7 +208,6 @@ struct SpaceCopySheet: View {
       defer { busy = false }
       if let undo {
         if await Task.detached(operation: { store.undoSpaceCopy(undo: undo, now: now) }).value {
-          record("undone")
           close()
         } else if let updated = await Task.detached(operation: { store.reviewSpaceCopyUndo(undo: undo) }).value {
           self.undo = updated
@@ -229,7 +218,6 @@ struct SpaceCopySheet: View {
         }
       } else if let created = await Task.detached(operation: { store.commitSpaceCopy(preview: preview, now: now) }).value {
         undo = created
-        record("created")
       } else {
         fail()
       }

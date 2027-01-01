@@ -154,10 +154,6 @@ pub fn bar(
         && crate::platform::capabilities::CURRENT.capture_rendering
         && quote_available(&tab.url);
     let engine = b.settings.search_engine().name;
-    let normal = b
-        .windows
-        .get(&tab.window_id)
-        .is_some_and(|window| !window.incognito);
     let row = |open: &str, compact: bool| {
         let label = |title: &'static str| if compact { "" } else { title };
         let mut buttons = Vec::new();
@@ -173,7 +169,7 @@ pub fn bar(
                 let (shell, id, url) = (view.shell.clone(), tab_id.to_owned(), address.url.clone());
                 buttons.push(button.tip(url.clone()).on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    go(&shell, &id, &url, preview, normal, cx);
+                    go(&shell, &id, &url, preview, cx);
                 }));
             }
         }
@@ -265,20 +261,12 @@ pub fn bar(
     )
 }
 
-/// Opens the address the selection is, or peeks at it. A private window (`normal` is false) isn't counted.
-fn go(shell: &Entity<Shell>, tab_id: &str, url: &str, preview: bool, normal: bool, cx: &mut App) {
+/// Opens the address the selection is, or peeks at it.
+fn go(shell: &Entity<Shell>, tab_id: &str, url: &str, preview: bool, cx: &mut App) {
     if !shell.read(cx).store.tabs.contains_key(tab_id) {
         return;
     }
     state(cx).tabs.clear_selection(tab_id);
-    if normal {
-        let action = if preview {
-            "selection_preview"
-        } else {
-            "selection_open"
-        };
-        crate::telemetry::record("browser_action", serde_json::json!({"action": action}));
-    }
     update_store(shell, cx, |b| {
         if preview {
             b.open_peek(tab_id, url, None, None);

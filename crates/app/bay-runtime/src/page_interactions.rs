@@ -1,5 +1,5 @@
 //! Opt-in observers on a desktop page. The renderer keeps DOM and pointer ownership.
-//! Only distances and outcomes cross the bridge, tagged with the originating document.
+//! Only stroke phases and distances cross the bridge, tagged with the originating document.
 use crate::media::MediaState;
 use crate::media::state::auto_pip_at;
 use bay_state::Browser;
@@ -63,15 +63,6 @@ impl Options {
     }
 }
 
-#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ScrollOutcome {
-    Opened,
-    Returned,
-    Dismissed,
-    Denied,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct StrokeMetrics {
     dx: f64,
@@ -92,7 +83,6 @@ pub enum Interaction {
     Move(StrokeMetrics),
     End(StrokeMetrics),
     Cancel,
-    ScrollOutcome(ScrollOutcome),
 }
 
 impl Interaction {
@@ -101,16 +91,13 @@ impl Interaction {
     pub fn decode(data: &serde_json::Value) -> Option<(u64, Self)> {
         let fields = data.as_object()?;
         let epoch = fields.get("epoch")?.as_u64()?;
-        let action = match (fields.get("phase"), fields.get("outcome"), fields.len()) {
-            (None, Some(outcome), 2) if outcome.is_string() => {
-                Self::ScrollOutcome(serde::Deserialize::deserialize(outcome).ok()?)
-            }
-            (Some(phase), None, 2) => match phase.as_str()? {
+        let action = match (fields.get("phase")?.as_str()?, fields.len()) {
+            (phase, 2) => match phase {
                 "start" => Self::Start,
                 "cancel" => Self::Cancel,
                 _ => return None,
             },
-            (Some(phase), None, 6) => {
+            (phase, 6) => {
                 let metrics = StrokeMetrics {
                     dx: fields.get("dx")?.as_f64()?,
                     left: fields.get("left")?.as_f64()?,
@@ -120,7 +107,7 @@ impl Interaction {
                 if !valid_metrics(metrics.dx, metrics.left, metrics.right, metrics.vertical) {
                     return None;
                 }
-                match phase.as_str()? {
+                match phase {
                     "move" => Self::Move(metrics),
                     "end" => Self::End(metrics),
                     _ => return None,
@@ -247,11 +234,8 @@ mod tests {
         for bad in [
             stroke,
             json!({"epoch":7,"phase":"unknown"}),
-            json!({"epoch":7,"phase":"cancel","outcome":"opened"}),
             json!({"epoch":7,"phase":"start","dx":0}),
             json!({"epoch":7,"phase":"end","dx":-95}),
-            json!({"epoch":7,"outcome":"unknown"}),
-            json!({"epoch":7,"outcome":{"opened":null}}),
             json!({"epoch":7.5,"phase":"start"}),
         ] {
             assert!(Interaction::decode(&bad).is_none(), "{bad}");
@@ -264,11 +248,5 @@ mod tests {
             Interaction::decode(&json!({"epoch":7,"phase":"cancel"})),
             Some((7, Cancel))
         ));
-        for outcome in ["opened", "returned", "dismissed", "denied"] {
-            assert!(matches!(
-                Interaction::decode(&json!({"epoch":7,"outcome":outcome})),
-                Some((7, ScrollOutcome(_)))
-            ));
-        }
     }
 }
