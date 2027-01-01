@@ -127,6 +127,16 @@ Inside the package Windows knows Bay by the package's app ID
   the package's private AppData and removes with it. Windows only keeps new
   files private and lets a package change ones already in AppData, so sharing
   the installer's `User Data` would let both copies open one profile at once.
+  The launcher and Chromium child processes use the directory selected by
+  `chrome_elf`, including when handing a URL to a running instance.
+
+Before uploading the MSIX artifact, the Windows workflow installs the signed
+sideload copy on a clean runner. It starts Bay from its registered app ID,
+opens a loopback page through the package alias, waits for the page to report
+two visible animation frames and checks the renderer profile. To repeat the
+check in a clean Windows test account after installing the sideload copy, run
+`powershell -File scripts/windows/smoke-msix.ps1 -PackageName <Package/Identity/Name>`
+with Python on PATH. Leave `BAY_DATA_DIR` unset and quit Bay first.
 
 Still limited, as for any packaged desktop app without the restricted
 `unvirtualizedResources` capability (which needs Microsoft's approval): web
