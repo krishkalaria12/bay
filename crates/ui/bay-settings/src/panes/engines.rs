@@ -342,9 +342,9 @@ pub(super) fn streaming(
     };
     let automatic = automatic(&host, cx);
     let about = if automatic {
-        "Netflix, Disney+ and others protect their video in a way only WebKit plays."
+        "MUBI, Netflix and other streaming sites open in WebKit for FairPlay."
     } else {
-        "Netflix, Disney+ and others need WebKit for their video. Used in Automatic mode."
+        "Used in Automatic mode for sites like MUBI and Netflix."
     };
     let fallback = pop_up(
         &host,
@@ -372,7 +372,9 @@ pub(super) fn streaming(
                 row(
                     roles,
                     Setting::ProtectedVideoFallback,
-                    Some("WebKit can usually play what Chromium can’t."),
+                    Some(
+                        "Applies when protected playback stalls in Chromium. Your site and tab choices take priority.",
+                    ),
                     Some(fallback),
                 ),
             ],

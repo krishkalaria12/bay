@@ -32,7 +32,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "Bay counts tabs opened, Space switches, splits, Peeks, Little Bay windows, Easels and folders created during each period. It counts use of the command bar, Library, Live Folders, Boosts, plugins, mods, translation, Picture in Picture and screenshots, plus times you enable sync or confirm Bay as default. It counts failed reads, failed or refused saves, password import and edit failures, failed imports, extension installs and translations, and plugin or browser processes that fail. It also counts commands sent to Bay by its command line tool and by coding agents.",
+      "line": "Bay counts tabs opened, Space switches, splits, Peeks, Little Bay windows, Easels and folders created during each period. It counts use of the command bar, Library, Live Folders, Boosts, plugins, mods, translation, Picture in Picture and screenshots, plus times you enable sync or confirm Bay as default. It counts failed reads, failed or refused saves, password import and edit failures, failed imports, extension installs and translations, and plugin or browser processes that fail. It counts protected video stalls and moves to WebKit without recording site or video details. It also counts commands sent to Bay by its command line tool and by coding agents.",
       "fields": {
         "period_minutes": "number",
         "session_saves_failed": "number",
@@ -56,6 +56,8 @@
         "mods_applied": "number",
         "translate_opened": "number",
         "pip_shown": "number",
+        "protected_video_stalls": "number",
+        "protected_video_webkit_moves": "number",
         "screenshots_taken": "number",
         "engine_process_gone": "number",
         "folders_created": "number",

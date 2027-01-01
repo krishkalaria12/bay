@@ -91,9 +91,9 @@ pub fn offer(
         let tab = tab_id.to_owned();
         move |_: &mut gpui::App| super::answer_offer(&tab, answer)
     };
-    let body = Question::new(format!("Play {host} in WebKit?"), look)
+    let body = Question::new(format!("Try {host} in WebKit?"), look)
         .icon(icon_tile(&look.roles, "play.rectangle"))
-        .message("This site’s protected video doesn’t play in Chromium.")
+        .message("Protected video couldn’t start in Chromium. WebKit can play it if the site supports FairPlay.")
         .lead(Some(
             prompt::answer(
                 "engine-offer-never",
@@ -174,7 +174,7 @@ pub fn protected_media(
     );
     let why = if streaming {
         format!(
-            "{} plays with Safari’s engine, which has the DRM it needs.",
+            "{} opens in WebKit so it can use FairPlay for protected video.",
             host.trim_start_matches("www.")
         )
     } else {
@@ -186,7 +186,6 @@ pub fn protected_media(
     } else {
         "WebKit"
     };
-    let why = format!("{why} Here, that means:");
     let mut body = div()
         .flex()
         .flex_col()
@@ -200,7 +199,7 @@ pub fn protected_media(
         (
             "webkit-sign-in",
             "person.crop.circle",
-            "You sign in here once",
+            "You may need to sign in again",
         ),
         (
             "webkit-extensions",
@@ -221,6 +220,42 @@ pub fn protected_media(
             }),
     )
     .into_any_element()
+}
+
+/// Some players give up at a capability check, before any media starts. Keep recovery
+/// available on demand without showing a prompt or navigating on that evidence alone.
+pub fn playback_help(
+    shell: &gpui::Entity<Shell>,
+    r: &Roles,
+    tab_id: &str,
+    cx: &gpui::App,
+) -> Option<AnyElement> {
+    let s = shell.read(cx);
+    if !s.page_facts(tab_id).protected_video_refused || s.store.tab_engine_str(tab_id) != CHROMIUM {
+        return None;
+    }
+    let switch = s.store.engine_switch_for(tab_id).is_some();
+    let (shell, tab) = (shell.clone(), tab_id.to_owned());
+    let title = if switch {
+        "Try Video in WebKit"
+    } else {
+        "Check Widevine in Settings"
+    };
+    Some(
+        MenuRow::new("site-protected-video", title, r)
+            .icon("play.rectangle")
+            .under("Chromium declined a protected video format")
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                crate::site::close(&tab, cx);
+                if switch {
+                    super::reopen_in(&tab, WEBKIT);
+                } else {
+                    crate::settings_host::open(&shell, Some("widevine"), None, cx);
+                }
+            })
+            .into_any_element(),
+    )
 }
 
 /// The engine and site's rule, with the same choices as a tab's menu (SiteControls.tsx EngineRow).

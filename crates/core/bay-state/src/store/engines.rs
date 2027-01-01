@@ -1,5 +1,5 @@
 //! Which engine a tab's page runs in, Chromium or WebKit (store/engines.ts, lib/siteDomain.ts). Chromium is Bay's
-//! engine; it has no Widevine, so streaming sites open in WebKit, whose FairPlay plays them. The person can change
+//! default engine. Known streaming sites can open in WebKit for FairPlay. The person can change
 //! that: a mode for the whole browser, a default engine, rules for single sites and a pick on any tab. A page's links
 //! stay on its engine; a typed address leaves for its own site's engine. A build without WebKit, or one where Bay
 //! switched it off, keeps every page in Chromium (`Browser::set_webkit_on`).
@@ -13,8 +13,9 @@ pub const CHROMIUM: &str = "chromium";
 pub const WEBKIT: &str = "webkit";
 
 /// Sites whose video is DRM-protected, subdomains included.
-pub const PROTECTED_VIDEO_SITES: [&str; 14] = [
+pub const PROTECTED_VIDEO_SITES: [&str; 15] = [
     "netflix.com",
+    "mubi.com",
     "disneyplus.com",
     "max.com",
     "hbomax.com",
@@ -393,6 +394,10 @@ impl Browser {
         if let Some(single) = self.settings.single_engine() {
             return single;
         }
+        // Session restore drops the last page's engine, but keeps the person's per-site tab pick.
+        if let Some(pick) = tab_pick(t, address) {
+            return pick;
+        }
         let opener = t.opener_id.as_ref().and_then(|o| self.tabs.get(o));
         if let Some(engine) = opener
             .filter(|o| !o.url.is_empty() || o.navigation.is_some())
@@ -423,7 +428,7 @@ impl Browser {
             .map_or(CHROMIUM, |t| self.engine_of_str(t, 0))
     }
 
-    /// The tab's engine now: its page's, else its adopted page's, the mode's, its opener's, then its address's.
+    /// The tab's engine now: its page's, else its adopted page's, the mode's, its pick, its opener's, then its address's.
     pub fn tab_engine(&self, tab_id: &str) -> String {
         self.tab_engine_str(tab_id).to_owned()
     }
@@ -460,7 +465,7 @@ impl Browser {
             }
             .to_owned();
         }
-        tab_pick(t, url).unwrap_or_else(|| rules.engine_for_url(url))
+        tab_pick(t, url).map_or_else(|| rules.engine_for_url(url), str::to_owned)
     }
 
     /// An address the person typed: its site's choice (the tab's pick while it stays on the site), else the default.
@@ -473,7 +478,7 @@ impl Browser {
         } else {
             None
         };
-        pick.unwrap_or_else(|| self.engine_for_url(url))
+        pick.map_or_else(|| self.engine_for_url(url), str::to_owned)
     }
 
     /// The engine a tab's icon is marked with: a web page in the engine other pages don't open in.
@@ -589,7 +594,9 @@ fn page_address(t: &Tab) -> &str {
 }
 
 /// The engine the person picked for the tab with Reopen in…, while the tab stays on that site.
-pub fn tab_pick(t: &Tab, url: &str) -> Option<String> {
+pub fn tab_pick<'a>(t: &'a Tab, url: &str) -> Option<&'a str> {
     let pick = t.engine_pick.as_ref()?;
-    (Some(&pick.site) == site_domain_of(url).as_ref()).then(|| pick.engine.clone())
+    let engine = pick.engine.as_str();
+    (matches!(engine, CHROMIUM | WEBKIT) && Some(&pick.site) == site_domain_of(url).as_ref())
+        .then_some(engine)
 }

@@ -89,6 +89,23 @@ fn little_bay_only_hands_off_the_live_page_within_a_profile() {
 }
 
 #[test]
+fn protected_video_hints_and_offers_end_with_the_document() {
+    let mut b = browser();
+    let url = "https://example.com/";
+    let (_, tab) = window(&mut b, url);
+    let mut pages = Pages::default();
+    let nav = |loading| event("navigation", json!({"url":url,"isLoading":loading}));
+    pages.apply(&mut b, &tab, nav(false), false);
+    pages.facts_mut(&tab).protected_video_refused = true;
+    pages.facts_mut(&tab).engine_offer = Some("example.com".into());
+    pages.apply(&mut b, &tab, nav(false), false);
+    assert!(pages.facts(&tab).protected_video_refused);
+    pages.apply(&mut b, &tab, nav(true), false);
+    assert!(!pages.facts(&tab).protected_video_refused);
+    assert!(pages.facts(&tab).engine_offer.is_none());
+}
+
+#[test]
 fn forbidden_recovery_tracks_only_the_current_chromium_document() {
     let mut b = browser();
     b.set_webkit_on(true);

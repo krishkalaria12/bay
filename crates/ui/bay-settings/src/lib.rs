@@ -11,7 +11,7 @@ mod panes;
 mod search;
 
 use bay_runtime::settings_nav::{Found, Nav, Page, SECTIONS, Setting, moved};
-use bay_runtime::settings_panes::awake_sites;
+use bay_runtime::settings_panes::{awake_sites, widevine::Widevine};
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_widgets::text_input::{TextChanged, TextInput, TextSubmitted};
@@ -30,9 +30,6 @@ pub use crate::search::bind_keys;
 pub use panes::{kit, named_icon, restore_app_icon};
 
 const SIDEBAR_WIDTH: f32 = 220.;
-/// Widevine's component id (@bay/chromium WIDEVINE_COMPONENT_ID).
-const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
-
 const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
@@ -63,9 +60,9 @@ pub struct SettingsWindow {
     /// A space's icon picker, open under its Icon row.
     pub icon_grid: Option<(String, gpui::AnyView)>,
     pub space_reorder: bay_runtime::settings_panes::reorder::Reorder,
-    /// Advanced's web engine rows: Chromium's version, and Widevine's (None until asked; Some(None) when absent).
+    /// Advanced's web engine rows.
     pub chromium_version: Option<String>,
-    pub widevine: Option<Option<String>>,
+    pub widevine: Option<Widevine>,
     asked_engine: bool,
     /// What Privacy, Passwords, Autofill and Extensions read from the engine, and their sheet.
     pub data: panes::data::PaneData,
@@ -625,9 +622,13 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Advanced shown: the engine's version, and whether Widevine is in (it can't play protected video without).
+    /// Refresh the component snapshot each time Advanced is opened.
     fn ask_engine(&mut self, cx: &mut Context<Self>) {
-        if self.nav.pane != "advanced" || self.asked_engine {
+        if self.nav.pane != "advanced" {
+            self.asked_engine = false;
+            return;
+        }
+        if self.asked_engine {
             return;
         }
         self.asked_engine = true;
@@ -643,26 +644,13 @@ impl SettingsWindow {
                 cx.notify();
             });
         });
-        let this = cx.entity().downgrade();
-        let (tx, rx) = futures::channel::oneshot::channel::<Option<serde_json::Value>>();
-        bay_platform::about::components(move |list| {
-            let _ = tx.send(list);
-        });
-        cx.spawn(async move |_, cx| {
-            let list = rx.await.ok().flatten();
-            let version = list.as_ref().and_then(|l| l.as_array()).and_then(|l| {
-                l.iter()
-                    .find(|c| c.get("id").and_then(|v| v.as_str()) == Some(WIDEVINE))
-                    .and_then(|c| c.get("version").and_then(|v| v.as_str()))
-                    .filter(|v| *v != "0.0.0.0")
-                    .map(str::to_owned)
-            });
-            let _ = this.update(cx, |this, cx| {
-                this.widevine = Some(version);
+        let view = cx.weak_entity();
+        bay_platform::answer(cx, bay_platform::about::components, move |list, cx| {
+            let _ = view.update(cx, |view, cx| {
+                view.widevine = Some(Widevine::read(list.as_ref()));
                 cx.notify();
             });
-        })
-        .detach();
+        });
     }
 
     /// A space's Clear… (ClearDataDialog over Settings).

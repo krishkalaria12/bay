@@ -49,6 +49,7 @@ fn every_former_pane_leads_somewhere_that_took_it_in() {
         ("liveFolders", "liveFolders"),
         ("links", "links"),
         ("engines", "advanced"),
+        ("widevine", "advanced"),
         ("passwords", "passwords"),
         ("autofill", "autofill"),
         ("privacy", "privacy"),
@@ -65,6 +66,8 @@ fn every_former_pane_leads_somewhere_that_took_it_in() {
     }
     assert_eq!(moved("sync"), Some(Setting::SyncFolder));
     assert_eq!(moved("engines"), Some(Setting::EngineMode));
+    assert_eq!(moved("widevine"), Some(Setting::Widevine));
+    assert_eq!(first("widevine"), Found::Setting(Setting::Widevine));
 }
 
 #[test]

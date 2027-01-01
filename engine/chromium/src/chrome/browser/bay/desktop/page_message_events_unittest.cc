@@ -104,6 +104,32 @@ TEST_F(PageMessageEventsTest, FiltersSelectionAndOtherMainFrameMessages) {
   EXPECT_EQ(events_.size(), 3u);
 }
 
+TEST_F(PageMessageEventsTest, EmbeddedPlayersOnlyExposeManualHelp) {
+  auto* child = Child();
+  Post("drm", R"({"status":"unsupported"})", child);
+  Post("drm", R"({"status":"clear"})", child);
+  EXPECT_TRUE(events_.empty());
+  Post("drm", R"({"status":"stalled"})", child);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(*events_[0].second.FindDict("data")->FindString("status"),
+            "unsupported");
+}
+
+TEST_F(PageMessageEventsTest, ProtectedMediaOnlyForwardsKnownStatus) {
+  Post("drm", R"({"status":"anything"})");
+  EXPECT_TRUE(events_.empty());
+  Post("drm", R"({"status":"unsupported","extra":"ignored"})");
+  Post("drm", R"({"status":"stalled"})");
+  Post("drm", R"({"status":"clear"})");
+  ASSERT_EQ(events_.size(), 3u);
+  EXPECT_EQ(events_[0].first, "onPageMessage");
+  EXPECT_EQ(*events_[0].second.FindString("kind"), "drm");
+  const auto* data = events_[0].second.FindDict("data");
+  ASSERT_TRUE(data);
+  EXPECT_EQ(data->size(), 1u);
+  EXPECT_EQ(*data->FindString("status"), "unsupported");
+}
+
 TEST_F(PageMessageEventsTest, SubframesCannotSetTopPageSelectionOrCaptureState) {
   auto* child = Child();
   Post("capture", R"({"state":"save"})", child);

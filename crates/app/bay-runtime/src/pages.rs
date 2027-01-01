@@ -100,6 +100,8 @@ pub struct PageFacts {
     pub back_to_new_tab: bool,
     /// A link moved the tab to its site's engine: Back reopens this page (its engine, its address) in that one.
     pub engine_back: Option<(String, String)>,
+    /// A rejected configuration gives Site Controls a manual recovery option, even before play().
+    pub protected_video_refused: bool,
     /// "Play <host> in WebKit?": the page's protected video stalled in Chromium.
     pub engine_offer: Option<String>,
 }
@@ -815,6 +817,8 @@ impl Pages {
         }
         if new_load {
             facts.network_sign_in = NetworkSignIn::None;
+            facts.protected_video_refused = false;
+            facts.engine_offer = None;
         }
         if !n.is_loading
             && n.network_authentication

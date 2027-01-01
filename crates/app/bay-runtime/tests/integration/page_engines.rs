@@ -387,6 +387,18 @@ fn a_link_to_a_streaming_site_moves_there_and_not_back_and_forth() {
 }
 
 #[test]
+fn a_streaming_site_redirect_respects_reopen_in_chromium() {
+    let mut s = setup(json!({}));
+    let id = s.open("https://mubi.com/", "chromium");
+    s.b.keep_engine_pick(&id, "chromium", "mubi.com");
+    let mut moves = PageEngines::default();
+    moves.navigated(&s.b, &id, 1, "chromium", "https://mubi.com/", false);
+    let next = moves.navigated(&s.b, &id, 1, "chromium", "https://www.mubi.com/films", true);
+    assert_eq!(next.follow, None);
+    assert_eq!(moves.protected_video(&s.b, &id), ProtectedVideo::Explain);
+}
+
+#[test]
 fn a_moved_page_gets_its_storage_and_scroll_back_in_the_new_engine_only() {
     let mut s = setup(json!({}));
     let id = s.first();
@@ -433,17 +445,36 @@ fn stalled_protected_video_moves_asks_or_stays() {
     for settings in [
         json!({ "protectedVideoFallback": "stay" }),
         json!({ "engineMode": "chromium" }),
-        json!({ "defaultEngine": "webkit" }),
         json!({ "siteEngines": { "example.com": "chromium" } }),
     ] {
-        assert_eq!(stalled(settings), ProtectedVideo::Nothing);
+        assert_eq!(stalled(settings), ProtectedVideo::Explain);
     }
-    let s = setup(json!({}));
+    assert_eq!(
+        stalled(json!({"defaultEngine":"webkit"})),
+        ProtectedVideo::Nothing
+    );
+    let mut s = setup(json!({}));
     let id = s.first();
     let mut moves = PageEngines::default();
-    moves.video_moving(&id);
+    s.b.set_webkit_on(false);
+    assert_eq!(moves.protected_video(&s.b, &id), ProtectedVideo::Explain);
+    s.b.set_webkit_on(true);
+    s.b.keep_engine_pick(&id, "chromium", "example.com");
+    moves.reopened(&id, "chromium", "example.com");
+    assert_eq!(moves.protected_video(&s.b, &id), ProtectedVideo::Explain);
+    moves.navigated(&s.b, &id, 1, "chromium", "https://elsewhere.test/", false);
+    assert_eq!(moves.protected_video(&s.b, &id), site());
+    assert!(moves.video_moving(&id));
+    assert!(!moves.video_moving(&id));
     assert_eq!(moves.protected_video(&s.b, &id), ProtectedVideo::Nothing);
-    moves.video_moved(&id, "https://example.com", true);
+    assert!(moves.allow_video_move(&s.b, &id, false));
+    s.set("protectedVideoFallback", json!("ask"));
+    assert!(!moves.allow_video_move(&s.b, &id, false));
+    assert!(moves.allow_video_move(&s.b, &id, true));
+    s.set("protectedVideoFallback", json!("stay"));
+    assert!(!moves.allow_video_move(&s.b, &id, true));
+    s.set("protectedVideoFallback", json!("move"));
+    moves.video_finished(&id, "https://example.com", false);
     assert_eq!(moves.protected_video(&s.b, &id), site());
     assert_eq!(
         moves

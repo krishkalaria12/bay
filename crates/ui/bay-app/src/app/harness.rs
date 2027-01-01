@@ -459,6 +459,7 @@ impl Shell {
                         Some(Ok(serde_json::json!({
                             "engineBack": facts.engine_back,
                             "engineOffer": facts.engine_offer,
+                            "protectedVideoRefused": facts.protected_video_refused,
                         })))
                     }
                     // A tear-off's private picture and pager state, without system input.

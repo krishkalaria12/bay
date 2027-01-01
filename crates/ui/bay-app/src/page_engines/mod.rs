@@ -131,6 +131,7 @@ async fn run(shell: &Entity<Shell>, job: Job, cx: &mut AsyncApp) {
             {
                 shell.update(cx, |s, cx| {
                     s.store.keep_engine_pick(&tab, &engine, &site);
+                    state(cx).engines.reopened(&tab, &engine, &site);
                     s.changed(cx);
                 });
             }
@@ -150,6 +151,9 @@ async fn run(shell: &Entity<Shell>, job: Job, cx: &mut AsyncApp) {
             }
         }
         Job::Offer(tab, answer) => {
+            if !shell.update(cx, |s, _| s.page_facts(&tab).engine_offer.is_some()) {
+                return;
+            }
             let site = cx.update(|cx| {
                 let mut st = cx.remove_global::<EngineState>();
                 let site = st
@@ -163,7 +167,9 @@ async fn run(shell: &Entity<Shell>, job: Job, cx: &mut AsyncApp) {
                 cx.notify();
             });
             match (answer, site) {
-                (OfferAnswer::Open, Some(site)) => move_for_video(shell, &tab, &site, cx).await,
+                (OfferAnswer::Open, Some(site)) => {
+                    move_for_video(shell, &tab, &site, true, cx).await
+                }
                 (OfferAnswer::Never, _) => {
                     send(Job::AlwaysOpenIn(tab, CHROMIUM.to_owned()));
                 }
@@ -322,11 +328,8 @@ pub fn page_event(
     event: &PageEvent,
     cx: &mut Context<Shell>,
 ) {
-    if !cx.has_global::<EngineState>() {
-        return;
-    }
     match name {
-        "navigation" => {
+        "navigation" if cx.has_global::<EngineState>() => {
             let PageEvent::Navigation(nav) = event else {
                 return;
             };
@@ -383,25 +386,70 @@ pub fn page_event(
                 .detach();
             }
         }
-        "pageMessage" if payload.get("kind").and_then(Value::as_str) == Some("drm") => {
-            match state(cx).engines.protected_video(&shell.store, tab_id) {
-                ProtectedVideo::Nothing => {}
-                ProtectedVideo::Offer(host) => {
-                    shell.page_facts_mut(tab_id).engine_offer = Some(host);
-                    cx.notify();
-                }
-                ProtectedVideo::Move { site } => {
-                    let tab = tab_id.to_owned();
-                    cx.spawn(async move |this, cx| {
-                        if let Some(shell) = this.upgrade() {
-                            move_for_video(&shell, &tab, &site, cx).await;
-                        }
-                    })
-                    .detach();
-                }
-            }
+        "pageMessage" if payload["kind"] == "drm" => {
+            protected_video(shell, tab_id, &payload["data"], cx)
         }
         _ => {}
+    }
+}
+
+/// The page may test several configurations before picking one. A probe only changes Site
+/// Controls. Windows and Linux receive the same status even though they have no WebKit host.
+fn protected_video(shell: &mut Shell, tab_id: &str, data: &Value, cx: &mut Context<Shell>) {
+    if shell.store.tab_engine(tab_id) != CHROMIUM {
+        return;
+    }
+    let stalled = match data["status"].as_str() {
+        Some("clear") => {
+            let facts = shell.page_facts_mut(tab_id);
+            facts.protected_video_refused = false;
+            facts.engine_offer = None;
+            return cx.notify();
+        }
+        Some("unsupported") => false,
+        Some("stalled") => true,
+        _ => return,
+    };
+    shell.page_facts_mut(tab_id).protected_video_refused = true;
+    cx.notify();
+    if !stalled {
+        return;
+    }
+    if shell.nonprivate_tab(tab_id).is_some() {
+        crate::diagnostics::hit("protected_video_stalls");
+    }
+    let action = cx
+        .try_global::<EngineState>()
+        .map_or(ProtectedVideo::Explain, |state| {
+            state.engines.protected_video(&shell.store, tab_id)
+        });
+    match action {
+        ProtectedVideo::Nothing => {}
+        ProtectedVideo::Explain => {
+            let Some(tab) = shell.store.tabs.get(tab_id) else {
+                return;
+            };
+            if shell.store.active_tab_id(&tab.window_id, None).as_deref() != Some(tab_id) {
+                return;
+            }
+            let owner = cx.entity();
+            let toast = Toast::new("play.rectangle", "Protected video couldn’t start")
+                .message("Check Widevine or try a browser this site supports.")
+                .action("Settings", move |cx| {
+                    crate::settings_host::open(&owner, Some("widevine"), None, cx)
+                });
+            show(cx, &tab.window_id, toast);
+        }
+        ProtectedVideo::Offer(host) => shell.page_facts_mut(tab_id).engine_offer = Some(host),
+        ProtectedVideo::Move { site } => {
+            let tab = tab_id.to_owned();
+            cx.spawn(async move |this, cx| {
+                if let Some(shell) = this.upgrade() {
+                    move_for_video(&shell, &tab, &site, false, cx).await;
+                }
+            })
+            .detach();
+        }
     }
 }
 
@@ -485,6 +533,17 @@ async fn open_page_in(
     ask: bool,
     cx: &mut AsyncApp,
 ) -> bool {
+    open_page_in_if(shell, tab_id, engine, ask, |_, _| true, cx).await
+}
+
+async fn open_page_in_if(
+    shell: &Entity<Shell>,
+    tab_id: &str,
+    engine: &str,
+    ask: bool,
+    wanted: impl Fn(&Shell, &App) -> bool,
+    cx: &mut AsyncApp,
+) -> bool {
     let url = match shell.update(cx, |s, _| engines::opening(&s.store, tab_id, engine)) {
         engines::Opening::No => return false,
         engines::Opening::There => return true,
@@ -493,9 +552,10 @@ async fn open_page_in(
     if ask && !may_leave(shell, tab_id, engines::leaving_question(engine, false), cx).await {
         return false;
     }
-    let still =
-        |s: &Shell| s.store.tabs.contains_key(tab_id) && s.store.shown_address(tab_id) == url;
-    if !shell.update(cx, |s, _| still(s)) {
+    let still = |s: &Shell, cx: &App| {
+        s.store.tabs.contains_key(tab_id) && s.store.shown_address(tab_id) == url && wanted(s, cx)
+    };
+    if !shell.update(cx, |s, cx| still(s, cx)) {
         return false;
     }
     if shell.update(cx, |s, _| s.store.tab_engine(tab_id) == engine) {
@@ -503,7 +563,7 @@ async fn open_page_in(
     }
     carry_page(shell, tab_id, engine, cx).await;
     shell.update(cx, |s, cx| {
-        if !still(s) {
+        if !still(s, cx) {
             return false;
         }
         s.store.move_to_engine(tab_id, engine, &url);
@@ -682,14 +742,45 @@ async fn move_shown_tabs(shell: &Entity<Shell>, moves: Vec<(String, String)>, cx
 
 /// A Chromium page's protected video couldn't play: it opens in WebKit, said in a toast; turned down, the site isn't
 /// asked about again this run.
-async fn move_for_video(shell: &Entity<Shell>, tab_id: &str, site: &str, cx: &mut AsyncApp) {
-    cx.update(|cx| state(cx).engines.video_moving(tab_id));
-    let moved = open_page_in(shell, tab_id, WEBKIT, true, cx).await;
-    cx.update(|cx| state(cx).engines.video_moved(tab_id, site, moved));
+async fn move_for_video(
+    shell: &Entity<Shell>,
+    tab_id: &str,
+    site: &str,
+    accepted: bool,
+    cx: &mut AsyncApp,
+) {
+    let Some(document) = shell.update(cx, |s, _| s.live(tab_id).map(|live| live.document_stamp()))
+    else {
+        return;
+    };
+    let still_stalled = |s: &Shell, cx: &App| {
+        s.live(tab_id)
+            .is_some_and(|live| live.document_stamp() == document)
+            && s.page_facts(tab_id).protected_video_refused
+            && site_of(s.store.shown_address(tab_id)).as_deref() == Some(site)
+            && cx
+                .global::<EngineState>()
+                .engines
+                .allow_video_move(&s.store, tab_id, accepted)
+    };
+    if !shell.update(cx, |s, cx| {
+        still_stalled(s, cx) && state(cx).engines.video_moving(tab_id)
+    }) {
+        return;
+    }
+    let moved = open_page_in_if(shell, tab_id, WEBKIT, true, still_stalled, cx).await;
+    shell.update(cx, |s, cx| {
+        // A recovered player or a new document isn't a declined move.
+        let declined = !moved && still_stalled(s, cx);
+        state(cx).engines.video_finished(tab_id, site, declined);
+    });
     if !moved {
         return;
     }
     let window = shell.update(cx, |s, _| {
+        if s.nonprivate_tab(tab_id).is_some() {
+            crate::diagnostics::hit("protected_video_webkit_moves");
+        }
         s.store.tabs.get(tab_id).map(|t| t.window_id.clone())
     });
     if let Some(window) = window {
@@ -697,10 +788,7 @@ async fn move_for_video(shell: &Entity<Shell>, tab_id: &str, site: &str, cx: &mu
             "play.rectangle",
             "Opened in Safari’s engine for protected media",
         )
-        .message(format!(
-            "{} plays here. You may need to sign in once.",
-            engines::host_label(site)
-        ));
+        .message("Try playing the video again. You may need to sign in.");
         cx.update(|cx| show(cx, &window, toast));
     }
 }
@@ -752,7 +840,7 @@ pub fn dev(command: &Value, shell: &mut Shell, cx: &mut Context<Shell>) {
                 tab,
                 token,
                 "pageMessage",
-                &json!({ "kind": "drm" }),
+                &json!({ "kind": "drm", "data": { "status": "stalled" } }),
                 &PageEvent::Other,
                 cx,
             )

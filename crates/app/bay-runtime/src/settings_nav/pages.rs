@@ -217,7 +217,7 @@ pub const PAGES: [Page; 21] = [
         "advanced",
         "streaming",
         "Streaming sites",
-        "engine webkit safari netflix disney prime video hulu max spotify apple tv drm protected media fairplay widevine",
+        "engine webkit safari mubi netflix disney prime video hulu max spotify apple tv drm protected media fairplay widevine",
     ),
 ];
 
@@ -230,7 +230,7 @@ impl Page {
     pub fn of(id: &str) -> Self {
         let id = match id {
             "sync" => "spaces",
-            "engines" => "advanced",
+            "engines" | "widevine" => "advanced",
             id => id,
         };
         Self::all()
@@ -288,6 +288,7 @@ pub fn moved(pane: &str) -> Option<Setting> {
     match pane {
         "sync" => Some(Setting::SyncFolder),
         "engines" => Some(Setting::EngineMode),
+        "widevine" => Some(Setting::Widevine),
         _ => None,
     }
 }

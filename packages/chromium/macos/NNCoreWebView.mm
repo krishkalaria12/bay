@@ -1551,8 +1551,14 @@ const char kPageReportsKey = 0;
     if (url.length && [url isEqualToString:Text(dict, @"url", 8192)])
       [self emit:@"httpForbidden" payload:@{@"url" : url}];
   } else if ([kind isEqualToString:@"drm"] && dict) {
-    // Protected video Chromium can't play (page_script.js › Protected video): the app offers WebKit.
-    [self emit:@"pageMessage" payload:@{@"kind" : @"drm", @"data" : @{@"keySystem" : Text(dict, @"keySystem", 64) ?: @"", @"main" : @(main)}}];
+    // A subframe's player must never move the whole tab to another engine.
+    NSString *status = Text(dict, @"status", 16);
+    if (!main) {
+      if (![status isEqualToString:@"stalled"]) return;
+      status = @"unsupported";
+    }
+    if ([@[ @"unsupported", @"stalled", @"clear" ] containsObject:status ?: @""])
+      [self emit:@"pageMessage" payload:@{@"kind" : kind, @"data" : @{@"status" : status}}];
   } else if ([kind isEqualToString:@"media"] && dict) {
     NSString *mediaFrame = Text(dict, @"frame", 64);
     if (!mediaFrame) return;
