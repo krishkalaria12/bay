@@ -105,6 +105,7 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
             );
             diagnostics::add("cleanup_batches_complete", result.automatic_complete as u64);
         }
+        SlowCalendarRead => hit("calendar_reads_over_50ms"),
         DownloadsRestored => {
             telemetry::record("browser_action", json!({"action":"downloads_restored"}))
         }

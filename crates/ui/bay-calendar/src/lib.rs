@@ -63,6 +63,8 @@ pub struct Calendar {
     pub calendars: Vec<SystemCalendar>,
     pub events: Vec<CalendarEvent>,
     pub loading: bool,
+    /// Coalesce refreshes during a slow read without overlapping EventKit calls.
+    read_again: bool,
     /// The meeting whose alert shows (useMeetingAlert).
     pub alert: Option<CalendarEvent>,
     hidden: Vec<String>,
@@ -180,34 +182,25 @@ fn access_now() -> Access {
     }
 }
 
-/// Reads the calendar (readCalendar): the fixture, or the Mac's calendars and today's and the next day and a half's
-/// events in the shown ones. Without access it holds nothing.
-fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
-    cal.hidden = hidden.to_vec();
-    cal.loading = false;
-    if fixture_mode() {
+/// The worker returns owned values only. EventKit objects stay on the native side.
+fn read(
+    access: Access,
+    launched_at: f64,
+    hidden: &[String],
+    now: f64,
+) -> (Vec<SystemCalendar>, Vec<CalendarEvent>) {
+    if access == Access::Fixture {
         let text = data_dir().and_then(|d| d.read(meetings::FIXTURE_DOC).ok().flatten());
-        let (calendars, events) = meetings::fixture(text.as_deref(), cal.launched_at);
+        let (calendars, mut events) = meetings::fixture(text.as_deref(), launched_at);
         let ids = meetings::visible_calendars(&calendars, hidden);
-        cal.events = events
-            .into_iter()
-            .filter(|e| ids.contains(&e.calendar_id))
-            .collect();
-        cal.calendars = calendars;
-        cal.access = Access::Fixture;
-        return;
+        events.retain(|e| ids.contains(&e.calendar_id));
+        return (calendars, events);
     }
-    cal.access = access_now();
-    if cal.access != Access::Full {
-        cal.calendars.clear();
-        cal.events.clear();
-        return;
-    }
-    cal.calendars = system_calendar::calendars()
+    let calendars: Vec<SystemCalendar> = system_calendar::calendars()
         .into_iter()
         .filter_map(|c| serde_json::from_value(c).ok())
         .collect();
-    let ids = meetings::visible_calendars(&cal.calendars, hidden);
+    let ids = meetings::visible_calendars(&calendars, hidden);
     let mut events: Vec<CalendarEvent> = if ids.is_empty() {
         Vec::new()
     } else {
@@ -220,17 +213,95 @@ fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
         .unwrap_or_default()
     };
     events.sort_by(|a, b| a.start.total_cmp(&b.start));
-    cal.events = events;
+    (calendars, events)
+}
+
+fn start_read(cal: &mut Calendar, now: f64, cx: &mut App) {
+    let access = access_now();
+    cal.access = access;
+    cal.next_refresh = f64::INFINITY;
+    if !access.connected() {
+        cal.calendars.clear();
+        cal.events.clear();
+        cal.alert = None;
+        cal.next_check = 0.;
+        return;
+    }
+    if cal.loading {
+        cal.read_again = true;
+        return;
+    }
+    cal.loading = true;
+    cal.hidden = with_settings(|s| s.hidden_calendar_ids.clone());
+    let hidden = cal.hidden.clone();
+    let launched_at = cal.launched_at;
+    let period = bay_host::host(cx).sharing_period();
+    let fetch = cx.background_executor().spawn(async move {
+        let start = std::time::Instant::now();
+        let data = read(access, launched_at, &hidden, now);
+        (data, start.elapsed())
+    });
+    cx.spawn(async move |cx| {
+        let ((calendars, events), elapsed) = fetch.await;
+        cx.update(|cx| {
+            CALENDAR.with_borrow_mut(|cal| {
+                cal.loading = false;
+                let again = std::mem::take(&mut cal.read_again);
+                // Never publish an answer for revoked access or a superseded selection.
+                if again
+                    || cal.next_refresh.is_finite()
+                    || access_now() != access
+                    || cal.access != access
+                    || with_settings(|s| s.hidden_calendar_ids != cal.hidden)
+                {
+                    cal.next_refresh = 0.;
+                } else {
+                    cal.calendars = calendars;
+                    cal.events = events;
+                    cal.next_refresh = now + REFRESH_EVERY_MS;
+                }
+                // Re-evaluate alerts, Join Meeting and badges with the current clock.
+                cal.next_check = 0.;
+            });
+            let host = bay_host::host(cx);
+            host.kick_tick();
+            if access == Access::Full && elapsed.as_millis() >= 50 {
+                host.finished(period, bay_host::FeatureOutcome::SlowCalendarRead);
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 /// Reads the calendar now (refreshCalendar): the preview's Refresh.
 fn refresh(now: f64, cx: &mut App) {
     CALENDAR.with_borrow_mut(|cal| {
-        cal.loading = cal.access.connected();
         cal.next_refresh = now;
     });
     bay_host::host(cx).kick_tick();
     cx.refresh_windows();
+}
+
+/// Settings uses the same snapshot as the preview. A grant from System
+/// Settings can arrive while the disconnected calendar has no scheduled read.
+pub fn settings_calendars(cx: &App) -> (bool, Vec<serde_json::Value>) {
+    let access = access_now();
+    CALENDAR.with_borrow_mut(|cal| {
+        if access != cal.access {
+            cal.next_refresh = 0.;
+            bay_host::host(cx).kick_tick();
+        }
+        let calendars = if access.connected() && access == cal.access {
+            cal.calendars
+                .iter()
+                .filter_map(|c| serde_json::to_value(c).ok())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        (access == Access::Fixture, calendars)
+    })
 }
 
 pub fn next_due() -> Option<f64> {
@@ -297,15 +368,7 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
             }
         }
         if now >= cal.next_refresh {
-            let hidden = with_settings(|s| s.hidden_calendar_ids.clone());
-            read(cal, &hidden, now);
-            // Every five minutes only while connected; connecting reads it at once.
-            cal.next_refresh = if cal.access.connected() {
-                now + REFRESH_EVERY_MS
-            } else {
-                f64::INFINITY
-            };
-            cal.alert = meetings::alert_event(&cal.events, now, doc.as_deref());
+            start_read(cal, now, cx);
             redraw = true;
         }
         if now >= cal.next_sweep {

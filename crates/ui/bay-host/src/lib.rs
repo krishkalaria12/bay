@@ -54,6 +54,7 @@ pub enum FeatureOutcome {
     PreferencesExported,
     DownloadsCleared,
     DownloadsRestored,
+    SlowCalendarRead,
     ArchiveRestored(bay_runtime::cleanup::Restored),
     DownloadAction(DownloadPlace),
     /// The tour of the window, and whether it was seen to its end.

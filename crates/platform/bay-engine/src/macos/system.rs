@@ -1,5 +1,5 @@
 //! What the app reads from macOS beyond the windows (src/macos/system.mm): Calendar access, the calendars and their
-//! events (packages/desktop/macos/Calendar.swift), and the app's icon (settings/panes/app_icon.rs). Main thread only.
+//! events (packages/desktop/macos/Calendar.swift), and the app's icon (settings/panes/app_icon.rs). Calendar reads may run on a worker.
 
 use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -91,7 +91,7 @@ fn owned_text(raw: *mut c_char) -> Option<String> {
 
 /// The calendars, each `{id, title, color, account, owned}`; none without full access.
 pub fn calendars() -> Vec<serde_json::Value> {
-    // SAFETY: main thread.
+    // SAFETY: the worker returns owned JSON and keeps no pointers into Rust.
     owned_text(unsafe { bay_system_calendars() })
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default()
@@ -101,12 +101,12 @@ pub fn calendars() -> Vec<serde_json::Value> {
 /// (Calendar.swift's events); none without full access. It never asks for access.
 pub fn calendar_events(start: f64, end: f64, ids: &[String]) -> String {
     let ids = c(&serde_json::json!(ids).to_string());
-    // SAFETY: main thread; the string lives through the call.
+    // SAFETY: the worker borrows the string only during the call.
     owned_text(unsafe { bay_system_calendar_events(start, end, ids.as_ptr()) })
         .unwrap_or_else(|| "[]".to_owned())
 }
 
-/// Whether the calendar changed since the last ask (EKEventStoreChanged, watched once events were read).
+/// Whether the calendar changed since the last ask (EKEventStoreChanged, watched once calendars were read).
 pub fn calendar_changed() -> bool {
     // SAFETY: reads and clears a flag.
     unsafe { bay_system_calendar_changed() }
