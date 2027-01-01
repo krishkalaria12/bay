@@ -89,7 +89,7 @@ pub use settings::{
     EngineInput, SYNCED_SETTINGS, SettingDescriptor, normalize_awake_site, site_from_input,
 };
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
-pub use sidebar::{Entry, SidebarEntries, StripEntry};
+pub use sidebar::{Entry, FolderLayoutIndex, SidebarEntries, StripEntry};
 pub use sidebar_undo::{ActiveChange, Change, SidebarEdit};
 pub use space_copy::SpaceCopyUndo;
 pub use spaces::{

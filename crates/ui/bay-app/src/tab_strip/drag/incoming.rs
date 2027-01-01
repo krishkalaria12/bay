@@ -47,12 +47,39 @@ pub fn pointer(
 ) {
     let x = f64::from(f32::from(event.position.x));
     let y = f64::from(f32::from(event.position.y));
-    let now = crate::motion::now();
     let b = &view.shell.read(cx).store;
     let top = b
         .windows
         .get(&view.id)
         .is_some_and(|w| w.tab_layout.as_deref().or(b.settings.str("tabLayout")) == Some("top"));
+    let allowed = top && drag.window_id != view.id && (0. ..=66.).contains(&y) && x >= 78.;
+    let now = crate::motion::now();
+    if !allowed {
+        let reduced = cx.reduce_motion();
+        let changed = RUNS.with_borrow_mut(|runs| {
+            let Some(s) = runs.get_mut(&view.id) else {
+                return false;
+            };
+            let mut changed = s.target.take().is_some();
+            s.drag = None;
+            for tween in s.gaps.values_mut() {
+                if reduced {
+                    if tween.to != 0. || tween.value(now) != 0. {
+                        *tween = Tween::still(0.);
+                        changed = true;
+                    }
+                } else if tween.to != 0. {
+                    tween.to(0., 0.12, CURVE, now, 0.);
+                    changed = true;
+                }
+            }
+            changed
+        });
+        if changed {
+            cx.notify();
+        }
+        return;
+    }
     let ids = drag.source.tab_ids(b);
     RUNS.with_borrow_mut(|runs| {
         let s = runs.entry(view.id.clone()).or_default();
@@ -79,8 +106,7 @@ pub fn pointer(
         let index =
             bay_runtime::tab_strip::drag::incoming_index(&geometry, x, y).unwrap_or(row.len());
         let entry = row.get(index).or_else(|| row.last());
-        let allowed = top && drag.window_id != view.id && (0. ..=66.).contains(&y) && x >= 78.;
-        let target = allowed.then(|| Target {
+        let target = Some(Target {
             key: entry.map_or_else(|| "tail:empty".into(), |entry| entry.item.key.clone()),
             after: entry.is_some() && index == row.len(),
             before: row.get(index).and_then(|e| e.item.ids.first()).cloned(),
@@ -222,6 +248,9 @@ pub fn external(
             routes.remove(&view.id)
         }
     });
+    if old.is_none() && target.is_none() {
+        return;
+    }
     let shell = view.shell.clone();
     let drag = drag.clone();
     let modifiers = event.modifiers;
