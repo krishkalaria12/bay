@@ -34,20 +34,21 @@
 #include <optional>
 #include <set>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
-#include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "bay/core/nn_telemetry.h"
+#include "chrome/browser/bay/nn_recent_pages.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/history/history_utils.h"
 #include "chrome/browser/bay/nn_engine.h"
@@ -232,12 +233,6 @@ struct Page {
   std::vector<base::Time> visits;
 };
 
-// One page of the history, with its visits newest first.
-struct Entry {
-  history::URLRow row;
-  std::vector<base::Time> visits;
-};
-
 // Reads the pages seen since a time, newest first, on the history thread.
 // HistoryService::QueryHistory gives the same visits but reads the page and
 // the annotations of every one, which takes several times as long.
@@ -246,60 +241,36 @@ class RecentPagesTask : public history::HistoryDBTask {
   RecentPagesTask(std::optional<base::Time> since,
                   size_t max_urls,
                   size_t max_visits,
-                  base::OnceCallback<void(std::vector<Entry>)> done)
-      : max_urls_(max_urls), max_visits_(max_visits), done_(std::move(done)) {
-    options_.duplicate_policy = history::QueryOptions::KEEP_ALL_DUPLICATES;
-    options_.max_count = 0;
-    if (since) {
-      options_.begin_time = *since;
-    }
-  }
+                  base::OnceCallback<void(std::vector<RecentPage>)> done)
+      : since_(since.value_or(base::Time())),
+        max_urls_(max_urls),
+        max_visits_(max_visits),
+        done_(std::move(done)) {}
 
   bool RunOnDBThread(history::HistoryBackend*,
                      history::HistoryDatabase* db) override {
-    history::VisitVector visits;
-    db->GetVisibleVisitsInRange(options_, &visits);
-    // Visits come newest first: a page's first one orders it.
-    std::vector<history::URLID> ids;
-    std::vector<std::vector<base::Time>> times;
-    std::unordered_map<history::URLID, size_t> index;
-    for (const history::VisitRow& visit : visits) {
-      auto it = index.find(visit.url_id);
-      if (it == index.end()) {
-        if (ids.size() >= max_urls_) {
-          continue;
-        }
-        it = index.emplace(visit.url_id, ids.size()).first;
-        ids.push_back(visit.url_id);
-        times.emplace_back();
-      }
-      std::vector<base::Time>& page_times = times[it->second];
-      if (page_times.size() < max_visits_) {
-        page_times.push_back(visit.visit_time);
-      }
-    }
-    base::flat_map<history::URLID, history::URLRow> rows;
-    db->GetURLRows(ids, &rows);
-    entries_.reserve(ids.size());
-    for (size_t i = 0; i < ids.size(); ++i) {
-      auto row = rows.find(ids[i]);
-      if (row != rows.end() && row->second.url().is_valid()) {
-        entries_.push_back({std::move(row->second), std::move(times[i])});
-      }
-    }
+    const auto start = base::TimeTicks::Now();
+    entries_ = ReadRecentPages(*db, since_, max_urls_, max_visits_);
+    elapsed_ = base::TimeTicks::Now() - start;
     return true;
   }
 
   void DoneRunOnMainThread() override {
+    EngineMetrics().Count(ticket_, &EngineTotals::history_queries);
+    EngineMetrics().Count(ticket_, &EngineTotals::history_query_us,
+                          base::saturated_cast<uint32_t>(elapsed_.InMicroseconds()));
     std::move(done_).Run(std::move(entries_));
   }
 
  private:
-  history::QueryOptions options_;
+  const uint64_t ticket_ = EngineMetrics().Ticket(
+      base::Time::Now().InMillisecondsSinceUnixEpoch());
+  base::TimeDelta elapsed_;
+  base::Time since_;
   size_t max_urls_;
   size_t max_visits_;
-  std::vector<Entry> entries_;
-  base::OnceCallback<void(std::vector<Entry>)> done_;
+  std::vector<RecentPage> entries_;
+  base::OnceCallback<void(std::vector<RecentPage>)> done_;
 };
 
 // Reads the visits each page already has, on the history thread, and keeps
@@ -391,9 +362,9 @@ NN_ENGINE_CALL(nn_history_query) {
       std::make_unique<bay::RecentPagesTask>(
           since, max_urls, max_visits,
           base::BindOnce(
-              [](Reply reply, std::vector<bay::Entry> entries) {
+              [](Reply reply, std::vector<bay::RecentPage> entries) {
                 base::ListValue list;
-                for (const bay::Entry& entry : entries) {
+                for (const bay::RecentPage& entry : entries) {
                   base::ListValue visits;
                   for (auto t = entry.visits.rbegin();
                        t != entry.visits.rend(); ++t) {

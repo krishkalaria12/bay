@@ -18,6 +18,17 @@ TEST(EngineTelemetryTest, OnlyCountsEventsInTheCurrentPeriod) {
   EXPECT_EQ(metrics.Take(1).process_gone, 0u);
 }
 
+TEST(EngineTelemetryTest, AccumulatedQueryTimeSaturatesAndRespectsConsent) {
+  EngineTelemetry metrics;
+  metrics.SetPeriod(1, 100);
+  metrics.Count(1, &EngineTotals::history_query_us, 42);
+  metrics.Count(1, &EngineTotals::history_query_us, UINT32_MAX);
+  EXPECT_EQ(metrics.Take(1).history_query_us, UINT32_MAX);
+  metrics.SetPeriod(2, 200);
+  metrics.Count(1, &EngineTotals::history_query_us, 42);
+  EXPECT_EQ(metrics.Take(2).history_query_us, 0u);
+}
+
 TEST(EngineTelemetryTest, LateRepliesCannotCrossAnOptOut) {
   EngineTelemetry metrics;
   metrics.SetPeriod(1, 100);
