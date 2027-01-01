@@ -1,7 +1,7 @@
 //! What can be done with a download, wherever it's listed: the quick panel, the Library's page and its sidebar offer
 //! the same actions and run them here.
 
-use bay_host::{FeatureOutcome, HostExt, Toast};
+use bay_host::{HostExt, Toast};
 use bay_platform::files::{FileAction, file_action};
 use bay_runtime::downloads::is_finished;
 use bay_runtime::palette_menu::{PaletteAction, download_actions};
@@ -101,23 +101,7 @@ pub fn file(action: FileAction, path: &str, cx: &mut App, done: Done) {
 }
 
 /// Runs one of `offered`'s actions, and tells `done` how it went.
-pub fn run(
-    host: &Host,
-    window_id: &str,
-    d: &Download,
-    choice: &str,
-    place: Place,
-    cx: &mut App,
-    done: Done,
-) {
-    let private = host
-        .store(cx)
-        .windows
-        .get(window_id)
-        .is_none_or(|w| w.incognito);
-    if !private {
-        host.finished(host.sharing_period(), FeatureOutcome::DownloadAction(place));
-    }
+pub fn run(host: &Host, window_id: &str, d: &Download, choice: &str, cx: &mut App, done: Done) {
     match choice {
         "pause" | "resume" | "cancel" => return command(host, d, choice, cx, done),
         "open" => return file(FileAction::Open, &d.path, cx, done),
@@ -159,16 +143,9 @@ pub fn toast_failure(host: &Host, window_id: &str) -> Done {
 }
 
 /// `run` from a list.
-pub fn run_in_list(
-    host: &Host,
-    window_id: &str,
-    d: &Download,
-    choice: &str,
-    place: Place,
-    cx: &mut App,
-) {
+pub fn run_in_list(host: &Host, window_id: &str, d: &Download, choice: &str, cx: &mut App) {
     let done = toast_failure(host, window_id);
-    run(host, window_id, d, choice, place, cx, done);
+    run(host, window_id, d, choice, cx, done);
 }
 
 /// The actions as the system's menu, over the window.
@@ -193,7 +170,7 @@ pub fn show_menu(host: &Host, window_id: &str, d: &Download, place: Place, cx: &
         };
         match choice {
             Some("all") => show_all(host, w, cx),
-            Some(choice) => run_in_list(host, w, &d, choice, place, cx),
+            Some(choice) => run_in_list(host, w, &d, choice, cx),
             None => {}
         }
     });

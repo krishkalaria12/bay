@@ -137,17 +137,13 @@ pub(super) fn start(off: bool) {
         .ok_or_else(|| "The plugin data folder isn’t available".to_owned())
         .and_then(|dir| dir.read(rules::DOC).map_err(|e| e.to_string()))
         .and_then(|text| ModPrefs::read(text.as_deref()));
-    let damaged = STATE.with_borrow_mut(|s| {
+    STATE.with_borrow_mut(|s| {
         s.halted = off;
         match read {
             Ok(prefs) => s.prefs = prefs,
             Err(error) => s.damaged = Some(format!("Couldn’t read {}: {error}", rules::DOC)),
         }
-        s.damaged.is_some()
     });
-    if damaged {
-        count("mods_recovered");
-    }
 }
 
 pub(super) fn enabled_in_prefs(id: &str) -> bool {
@@ -159,7 +155,6 @@ pub(super) fn refresh() {
     let manifests = manifests();
     let paths = root().zip(approvals());
     let mut installed = BTreeMap::new();
-    let mut failed = false;
     for manifest in &manifests {
         let id = &manifest.id;
         let checked = paths
@@ -180,13 +175,6 @@ pub(super) fn refresh() {
             Ok(_) if halted() => (Status::Off, Some(MODS_HALTED)),
             Ok(_) => (Status::Running, None),
         };
-        failed |= on
-            && status == Status::Failed
-            && MODEL.with_borrow(|m| {
-                m.entries
-                    .iter()
-                    .any(|e| e.manifest.id == *id && e.status != Status::Failed)
-            });
         MODEL.with_borrow_mut(|m| {
             super::set_entry(m, id, Some(status), Some(error.map(str::to_owned)));
         });
@@ -218,9 +206,6 @@ pub(super) fn refresh() {
         cancel_quietly();
     }
     update();
-    if failed {
-        count("mods_recovered");
-    }
 }
 
 /// The mods' own kill switch: the other plugins go on running, and the choices are kept.
@@ -491,19 +476,6 @@ pub(super) fn begin(prepared: Prepared, cx: &mut App) {
         });
     });
     update();
-    count("mods_previewed");
-    let conflicts =
-        STATE.with_borrow(|s| {
-            s.draft.as_ref().is_some_and(|draft| {
-                let id = &draft.prepared.manifest().id;
-                draft.resolved.choices.values().any(|c| {
-                    !c.overridden.is_empty() && (c.source == *id || c.overridden.contains(id))
-                })
-            })
-        });
-    if conflicts {
-        count("mods_conflicts_shown");
-    }
     host.open_settings(Some("plugins"), None, cx);
     cx.refresh_windows();
 }
@@ -546,7 +518,6 @@ fn cancel_quietly() -> bool {
 /// Forgets the draft: its window goes back at once, and nothing was installed.
 pub fn cancel(cx: &mut App) {
     if cancel_quietly() {
-        count("mods_cancelled");
         cx.refresh_windows();
     }
 }
@@ -669,7 +640,6 @@ pub fn reset(cx: &mut App) {
         s.damaged = None;
         s.undo = undo;
     });
-    count("mods_reset");
     reload(cx);
 }
 
@@ -678,11 +648,6 @@ pub(super) fn forget(id: &str) {
     if let Err(error) = save(|prefs| prefs.forget(id)) {
         eprintln!("bay: mod {id} stays in the order: {error}");
     }
-}
-
-/// Settings showed someone that one of their mods is overridden.
-pub fn conflict_shown() {
-    count("mods_conflicts_shown");
 }
 
 // MARK: Harness

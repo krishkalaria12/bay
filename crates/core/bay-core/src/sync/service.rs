@@ -133,7 +133,6 @@ struct Inner {
 #[derive(uniffi::Object)]
 pub struct PhoneSync {
     store: Arc<BrowserStore>,
-    telemetry: std::sync::OnceLock<Arc<crate::telemetry::PhoneTelemetry>>,
     reading: std::sync::OnceLock<Arc<crate::reading::ReadingProgress>>,
     http: Arc<dyn HttpClient>,
     secrets: Arc<dyn SecretStore>,
@@ -170,16 +169,9 @@ fn new_device_id() -> String {
 struct StoreForSync(
     Arc<BrowserStore>,
     Option<Arc<crate::reading::ReadingProgress>>,
-    Option<Arc<crate::telemetry::PhoneTelemetry>>,
 );
 
 impl StoreAccess for StoreForSync {
-    fn skipped(&self, kind: &'static str, count: usize) {
-        if let Some(telemetry) = &self.2 {
-            telemetry.sync_records_skipped(kind, count, now());
-        }
-    }
-
     fn reading_percent(&self, tab: &str, url: &str) -> i32 {
         self.1
             .as_ref()
@@ -250,7 +242,6 @@ impl PhoneSync {
         };
         Arc::new(Self {
             store,
-            telemetry: Default::default(),
             reading: Default::default(),
             http,
             secrets,
@@ -272,12 +263,7 @@ impl PhoneSync {
         })
     }
 
-    pub fn attach_reading(
-        &self,
-        reading: Arc<crate::reading::ReadingProgress>,
-        telemetry: Arc<crate::telemetry::PhoneTelemetry>,
-    ) {
-        let _ = self.telemetry.set(telemetry);
+    pub fn attach_reading(&self, reading: Arc<crate::reading::ReadingProgress>) {
         let _ = self.reading.set(reading);
     }
 
@@ -513,9 +499,6 @@ impl PhoneSync {
             inner.status = SyncStatus::Failed;
         }
         drop(saved);
-        if let Ok(written) = result {
-            self.record_bytes(written);
-        }
         self.notify();
     }
 
@@ -574,7 +557,7 @@ impl PhoneSync {
         {
             return Err("Already joined".into());
         }
-        let written = saved
+        saved
             .start(doc.clone())
             .map_err(|error| error.to_string())?;
         if let Err(error) = self.secrets.write(KEY.into(), base64(&entropy)) {
@@ -590,20 +573,12 @@ impl PhoneSync {
         inner.status = SyncStatus::Waiting;
         drop(inner);
         drop(saved);
-        self.record_bytes(written);
         self.notify();
         Ok(())
     }
 
-    fn record_bytes(&self, written: u64) {
-        if let Some(telemetry) = self.telemetry.get() {
-            telemetry.sync_state_bytes(written, now());
-        }
-    }
-
     fn deps(&self, keys: &Arc<SyncKeys>, store: Arc<dyn StoreAccess>) -> CycleDeps {
         let saved = self.saved.clone();
-        let telemetry = self.telemetry.get().cloned();
         let inner = self.inner.clone();
         let generation = keys.clone();
         CycleDeps {
@@ -621,13 +596,10 @@ impl PhoneSync {
                     .ok_or("Sync has ended")?
                     .doc
                     .types;
-                let written = saved
+                saved
                     .save(doc, turn, types)
                     .map_err(|error| error.to_string())?;
                 drop(saved);
-                if let Some(telemetry) = &telemetry {
-                    telemetry.sync_state_bytes(written, now());
-                }
                 Ok(())
             }),
             new_sync_id: Arc::new(new_device_id),
@@ -664,7 +636,6 @@ impl PhoneSync {
             Arc::new(StoreForSync(
                 self.store.clone(),
                 self.reading.get().cloned(),
-                self.telemetry.get().cloned(),
             )),
         );
         if let Ok(result) =

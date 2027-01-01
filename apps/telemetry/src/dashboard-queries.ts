@@ -7,6 +7,7 @@ const measured = `
   WHERE e.event IN ('app_launched','perf_summary') AND ${recent}
     AND p.type IN ('integer','real')
     AND (p.key GLOB '*_ms' OR p.key GLOB '*_mb' OR p.key GLOB '*_pct'
+      OR p.key IN ('blocker_panics_caught','plugin_panics_caught')
       OR p.key GLOB 'frame_*' OR p.key GLOB 'journey_*' OR p.key GLOB 'stall_*')`;
 const incidents = (event: "$exception" | "app_freeze") => `
   WITH grouped AS (
@@ -86,7 +87,9 @@ export const queries = {
     SELECT p.key AS setting,p.value AS choice,count(*) AS installs FROM latest,json_each(latest.props) p
     WHERE p.key GLOB 'setting_*' GROUP BY p.key,p.value ORDER BY p.key,installs DESC LIMIT 250`,
   usage: `SELECT field,channel,app_version,os,sum(total) AS actions,sum(installs) AS install_days
-    FROM usage_daily WHERE day>=date('now','-90 days') GROUP BY field,channel,app_version,os ORDER BY actions DESC LIMIT 250`,
+    FROM usage_daily WHERE day>=date('now','-90 days') GROUP BY field,channel,app_version,os
+    ORDER BY (field GLOB '*_failed' OR field GLOB '*_refused' OR field GLOB '*_not_imported' OR field GLOB '*_gone') DESC,
+      actions DESC LIMIT 250`,
   buckets: `SELECT metric,app_version,os,bucket,sum(n) AS samples
     FROM perf_daily WHERE day>=date('now','-90 days') GROUP BY metric,app_version,os,bucket ORDER BY metric,app_version,os,bucket LIMIT 500`,
   website: `SELECT day,sum(event='site_page_view') AS views,sum(event='site_download') AS downloads,

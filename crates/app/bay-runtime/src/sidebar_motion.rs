@@ -163,10 +163,6 @@ impl LibrarySwipe {
         let toward = if self.from_library { -travel } else { travel };
         !cancelled && toward >= (self.width / 3.).min(crate::history::SWIPE_UNIT)
     }
-
-    pub fn short_swipe(self, travel: f64) -> bool {
-        travel.abs() < self.width * 0.5
-    }
 }
 
 /// The elastic width beyond the saved range.
@@ -252,8 +248,6 @@ mod frame_tests {
                 let drag = LibrarySwipe::new(open, f64::from(open), width);
                 assert!(!drag.commits(direction * (threshold - 1.), false));
                 assert!(drag.commits(direction * threshold, false));
-                assert!(drag.short_swipe(direction * threshold));
-                assert!(!drag.short_swipe(direction * width / 2.));
                 assert!(!drag.commits(direction * threshold, true));
                 assert!(!drag.commits(-direction * threshold, false));
             }

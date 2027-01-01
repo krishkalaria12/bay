@@ -11,7 +11,6 @@ extension BrowserModel {
           isPrivate ? profile.hasPrefix(tab.spaceId + "/") : profile == tab.spaceId
     else { return decide(false) }
     if let active = matches.first, active.state == .downloading {
-      if !isPrivate { app.telemetry.browserAction(action: .downloadActive, nowMs: AppModel.now()) }
       downloadToastTimer?.cancel()
       downloadCue = nil
       downloadToastId = active.id
@@ -26,7 +25,6 @@ extension BrowserModel {
     let alert = UIAlertController(title: strings.t("downloads.alreadySaved"), message: saved.filename, preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: strings.t("downloadToast.open"), style: .default) { [weak self] _ in
       guard self?.activeTab?.id == tab.id else { return decide(false) }
-      if !isPrivate { self?.app.telemetry.browserAction(action: .downloadOpen, nowMs: AppModel.now()) }
       decide(false)
       // Quick Look must present from the browser after the alert has dismissed.
       if let transition = presenter.transitionCoordinator {
@@ -35,12 +33,10 @@ extension BrowserModel {
         self?.openDownload(saved)
       }
     })
-    alert.addAction(UIAlertAction(title: strings.t("downloads.again"), style: .default) { [weak self] _ in
-      if !isPrivate { self?.app.telemetry.browserAction(action: .downloadAgain, nowMs: AppModel.now()) }
+    alert.addAction(UIAlertAction(title: strings.t("downloads.again"), style: .default) { _ in
       decide(true)
     })
-    alert.addAction(UIAlertAction(title: strings.t("downloads.cancel"), style: .cancel) { [weak self] _ in
-      if !isPrivate { self?.app.telemetry.browserAction(action: .downloadCancel, nowMs: AppModel.now()) }
+    alert.addAction(UIAlertAction(title: strings.t("downloads.cancel"), style: .cancel) { _ in
       decide(false)
     })
     presenter.present(alert, animated: true)

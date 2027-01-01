@@ -396,28 +396,13 @@ impl ImportFlow {
     }
 
     fn report_import(&mut self) {
-        let kind = match self.source.as_ref().map(|source| source.id.as_str()) {
-            Some("chrome") => "chrome",
-            Some("arc") => "arc",
-            Some("chromium") => "chromium",
-            Some("edge") => "edge",
-            Some("brave") => "brave",
-            Some("firefox") => "firefox",
-            Some("safari") => "safari",
-            Some("vivaldi") => "vivaldi",
-            _ => "other",
-        };
         let success = self.error.is_none() && self.failures.is_empty() && self.locked.is_empty();
         self.receipt(if success { "done" } else { "partial" });
-        self.host.finished(
-            self.sharing_period.take(),
-            bay_host::FeatureOutcome::Imported {
-                kind,
-                success,
-                splits: self.counts.splits,
-                link_rules: self.counts.link_rules,
-            },
-        );
+        let period = self.sharing_period.take();
+        if !success {
+            self.host
+                .finished(period, bay_host::FeatureOutcome::ImportFailed);
+        }
     }
 
     /// The finished list stays a moment before the summary.

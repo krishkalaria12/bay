@@ -54,11 +54,10 @@ fn open_tabs_items(
     window_id: &str,
     dark: bool,
     mut engine_icon: impl FnMut(&str, &str, Option<&str>) -> Option<crate::engine::Favicon>,
-) -> Option<(Vec<MenuItem>, usize)> {
+) -> Option<Vec<MenuItem>> {
     let w = b.windows.get(window_id)?;
     let view = b.view_tab_ids(window_id, None);
     let active = w.active_tab_ids.get(&w.space_id).cloned();
-    let mut favicons = 0;
     let open = view
         .iter()
         .filter_map(|id| b.tabs.get(id))
@@ -67,20 +66,15 @@ fn open_tabs_items(
             let image = engine_icon(&profile, &t.url, t.favicon.as_deref())
                 .or_else(|| crate::engine::bundled::site_icon(&t.url, dark))
                 .and_then(|icon| crate::engine::menu_image_url(&icon));
-            if image.is_some() {
-                favicons += 1;
-            }
             open_tab_item(t, active.as_deref() == Some(t.id.as_str()), image)
         })
         .collect();
-    Some((open, favicons))
+    Some(open)
 }
 
 struct OverflowMenu {
     items: Vec<MenuItem>,
     muted: bool,
-    open_tabs: usize,
-    open_favicons: usize,
 }
 
 fn still_applies(shell: &Shell, window_id: &str, origin: AnyWindowHandle, space: &str) -> bool {
@@ -140,10 +134,10 @@ fn build_menu(
         && view
             .iter()
             .all(|id| b.tabs.get(id).is_some_and(|t| t.muted));
-    let (open, open_favicons) = open_tabs_items(b, window_id, dark, |profile, url, favicon| {
+    let open = open_tabs_items(b, window_id, dark, |profile, url, favicon| {
         engine.favicon(profile, url, favicon)
     })?;
-    let open_tabs = open.len();
+    let has_open_tabs = !open.is_empty();
     let closed = recently_closed(b, &w.space_id);
     let (cleaned, cleaned_count) = recently_cleaned(b, window_id);
     let deleted = deleted_groups(b);
@@ -163,7 +157,7 @@ fn build_menu(
         MenuItem::separator(),
         MenuItem::submenu("Open Tabs", open)
             .symbol("square.stack")
-            .enabled(open_tabs > 0),
+            .enabled(has_open_tabs),
     ];
     if let Some(synced) = synced {
         items.push(synced);
@@ -258,12 +252,7 @@ fn build_menu(
             .symbol("xmark")
             .shortcut("k", &["shift", "command"]),
     ]);
-    Some(OverflowMenu {
-        items,
-        muted,
-        open_tabs,
-        open_favicons,
-    })
+    Some(OverflowMenu { items, muted })
 }
 
 fn present(
@@ -284,10 +273,6 @@ fn present(
     }) else {
         return;
     };
-    if menu.open_tabs > 0 && crate::feature_metrics::counted(&shell.read(cx).store, window_id) {
-        crate::diagnostics::add("open_tabs_menu_tabs", menu.open_tabs as u64);
-        crate::diagnostics::add("open_tabs_menu_favicons", menu.open_favicons as u64);
-    }
     let window_id = window_id.to_owned();
     let weak = shell.downgrade();
     parent.show(menu.items, cx, move |answer, cx| {
@@ -412,13 +397,7 @@ fn run(shell: &Entity<Shell>, window_id: &str, choice: &str, muted: bool, cx: &m
                         if b.windows[w].incognito {
                             b.restore_cleaned(None, Some(w));
                         } else {
-                            let period = crate::telemetry::epoch()
-                                .filter(|_| crate::feature_metrics::counted(b, w));
-                            let result = cleanup::restore(b, w, None, period.is_some());
-                            crate::feature_metrics::finished(
-                                period,
-                                bay_host::FeatureOutcome::ArchiveRestored(result),
-                            );
+                            cleanup::restore(b, w, None);
                         }
                     });
                 }
@@ -428,26 +407,10 @@ fn run(shell: &Entity<Shell>, window_id: &str, choice: &str, muted: bool, cx: &m
     if choice == "tidy" {
         return crate::tidy::tidy_tabs(window_id, cx);
     }
-    if choice.starts_with("tab:")
-        && crate::feature_metrics::counted(&shell.read(cx).store, window_id)
-    {
-        crate::diagnostics::hit("open_tabs_menu_selected");
-    }
     update_store(shell, cx, |b| {
         let space = b.windows[window_id].space_id.clone();
         if let Some(batch) = choice.strip_prefix("batch:") {
-            let period =
-                crate::telemetry::epoch().filter(|_| crate::feature_metrics::counted(b, window_id));
-            let result = bay_runtime::cleanup::restore(
-                b,
-                window_id,
-                Some((&space, batch)),
-                period.is_some(),
-            );
-            crate::feature_metrics::finished(
-                period,
-                bay_host::FeatureOutcome::ArchiveRestored(result),
-            );
+            bay_runtime::cleanup::restore(b, window_id, Some((&space, batch)));
         } else if let Some(policy) = choice.strip_prefix("interval:").and_then(cleanup::policy) {
             b.update_space(
                 &space,
@@ -632,7 +595,7 @@ mod tests {
         b.activate(&engine_tab, Some(&w));
 
         let tiny = Arc::new(Image::from_bytes(ImageFormat::Png, TINY_PNG.to_vec()));
-        let (items, favicons) = open_tabs_items(&b, &w, true, |_, url, icon| {
+        let items = open_tabs_items(&b, &w, true, |_, url, icon| {
             (url == "https://example.com/docs" && icon == Some("https://example.com/favicon.ico"))
                 .then(|| tiny.clone())
         })
@@ -670,8 +633,6 @@ mod tests {
         assert!(plain.image.is_none());
         assert!(plain.symbol.is_none());
 
-        assert_eq!(favicons, 2);
-
         #[cfg(target_os = "macos")]
         {
             let described = bay_widgets::describe_menu(&[MenuItem::submenu("Open Tabs", items)]);
@@ -703,8 +664,8 @@ mod tests {
                 },
             )
             .unwrap();
-        let (light, _) = open_tabs_items(&b, &w, false, |_, _, _| None).unwrap();
-        let (dark, _) = open_tabs_items(&b, &w, true, |_, _, _| None).unwrap();
+        let light = open_tabs_items(&b, &w, false, |_, _, _| None).unwrap();
+        let dark = open_tabs_items(&b, &w, true, |_, _, _| None).unwrap();
         let light_img = light
             .iter()
             .find(|i| i.id.as_deref() == Some(&format!("tab:{tab}")))

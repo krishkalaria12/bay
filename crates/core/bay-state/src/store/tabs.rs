@@ -253,7 +253,7 @@ impl Browser {
             tab.unloaded = Some(true);
         }
         let id = tab.id.clone();
-        self.opened.tabs += usize::from(!is_incognito_space(&space_id));
+        self.opened += usize::from(!is_incognito_space(&space_id));
         let list = self.list_ids(&key);
         let at = o.index.unwrap_or_else(|| {
             if tab.pinned {
@@ -786,7 +786,6 @@ impl Browser {
             .collect();
         for id in &held {
             let tab = &mut self.tabs[id];
-            self.tabs_held_back += u64::from(!is_incognito_space(&tab.space_id));
             tab.navigation = None;
             tab.unloaded = Some(true);
         }

@@ -305,9 +305,9 @@ impl Favicons {
         }
     }
 
-    /// The launch pass returns the number of HTTP requests made. A page visit always
+    /// The launch pass uses saved answers to skip settled sites. A page visit always
     /// bypasses these answers and can replace the oldest icon even when the store is full.
-    pub async fn fill_known(&self) -> u32 {
+    pub async fn fill_known(&self) {
         self.forget_dropped();
         let checks = &self.store.icon_checks;
         let generation = checks.generation();
@@ -319,7 +319,6 @@ impl Favicons {
         let start = saved.start(count);
         hosts.rotate_left(start);
         let mut next = 0;
-        let mut requests = 0;
         let mut failures = 0;
         let client = self.user_agent();
         for (index, host) in hosts.into_iter().take(KNOWN_LIMIT).enumerate() {
@@ -339,7 +338,6 @@ impl Favicons {
                 if self.sharp(&host) || checks.generation() != generation {
                     break;
                 }
-                requests += 1;
                 definite &= self
                     .save(
                         &host,
@@ -365,7 +363,6 @@ impl Favicons {
         }
         saved.resume_at(next);
         checks.save(generation, saved);
-        requests
     }
 
     /// Deletes the files of sites whose icons the store dropped (clearing history or browsing data drops them).
@@ -516,21 +513,41 @@ mod tests {
         }
     }
 
+    struct Launch {
+        icons: Arc<Favicons>,
+        network: Arc<Network>,
+    }
+
+    impl std::ops::Deref for Launch {
+        type Target = Favicons;
+        fn deref(&self) -> &Favicons {
+            &self.icons
+        }
+    }
+
+    impl Launch {
+        fn fill_requests(&self) -> usize {
+            let before = self.network.calls.load(Relaxed);
+            pollster::block_on(self.icons.fill_known());
+            self.network.calls.load(Relaxed) - before
+        }
+    }
+
     fn launch(
         dir: &Path,
         now: i64,
         reply: impl Fn(usize) -> Result<HttpResponse, HttpError> + Send + Sync + 'static,
-    ) -> Arc<Favicons> {
+    ) -> Launch {
         let docs = dir.to_string_lossy().into_owned();
         let store = BrowserStore::open(docs.clone(), "first".into(), now);
-        Favicons::new(
-            store,
-            Arc::new(Network {
-                calls: AtomicUsize::new(0),
-                reply: Box::new(reply),
-            }),
-            docs,
-        )
+        let network = Arc::new(Network {
+            calls: AtomicUsize::new(0),
+            reply: Box::new(reply),
+        });
+        Launch {
+            icons: Favicons::new(store, network.clone(), docs),
+            network,
+        }
     }
 
     fn visit(store: &BrowserStore, n: usize) {
@@ -559,10 +576,10 @@ mod tests {
             _ => missing(i),
         });
         visit(&first.store, 2);
-        assert_eq!(pollster::block_on(first.fill_known()), 4);
+        assert_eq!(first.fill_requests(), 4);
         first.store.flush().unwrap();
         let next = launch(dir.path(), 101, |_| Ok(HttpResponse::new(200, png(180))));
-        assert_eq!(pollster::block_on(next.fill_known()), 0);
+        assert_eq!(next.fill_requests(), 0);
         assert_eq!(next.store.revision(), 0);
         for i in 0..2 {
             let url = format!("https://site{i}.example/");
@@ -592,8 +609,8 @@ mod tests {
         first.store.flush().unwrap();
         for expected in [200, 200, 100, 0] {
             let icons = launch(dir.path(), 2, large);
-            assert_eq!(pollster::block_on(icons.fill_known()), expected);
-            assert_eq!(icons.store.revision(), u64::from(expected));
+            assert_eq!(icons.fill_requests(), expected);
+            assert_eq!(icons.store.revision(), expected as u64);
             icons.store.flush().unwrap();
         }
         let icons = launch(dir.path(), 3, large);
@@ -620,15 +637,12 @@ mod tests {
             move |i| if i < 201 { missing(i) } else { timeout() },
         );
         visit(&first.store, 200);
-        assert_eq!(pollster::block_on(first.fill_known()), 206);
+        assert_eq!(first.fill_requests(), 206);
         let offline = launch(dir.path(), 2, move |_| timeout());
-        assert_eq!(pollster::block_on(offline.fill_known()), 6);
+        assert_eq!(offline.fill_requests(), 6);
         let back = launch(dir.path(), 3, missing);
-        assert_eq!(pollster::block_on(back.fill_known()), 200);
-        assert_eq!(
-            pollster::block_on(launch(dir.path(), 4, missing).fill_known()),
-            0
-        );
+        assert_eq!(back.fill_requests(), 200);
+        assert_eq!(launch(dir.path(), 4, missing).fill_requests(), 0);
     }
 
     #[test]
@@ -647,12 +661,9 @@ mod tests {
             })
         });
         visit(&icons.store, 3);
-        assert_eq!(pollster::block_on(icons.fill_known()), 6);
+        assert_eq!(icons.fill_requests(), 6);
         icons.store.flush().unwrap();
-        assert_eq!(
-            pollster::block_on(launch(dir.path(), 2, missing).fill_known()),
-            6
-        );
+        assert_eq!(launch(dir.path(), 2, missing).fill_requests(), 6);
     }
 
     #[test]
@@ -660,7 +671,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let icons = launch(dir.path(), 100, missing);
         visit(&icons.store, 1);
-        let run = |now| pollster::block_on(launch(dir.path(), now, missing).fill_known());
+        let run = |now| launch(dir.path(), now, missing).fill_requests();
         assert_eq!(run(100), 2);
         let file = icons.folder.join(CHECKS);
         fs::write(file.with_extension("part"), b"{").unwrap();
@@ -690,7 +701,7 @@ mod tests {
             background: false,
         });
         visit(store, 1);
-        assert_eq!(pollster::block_on(icons.fill_known()), 2);
+        assert_eq!(icons.fill_requests(), 2);
         let file = icons.folder.join(CHECKS);
         assert!(!fs::read_to_string(&file).unwrap().contains("hidden"));
         store.dispatch(Action::ClearHistory {
@@ -699,13 +710,13 @@ mod tests {
         assert!(!file.exists());
         store.flush().unwrap();
         let next = launch(dir.path(), 2, missing);
-        assert_eq!(pollster::block_on(next.fill_known()), 0);
+        assert_eq!(next.fill_requests(), 0);
         visit(&next.store, 1);
-        assert_eq!(pollster::block_on(next.fill_known()), 2);
+        assert_eq!(next.fill_requests(), 2);
         next.store.clear_icon_checks();
         assert!(!file.exists());
         let next = launch(dir.path(), 3, missing);
-        assert_eq!(pollster::block_on(next.fill_known()), 2);
+        assert_eq!(next.fill_requests(), 2);
         next.store.clear_everything("blank", 4);
         assert!(!file.exists());
     }
@@ -720,17 +731,14 @@ mod tests {
             space,
             blank_tab: create_tab("work", 1, "https://work.example/", false, "work"),
         });
-        assert_eq!(pollster::block_on(icons.fill_known()), 2);
+        assert_eq!(icons.fill_requests(), 2);
         icons.store.dispatch(Action::DeleteSpace {
             id: "work".into(),
             blank_tab: create_tab("new", 2, "", false, HOME),
         });
         assert!(!icons.folder.join(CHECKS).exists());
         icons.store.flush().unwrap();
-        assert_eq!(
-            pollster::block_on(launch(dir.path(), 3, missing).fill_known()),
-            0
-        );
+        assert_eq!(launch(dir.path(), 3, missing).fill_requests(), 0);
     }
 
     #[test]
@@ -750,10 +758,7 @@ mod tests {
         let icons = Favicons::new(store, Arc::new(Pending), docs);
         assert!(icons.fill_known().now_or_never().is_none());
         assert!(!icons.folder.join(CHECKS).exists());
-        assert_eq!(
-            pollster::block_on(launch(dir.path(), 2, missing).fill_known()),
-            2
-        );
+        assert_eq!(launch(dir.path(), 2, missing).fill_requests(), 2);
     }
 
     #[test]
@@ -773,7 +778,7 @@ mod tests {
         });
         assert!(store.set(icons.store.clone()).is_ok());
         visit(&icons.store, 3);
-        assert_eq!(pollster::block_on(icons.fill_known()), 3);
+        assert_eq!(icons.fill_requests(), 3);
         assert!(!icons.folder.join(CHECKS).exists());
         assert!(icons.store.favicons().is_empty());
     }
@@ -783,15 +788,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let icons = launch(dir.path(), 1, missing);
         visit(&icons.store, KNOWN_LIMIT + 1);
-        assert_eq!(pollster::block_on(icons.fill_known()), 400);
-        assert_eq!(
-            pollster::block_on(launch(dir.path(), 2, missing).fill_known()),
-            2
-        );
-        assert_eq!(
-            pollster::block_on(launch(dir.path(), 3, missing).fill_known()),
-            0
-        );
+        assert_eq!(icons.fill_requests(), 400);
+        assert_eq!(launch(dir.path(), 2, missing).fill_requests(), 2);
+        assert_eq!(launch(dir.path(), 3, missing).fill_requests(), 0);
     }
 
     #[test]
@@ -839,16 +838,17 @@ mod tests {
         }
         store.flush().unwrap();
         let next = launch(dir.path(), 2, |_| panic!("settled site was fetched again"));
-        assert_eq!(pollster::block_on(next.fill_known()), 0);
+        assert_eq!(next.fill_requests(), 0);
         assert_eq!(next.store.revision(), 0);
     }
 
     /// Site numbers follow visit order, so the largest number is checked first.
-    struct Unreachable(&'static [usize]);
+    struct Unreachable(&'static [usize], AtomicUsize);
 
     #[async_trait::async_trait]
     impl HttpClient for Unreachable {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            self.1.fetch_add(1, Relaxed);
             let site: usize = request
                 .url
                 .strip_prefix("https://site")
@@ -865,13 +865,14 @@ mod tests {
         }
     }
 
-    fn fill_with_outages(dir: &Path, now: i64, dead: &'static [usize]) -> (u32, usize) {
+    fn fill_with_outages(dir: &Path, now: i64, dead: &'static [usize]) -> (usize, usize) {
         let docs = dir.to_string_lossy().into_owned();
         let store = BrowserStore::open(docs.clone(), "first".into(), now);
-        let icons = Favicons::new(store.clone(), Arc::new(Unreachable(dead)), docs);
-        let requests = pollster::block_on(icons.fill_known());
+        let network = Arc::new(Unreachable(dead, AtomicUsize::new(0)));
+        let icons = Favicons::new(store.clone(), network.clone(), docs);
+        pollster::block_on(icons.fill_known());
         store.flush().unwrap();
-        (requests, store.favicons().len())
+        (network.1.load(Relaxed), store.favicons().len())
     }
 
     #[test]
@@ -900,7 +901,7 @@ mod tests {
             })
         });
         visit(&offline.store, 53);
-        assert_eq!(pollster::block_on(offline.fill_known()), 6);
+        assert_eq!(offline.fill_requests(), 6);
         assert_eq!(fill_with_outages(dir.path(), 1, &[]), (53, 53));
         assert_eq!(fill_with_outages(dir.path(), 2, &[]), (0, 53));
     }

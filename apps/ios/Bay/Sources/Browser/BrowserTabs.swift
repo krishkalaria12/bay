@@ -19,7 +19,6 @@ extension BrowserModel {
 
   func showSpaceOverview() {
     panel = .spaceOverview
-    if activeTab?.private == false { app.telemetry.browserAction(action: .spaceOverview, nowMs: AppModel.now()) }
   }
 
   func moveFromOverview(_ tab: BrowserTab, to space: BrowserSpace) {
@@ -28,7 +27,6 @@ extension BrowserModel {
           app.spaces.contains(where: { $0.id == space.id }) else { return }
     guard editTabs(.moveTabs(ids: [tab.id], spaceId: space.id), strings.t("tabs.movedTo", ["space": spaceName(space, strings)])) else { return }
     refreshMounted()
-    if activeTab?.private == false { app.telemetry.browserAction(action: .spaceMove, nowMs: AppModel.now()) }
   }
 
   /// Takes the tab's picture for the switcher now. Private tabs and failed pages keep none.

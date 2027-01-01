@@ -59,13 +59,11 @@ extension BrowserModel {
   /// The address in the bar: over a page it's that page's to edit, and going somewhere stays in its tab. Over the start
   /// page it searches in that tab.
   func searchFromBar() {
-    if hasPage { count(.addressEdit) }
     search(inNewTab: false)
   }
 
   /// + searches for a new tab, which is only made on going somewhere.
   func searchNewTab(privately: Bool) {
-    if !privately { count(.newTabSearch) }
     search(inNewTab: true, privately: privately)
   }
 
@@ -86,8 +84,6 @@ extension BrowserModel {
     guard overlay == .search, let session = searching else { return }
     if session.address.isEmpty {
       searchDraft = typed.isEmpty || session.privately || session.fromShortcut ? nil : SearchDraft(text: typed, at: Date())
-    } else if !session.privately {
-      count(.addressDismissed)
     }
     overlay = session.origin == .tabs ? .tabs : .none
     guard let swipedFrom else { return }
@@ -140,7 +136,6 @@ extension BrowserModel {
 
   /// A pinned tab picked in search: the tab itself, with its page as it was left.
   func openSearchPin(_ site: PinnedSite) {
-    count(.searchPinOpened)
     leaveSearch()
     openPin(site)
   }
