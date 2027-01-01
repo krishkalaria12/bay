@@ -63,6 +63,8 @@ NN_ENGINE_CALL(nn_spare_warmup);
 NN_ENGINE_CALL(nn_spell_word);
 NN_ENGINE_CALL(nn_spell_words);
 NN_ENGINE_CALL(nn_tab_restore_load);
+NN_ENGINE_CALL(nn_tab_restore_tag);
+NN_ENGINE_CALL(nn_tab_restore_take);
 NN_ENGINE_CALL(nn_telemetry_set_period);
 NN_ENGINE_CALL(nn_telemetry_take);
 NN_ENGINE_CALL(nn_zoom_list);
@@ -140,6 +142,8 @@ bool DispatchEngineCall(std::string_view name,
       {"nn_spell_word", &nn_spell_word},
       {"nn_spell_words", &nn_spell_words},
       {"nn_tab_restore_load", &nn_tab_restore_load},
+      {"nn_tab_restore_tag", &nn_tab_restore_tag},
+      {"nn_tab_restore_take", &nn_tab_restore_take},
       {"nn_telemetry_set_period", &nn_telemetry_set_period},
       {"nn_telemetry_take", &nn_telemetry_take},
       {"nn_zoom_list", &nn_zoom_list},
