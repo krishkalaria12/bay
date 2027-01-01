@@ -27,6 +27,7 @@ import bay.core.Pairing
 import bay.core.PhoneSync
 import bay.core.PinnedSite
 import bay.core.StoreObserver
+import bay.core.StoreRevisions
 import bay.core.SyncObserver
 import bay.core.SyncType
 import bay.core.SyncView
@@ -132,8 +133,12 @@ class AppModel(context: Context, barTitle: String) {
         private set
 
     /** The store's revision: sheets that read the store directly (history, the archive, bookmarks) redraw when it moves. */
-    var revision by mutableStateOf(0uL)
+    val revision get() = revisions.store
+
+    /** The revision each part of the store was last read at: a list of one part is read again only when that part moves. */
+    var revisions by mutableStateOf(StoreRevisions(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u))
         private set
+    private var loaded = false
 
     /** Hears the system's media controls (the media notification): the screen showing the media sets it. */
     var mediaControl: ((MediaControl) -> Unit)? = null
@@ -388,10 +393,44 @@ class AppModel(context: Context, barTitle: String) {
         }
     }
 
+    /** Reads back the parts of the store that moved since the last time. */
     private fun refresh() {
         // Noted first: a change landing while this reads still moves the revision past it, so its notice reads again.
-        val seen = store.revision()
-        spaces = store.spaces()
+        val now = store.revisions()
+        val before = revisions.takeIf { loaded }
+        loaded = true
+        fun moved(part: (StoreRevisions) -> ULong) = before == null || part(before) != part(now)
+        if (moved { it.spaces }) spaces = store.spaces()
+        val place = activeSpaceId to showingPrivate
+        if (moved { it.tabs }) readTabs()
+        if (moved { it.preferences }) {
+            preferences = store.preferences()
+            blocker.follow(preferences)
+        }
+        if (moved { it.downloads }) downloads = store.downloads()
+        // Private shows nothing of the space underneath.
+        val space = activeSpaceId.takeUnless { showingPrivate }
+        if (moved { it.pins } || place != (activeSpaceId to showingPrivate)) {
+            pins = space?.let(store::pinnedSites).orEmpty()
+            pinTabs = if (space == null || pins.isEmpty()) emptyMap() else store.pinTabs(space)
+            tabPairs = space?.let(store::tabPairs).orEmpty()
+            tabGroups = space?.let(store::tabGroups).orEmpty()
+            folders = space?.let(store::folders).orEmpty()
+        }
+        // The badges come from the titles of the tabs on the pins' pages, and a site's setting hides them.
+        if (moved { it.pins } || moved { it.tabs } || moved { it.preferences }) {
+            pinBadges = if (space == null || pins.isEmpty()) emptyMap() else store.pinBadges(space)
+        }
+        if (moved { it.favicons }) {
+            val icons = store.favicons()
+            // Clearing history or browsing data drops icons: their files go too.
+            if (icons.size < favicons.size) iconFetcher.forgetDropped()
+            favicons = icons
+        }
+        revisions = now
+    }
+
+    private fun readTabs() {
         activeSpaceId = store.activeSpaceId()
         showingPrivate = store.showingPrivate()
         // Decode tabs once across UniFFI, retaining the order of store.sideTabs().
@@ -404,22 +443,6 @@ class AppModel(context: Context, barTitle: String) {
         }
         // An empty Private has no tab. The store then still names the space's, whose page has no place on this side.
         activeTabId = store.activeTabId().takeIf { id -> !showingPrivate || tabs.any { it.id == id } }.orEmpty()
-        preferences = store.preferences()
-        blocker.follow(preferences)
-        downloads = store.downloads()
-        // Private shows nothing of the space underneath.
-        val space = activeSpaceId.takeUnless { showingPrivate }
-        pins = space?.let(store::pinnedSites).orEmpty()
-        pinTabs = if (space == null || pins.isEmpty()) emptyMap() else store.pinTabs(space)
-        tabPairs = space?.let(store::tabPairs).orEmpty()
-        tabGroups = space?.let(store::tabGroups).orEmpty()
-        pinBadges = if (space == null || pins.isEmpty()) emptyMap() else store.pinBadges(space)
-        folders = space?.let(store::folders).orEmpty()
-        val icons = store.favicons()
-        // Clearing history or browsing data drops icons: their files go too.
-        if (icons.size < favicons.size) iconFetcher.forgetDropped()
-        favicons = icons
-        revision = seen
         // Moving a sleeping tab or undoing the move reuses its ID. Its saved Chromium
         // session belongs to the old profile, even when there is no live view to replace.
         tabSpaces = allTabs.associate { tab ->

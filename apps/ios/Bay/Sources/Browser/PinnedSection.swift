@@ -180,7 +180,7 @@ extension TabSwitcher {
 
   private func previewFolder(_ folder: BrowserFolder, open: Bool) {
     browser.pinFolderToggles[folder.id] = open
-    if let frame = folderFrames[folder.id] {
+    if let frame = folderFrames.rects[folder.id] {
       previewAnchor = min(1, max(0, frame.minY / max(1, viewportHeight - frame.height)))
     }
     folderActions = folder
@@ -199,7 +199,7 @@ extension TabSwitcher {
     }
     guard draggingFolder == folder.id else { return }
     folderLift = finger.translation.height
-    let over = pinFrames.first { key, frame in
+    let over = pinFrames.rects.first { key, frame in
       key.hasPrefix("folder:") && key != "folder:\(folder.id)" && frame.minY <= finger.location.y && finger.location.y < frame.maxY
     }.map { String($0.key.dropFirst("folder:".count)) }
     if over != folderTarget {
@@ -283,7 +283,7 @@ extension TabSwitcher {
     guard draggingPin == row.id else { return }
     pinLift = finger.translation.height
     let card = browser.cardFrames.values.contains { $0.contains(finger.location) }
-    let over = card ? "unpin" : pinFrames.first { $0.key != "pin:\(row.id)" && $0.value.contains(finger.location) }?.key
+    let over = card ? "unpin" : pinFrames.rects.first { $0.key != "pin:\(row.id)" && $0.value.contains(finger.location) }?.key
     if over != pinTarget {
       pinTarget = over
       if over != nil { Haptics.selection() }

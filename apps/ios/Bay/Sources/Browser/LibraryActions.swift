@@ -231,7 +231,11 @@ extension BrowserModel {
 
   /// The bookmarks and folders in view, top to bottom.
   var bookmarksShown: [BookmarkTreeRow] {
-    app.store.bookmarkTreeRows(spaceId: app.activeSpaceId, open: Array(library.folders[app.activeSpaceId] ?? []))
+    let space = app.activeSpaceId
+    let open = library.folders[space] ?? []
+    return bookmarkRows.value(for: BookmarkRows(revision: app.store.revisions().bookmarks, space: space, open: open)) {
+      app.store.bookmarkTreeRows(spaceId: space, open: Array(open))
+    }
   }
 
   /// The archived tabs the search leaves, newest first.

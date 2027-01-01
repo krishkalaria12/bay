@@ -176,8 +176,8 @@ private fun GreetingOver(height: Dp, modifier: Modifier, greeting: @Composable (
 private fun Parts(browser: BrowserModel, strings: Strings, shown: StartPageParts, places: PartPlaces, scroll: ScrollState) {
     val app = browser.app
     val essentials = app.pins.filter { it.kind == PinKind.ESSENTIAL }
-    val recent = remember(app.revision, app.activeSpaceId, shown.essentials) { app.store.recentPages(app.activeSpaceId, RECENT, besideEssentials = shown.essentials) }
-    val bookmarks = remember(app.revision, app.activeSpaceId) { app.store.bookmarkTreeRows(app.activeSpaceId, emptyList()).take(BOOKMARKS) }
+    val recent = remember(app.revisions.history, app.revisions.pins, app.activeSpaceId, shown.essentials) { app.store.recentPages(app.activeSpaceId, RECENT, besideEssentials = shown.essentials) }
+    val bookmarks = remember(app.revisions.bookmarks, app.activeSpaceId) { app.store.bookmarkTreeRows(app.activeSpaceId, emptyList()).take(BOOKMARKS) }
     val space = app.activeSpaceId
     val showDevices = shown.devices && !app.leavingSync && app.syncView.status != SyncStatus.OFF && app.syncView.types.tabs
     val devices = remember(space, app.syncView, showDevices) {

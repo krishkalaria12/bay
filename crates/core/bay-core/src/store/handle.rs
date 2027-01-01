@@ -22,6 +22,7 @@ use super::bookmarks::{
 use super::importing::new_id;
 use super::model::{PERSONAL_SPACE_ID, apply_in_place, create_tab, initial_browser_data};
 use super::parse::parse_browser_data;
+use super::revisions::{Parts, StoreRevisions, parts_of};
 use super::types::*;
 use super::{Action, TabClose, TabEdit};
 use crate::js::site_host;
@@ -87,9 +88,12 @@ struct State {
     data: BrowserData,
     trails: HashMap<(String, bool), TabTrail>,
     private_translation: HashMap<String, TranslationRules>,
-    revision: u64,
+    revisions: StoreRevisions,
     saved_revision: u64,
     last_saved_bytes: usize,
+    /// The state at the last counted change, to check that its parts were the ones named.
+    #[cfg(test)]
+    counted: BrowserData,
 }
 
 impl State {
@@ -114,9 +118,16 @@ impl State {
         }
     }
 
-    fn apply(&mut self, action: &Action) -> bool {
+    /// Applies an action and says which parts it can have changed, or nothing when it changed none.
+    fn apply(&mut self, action: &Action) -> Option<Parts> {
+        // Few spaces have a pair, and any change of tab can move one's focus.
+        let pairs = self.data.tab_pairs.clone();
         if !super::grid::apply_in_place(&mut self.data, action) {
-            return false;
+            return None;
+        }
+        let mut parts = parts_of(action);
+        if pairs != self.data.tab_pairs {
+            parts |= Parts::PINS;
         }
         if self
             .latest_close
@@ -125,19 +136,30 @@ impl State {
         {
             self.latest_close = Default::default();
         }
-        true
+        Some(parts)
     }
 
-    fn did_change(&mut self) {
+    /// Counts a change to `parts`, `Parts::ALL` for one that reaches everywhere.
+    fn did_change(&mut self, parts: Parts) {
         self.private_translation
             .retain(|id, _| self.data.all_tabs().any(|tab| tab.private && tab.id == *id));
+        // Only deleting or replacing spaces leaves rules behind, and those changes count as all of it.
         self.data
             .preferences
             .translation_rules
             .retain(|space, _| self.data.spaces.iter().any(|s| s.id == *space));
         super::pairs::focus(&mut self.data);
         self.record_visit();
-        self.revision += 1;
+        self.revisions.advance(parts);
+        #[cfg(test)]
+        {
+            let moved = super::revisions::parts_between(&self.counted, &self.data);
+            assert!(
+                parts.holds(moved),
+                "a change to {moved:?} was counted as {parts:?}"
+            );
+            self.counted = self.data.clone();
+        }
     }
 
     fn destination(&self, forward: bool) -> Option<((String, bool), usize)> {
@@ -339,11 +361,11 @@ fn save_if_changed(
     let _saving = lock(saving);
     let (bytes, revision) = {
         let state = lock(state);
-        if state.revision == state.saved_revision {
+        if state.revisions.store == state.saved_revision {
             return Ok(());
         }
         let bytes = serialize_document(&state.data, state.last_saved_bytes)?;
-        (bytes, state.revision)
+        (bytes, state.revisions.store)
     };
     crate::disk::replace_file(file, &bytes).map_err(|error| StoreError::Save {
         reason: error.to_string(),
@@ -369,10 +391,10 @@ impl BrowserStore {
             let bytes = serialize_document(&next, state.last_saved_bytes).ok()?;
             crate::disk::replace_file(&self.file, &bytes).ok()?;
             state.data = next;
-            state.did_change();
-            state.saved_revision = state.revision;
+            state.did_change(Parts::ALL);
+            state.saved_revision = state.revisions.store;
             state.last_saved_bytes = bytes.len();
-            (result, state.revision)
+            (result, state.revisions.store)
         };
         self.changed(revision);
         Some(result)
@@ -387,7 +409,7 @@ impl BrowserStore {
         publish: impl FnOnce() -> bool,
     ) -> bool {
         let mut installed = false;
-        self.edit(|data| {
+        self.edit_parts(Parts::FAVICONS, |data| {
             if let Some(generation) = background
                 && (generation != self.icon_checks.generation()
                     || (data.favicons.len() >= super::model::FAVICON_LIMIT
@@ -452,8 +474,8 @@ impl BrowserStore {
             if !changed {
                 return false;
             }
-            state.did_change();
-            state.revision
+            state.did_change(Parts::PREFERENCES);
+            state.revisions.store
         };
         self.changed(revision);
         true
@@ -474,12 +496,22 @@ impl BrowserStore {
 
     /// Changes the state in place and tells the observers. `change` says whether it did.
     pub(super) fn edit(&self, change: impl FnOnce(&mut BrowserData) -> bool) -> bool {
-        self.edit_in_era(|data, _, _| change(data))
+        self.edit_parts(Parts::ALL, change)
     }
 
-    /// `edit` that also hears the era.
+    /// `edit` for a change that stays within `parts`.
+    pub(super) fn edit_parts(
+        &self,
+        parts: Parts,
+        change: impl FnOnce(&mut BrowserData) -> bool,
+    ) -> bool {
+        self.edit_in_era(parts, |data, _, _| change(data))
+    }
+
+    /// `edit_parts` that also hears the era.
     pub(super) fn edit_in_era(
         &self,
+        parts: Parts,
         change: impl FnOnce(
             &mut BrowserData,
             u64,
@@ -497,8 +529,8 @@ impl BrowserStore {
             if !change(data, *era, pending_history) {
                 return false;
             }
-            state.did_change();
-            state.revision
+            state.did_change(parts);
+            state.revisions.store
         };
         self.changed(revision);
         true
@@ -515,8 +547,8 @@ impl BrowserStore {
             if !change(&mut state.data) {
                 return false;
             }
-            state.did_change();
-            state.revision
+            state.did_change(Parts::ALL);
+            state.revisions.store
         };
         self.changed(revision);
         true
@@ -536,10 +568,10 @@ impl BrowserStore {
         lock(&self.state).data.clone()
     }
 
-    /// Reads the state and its current revision under the store lock without cloning `BrowserData`.
-    pub(crate) fn read_state<R>(&self, read: impl FnOnce(&BrowserData, u64) -> R) -> R {
+    /// Reads the state and its current revisions under the store lock without cloning `BrowserData`.
+    pub(crate) fn read_state<R>(&self, read: impl FnOnce(&BrowserData, &StoreRevisions) -> R) -> R {
         let state = lock(&self.state);
-        read(&state.data, state.revision)
+        read(&state.data, &state.revisions)
     }
 }
 
@@ -560,8 +592,10 @@ impl BrowserStore {
             latest_edit: Default::default(),
             era: 0,
             pending_history: Vec::new(),
+            #[cfg(test)]
+            counted: data.clone(),
             data,
-            revision: 0,
+            revisions: Default::default(),
             saved_revision: 0,
             last_saved_bytes: 0,
             trails: HashMap::new(),
@@ -631,9 +665,9 @@ impl BrowserStore {
                 // A site may have only a cached miss, even when the history is empty.
                 self.clear_icon_checks();
             }
-            if !state.apply(&action) {
+            let Some(parts) = state.apply(&action) else {
                 return false;
-            }
+            };
             if matches!(action, Action::ClearHistory { .. }) {
                 state.era += 1;
                 state.pending_history.clear();
@@ -655,8 +689,8 @@ impl BrowserStore {
                 self.sites.clear(Some(id));
                 self.feeds.clear(id);
             }
-            state.did_change();
-            state.revision
+            state.did_change(parts);
+            state.revisions.store
         };
         self.changed(revision);
         true
@@ -667,7 +701,7 @@ impl BrowserStore {
     pub fn open_history_tabs(&self, space_id: String, urls: Vec<String>, now: i64) -> Vec<String> {
         let selected: std::collections::HashSet<_> = urls.into_iter().collect();
         let mut opened = Vec::new();
-        self.edit(|data| {
+        self.edit_parts(Parts::TABS, |data| {
             if data.active_space_id != space_id {
                 return false;
             }
@@ -696,12 +730,12 @@ impl BrowserStore {
                     restored_id: new_id(),
                     now,
                 };
-                if state.apply(&action) {
-                    state.did_change();
+                if let Some(parts) = state.apply(&action) {
+                    state.did_change(parts);
                     restored += 1;
                 }
             }
-            state.revision
+            state.revisions.store
         };
         if restored > 0 {
             self.changed(revision);
@@ -730,8 +764,8 @@ impl BrowserStore {
             if !apply_in_place(&mut state.data, &Action::ActivateTab { id, now }) {
                 return false;
             }
-            state.did_change();
-            state.revision
+            state.did_change(Parts::TABS | Parts::PINS);
+            state.revisions.store
         };
         self.changed(revision);
         true
@@ -744,8 +778,8 @@ impl BrowserStore {
             let edit = Arc::new(TabEdit::apply(&mut state.data, &action)?);
             state.latest_close = Default::default();
             state.latest_edit = Arc::downgrade(&edit);
-            state.did_change();
-            (edit, state.revision)
+            state.did_change(Parts::ALL);
+            (edit, state.revisions.store)
         };
         self.changed(revision);
         Some(edit)
@@ -761,8 +795,8 @@ impl BrowserStore {
             if !edit.restore(&mut state.data) {
                 return false;
             }
-            state.did_change();
-            state.revision
+            state.did_change(Parts::ALL);
+            state.revisions.store
         };
         self.changed(revision);
         true
@@ -790,8 +824,8 @@ impl BrowserStore {
                 state.latest_close = Arc::downgrade(close);
                 state.latest_edit = Default::default();
             }
-            state.did_change();
-            (close, state.revision)
+            state.did_change(Parts::ALL);
+            (close, state.revisions.store)
         };
         self.changed(revision);
         close
@@ -827,8 +861,8 @@ impl BrowserStore {
                 return 0;
             }
             state.latest_close = Default::default();
-            state.did_change();
-            state.revision
+            state.did_change(Parts::ALL);
+            state.revisions.store
         };
         self.changed(revision);
         close.count()
@@ -845,7 +879,13 @@ impl BrowserStore {
 
     /// Counts every change since the store opened.
     pub fn revision(&self) -> u64 {
-        lock(&self.state).revision
+        lock(&self.state).revisions.store
+    }
+
+    /// The revision each part of the store last changed at, so an app reads back only what a change moved. Read it
+    /// before the parts: one that changes in between is then read again after its own notice.
+    pub fn revisions(&self) -> StoreRevisions {
+        lock(&self.state).revisions
     }
 
     pub fn spaces(&self) -> Vec<BrowserSpace> {
@@ -1119,8 +1159,8 @@ impl BrowserStore {
             } else {
                 state.data.link_routes.remove(&key);
             }
-            state.did_change();
-            state.revision
+            state.did_change(Parts::NONE);
+            state.revisions.store
         };
         self.changed(revision);
         true
@@ -1148,8 +1188,8 @@ impl BrowserStore {
             if super::portable::import(&mut state.data, &document, &expected_name, now).is_none() {
                 return false;
             }
-            state.did_change();
-            state.revision
+            state.did_change(Parts::ALL);
+            state.revisions.store
         };
         self.changed(revision);
         true
@@ -1217,8 +1257,8 @@ impl BrowserStore {
             {
                 return false;
             }
-            state.did_change();
-            state.revision
+            state.did_change(Parts::PREFERENCES);
+            state.revisions.store
         };
         self.changed(revision);
         true
