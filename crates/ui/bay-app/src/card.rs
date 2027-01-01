@@ -362,7 +362,8 @@ fn pane(
         .then(|| crate::media::share_bar(view, theme, tab_id, cx))
         .flatten();
     // The bookmarks bar under the toolbar keeps it still: the pair doesn't hide while scrolling.
-    let bookmarks_bar = bookmarks_shown.then(|| crate::bookmarks_bar::bar(view, &bars, tab_id, cx));
+    let bookmarks_bar = bookmarks_shown
+        .then(|| crate::bookmarks_bar::bar(view, &bars, tab_id, rect.width as f32, cx));
     let auto_layout = auto_hide && share_bar.is_none() && bookmarks_bar.is_none();
     let toolbar_frame = crate::site::toolbar::frame(tab_id, &tab.url, auto_layout, needs_bar, cx);
     let page_height = rect.height

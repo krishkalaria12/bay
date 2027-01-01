@@ -130,8 +130,8 @@ pub struct BrowserWindow {
     pub(crate) split_drop: Option<card::split_drop::Preview>,
     /// Where a divider drag started.
     pub divider_origin: Option<Point<Pixels>>,
-    /// Each pane's bookmarks bar: the first bookmark that doesn't fit, while one doesn't.
-    pub bookmarks_fit: std::collections::HashMap<String, usize>,
+    /// Each pane's bookmarks bar: cached overflow fit state keyed by `(bar, rev, other, width, font)`.
+    pub bookmarks_fit: std::collections::HashMap<String, bay_runtime::bookmarks_bar::BarFit>,
     /// The pager's and the download flight's motion.
     pub motion: crate::motion::WindowMotion,
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
