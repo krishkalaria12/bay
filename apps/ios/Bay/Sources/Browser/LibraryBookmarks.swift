@@ -18,7 +18,7 @@ struct LibraryBookmarks: View {
   @State private var holding = false
   @State private var dropTarget: String?
   /// Where each row sits on the screen, to know which one a dragged row is over.
-  @State private var frames: [String: CGRect] = [:]
+  @State private var frames = RowFrames()
 
   private var space: String { app.activeSpaceId }
 
@@ -34,7 +34,7 @@ struct LibraryBookmarks: View {
         }
       }
     }
-    .onPreferenceChange(BookmarkFrames.self) { frames = $0 }
+    .onPreferenceChange(BookmarkFrames.self) { frames.rects = $0 }
     .onChange(of: holding) { if !$0 { endDrag() } }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("bookmarks-screen")
@@ -84,7 +84,7 @@ struct LibraryBookmarks: View {
     if dragging == nil, abs(finger.translation.height) > 8 { dragging = row.id }
     guard dragging == row.id else { return }
     lift = finger.translation.height
-    let over = frames.first { $0.key != row.id && $0.value.minY <= finger.location.y && finger.location.y < $0.value.maxY }?.key
+    let over = frames.rects.first { $0.key != row.id && $0.value.minY <= finger.location.y && finger.location.y < $0.value.maxY }?.key
     if over != dropTarget {
       dropTarget = over
       if over != nil { Haptics.selection() }
