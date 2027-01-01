@@ -891,7 +891,7 @@ fn diagnostics(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> 
                     true,
                     {
                         let host = host.clone();
-                        move |_, _, cx| host.set_sharing(!host.sharing(), "settings", cx)
+                        move |_, _, cx| host.set_sharing(!host.sharing(), cx)
                     },
                 ),
                 switch_row(

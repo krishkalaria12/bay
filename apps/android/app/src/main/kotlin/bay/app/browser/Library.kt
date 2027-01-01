@@ -104,12 +104,12 @@ private fun BoxScope.LibraryPanel(browser: BrowserModel, strings: Strings) {
     // The list, Select All and the selection buttons share one read, even as the selection changes.
     val bookmarks = if (library.part == LibraryPart.BOOKMARKS) {
         val id = app.activeSpaceId
-        remember(app.revision, id, library.folders(id), library.query) { browser.bookmarksShown() }
+        remember(app.revisions.bookmarks, id, library.folders(id), library.query) { browser.bookmarksShown() }
     } else emptyList()
     // Archive filtering is local. Keep one store read for the rows, Clear and Select All
     // across keystrokes, and discard it when the drawer leaves this list.
     val archive = if (library.part == LibraryPart.ARCHIVE) {
-        val entries = remember(app.revision, app.activeSpaceId) { app.store.archive(app.activeSpaceId) }
+        val entries = remember(app.revisions.archive, app.activeSpaceId) { app.store.archive(app.activeSpaceId) }
         remember(entries, library.query) { entries.matchingArchive(library.query) }
     } else emptyList()
     val focus = LocalFocusManager.current

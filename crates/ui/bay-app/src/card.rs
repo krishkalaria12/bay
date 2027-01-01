@@ -362,7 +362,8 @@ fn pane(
         .then(|| crate::media::share_bar(view, theme, tab_id, cx))
         .flatten();
     // The bookmarks bar under the toolbar keeps it still: the pair doesn't hide while scrolling.
-    let bookmarks_bar = bookmarks_shown.then(|| crate::bookmarks_bar::bar(view, &bars, tab_id, cx));
+    let bookmarks_bar = bookmarks_shown
+        .then(|| crate::bookmarks_bar::bar(view, &bars, tab_id, rect.width as f32, cx));
     let auto_layout = auto_hide && share_bar.is_none() && bookmarks_bar.is_none();
     let toolbar_frame = crate::site::toolbar::frame(tab_id, &tab.url, auto_layout, needs_bar, cx);
     let page_height = rect.height
@@ -458,14 +459,6 @@ fn pane(
                 && view.shell.read(cx).live(tab_id).is_some_and(|live| {
                     bay_platform::animate_loading_pill(&live.native, color, window)
                 });
-            #[cfg(not(target_os = "macos"))]
-            if !cx.reduce_motion() && !bay_state::store::is_incognito_space(&tab.space_id) {
-                if composited {
-                    crate::diagnostics::hit("hosted_pill_renders");
-                } else {
-                    crate::diagnostics::hit("hosted_pill_fallback_renders");
-                }
-            }
             if !composited {
                 body = body.child(bay_widgets::loading_pill::drawn(color));
             }
@@ -1030,11 +1023,6 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
             &r,
             move |_, _, cx| {
                 update_store(&shell, cx, |b| {
-                    if cfg!(target_os = "linux")
-                        && b.windows.get(&window_id).is_some_and(|w| !w.incognito)
-                    {
-                        crate::diagnostics::hit("new_tab_search_activations");
-                    }
                     b.open_panel(&window_id, "");
                 });
             },

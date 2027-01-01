@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::groups::{leave_groups, order_sections, sync_group_order};
+use super::groups::{leave_groups, order_sections_in_place, sync_group_order};
 use super::model::{TabList, is_incognito_space, most_recent, snapshot_tab};
 use super::names::host_of;
 use super::splits::remove_from_splits;
@@ -253,7 +253,7 @@ impl Browser {
             tab.unloaded = Some(true);
         }
         let id = tab.id.clone();
-        self.opened.tabs += usize::from(!is_incognito_space(&space_id));
+        self.opened += usize::from(!is_incognito_space(&space_id));
         let list = self.list_ids(&key);
         let at = o.index.unwrap_or_else(|| {
             if tab.pinned {
@@ -375,8 +375,11 @@ impl Browser {
             }
             if record {
                 for (index, id) in list.iter().enumerate() {
+                    if !gone.contains(id) {
+                        continue;
+                    }
                     let t = &self.tabs[id];
-                    if !gone.contains(id) || (t.url.is_empty() && !t.pinned) {
+                    if t.url.is_empty() && !t.pinned {
                         continue;
                     }
                     let group = groups.get(id.as_str()).map(|g| GroupRef {
@@ -442,17 +445,30 @@ impl Browser {
         for (window_id, picks) in successors {
             self.set_window_successors(&window_id, picks);
         }
-        // One pass keeps the others' order, where a shift per tab would move them all each time.
-        self.tabs.retain(|id, _| !gone.contains(id));
+        // Remove closed tabs without cloning kept entries into the undo log.
+        if gone.len() == 1 {
+            if let Some(only) = gone.iter().next() {
+                self.tabs.remove_discard(only);
+            }
+        } else {
+            self.tabs.retain_keys(|id, _| !gone.contains(id));
+        }
         for id in &gone {
             self.live.remove(id);
             self.find.remove(id);
         }
         // A closed tab's tabs take its opener (TabStripModel::FixOpeners).
-        for t in self.tabs.values_mut() {
-            if !t.opener_id.as_ref().is_some_and(|o| gone.contains(o)) {
+        // Scan immutably first so untouched tabs are never snapshotted into the undo log.
+        let fix_openers: Vec<String> = self
+            .tabs
+            .values()
+            .filter(|t| t.opener_id.as_ref().is_some_and(|o| gone.contains(o)))
+            .map(|t| t.id.clone())
+            .collect();
+        for id in fix_openers {
+            let Some(t) = self.tabs.get_mut(&id) else {
                 continue;
-            }
+            };
             let mut opener = t.opener_id.clone();
             // Bounded: closed tabs that opened each other would otherwise go round for ever.
             for _ in 0..=gone.len() {
@@ -786,7 +802,6 @@ impl Browser {
             .collect();
         for id in &held {
             let tab = &mut self.tabs[id];
-            self.tabs_held_back += u64::from(!is_incognito_space(&tab.space_id));
             tab.navigation = None;
             tab.unloaded = Some(true);
         }
@@ -942,38 +957,40 @@ impl Browser {
 
     /// Moves the tab within its section of its list (the Essentials, or everything else).
     pub fn move_tab(&mut self, id: &str, to_index: usize) {
-        let (Some(tab), Some(list)) = (self.tabs.get(id), self.list_of_tab(id)) else {
+        let Some(tab) = self.tabs.get(id) else {
             return;
         };
+        let target_space = tab.space_id.clone();
+        let target_pinned = tab.pinned;
+        let key = self.tab_list_key(tab);
+        let mut placed = self.list_ids(&key).to_vec();
         let in_section = |t: &String| {
             self.tabs
                 .get(t)
-                .is_some_and(|x| x.space_id == tab.space_id && x.pinned == tab.pinned)
+                .is_some_and(|x| x.space_id == target_space && x.pinned == target_pinned)
         };
-        let mut moved: Vec<String> = list
-            .tab_ids
+        let section_idx: Vec<usize> = placed
             .iter()
-            .filter(|t| in_section(t) && *t != id)
-            .cloned()
+            .enumerate()
+            .filter_map(|(i, t)| in_section(t).then_some(i))
             .collect();
-        moved.insert(to_index.min(moved.len()), id.to_owned());
-        let mut k = 0;
-        let placed: Vec<String> = list
-            .tab_ids
-            .iter()
-            .map(|t| {
-                if in_section(t) {
-                    k += 1;
-                    moved[k - 1].clone()
-                } else {
-                    t.clone()
+        if let Some(from_sec) = section_idx.iter().position(|&i| placed[i] == id) {
+            let to_sec = to_index.min(section_idx.len().saturating_sub(1));
+            if from_sec < to_sec {
+                for s in from_sec..to_sec {
+                    placed.swap(section_idx[s], section_idx[s + 1]);
                 }
-            })
-            .collect();
+            } else if from_sec > to_sec {
+                for s in (to_sec..from_sec).rev() {
+                    placed.swap(section_idx[s], section_idx[s + 1]);
+                }
+            }
+        }
         // The pinned rows share a section with the list here (both aren't Essentials): neither crosses into the other.
+        order_sections_in_place(&mut placed, &self.tabs, &self.groups, &self.pinned_folders);
         let next = TabList {
-            tab_ids: order_sections(&placed, &self.tabs, &self.groups, &self.pinned_folders),
-            key: list.key,
+            tab_ids: placed,
+            key,
         };
         sync_group_order(&mut self.groups, &next);
         self.set_list(next);

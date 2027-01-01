@@ -13,17 +13,6 @@ pub enum Outcome {
     Resumed(i32),
 }
 
-impl Outcome {
-    pub fn action(self) -> &'static str {
-        match self {
-            Self::Switched => "remote_tab_switched",
-            Self::Opened => "remote_tab_opened",
-            Self::Copied => "remote_tab_copied",
-            Self::Resumed(_) => "remote_tab_resumed",
-        }
-    }
-}
-
 pub struct Handoff<'a> {
     pub source: &'a SyncedTabSource,
     pub local_id: Option<String>,

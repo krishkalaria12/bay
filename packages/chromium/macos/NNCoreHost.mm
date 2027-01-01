@@ -232,6 +232,10 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   if (gChromeUIHandler) gChromeUIHandler(@"sidePanel", payload);
 }
 
+- (void)extensionActionsChanged {
+  if (gExtensionsEventHandler) gExtensionsEventHandler(@"actionsChanged", @{});
+}
+
 - (void)engine:(NNCoreEngine *)engine extensionInstallPrompt:(NSDictionary *)prompt tab:(NNCoreTab *)tab {
   NSMutableDictionary *payload = [prompt mutableCopy];
   payload[@"browserId"] = @(tab ? nncore_host::BrowserId(tab) : 0);

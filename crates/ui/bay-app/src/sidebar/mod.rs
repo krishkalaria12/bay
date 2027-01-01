@@ -593,7 +593,6 @@ fn list(
     let files_fill = ink(ctx.roles.selected);
     // Only the rows the list draws are built: the rest would be dropped unseen.
     let (shown, band) = bay_widgets::visible_rows(&list_layout, &view.sidebar.scroll);
-    let mut skipped = 0;
     let first_frame = usize::from(top_gap > 0.);
     let shown_start = shown.start;
     let mut elements: Vec<Option<AnyElement>> = shown
@@ -604,16 +603,13 @@ fn list(
             } else if let Some(frame) = frames.get(i - first_frame) {
                 let (top, _) = list_layout.band(i)?;
                 let local = f64::from(band.start - top)..f64::from(band.end - top);
-                row_motion::render(frame, local, &ctx, window, cx, &mut skipped)
+                row_motion::render(frame, local, &ctx, window, cx)
             } else {
                 div().h(px(24.)).into_any_element()
             };
             Some(el)
         })
         .collect();
-    if skipped > 0 && crate::feature_metrics::counted(&view.shell.read(cx).store, &view.id) {
-        crate::diagnostics::add("sidebar_fold_rows_skipped", skipped as u64);
-    }
     let shell = view.shell.clone();
     let window_id = view.id.clone();
     let inner = inner_width(width) as f64;
@@ -662,11 +658,6 @@ fn list(
         ))
         .on_drop::<SidebarDrag>(cx.listener(move |this, drag: &SidebarDrag, _, cx| {
             if let Some(target) = this.sidebar.target.take() {
-                if !matches!(target.drop, bay_runtime::sidebar::Drop::None)
-                    && crate::feature_metrics::counted(&shell.read(cx).store, &window_id)
-                {
-                    crate::diagnostics::hit("sidebar_drops");
-                }
                 let (w, source) = (window_id.clone(), drag.source.clone());
                 update_store(&shell, cx, |b| apply_drop(b, &w, &source, &target.drop));
             }
@@ -1201,9 +1192,6 @@ impl BrowserWindow {
             self.sidebar.keyboard_pane = None;
             self.sidebar.keyboard_row = None;
         } else if came && here && window.last_input_was_keyboard() {
-            if crate::feature_metrics::counted(&self.shell.read(cx).store, &self.id) {
-                crate::diagnostics::hit("sidebar_rows_focus");
-            }
             self.sidebar.keyboard_row = self.keyboard_start(&self.stops(cx), cx);
             self.reveal_row(cx);
         }
@@ -1353,9 +1341,6 @@ impl BrowserWindow {
             self.sidebar.keyboard_pane.as_deref(),
             step,
         );
-        if next != self.row_tab(key, cx) && crate::feature_metrics::counted(b, &self.id) {
-            crate::diagnostics::hit("split_pane_keys");
-        }
         self.sidebar.keyboard_pane = next;
         cx.notify();
         true

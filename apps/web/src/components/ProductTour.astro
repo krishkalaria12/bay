@@ -343,7 +343,7 @@ const slides = [
 </style>
 
 <script>
-  import { reducedMotion, track } from "../scripts/site-motion";
+  import { reducedMotion } from "../scripts/site-motion";
   import { setOdo } from "../scripts/odo";
 
   function initTour() {
@@ -411,7 +411,6 @@ const slides = [
 
     const offset = (i: number) => (slides[i]?.offsetLeft ?? 0) - (slides[0]?.offsetLeft ?? 0);
     const go = (next: number, user = true, scroll = true) => {
-      const prev = index;
       index = ((next % count) + count) % count;
       drag = 0;
       render();
@@ -421,7 +420,6 @@ const slides = [
       }
       captions.forEach((c, i) => c.classList.toggle("is-current", i === index));
       if (counter) setOdo(counter, String(index + 1).padStart(2, "0"));
-      if (user && prev !== index) track("tour_slide");
     };
 
     const inspect = (i: number) => {
@@ -431,7 +429,6 @@ const slides = [
       dialogImg.alt = img.alt;
       if (dialogTitle) dialogTitle.textContent = captions[i]?.querySelector("h3")?.textContent ?? "";
       dialog.showModal();
-      track("tour_inspect");
     };
 
     root.querySelector("[data-tour-prev]")?.addEventListener("click", () => go(index - 1));

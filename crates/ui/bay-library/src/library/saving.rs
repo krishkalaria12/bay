@@ -138,13 +138,9 @@ fn show_boosts(cx: &App) {
 fn commit<T: Shelved>(cx: &mut App, edit: impl FnOnce(&mut T) -> bool) -> bool {
     let dir = data_dir();
     let kept = T::kept(cx.global_mut());
-    let failing = kept.failing();
     match kept.change(dir.as_ref(), edit) {
         Change::Unchanged => false,
         Change::Saved => {
-            if failing {
-                count_save(true, cx);
-            }
             cx.refresh_windows();
             true
         }
@@ -169,9 +165,8 @@ fn write<T: Shelved>(cx: &mut App) {
     if !T::kept(state).unsaved() {
         return;
     }
-    let failing = T::kept(state).failing();
     let result = T::kept(state).write(data_dir().as_ref(), Instant::now());
-    wrote::<T>(result, failing, cx);
+    wrote::<T>(result, cx);
 }
 
 /// Writes what was kept away from the UI thread, and what's kept meanwhile once that's done.
@@ -188,9 +183,8 @@ fn write_behind<T: Shelved>(cx: &mut App) {
         let result = write.await;
         cx.update(|cx| {
             let kept = T::kept(cx.global_mut());
-            let failing = kept.failing();
             if kept.finished(version, &result, Instant::now()) {
-                wrote::<T>(result, failing, cx);
+                wrote::<T>(result, cx);
             }
         });
     })
@@ -198,11 +192,9 @@ fn write_behind<T: Shelved>(cx: &mut App) {
 }
 
 /// What came of a write: a failure is told and tried again, and what was kept meanwhile has its turn.
-fn wrote<T: Shelved>(result: Result<(), String>, failing: bool, cx: &mut App) {
-    match result {
-        Ok(()) if failing => count_save(true, cx),
-        Ok(()) => {}
-        Err(error) => couldnt_save::<T>(&error, KEPT, cx),
+fn wrote<T: Shelved>(result: Result<(), String>, cx: &mut App) {
+    if let Err(error) = result {
+        couldnt_save::<T>(&error, KEPT, cx);
     }
     cx.refresh_windows();
     write_when_due::<T>(cx);
@@ -222,16 +214,12 @@ fn write_when_due<T: Shelved>(cx: &mut App) {
     *T::next_write(cx.global_mut()) = Some(task);
 }
 
-fn count_save(saved: bool, cx: &App) {
-    let host = bay_host::host(cx);
-    host.finished(host.sharing_period(), FeatureOutcome::LibrarySave { saved });
-}
-
 /// Says once, over the frontmost window, that saving fails; not again until something is saved. It waits for the
 /// update under way, which may hold the store.
 fn couldnt_save<T: Shelved>(error: &str, message: &'static str, cx: &mut App) {
     eprintln!("bay: {} couldn’t be written: {error}", T::FILE);
-    count_save(false, cx);
+    let host = bay_host::host(cx);
+    host.finished(host.sharing_period(), FeatureOutcome::LibrarySaveFailed);
     cx.defer(move |cx| {
         let Some(window) = bay_host::host(cx).store(cx).resolve_window_id(None) else {
             return;

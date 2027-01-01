@@ -20,6 +20,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "bay/mobile/browser/bay_browser_context.h"
 #include "bay/mobile/browser/bay_content_blocker.h"
@@ -121,7 +122,7 @@ constexpr char16_t kCosmeticScript[] = uR"JS((() => {
       if (el.id && !seen.ids.has(el.id)) { seen.ids.add(el.id); ids.push(el.id); }
     }
     if (!first && !classes.length && !ids.length) return;
-    __bayPage.postMessage(JSON.stringify({ kind: "cosmetic", url: location.href, classes, ids, first }));
+    __bayPage.postMessage("cosmetic:" + location.href + "\n" + JSON.stringify({ classes, ids, first }));
     first = false;
   };
   ask();
@@ -136,11 +137,17 @@ class PageToolsHost : public js_injection::WebMessageHost {
       : tab_(tab), top_origin_(std::move(top_origin)), is_main_frame_(is_main_frame), proxy_(proxy) {}
 
   void OnPostMessage(std::unique_ptr<js_injection::WebMessage> message) override {
-    const auto* text = std::get_if<std::u16string>(&message->message);
+    auto* text = std::get_if<std::u16string>(&message->message);
     if (!text) {
       return;
     }
-    if (AnswerCosmetic(*text)) {
+    // A serialized URL cannot contain a literal newline. Route without parsing
+    // thousands of class names or transcoding the message on the UI thread.
+    if (text->starts_with(kCosmeticPrefix)) {
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&PageToolsHost::AnswerCosmetic, std::move(*text), top_origin_, is_main_frame_),
+          base::BindOnce(&PageToolsHost::ReplyCosmetic, weak_factory_.GetWeakPtr()));
       return;
     }
     if (is_main_frame_) {
@@ -149,38 +156,38 @@ class PageToolsHost : public js_injection::WebMessageHost {
   }
 
  private:
-  bool AnswerCosmetic(const std::u16string& text) {
-    std::optional<base::Value> parsed = base::JSONReader::Read(base::UTF16ToUTF8(text), base::JSON_PARSE_RFC);
-    if (!parsed || !parsed->is_dict()) {
-      return false;
+  static constexpr std::u16string_view kCosmeticPrefix = u"cosmetic:";
+
+  static std::u16string AnswerCosmetic(std::u16string text, std::string top, bool is_main_frame) {
+    std::u16string_view payload(text);
+    payload.remove_prefix(kCosmeticPrefix.size());
+    const size_t separator = payload.find(u'\n');
+    if (separator == std::u16string_view::npos) {
+      return {};
     }
-    const base::DictValue& request = parsed->GetDict();
-    const std::string* kind = request.FindString("kind");
-    if (!kind || *kind != "cosmetic") {
-      return false;
+    const std::string url = base::UTF16ToUTF8(payload.substr(0, separator));
+    std::string css = BayContentBlocker::CosmeticCss(
+        url, is_main_frame ? url : top, base::UTF16ToUTF8(payload.substr(separator + 1)));
+    if (css.empty()) {
+      return {};
     }
-    const std::string* url = request.FindString("url");
-    const base::ListValue* classes = request.FindList("classes");
-    const base::ListValue* ids = request.FindList("ids");
-    if (!url || !classes || !ids) {
-      return true;
+    base::DictValue reply;
+    reply.Set("kind", "cosmetic");
+    reply.Set("css", std::move(css));
+    return base::UTF8ToUTF16(base::WriteJson(reply).value_or("{}"));
+  }
+
+  void ReplyCosmetic(std::u16string reply) {
+    if (!reply.empty()) {
+      proxy_->PostWebMessage(std::move(reply));
     }
-    const std::string css = BayContentBlocker::CosmeticCss(
-        *url, is_main_frame_ ? *url : top_origin_, base::WriteJson(*classes).value_or("[]"),
-        base::WriteJson(*ids).value_or("[]"), request.FindBool("first").value_or(false));
-    if (!css.empty()) {
-      base::DictValue reply;
-      reply.Set("kind", "cosmetic");
-      reply.Set("css", css);
-      proxy_->PostWebMessage(base::UTF8ToUTF16(base::WriteJson(reply).value_or("{}")));
-    }
-    return true;
   }
 
   const raw_ptr<BayTab> tab_;
   const std::string top_origin_;
   const bool is_main_frame_;
   const raw_ptr<js_injection::WebMessageReplyProxy> proxy_;
+  base::WeakPtrFactory<PageToolsHost> weak_factory_{this};
 };
 
 class PageToolsHostFactory : public js_injection::WebMessageHostFactory {

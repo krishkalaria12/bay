@@ -108,7 +108,6 @@ pub fn draggable(
     window_id: &str,
     id: &str,
     path: &str,
-    started: impl Fn(&Host, &str, &App) + 'static,
 ) -> Stateful<Div> {
     let (host, w, path) = (host.clone(), window_id.to_owned(), path.to_owned());
     let (pressed, held) = (id.to_owned(), id.to_owned());
@@ -130,7 +129,6 @@ pub fn draggable(
             PRESSED_FILE.set(None);
             DRAGGED_FILE.set(Some(held.clone()));
             cx.stop_propagation();
-            started(&host, &w, cx);
             host.drag_out(&w, &path);
         }
     })
@@ -175,7 +173,7 @@ pub fn download_row(
 
     let does = |choice: &'static str| {
         let (host, w, d) = (host.clone(), window_id.to_owned(), d.clone());
-        move |cx: &mut App| run_in_list(&host, &w, &d, choice, place, cx)
+        move |cx: &mut App| run_in_list(&host, &w, &d, choice, cx)
     };
     let button = |choice: &'static str, icon: &'static str, title: &'static str| {
         let act = does(choice);
@@ -256,5 +254,5 @@ pub fn download_row(
         d.id.clone(),
         d.path.clone(),
     );
-    row.dress(move |row| draggable(row, &host, &w, &id, &path, |_, _, _| {}))
+    row.dress(move |row| draggable(row, &host, &w, &id, &path))
 }

@@ -2,8 +2,10 @@
 //! tokens that tie a translation to its document, the page's batches, detection and the never-translate lists.
 
 use bay_runtime::translate::{
-    Batch, Sample, Status, Translations, fake_translation, is_never_translated, language_options,
-    never_translate_sites, parse_blocks, source_language, translator_call,
+    ApplyReply, BATCH, BATCH_CHARS, Batch, FOLLOW_MAX_MS, FOLLOW_MS, FollowSchedule, FollowWait,
+    NextReply, Sample, Status, Translations, fake_translation, is_missing, is_never_translated,
+    language_options, never_translate_sites, parse_blocks, source_language, translator_call,
+    translator_invoke,
 };
 use serde_json::json;
 
@@ -189,4 +191,153 @@ fn one_language_each_by_name_and_the_checks_stand_in() {
     let call = translator_call("next", &[json!("t1"), json!(8), json!(2000)]);
     assert!(call.contains("Symbol.for(\"bay.translator\")"));
     assert!(call.ends_with(".next(...[\"t1\",8,2000])));"));
+}
+
+#[test]
+fn translator_invoke_avoids_resending_install_and_reports_missing() {
+    let full = translator_call("next", &[json!("t1"), json!(BATCH), json!(BATCH_CHARS)]);
+    let fast = translator_invoke("next", &[json!("t1"), json!(BATCH), json!(BATCH_CHARS)]);
+    assert!(fast.contains("Symbol.for(\"bay.translator\")"));
+    assert!(fast.contains("t.next(...[\"t1\",8,2000])"));
+    assert!(fast.contains(r#"{"missing":true}"#));
+    assert!(
+        fast.len() * 50 < full.len(),
+        "expected translator_invoke ({} B) to be >50x smaller than translator_call ({} B)",
+        fast.len(),
+        full.len()
+    );
+    assert!(is_missing(&json!({"missing": true})));
+    assert!(!is_missing(&json!({"missing": false})));
+    assert!(!is_missing(&json!(true)));
+}
+
+#[test]
+fn next_and_apply_replies_distinguish_ok_unchanged_stale_and_missing() {
+    let ok = json!({
+        "passages": [[1, [[2, "Bonjour"]]]],
+        "more": true,
+        "gone": false,
+        "done": 1,
+        "total": 4
+    });
+    match NextReply::parse(&ok) {
+        Some(NextReply::Batch(batch)) => {
+            assert_eq!(batch.passages.len(), 1);
+            assert!(batch.more);
+            assert_eq!(batch.done, 1);
+            assert_eq!(batch.total, 4);
+        }
+        other => panic!("expected Batch, got {other:?}"),
+    }
+    let stale = json!({
+        "passages": [],
+        "more": false,
+        "gone": true,
+        "done": 0,
+        "total": 0
+    });
+    assert_eq!(NextReply::parse(&stale), Some(NextReply::Stale));
+    assert_eq!(
+        NextReply::parse(&json!({"missing": true})),
+        Some(NextReply::Missing)
+    );
+    assert_eq!(NextReply::parse(&json!(null)), None);
+
+    assert_eq!(ApplyReply::parse(&json!(true)), Some(ApplyReply::Applied));
+    assert_eq!(ApplyReply::parse(&json!(null)), Some(ApplyReply::Unchanged));
+    assert_eq!(ApplyReply::parse(&json!(false)), Some(ApplyReply::Stale));
+    assert_eq!(
+        ApplyReply::parse(&json!({"missing": true})),
+        Some(ApplyReply::Missing)
+    );
+    assert_eq!(ApplyReply::parse(&json!("unexpected")), None);
+}
+
+#[test]
+fn follow_schedule_backs_off_when_idle_pauses_when_hidden_and_resets_on_work_or_wake() {
+    let mut schedule = FollowSchedule::new();
+    let expected = [600, 1_200, 2_400, 4_800, 9_600, 19_200, 30_000, 30_000];
+    for ms in expected {
+        assert_eq!(schedule.delay_ms(), ms);
+        assert_eq!(schedule.next_wait(true), FollowWait::AfterMs(ms));
+        assert_eq!(schedule.next_wait(false), FollowWait::Paused);
+        schedule.note_idle();
+    }
+    assert_eq!(schedule.delay_ms(), FOLLOW_MAX_MS);
+
+    schedule.wake();
+    assert_eq!(schedule.delay_ms(), FOLLOW_MS);
+
+    schedule.note_idle();
+    schedule.note_idle();
+    assert_eq!(schedule.delay_ms(), FOLLOW_MS * 4);
+    schedule.note_work();
+    assert_eq!(schedule.delay_ms(), FOLLOW_MS);
+}
+
+#[test]
+fn translations_is_active_tracks_lifecycle() {
+    let mut t = Translations::default();
+    assert!(!t.is_active("tab"));
+    let token = t.begin("tab", "fr", "en", 1);
+    assert!(t.is_active("tab"));
+    t.translated("tab", &token);
+    assert!(t.is_active("tab"));
+    t.ended("tab", &token);
+    assert!(!t.is_active("tab"));
+}
+
+#[test]
+fn idle_and_active_protocol_reduction_exceeds_ten_x() {
+    // 10 translated tabs idling for 60s (1 active visible tab + 9 background tabs).
+    let idle_tabs = 10usize;
+    let window_ms = 60_000u64;
+    let baseline_ticks = (window_ms / FOLLOW_MS) as usize;
+    let baseline_idle_calls = idle_tabs * baseline_ticks * 3; // ours + next + ours
+    let baseline_idle_bytes = idle_tabs
+        * baseline_ticks
+        * (translator_call("identity", &[]).len() * 2
+            + translator_call("next", &[json!("t1"), json!(BATCH), json!(BATCH_CHARS)]).len());
+
+    // Optimized: 9 hidden tabs are paused (0 calls); 1 visible tab uses FollowSchedule + 1 invoke/tick.
+    let mut schedule = FollowSchedule::new();
+    let mut elapsed = 0u64;
+    let mut opt_idle_ticks = 0usize;
+    loop {
+        let FollowWait::AfterMs(wait) = schedule.next_wait(true) else {
+            unreachable!()
+        };
+        elapsed += wait;
+        if elapsed > window_ms {
+            break;
+        }
+        opt_idle_ticks += 1;
+        schedule.note_idle();
+    }
+    let invoke_next = translator_invoke("next", &[json!("t1"), json!(BATCH), json!(BATCH_CHARS)]);
+    let opt_idle_calls = opt_idle_ticks; // 1 invoke per tick, 0 ours() IPCs
+    let opt_idle_bytes = opt_idle_calls * invoke_next.len();
+
+    assert_eq!(opt_idle_calls, 6);
+    assert!(baseline_idle_calls / opt_idle_calls >= 500);
+    assert!(baseline_idle_bytes / opt_idle_bytes >= 30_000);
+
+    // Active 400-passage page (50 batches of 8 passages).
+    let batches = 400 / BATCH;
+    let results: Vec<(u64, String)> = (0..BATCH as u64)
+        .map(|i| (i + 1, format!("Translated passage text {i}")))
+        .collect();
+    let baseline_active_calls = batches * 5; // 3x ours + next + apply
+    let baseline_active_bytes = batches
+        * (translator_call("identity", &[]).len() * 3
+            + translator_call("next", &[json!("t1"), json!(BATCH), json!(BATCH_CHARS)]).len()
+            + translator_call("apply", &[json!(results), json!("t1")]).len());
+
+    let opt_active_calls = batches * 2; // next + apply only
+    let opt_active_bytes = batches
+        * (invoke_next.len() + translator_invoke("apply", &[json!(results), json!("t1")]).len());
+
+    assert_eq!(baseline_active_calls, 250);
+    assert_eq!(opt_active_calls, 100);
+    assert!(baseline_active_bytes / opt_active_bytes >= 80);
 }

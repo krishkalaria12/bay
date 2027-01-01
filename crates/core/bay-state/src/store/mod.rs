@@ -35,6 +35,7 @@ mod spaces;
 mod splits;
 mod synced;
 mod tabs;
+mod tracked_map;
 mod window_per_space;
 mod window_ui;
 mod windows;
@@ -89,8 +90,10 @@ pub use settings::{
     EngineInput, SYNCED_SETTINGS, SettingDescriptor, normalize_awake_site, site_from_input,
 };
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
-pub use sidebar::{Entry, SidebarEntries, StripEntry};
-pub use sidebar_undo::{ActiveChange, Change, SidebarEdit};
+pub use sidebar::{Entry, FolderLayoutIndex, SidebarEntries, StripEntry};
+pub use sidebar_undo::{
+    ActiveChange, Change, ListDelta, RemovedRun, SidebarEdit, TabDelta, TabFieldChange,
+};
 pub use space_copy::SpaceCopyUndo;
 pub use spaces::{
     CleanupPolicy, Isolated, PositiveHours, SPACE_EMOJI, SpacePatch, engine_id_of,
@@ -99,6 +102,7 @@ pub use spaces::{
 pub use splits::{OpenPane, PaneRefused, Slot, SplitSide, slots_of};
 pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
 pub use tabs::{BATCH_LOADS, NewTab};
+pub use tracked_map::TrackedMap;
 pub use window_ui::{ClearedDownloads, FindState, MAX_DOWNLOADS, download_visible_in};
 pub use windows::CreateWindow;
 
@@ -411,20 +415,20 @@ pub struct Tally {
 /// The browser's state: spaces, windows, tabs and what was closed, as the TypeScript `BrowserState` holds them.
 #[derive(Clone)]
 pub struct Browser {
-    pub spaces: IndexMap<String, Space>,
+    pub spaces: TrackedMap<Space>,
     pub space_order: Vec<String>,
     pub orphaned_profile_data: Vec<String>,
     pub settings: Settings,
     pub windows: IndexMap<String, BrowserWindow>,
     pub window_order: Vec<String>,
-    pub tabs: IndexMap<String, Tab>,
+    pub tabs: TrackedMap<Tab>,
     /// Each list's tabs in sidebar order: a space's (by its id), a Little Bay's (by its window's).
-    pub tab_lists: IndexMap<String, Vec<String>>,
+    pub tab_lists: TrackedMap<Vec<String>>,
     pub live: HashMap<String, TabLive>,
-    pub groups: IndexMap<String, TabGroup>,
-    pub pinned_folders: IndexMap<String, PinnedFolder>,
-    pub local_files: IndexMap<String, LocalFilePin>,
-    pub splits: IndexMap<String, SplitView>,
+    pub groups: TrackedMap<TabGroup>,
+    pub pinned_folders: TrackedMap<PinnedFolder>,
+    pub local_files: TrackedMap<LocalFilePin>,
+    pub splits: TrackedMap<SplitView>,
     pub closed_tabs: Vec<ClosedTab>,
     pub closed_windows: Vec<ClosedWindow>,
     pub closed_groups: Vec<ClosedGroup>,
@@ -451,8 +455,6 @@ pub struct Browser {
     undo_depth: u32,
     /// Each window's selected tabs.
     pub selection: HashMap<String, Vec<String>>,
-    /// Regular tabs left waiting because one action opened many (`opening_together`), since launch. Not saved.
-    pub tabs_held_back: u64,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
     /// Live peeks by parent tab ID. Reopen history stays per window.
@@ -471,7 +473,7 @@ pub struct Browser {
     /// The session's fields this build doesn't model.
     pub extra: Extra,
     /// Opened by use since launch; only grows. Never saved.
-    opened: Tally,
+    opened: usize,
     env: Env,
 }
 
@@ -493,19 +495,19 @@ impl Browser {
             Clock::Manual(at) => at.get().to_bits(),
         };
         let mut browser = Self {
-            spaces: IndexMap::new(),
+            spaces: TrackedMap::new(),
             space_order: Vec::new(),
             orphaned_profile_data: Vec::new(),
             settings: Settings::default(),
             windows: IndexMap::new(),
             window_order: Vec::new(),
-            tabs: IndexMap::new(),
-            tab_lists: IndexMap::new(),
+            tabs: TrackedMap::new(),
+            tab_lists: TrackedMap::new(),
             live: HashMap::new(),
-            groups: IndexMap::new(),
-            pinned_folders: IndexMap::new(),
-            local_files: IndexMap::new(),
-            splits: IndexMap::new(),
+            groups: TrackedMap::new(),
+            pinned_folders: TrackedMap::new(),
+            local_files: TrackedMap::new(),
+            splits: TrackedMap::new(),
             closed_tabs: Vec::new(),
             closed_windows: Vec::new(),
             closed_groups: Vec::new(),
@@ -524,7 +526,6 @@ impl Browser {
             sidebar_undo: HashMap::new(),
             undo_depth: 0,
             selection: HashMap::new(),
-            tabs_held_back: 0,
             ui: Ui::default(),
             window_ui: HashMap::new(),
             peeks: HashMap::new(),
@@ -535,7 +536,7 @@ impl Browser {
             removed_downloads: Vec::new(),
             app_dark: true,
             extra: Extra::new(),
-            opened: Tally::default(),
+            opened: 0,
             env: Env {
                 clock,
                 launch,
@@ -549,9 +550,9 @@ impl Browser {
         browser
     }
 
-    /// The tabs, windows and spaces opened by use since launch. A restored session, synced and imported tabs, moves
+    /// The regular tabs opened by use since launch. A restored session, synced and imported tabs, moves
     /// and the blank tab Bay puts in an emptied window aren't in it.
-    pub fn opened(&self) -> Tally {
+    pub fn opened_tabs(&self) -> usize {
         self.opened
     }
 
@@ -568,7 +569,7 @@ impl Browser {
         }
     }
 
-    /// Makes a change whose new tabs, windows and spaces aren't in `opened`.
+    /// Makes a change whose new tabs aren't in `opened`.
     pub fn uncounted<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
         let opened = self.opened;
         let result = change(self);

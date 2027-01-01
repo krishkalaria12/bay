@@ -18,6 +18,7 @@ use super::suggest::{
 use super::suggest_privacy::may_send_for_suggestions;
 use super::url::host_of;
 use crate::js;
+use crate::store::StoreRevisions;
 use crate::store::bookmarks::{BOOKMARKS_ROOT, link_nodes};
 use crate::store::handle::BrowserStore;
 use crate::store::types::{BookmarkNode, BrowserData};
@@ -69,7 +70,7 @@ impl BookmarkPlaces {
 }
 
 pub(crate) struct CachedSearch {
-    revision: u64,
+    revisions: StoreRevisions,
     active_space_id: String,
     active_tab_id: String,
     privately: bool,
@@ -83,7 +84,7 @@ pub(crate) struct CachedSearch {
 }
 
 pub(crate) struct CachedScopedSearch {
-    revision: u64,
+    revisions: StoreRevisions,
     active_tab_id: String,
     privately: bool,
     host: String,
@@ -319,7 +320,11 @@ fn search_tab_id(data: &BrowserData, privately: bool) -> &str {
     }
 }
 
-fn build_cached_search(data: &BrowserData, revision: u64, privately: bool) -> CachedSearch {
+fn build_cached_search(
+    data: &BrowserData,
+    revisions: &StoreRevisions,
+    privately: bool,
+) -> CachedSearch {
     let (mut source, bookmark_places) = build_source(data, privately, None, !privately);
     let pinned: HashSet<String> = if privately {
         HashSet::new()
@@ -341,7 +346,7 @@ fn build_cached_search(data: &BrowserData, revision: u64, privately: bool) -> Ca
     );
     let engines = engines(data);
     CachedSearch {
-        revision,
+        revisions: *revisions,
         active_space_id: data.active_space_id.clone(),
         active_tab_id: active_tab_id.to_owned(),
         privately,
@@ -357,7 +362,7 @@ fn build_cached_search(data: &BrowserData, revision: u64, privately: bool) -> Ca
 
 fn build_cached_scoped_search(
     data: &BrowserData,
-    revision: u64,
+    revisions: &StoreRevisions,
     privately: bool,
     host: &str,
 ) -> CachedScopedSearch {
@@ -369,7 +374,7 @@ fn build_cached_scoped_search(
         data.preferences.custom_search_url.as_deref(),
     );
     CachedScopedSearch {
-        revision,
+        revisions: *revisions,
         active_tab_id: active_tab_id.to_owned(),
         privately,
         host: host.to_owned(),
@@ -452,7 +457,7 @@ fn add_engine_rows(
 
 impl BrowserStore {
     fn cached_search(&self, privately: bool) -> Arc<CachedSearch> {
-        let revision = self.revision();
+        let revisions = self.revisions();
         {
             let cache = self
                 .search_cache
@@ -464,14 +469,14 @@ impl BrowserStore {
                 &cache.normal
             };
             if let Some(entry) = slot
-                && entry.revision == revision
+                && entry.revisions.same_search(&revisions)
                 && entry.privately == privately
             {
                 return Arc::clone(entry);
             }
         }
         let built = Arc::new(
-            self.read_state(|data, current_rev| build_cached_search(data, current_rev, privately)),
+            self.read_state(|data, current| build_cached_search(data, current, privately)),
         );
         let mut cache = self
             .search_cache
@@ -484,7 +489,7 @@ impl BrowserStore {
         };
         if slot
             .as_ref()
-            .is_none_or(|old| built.revision >= old.revision)
+            .is_none_or(|old| built.revisions.store >= old.revisions.store)
         {
             *slot = Some(Arc::clone(&built));
         }
@@ -492,22 +497,22 @@ impl BrowserStore {
     }
 
     fn cached_scoped_search(&self, privately: bool, host: &str) -> Arc<CachedScopedSearch> {
-        let revision = self.revision();
+        let revisions = self.revisions();
         {
             let cache = self
                 .search_cache
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(entry) = &cache.scoped
-                && entry.revision == revision
+                && entry.revisions.same_search(&revisions)
                 && entry.privately == privately
                 && entry.host == host
             {
                 return Arc::clone(entry);
             }
         }
-        let built = Arc::new(self.read_state(|data, current_rev| {
-            build_cached_scoped_search(data, current_rev, privately, host)
+        let built = Arc::new(self.read_state(|data, current| {
+            build_cached_scoped_search(data, current, privately, host)
         }));
         let mut cache = self
             .search_cache
@@ -643,7 +648,7 @@ impl BrowserStore {
         if let Some(bang) = bang_named(&text, &current_bangs()) {
             return Some(bang_scope(&bang));
         }
-        let revision = self.revision();
+        let revisions = self.revisions();
         let warm = {
             let cache = self
                 .search_cache
@@ -652,7 +657,7 @@ impl BrowserStore {
             cache
                 .normal
                 .as_ref()
-                .filter(|entry| entry.revision == revision)
+                .filter(|entry| entry.revisions.same_search(&revisions))
                 .cloned()
         };
         if let Some(cached) = warm {
@@ -766,8 +771,7 @@ impl BrowserStore {
                 .iter()
                 .any(|item| matches!(item, Suggestion::Page { .. }))
         {
-            let rev = cached_scoped.as_ref().map(|c| c.revision);
-            let warm = rev.and_then(|rev| {
+            let warm = cached_scoped.as_ref().and_then(|scoped| {
                 let cache = self
                     .search_cache
                     .lock()
@@ -775,7 +779,7 @@ impl BrowserStore {
                 cache
                     .normal
                     .as_ref()
-                    .filter(|entry| entry.revision == rev)
+                    .filter(|entry| entry.revisions.same_search(&scoped.revisions))
                     .cloned()
             });
             if let Some(cached) = warm {
@@ -791,9 +795,60 @@ impl BrowserStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Action;
     use crate::store::model::{PERSONAL_SPACE_ID, create_tab};
     use crate::store::types::PinKind;
+    use crate::store::{Action, TabUpdate};
+
+    #[test]
+    fn the_index_outlives_changes_it_does_not_hold() {
+        let (_dir, store) = crate::store::test_store();
+        let visit = |url: &str, now| Action::Visit {
+            space_id: PERSONAL_SPACE_ID.into(),
+            url: url.into(),
+            title: "Bay".into(),
+            favicon: None,
+            now,
+        };
+        let icon = |host: &str| Action::Favicon {
+            host: host.into(),
+            uri: Some("file:///icon.png".into()),
+        };
+        store.dispatch(visit("https://bay.example/one", 1));
+        let first = store.cached_search(false);
+        let site = store.cached_scoped_search(false, "bay.example");
+        assert!(store.dispatch(icon("bay.example")));
+        assert!(store.dispatch(Action::Left { now: 2 }));
+        assert!(Arc::ptr_eq(&first, &store.cached_search(false)));
+        assert!(Arc::ptr_eq(
+            &site,
+            &store.cached_scoped_search(false, "bay.example")
+        ));
+
+        let finds = |text: &str, url: &str| {
+            store
+                .suggestions(text.into(), Vec::new(), None, 9., false)
+                .items
+                .iter()
+                .any(|row| matches!(row, Suggestion::Page { url: found, .. } if found == url))
+        };
+        assert!(store.dispatch(visit("https://harbour.example/", 3)));
+        assert!(finds("harbour", "https://harbour.example/"));
+        let update = TabUpdate {
+            url: Some("https://lagoon.example/".into()),
+            title: Some("Lagoon".into()),
+            ..TabUpdate::default()
+        };
+        let id = "first".to_owned();
+        assert!(store.dispatch(Action::UpdateTab { id, update }));
+        assert!(!Arc::ptr_eq(&first, &store.cached_search(false)));
+        assert!(store.dispatch(Action::SearchEngine {
+            id: "duckduckgo".into(),
+            custom_url: None,
+        }));
+        assert_eq!(store.cached_search(false).engine.id, "duckduckgo");
+        store.clear_everything("blank", 10);
+        assert!(!finds("harbour", "https://harbour.example/"));
+    }
 
     fn visit(url: &str, title: &str, now: i64) -> Action {
         Action::Visit {

@@ -1,8 +1,6 @@
 package bay.app.browser
 
-import bay.app.AppModel
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.BrowserTab
 import bay.core.ReaderSettings
 import bay.core.ReaderSettingsInput
@@ -22,7 +20,6 @@ import org.json.JSONObject
 internal fun BrowserModel.translate() {
     val page = translations[app.activeTabId]
     if (page?.running == true) {
-        if (page.automatic && page.reported) page.record(this, "reverted")
         stopTranslation(app.activeTabId)
     } else translate(page?.target ?: strings.locale)
 }
@@ -157,9 +154,6 @@ internal fun BrowserModel.editElement(op: ElementEdit) {
                     return@launch
                 }
                 setHidden(next)
-                if (activeTab?.private == false) {
-                    app.telemetry.browserAction(if (op == ElementEdit.Save) BrowserAction.ELEMENT_LAYOUT else BrowserAction.ELEMENT_HIDDEN, AppModel.now())
-                }
             }
             is ElementEdit.Step -> Unit
             ElementEdit.Begin -> {

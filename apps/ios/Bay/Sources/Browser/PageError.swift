@@ -9,8 +9,6 @@ struct PageErrorView: View {
   @EnvironmentObject private var strings: Strings
   let failure: BrowserModel.PageFailure
   let retry: () -> Void
-  /// The Wi-Fi's own sign-in page was opened.
-  let signInOpened: () -> Void
   @StateObject private var connection = NetworkConnection()
   @State private var retries = ConnectionRetry()
 
@@ -35,7 +33,7 @@ struct PageErrorView: View {
           // The buttons start the lower third, and the words are centred over them.
           .frame(minHeight: room * 2 / 3)
           VStack(spacing: Space.md) {
-            if failure.portal { NetworkSignIn(opened: signInOpened, closed: retry) }
+            if failure.portal { NetworkSignIn(closed: retry) }
             SheetButton(strings.t("pageError.tryAgain"), action: retry).accessibilityIdentifier("page-error-retry")
           }
           .frame(maxWidth: Self.buttonWidth)

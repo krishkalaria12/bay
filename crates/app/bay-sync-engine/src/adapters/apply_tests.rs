@@ -398,3 +398,466 @@ fn tabs_waiting_to_load_show_on_the_other_devices() {
     assert_eq!(b.tabs.values().filter(|t| t.is_unloaded()).count(), 2);
     assert_eq!(device_tabs(&b, "default", host.as_ref()).len(), 8);
 }
+
+#[test]
+fn pinned_adapter_last_pinned_group_wins_and_ignores_unpinned_or_other_space_groups() {
+    use bay_state::model::TabGroup;
+
+    use super::PinnedAdapter;
+
+    let root = tempfile::tempdir().unwrap();
+    let host = TestHost::new(DataDir::new(root.path()));
+    {
+        let mut b = host.store.lock().unwrap();
+        let other_space = b.create_space("Work", None, None, None, None);
+        let w = b.create_window(CreateWindow {
+            url: Some("https://base.example/".into()),
+            ..Default::default()
+        });
+        let template = b.tabs.values().next().unwrap().clone();
+        let mut dup_tab = template.clone();
+        dup_tab.id = "t-dup".into();
+        dup_tab.window_id = w.clone();
+        dup_tab.space_id = "default".into();
+        dup_tab.url = "https://dup.example/".into();
+        dup_tab.title = "Dup".into();
+        dup_tab.pinned = false;
+        let mut unpinned_tab = template;
+        unpinned_tab.id = "t-open".into();
+        unpinned_tab.window_id = w;
+        unpinned_tab.space_id = "default".into();
+        unpinned_tab.url = "https://open.example/".into();
+        unpinned_tab.title = "Open".into();
+        unpinned_tab.pinned = false;
+        b.tabs.insert("t-dup".into(), dup_tab);
+        b.tabs.insert("t-open".into(), unpinned_tab);
+        b.tab_lists
+            .insert("default".into(), vec!["t-dup".into(), "t-open".into()]);
+
+        let mk_group = |id: &str, space: &str, pinned: bool, tabs: &[&str]| TabGroup {
+            id: id.into(),
+            space_id: space.into(),
+            name: id.into(),
+            icon: None,
+            color: None,
+            collapsed: false,
+            pinned,
+            tab_ids: tabs.iter().map(|s| (*s).into()).collect(),
+            created_at: JsNumber(1.0),
+            auto_ungroup: None,
+            pinned_opener_id: None,
+            extra: Default::default(),
+        };
+        b.groups.insert(
+            "g-first".into(),
+            mk_group("g-first", "default", true, &["t-dup"]),
+        );
+        b.groups.insert(
+            "g-last".into(),
+            mk_group("g-last", "default", true, &["t-dup"]),
+        );
+        // Unpinned and other-space groups appearing after g-last must be ignored.
+        b.groups.insert(
+            "g-unpinned".into(),
+            mk_group("g-unpinned", "default", false, &["t-dup", "t-open"]),
+        );
+        b.groups.insert(
+            "g-other".into(),
+            mk_group("g-other", &other_space, true, &["t-dup"]),
+        );
+    }
+
+    let mut adapter = PinnedAdapter::new(host.clone(), "default");
+    let extracted = adapter.extract(&|_| None).unwrap().values;
+    assert_eq!(extracted["pin:t:t-dup"]["g"], json!("g-last"));
+    assert!(extracted.contains_key("pin:g:g-last"));
+    assert!(!extracted.contains_key("pin:g:g-first"));
+    assert!(!extracted.contains_key("pin:t:t-open"));
+}
+
+#[test]
+fn device_tabs_excludes_unloaded_pinned_group_tabs_and_incognito_spaces() {
+    use bay_state::model::TabGroup;
+
+    let root = tempfile::tempdir().unwrap();
+    let host = TestHost::new(DataDir::new(root.path()));
+    let mut b = Browser::new(bay_state::store::resolve_typed, || {
+        crate::host::now_ms() as f64
+    });
+    let w = b.create_window(CreateWindow {
+        url: Some("https://home.example/".into()),
+        ..Default::default()
+    });
+    let template = b.tabs.values().next().unwrap().clone();
+    for (id, url, unloaded, active_at) in [
+        (
+            "in-pinned-unloaded",
+            "https://pu.example/",
+            Some(true),
+            100.0,
+        ),
+        ("in-pinned-loaded", "https://pl.example/", None, 200.0),
+        (
+            "unpinned-unloaded",
+            "https://uu.example/",
+            Some(true),
+            300.0,
+        ),
+        ("unpinned-no-win", "https://nw.example/", Some(true), 400.0),
+    ] {
+        let mut t = template.clone();
+        t.id = id.into();
+        t.window_id = if id == "unpinned-no-win" {
+            String::new()
+        } else {
+            w.clone()
+        };
+        t.space_id = "default".into();
+        t.url = url.into();
+        t.title = id.into();
+        t.pinned = false;
+        t.unloaded = unloaded;
+        t.last_active_at = JsNumber(active_at);
+        b.tabs.insert(id.into(), t);
+    }
+    b.groups.insert(
+        "pg".into(),
+        TabGroup {
+            id: "pg".into(),
+            space_id: "default".into(),
+            name: "Pinned Group".into(),
+            icon: None,
+            color: None,
+            collapsed: false,
+            pinned: true,
+            tab_ids: vec!["in-pinned-unloaded".into(), "in-pinned-loaded".into()],
+            created_at: JsNumber(1.0),
+            auto_ungroup: None,
+            pinned_opener_id: None,
+            extra: Default::default(),
+        },
+    );
+
+    let urls: Vec<String> = device_tabs(&b, "default", host.as_ref())
+        .into_iter()
+        .map(|v| v["u"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(urls.contains(&"https://uu.example/".to_owned()));
+    assert!(urls.contains(&"https://pl.example/".to_owned()));
+    assert!(!urls.contains(&"https://pu.example/".to_owned()));
+    assert!(!urls.contains(&"https://nw.example/".to_owned()));
+    assert!(device_tabs(&b, "incognito", host.as_ref()).is_empty());
+}
+
+#[test]
+fn history_apply_bulk_removals_and_mixed_updates_preserve_descending_order_and_expired_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let host = TestHost::new(DataDir::new(root.path()));
+    let now = host.now() as f64;
+    let expired_at = now - (super::HISTORY_WINDOW_MS as f64) - 60_000.0;
+    let mut entries = Vec::new();
+    for i in 0..40 {
+        entries.push(visited(
+            &format!("https://page-{i:02}.example/"),
+            now - (i as f64) * 1000.0,
+        ));
+    }
+    entries.push(visited("https://expired.example/", expired_at));
+    host.store.lock().unwrap().set_history_view("", entries);
+
+    let mut adapter = HistoryAdapter::new(host.clone(), "default");
+    let mut visible = IndexMap::new();
+    let mut changed = IndexSet::new();
+    // Remove all even-indexed pages (0, 2, ..., 38) plus try to remove expired page (must stay!).
+    for i in (0..40).step_by(2) {
+        changed.insert(format!("h:https://page-{i:02}.example/"));
+    }
+    changed.insert("h:https://expired.example/".into());
+    // Update page-39 to become the newest, and add a brand new remote page.
+    visible.insert(
+        "h:https://page-39.example/".into(),
+        json!({ "t": "Fresh 39", "n": 9, "vt": [now + 500.0] }),
+    );
+    changed.insert("h:https://page-39.example/".into());
+    visible.insert(
+        "h:https://brand-new.example/".into(),
+        json!({ "t": "New", "n": 1, "vt": [now + 1000.0] }),
+    );
+    changed.insert("h:https://brand-new.example/".into());
+
+    assert!(adapter.apply(&visible, &changed, &|_| None));
+    let b = host.store.lock().unwrap();
+    let list = b.history_of("default");
+    // 20 odd pages + 1 brand-new + 1 expired = 22 entries.
+    assert_eq!(list.len(), 22);
+    assert_eq!(list[0].url, "https://brand-new.example/");
+    assert_eq!(list[1].url, "https://page-39.example/");
+    assert_eq!(list[1].visits.0, 9.0);
+    assert_eq!(list.last().unwrap().url, "https://expired.example/");
+    for pair in list.windows(2) {
+        assert!(pair[0].last_visit.0 >= pair[1].last_visit.0);
+    }
+    assert!(
+        !list
+            .iter()
+            .any(|e| e.url == "https://page-00.example/" || e.url == "https://page-10.example/")
+    );
+}
+
+#[test]
+fn bookmarks_apply_detects_conflicts_via_rev_preserves_favicons_and_other_spaces_and_breaks_cycles()
+{
+    use bay_core::sync::scope::{BaseToken, PublishPlan};
+    use bay_state::store::BookmarkNode;
+
+    use super::BookmarksSyncState;
+
+    // 1. Conflict detection on both `self.read` (extract) and `self.read_rev` (idle plan_publish).
+    for use_rev_path in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let host = TestHost::new(DataDir::new(root.path()));
+        let bm_id = host.store.lock().unwrap().add_bookmark(
+            "default",
+            "https://example.com/",
+            "Original",
+            Some("data:image/png;base64,AAA".into()),
+            None,
+            None,
+        );
+        let work_space = {
+            let mut b = host.store.lock().unwrap();
+            let ws = b.create_space("Work", None, None, None, None);
+            b.bookmarks_ready.insert(ws.clone());
+            b.add_bookmark(&ws, "https://work.example/", "Work BM", None, None, None);
+            ws
+        };
+        let state = Arc::new(Mutex::new(BookmarksSyncState::default()));
+        let token = BaseToken {
+            scope_id: 11,
+            prefix_rev: 1,
+        };
+        let mut seed = BookmarksAdapter::with_state(host.clone(), "default", state.clone());
+        let extracted = seed.extract(&|_| None).unwrap().values;
+        let base_raw: IndexMap<String, String> = extracted
+            .iter()
+            .map(|(k, v)| (k.clone(), bay_core::sync::canon::canonical(v)))
+            .collect();
+        let mut remote = extracted.clone();
+        remote[&format!("bm:{bm_id}")]["t"] = json!("Remote Title");
+
+        let mut adapter = BookmarksAdapter::with_state(host.clone(), "default", state.clone());
+        if use_rev_path {
+            let mut warm = BookmarksAdapter::with_state(host.clone(), "default", state.clone());
+            let _ = warm.plan_publish(&base_raw, token);
+            warm.on_base_synced(token);
+            assert!(matches!(
+                adapter.plan_publish(&base_raw, token),
+                PublishPlan::Skip
+            ));
+        } else {
+            let _ = adapter.extract(&|_| None).unwrap();
+        }
+        // Concurrent local edit bumps `bookmarks.rev()`: apply must return false and preserve local edit.
+        host.store
+            .lock()
+            .unwrap()
+            .update_bookmark(&bm_id, Some("Local Edit".into()), None, None);
+        assert!(!adapter.apply(&remote, &IndexSet::new(), &|_| None));
+        {
+            let b = host.store.lock().unwrap();
+            match &b.bookmarks.nodes[&bm_id] {
+                BookmarkNode::Url { title, .. } => assert_eq!(title, "Local Edit"),
+                _ => panic!("expected url node"),
+            }
+        }
+
+        // Now apply cleanly without concurrent edits: favicon and Work space bookmark must stay intact.
+        let mut adapter = BookmarksAdapter::with_state(host.clone(), "default", state.clone());
+        if use_rev_path {
+            let mut warm = BookmarksAdapter::with_state(host.clone(), "default", state.clone());
+            let _ = warm.plan_publish(&base_raw, token);
+            warm.on_base_synced(token);
+            assert!(matches!(
+                adapter.plan_publish(&base_raw, token),
+                PublishPlan::Skip
+            ));
+        } else {
+            let _ = adapter.extract(&|_| None).unwrap();
+        }
+        assert!(adapter.apply(&remote, &IndexSet::new(), &|_| None));
+        let b = host.store.lock().unwrap();
+        match &b.bookmarks.nodes[&bm_id] {
+            BookmarkNode::Url { title, favicon, .. } => {
+                assert_eq!(title, "Remote Title");
+                assert_eq!(favicon.as_deref(), Some("data:image/png;base64,AAA"));
+            }
+            _ => panic!("expected url node"),
+        }
+        assert!(
+            b.bookmarks
+                .is_bookmarked(&work_space, "https://work.example/")
+        );
+    }
+
+    // 2. Folder cycle breaking (a -> b -> c -> b with a < b < c, plus self-loop d -> d)
+    //    and single-space fast path favicon preservation.
+    let root = tempfile::tempdir().unwrap();
+    let host = TestHost::new(DataDir::new(root.path()));
+    let u_a = "00000000-0000-4000-8000-000000000001";
+    let u_b = "00000000-0000-4000-8000-000000000002";
+    let u_c = "00000000-0000-4000-8000-000000000003";
+    let u_d = "00000000-0000-4000-8000-000000000004";
+    let u_url = "00000000-0000-4000-8000-000000000005";
+    let mut visible = IndexMap::new();
+    visible.insert(
+        format!("bm:{u_a}"),
+        json!({"k":"f","p":u_b,"t":"A","a":1,"pos":"a1"}),
+    );
+    visible.insert(
+        format!("bm:{u_b}"),
+        json!({"k":"f","p":u_c,"t":"B","a":1,"pos":"a2"}),
+    );
+    visible.insert(
+        format!("bm:{u_c}"),
+        json!({"k":"f","p":u_b,"t":"C","a":1,"pos":"a3"}),
+    );
+    visible.insert(
+        format!("bm:{u_d}"),
+        json!({"k":"f","p":u_d,"t":"D","a":1,"pos":"a4"}),
+    );
+    visible.insert(
+        format!("bm:{u_url}"),
+        json!({"k":"u","p":"bar","t":"Link","u":"https://link.example/","a":1,"pos":"a1"}),
+    );
+    let mut adapter = BookmarksAdapter::new(host.clone(), "default");
+    let _ = adapter.extract(&|_| None).unwrap();
+    assert!(adapter.apply(&visible, &IndexSet::new(), &|_| None));
+    {
+        let mut b = host.store.lock().unwrap();
+        let other = b.bookmarks.roots["default"].other.clone();
+        assert_eq!(b.bookmarks.nodes[u_a].parent_id(), Some(other.as_str()));
+        assert_eq!(b.bookmarks.nodes[u_b].parent_id(), Some(other.as_str()));
+        assert_eq!(b.bookmarks.nodes[u_c].parent_id(), Some(u_b));
+        assert_eq!(b.bookmarks.nodes[u_d].parent_id(), Some(other.as_str()));
+        // Set favicon on u_url, then re-apply via single-space fast path.
+        b.update_bookmark(
+            u_url,
+            None,
+            None,
+            Some(Some("data:image/png;base64,FAV".into())),
+        );
+    }
+    let state = Arc::new(Mutex::new(BookmarksSyncState::default()));
+    let token = BaseToken {
+        scope_id: 12,
+        prefix_rev: 1,
+    };
+    let base_raw: IndexMap<String, String> = visible
+        .iter()
+        .map(|(k, v)| (k.clone(), bay_core::sync::canon::canonical(v)))
+        .collect();
+    {
+        let mut warm = BookmarksAdapter::with_state(host.clone(), "default", state.clone());
+        let _ = warm.plan_publish(&base_raw, token);
+        warm.on_base_synced(token);
+    }
+    let mut adapter = BookmarksAdapter::with_state(host.clone(), "default", state.clone());
+    assert!(matches!(
+        adapter.plan_publish(&base_raw, token),
+        PublishPlan::Skip
+    ));
+    visible[&format!("bm:{u_url}")]["t"] = json!("Link 2");
+    assert!(adapter.apply(&visible, &IndexSet::new(), &|_| None));
+    let b = host.store.lock().unwrap();
+    match &b.bookmarks.nodes[u_url] {
+        BookmarkNode::Url { title, favicon, .. } => {
+            assert_eq!(title, "Link 2");
+            assert_eq!(favicon.as_deref(), Some("data:image/png;base64,FAV"));
+        }
+        _ => panic!("expected url node"),
+    }
+}
+
+#[test]
+fn boosts_plan_publish_skips_when_unchanged_and_reextracts_on_file_or_token_change() {
+    use bay_core::sync::scope::{BaseToken, PublishPlan};
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(root.path());
+    let host = TestHost::new(dir.clone());
+    dir.write(
+        "boosts.json",
+        &json!({
+            "version": 1,
+            "boosts": {
+                "b1": { "id": "b1", "host": "example.com", "name": "One", "zaps": [".ad"] }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let base = IndexMap::new();
+    let tok1 = BaseToken {
+        scope_id: 99,
+        prefix_rev: 1,
+    };
+
+    // Without on_base_synced, the cache is not populated.
+    let mut adapter = BoostsAdapter::new(host.clone(), dir.clone());
+    assert!(matches!(
+        adapter.plan_publish(&base, tok1),
+        PublishPlan::Full(_)
+    ));
+    let mut adapter2 = BoostsAdapter::new(host.clone(), dir.clone());
+    assert!(matches!(
+        adapter2.plan_publish(&base, tok1),
+        PublishPlan::Full(_)
+    ));
+    adapter2.on_base_synced(tok1);
+
+    // Same file + same token -> Skip.
+    let mut adapter3 = BoostsAdapter::new(host.clone(), dir.clone());
+    assert!(matches!(
+        adapter3.plan_publish(&base, tok1),
+        PublishPlan::Skip
+    ));
+
+    // Different token -> Full.
+    let tok2 = BaseToken {
+        scope_id: 99,
+        prefix_rev: 2,
+    };
+    let mut adapter4 = BoostsAdapter::new(host.clone(), dir.clone());
+    assert!(matches!(
+        adapter4.plan_publish(&base, tok2),
+        PublishPlan::Full(_)
+    ));
+    adapter4.on_base_synced(tok2);
+
+    // File edit -> Full even with same token.
+    dir.write(
+        "boosts.json",
+        &json!({
+            "version": 1,
+            "boosts": {
+                "b1": { "id": "b1", "host": "example.com", "name": "Two", "zaps": [".ad"] }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut adapter5 = BoostsAdapter::new(host.clone(), dir.clone());
+    match adapter5.plan_publish(&base, tok2) {
+        PublishPlan::Full(ex) => assert_eq!(ex.values["boost:b1"]["name"], json!("Two")),
+        _ => panic!("expected Full after boosts.json edit"),
+    }
+    adapter5.on_base_synced(tok2);
+
+    // Deleting boosts.json -> Full with empty values.
+    std::fs::remove_file(dir.path("boosts.json").unwrap()).unwrap();
+    let mut adapter6 = BoostsAdapter::new(host.clone(), dir);
+    match adapter6.plan_publish(&base, tok2) {
+        PublishPlan::Full(ex) => assert!(ex.values.is_empty()),
+        _ => panic!("expected Full after boosts.json deletion"),
+    }
+}

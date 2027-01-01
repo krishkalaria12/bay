@@ -2,7 +2,6 @@ package bay.app.browser
 
 import bay.app.AppModel
 import bay.core.Action
-import bay.core.BrowserAction
 import bay.core.NavigationReport
 import bay.core.TabUpdate
 import bay.core.initialTiming
@@ -87,12 +86,6 @@ internal fun BrowserModel.receive(tabId: String, event: EngineEvent) {
             }
             if (event.message == "{\"type\":\"readingEntry\"}") {
                 app.allTabs.firstOrNull { it.id == tabId }?.let(::observeReading)
-                return
-            }
-            if (event.message == "{\"type\":\"scrollCorrected\"}") {
-                if (app.allTabs.any { it.id == tabId && !it.private }) {
-                    app.telemetry.browserAction(BrowserAction.SCROLL_CORRECTED, AppModel.now())
-                }
                 return
             }
             if (event.message.startsWith("{\"type\":\"reading\"")) {
@@ -207,10 +200,7 @@ internal fun BrowserModel.navigated(tabId: String, state: NavigationState) {
         refreshPageColors(tabId, view)
         if (finished) scope.launch {
             val args = mapOf("contents" to strings.t("markdown.contents"))
-            val opened = runCatching { view.runScript(PageScript.MARKDOWN_DOCUMENT, args) }.getOrNull()
-            if (opened == "true" && views[tabId] === view && !view.isPrivate) {
-                app.telemetry.browserAction(BrowserAction.MARKDOWN_OPENED, AppModel.now())
-            }
+            runCatching { view.runScript(PageScript.MARKDOWN_DOCUMENT, args) }
         }
         // The site's icon, unless the tab is private: its icon would say what was opened privately.
         if (!isPrivate(tabId)) fetchIcon(view, state.url)

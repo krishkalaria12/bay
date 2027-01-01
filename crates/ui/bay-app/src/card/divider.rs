@@ -13,7 +13,6 @@ use gpui::{
 
 use super::{CardLayout, NoPreview};
 use crate::app::{Shell, update_store};
-use crate::diagnostics::hit;
 use crate::window::BrowserWindow;
 
 /// How far past the gap it takes the pointer, on each side.
@@ -48,13 +47,11 @@ pub(super) fn dragged(
     });
 }
 
-/// Sends the divider somewhere without the pointer, saved as a drag is. False when it's there already.
-fn send(shell: &Entity<Shell>, drag: &DividerDrag, to: DividerMove, cx: &mut App) -> bool {
-    let mut moved = false;
+/// Sends the divider somewhere without the pointer, saved as a drag is.
+fn send(shell: &Entity<Shell>, drag: &DividerDrag, to: DividerMove, cx: &mut App) {
     update_store(shell, cx, |b| {
-        moved = move_divider(b, &drag.split_id, drag.kind, to, drag.total);
+        move_divider(b, &drag.split_id, drag.kind, to, drag.total);
     });
-    moved
 }
 
 /// Where a key sends a divider: the arrows along the way it moves, Home and End.
@@ -155,9 +152,7 @@ pub(super) fn render(
                 return;
             };
             cx.stop_propagation();
-            if send(&keys, &keys_drag, to, cx) && !event.is_held {
-                hit("split_divider_keys");
-            }
+            send(&keys, &keys_drag, to, cx);
         })
         .on_mouse_down(
             MouseButton::Left,
@@ -169,10 +164,8 @@ pub(super) fn render(
         )
         .on_drag(drag, |_, _, _, cx| cx.new(|_| NoPreview))
         .on_click(move |event, _, cx| {
-            if (event.is_keyboard() || event.click_count() == 2)
-                && send(&even, &even_drag, DividerMove::Even, cx)
-            {
-                hit("split_divider_evened");
+            if event.is_keyboard() || event.click_count() == 2 {
+                send(&even, &even_drag, DividerMove::Even, cx);
             }
         })
         .child(if vertical {

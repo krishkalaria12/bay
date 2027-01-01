@@ -71,9 +71,6 @@ extension BrowserModel {
     let active = app.activeTabId
     let next = (hasPage ? [active] : []) + plan.live.filter { $0 != active }
     if next != mounted {
-      for id in next where id != active && !admitted.contains(id) && views[id] == nil {
-        recordLifecycle(.backgroundLoad, id)
-      }
       mounted = next
     }
     if let id = plan.retire, retirement == nil, let view = views[id] {
@@ -136,13 +133,13 @@ extension BrowserModel {
       }
       self.release(id, view)
       self.mounted.removeAll { $0 == id }
-      self.recordLifecycle(.tabSleep, id)
     }
   }
 
   func release(_ id: String, _ view: EngineView) {
     view.onEvent = nil
     view.saveState()
+    view.stateKey = nil
     view.stop()
     view.removeFromSuperview()
     forgetReports(id)
@@ -167,11 +164,6 @@ extension BrowserModel {
     }
   }
 
-  func recordLifecycle(_ action: BrowserAction, _ id: String) {
-    guard app.allTabs.first(where: { $0.id == id })?.private == false else { return }
-    app.telemetry.browserAction(action: action, nowMs: AppModel.now())
-  }
-
   func reason(for tab: BrowserTab) -> String {
     if rendererStopped.contains(tab.id) { return "stopped" }
     if recovering.contains(tab.id) { return "recovering" }
@@ -191,7 +183,6 @@ extension BrowserModel {
   func wake(_ tab: BrowserTab) {
     guard reason(for: tab) == "sleeping" else { return }
     scheduler.request(id: tab.id)
-    recordLifecycle(.tabWake, tab.id)
     refreshMounted()
   }
 
@@ -199,7 +190,6 @@ extension BrowserModel {
     if keptAwake.remove(tab.id) == nil {
       keptAwake.insert(tab.id)
       if !mounted.contains(tab.id) { scheduler.request(id: tab.id) }
-      recordLifecycle(.tabKeepAwake, tab.id)
     }
     refreshMounted()
   }
@@ -223,6 +213,8 @@ extension BrowserModel {
     rendererStopped = []
     for view in views.values {
       view.onEvent = nil
+      view.stateKey = nil
+      view.stop()
       view.removeFromSuperview()
     }
     translations.removeAll()

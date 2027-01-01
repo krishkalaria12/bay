@@ -17,7 +17,7 @@ fn main() {
             "usage_counts",
             json!({"tabs_opened":3,"url":"https://private.invalid"}),
         ),
-        ("perf_summary", json!({"journey_switch_under_17":2})),
+        ("perf_summary", json!({"journey_switch_n":2})),
         (
             "$exception",
             crash::exception(

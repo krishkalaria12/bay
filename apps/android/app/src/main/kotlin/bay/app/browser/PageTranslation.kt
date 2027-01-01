@@ -27,10 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import bay.app.AppModel
 import bay.app.Strings
-import bay.app.featureOutcome
-import bay.core.BrowserAction
 import bay.core.locales
 import bay.core.translationFallback
 import bay.core.translationLanguage
@@ -138,10 +135,6 @@ internal class PageTranslation(
             browser.views[tab] === view && browser.navigation[tab]?.url == url
     }
 
-    fun record(browser: BrowserModel, outcome: String) {
-        if (!view.isPrivate && current(browser)) browser.app.telemetry.featureOutcome("translation_rule_result", outcome)
-    }
-
     fun wake() { if (running) revision++ }
 
     suspend fun restore() {
@@ -209,12 +202,10 @@ internal class PageTranslation(
                     status = Status.RUNNING
                     return
                 }
-                if (plan.excluded) record(browser, "excluded")
                 if (plan.target != target) {
                     browser.stopTranslation(tab)
                     return
                 }
-                record(browser, "unsupported")
             }
             status = when (state) {
                 TranslationCapability.STATE_ON_DEVICE -> Status.INSTALLED
@@ -257,8 +248,6 @@ internal class PageTranslation(
                     if (!current(browser)) return
                     if (!reported && result.applied > 0) {
                         reported = true
-                        if (automatic) record(browser, "applied")
-                        if (!view.isPrivate) browser.app.telemetry.browserAction(BrowserAction.TRANSLATION_APPLIED, AppModel.now())
                     }
                     if (result.texts.isEmpty()) break
                     sequence = result.sequence
@@ -274,9 +263,7 @@ internal class PageTranslation(
             currentCoroutineContext().ensureActive()
             if (!current(browser)) return
             status = Status.FAILED
-            if (automatic) {
-                if (!reported) record(browser, "unsupported")
-            } else if (browser.app.activeTabId == tab && browser.panel == null) {
+            if (!automatic && browser.app.activeTabId == tab && browser.panel == null) {
                 browser.panel = Panel.TRANSLATION
             }
         }
@@ -360,7 +347,6 @@ private fun TranslationContent(browser: BrowserModel, strings: Strings, page: Pa
                             ActionRow(strings.t("translation.web"), "translation-web") {
                                 if (page.current(browser) && !page.automatic) {
                                     browser.panel = null
-                                    browser.app.telemetry.browserAction(BrowserAction.TRANSLATION_WEB, AppModel.now())
                                     browser.navigate(page.tab, fallback)
                                 }
                             }
@@ -379,7 +365,6 @@ internal fun BrowserModel.considerTranslation(tab: String, url: String) {
     if (Build.VERSION.SDK_INT < 31 || translations[tab] != null) return
     val view = views[tab] ?: return
     val plan = app.store.translationPlan(tab, url, "", null)
-    if (plan.excluded && !view.isPrivate) app.telemetry.featureOutcome("translation_rule_result", "excluded")
     if (plan.detect) translations[tab] = PageTranslation(view, tab, url, strings.locale, automatic = true)
 }
 

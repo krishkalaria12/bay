@@ -18,6 +18,8 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "bay/core/action_icon.h"
+#include "bay/core/action_updates.h"
 #include "bay/core/nn_cast_dialogs.h"
 #include "bay/core/nn_device_choosers.h"
 #include "chrome/browser/bay/desktop/host_session.h"
@@ -58,7 +60,6 @@
 #include "extensions/common/permissions/permission_set.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/base_window.h"
-#include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
@@ -133,9 +134,7 @@ std::string IconDataURL(const gfx::Image& image) {
   if (image.IsEmpty())
     return {};
   const auto& bitmap = image.ToImageSkia()->GetRepresentation(2.0f).GetBitmap();
-  auto png = gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, false);
-  return png ? "data:image/png;base64," + base::Base64Encode(*png)
-             : std::string();
+  return ActionIconDataURL(bitmap);
 }
 base::DictValue ActionStates(content::WebContents* contents,
                              const base::ListValue& ids) {
@@ -699,6 +698,16 @@ bool BrowserServices::DispatchChromeUI(const std::string& method,
             Failure("invalid_args", "Invalid extension IDs"));
         return true;
       }
+    }
+    if (events_) {
+      if (!action_updates_) {
+        action_updates_ = std::make_unique<ActionUpdates>(base::BindRepeating(
+            [](EventSink events) {
+              events.Run("BayExtensions", "actionsChanged", base::DictValue());
+            },
+            events_));
+      }
+      action_updates_->Watch(contents->GetBrowserContext());
     }
     std::move(response).Run(
         Success(base::Value(ActionStates(contents, ids->GetList()))));

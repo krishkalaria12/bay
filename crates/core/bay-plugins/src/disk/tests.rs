@@ -270,7 +270,8 @@ fn a_panic_under_the_locks_keeps_storage_usable_and_a_stopped_plugin_stopped() {
     let (_temp, disk, m) = setup();
     std::thread::scope(|s| {
         let held = s.spawn(|| {
-            let _transaction = lock(&TRANSACTION);
+            let _maintenance = write_maintenance();
+            let _slot = lock(&disk.global_slot);
             let _grants = lock(&disk.grants);
             panic!("while holding the locks");
         });
@@ -294,4 +295,263 @@ fn a_panic_under_the_locks_keeps_storage_usable_and_a_stopped_plugin_stopped() {
     disk.stop();
     assert!(disk.call(&m, "storage.set", item).is_err());
     uninstall(&disk.base, "test").unwrap();
+}
+
+#[test]
+fn exact_key_count_value_size_and_total_storage_quotas() {
+    let (_temp, disk, m) = setup();
+    let call = |op: &str, args| disk.call(&m, &format!("storage.{op}"), args);
+
+    // Populate exactly 1,024 keys via migrate.
+    let mut map = serde_json::Map::new();
+    for i in 0..1024 {
+        map.insert(format!("k{i:04}"), json!(i));
+    }
+    assert_eq!(
+        call("migrate", json!({"from": 0, "values": map})).unwrap(),
+        1
+    );
+    // Updating an existing key at 1,024 keys succeeds.
+    assert_eq!(
+        call("set", json!({"key": "k0000", "value": 9999})).unwrap(),
+        true
+    );
+    assert_eq!(call("get", json!({"key": "k0000"})).unwrap(), 9999);
+    // Adding a 1,025th key is rejected with QUOTA without disturbing existing data.
+    assert_eq!(
+        call("set", json!({"key": "extra", "value": 1})).unwrap_err(),
+        QUOTA
+    );
+    assert_eq!(call("get", json!({"key": "k0000"})).unwrap(), 9999);
+
+    // Single value exact boundary: JSON string `"..."` has 2 quote bytes + body.
+    let max_str = "a".repeat(crate::protocol::MAX_STORED_VALUE - 2);
+    assert_eq!(
+        call("set", json!({"key": "k0001", "value": max_str})).unwrap(),
+        true
+    );
+    let over_str = "a".repeat(crate::protocol::MAX_STORED_VALUE - 1);
+    assert_eq!(
+        call("set", json!({"key": "k0001", "value": over_str})).unwrap_err(),
+        QUOTA
+    );
+
+    // Total snapshot byte quota (1 MiB) exact check on a fresh store.
+    let (_temp2, disk2, m2) = setup();
+    let chunk = "z".repeat(60_000);
+    let mut last_ok = 0;
+    for i in 0..20 {
+        match disk2.call(
+            &m2,
+            "storage.set",
+            json!({"key": format!("big{i:02}"), "value": chunk}),
+        ) {
+            Ok(_) => last_ok = i + 1,
+            Err(e) => {
+                assert_eq!(e, QUOTA);
+                break;
+            }
+        }
+    }
+    assert!((16..20).contains(&last_ok));
+    // Verify persisted JSON matches serde_json::to_vec(&Store) and stays <= MAX_STORAGE.
+    let dir = disk2.data(false).unwrap();
+    let raw = dir.read("store.json").unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let current_len = serde_json::to_vec(&parsed["current"]).unwrap().len();
+    assert!(current_len <= crate::protocol::MAX_STORAGE);
+    assert!(current_len + 60_010 > crate::protocol::MAX_STORAGE);
+}
+
+#[test]
+fn nesting_depth_limit_matches_serde_json_reopen_boundary() {
+    let (_temp, disk, m) = setup();
+    let nested_arrays = |depth: usize| {
+        let mut v = json!(1);
+        for _ in 0..depth {
+            v = Value::Array(vec![v]);
+        }
+        v
+    };
+    let nested_objects = |depth: usize| {
+        let mut v = Value::Object(Default::default());
+        for _ in 1..depth {
+            let mut map = serde_json::Map::new();
+            map.insert("a".into(), v);
+            v = Value::Object(map);
+        }
+        v
+    };
+
+    // Depth 124 (124 + 3 Store/Snapshot/values = 127 < 128) succeeds and reopens cleanly.
+    assert_eq!(
+        disk.call(
+            &m,
+            "storage.set",
+            json!({"key": "arr", "value": nested_arrays(124)})
+        )
+        .unwrap(),
+        true
+    );
+    assert_eq!(
+        disk.call(
+            &m,
+            "storage.set",
+            json!({"key": "obj", "value": nested_objects(124)})
+        )
+        .unwrap(),
+        true
+    );
+    // Depth 125 (125 + 3 = 128 -> RecursionLimitExceeded) is rejected without corrupting disk.
+    assert_eq!(
+        disk.call(
+            &m,
+            "storage.set",
+            json!({"key": "arr", "value": nested_arrays(125)})
+        )
+        .unwrap_err(),
+        INVALID
+    );
+    assert_eq!(
+        disk.call(
+            &m,
+            "storage.set",
+            json!({"key": "obj", "value": nested_objects(125)})
+        )
+        .unwrap_err(),
+        INVALID
+    );
+    // Also rejected via storage.migrate.
+    assert_eq!(
+        disk.call(
+            &m,
+            "storage.migrate",
+            json!({"from": 0, "values": {"deep": nested_arrays(125)}})
+        )
+        .unwrap_err(),
+        INVALID
+    );
+    // Reopen with a brand-new Disk after clearing cache to prove persisted file parses cleanly.
+    {
+        let mut state = lock(&disk.global_slot);
+        state.store = None;
+    }
+    assert_eq!(
+        disk.call(&m, "storage.get", json!({"key": "arr"})).unwrap(),
+        nested_arrays(124)
+    );
+    assert_eq!(
+        disk.call(&m, "storage.get", json!({"key": "obj"})).unwrap(),
+        nested_objects(124)
+    );
+}
+
+#[test]
+fn cross_generation_and_external_disk_coherency() {
+    let (_temp, gen1, m) = setup();
+    let gen2 = Disk::new(gen1.base.clone(), "test", "one");
+
+    gen1.call(&m, "storage.set", json!({"key": "k", "value": "v1"}))
+        .unwrap();
+    assert_eq!(
+        gen2.call(&m, "storage.get", json!({"key": "k"})).unwrap(),
+        "v1"
+    );
+
+    gen2.call(&m, "storage.set", json!({"key": "k", "value": "v2"}))
+        .unwrap();
+    assert_eq!(
+        gen1.call(&m, "storage.get", json!({"key": "k"})).unwrap(),
+        "v2"
+    );
+
+    // Migrate on gen1, rollback on gen2, verify gen1 sees restored snapshot immediately.
+    assert_eq!(
+        gen1.call(
+            &m,
+            "storage.migrate",
+            json!({"from": 0, "values": {"k": "migrated"}})
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        gen2.call(&m, "storage.get", json!({"key": "k"})).unwrap(),
+        "migrated"
+    );
+    assert_eq!(gen2.call(&m, "storage.rollback", json!({})).unwrap(), 0);
+    assert_eq!(
+        gen1.call(&m, "storage.get", json!({"key": "k"})).unwrap(),
+        "v2"
+    );
+
+    // Out-of-band external modification to store.json must invalidate the cache immediately.
+    let dir = gen1.data(false).unwrap();
+    let external = json!({
+        "current": {"version": 7, "values": {"k": "external-edit"}},
+        "previous": null
+    });
+    let mut tmp = TempFile::new(&dir).unwrap();
+    tmp.write_all(&serde_json::to_vec(&external).unwrap())
+        .unwrap();
+    tmp.replace("store.json").unwrap();
+    assert_eq!(gen1.call(&m, "storage.version", json!({})).unwrap(), 7);
+    assert_eq!(
+        gen2.call(&m, "storage.get", json!({"key": "k"})).unwrap(),
+        "external-edit"
+    );
+
+    // Out-of-band deletion must immediately read as empty/version 0.
+    dir.remove_file("store.json").unwrap();
+    assert!(
+        gen1.call(&m, "storage.get", json!({"key": "k"}))
+            .unwrap()
+            .is_null()
+    );
+    assert_eq!(gen1.call(&m, "storage.version", json!({})).unwrap(), 0);
+
+    // Out-of-band symlink replacement must fail closed.
+    #[cfg(unix)]
+    {
+        dir.symlink("other", "store.json").unwrap();
+        assert_eq!(
+            gen1.call(&m, "storage.get", json!({"key": "k"}))
+                .unwrap_err(),
+            DENIED
+        );
+    }
+}
+
+#[test]
+fn independent_plugins_do_not_block_each_other() {
+    let (_temp, plugin_a, m_a) = setup();
+    let plugin_b = Disk::new(plugin_a.base.clone(), "plugin-b", "one");
+    let m_b = manifest("plugin-b");
+
+    // Hold plugin A's scope lock explicitly while plugin B performs storage.set and storage.get
+    // on another thread; with per-scope locking plugin B must complete without waiting on A.
+    let _hold_a = lock(&plugin_a.global_slot);
+    std::thread::scope(|s| {
+        let handle = s.spawn(|| {
+            plugin_b
+                .call(&m_b, "storage.set", json!({"key": "x", "value": 42}))
+                .unwrap();
+            let got = plugin_b
+                .call(&m_b, "storage.get", json!({"key": "x"}))
+                .unwrap();
+            assert_eq!(got, 42);
+        });
+        handle.join().unwrap();
+    });
+    drop(_hold_a);
+
+    plugin_a
+        .call(&m_a, "storage.set", json!({"key": "a", "value": 1}))
+        .unwrap();
+    assert_eq!(
+        plugin_a
+            .call(&m_a, "storage.get", json!({"key": "a"}))
+            .unwrap(),
+        1
+    );
 }

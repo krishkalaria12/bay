@@ -42,6 +42,10 @@ source_set("portable") {
     "//ui/menus",
   ]
   sources = [
+    "action_icon.cc",
+    "action_icon.h",
+    "action_updates.cc",
+    "action_updates.h",
     "nn_cast_dialogs.cc",
     "nn_cast_dialogs.h",
     "nn_device_choosers.cc",
@@ -76,6 +80,7 @@ source_set("portable") {
     "//cc/paint",
     "//chrome/app:command_ids",
     "//chrome/app/vector_icons",
+    "//chrome/browser/extensions",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/media_router",
@@ -119,7 +124,6 @@ source_set("portable") {
       "//bay/filter",
       "//chrome/browser",
       "//chrome/browser/bay",
-      "//chrome/browser/extensions",
       "//chrome/browser/ui:core",
       "//chrome/common",
       "//chrome/renderer",
@@ -149,6 +153,10 @@ if (is_mac) {
   source_set("core") {
     public_deps = [ ":telemetry" ]
     sources = [
+      "action_icon.cc",
+      "action_icon.h",
+      "action_updates.cc",
+      "action_updates.h",
       "nn_autofill_prompt.h",
       "nn_autofill_prompt.mm",
       "nn_autofill_trigger.h",
@@ -365,6 +373,9 @@ if (is_mac) {
 # //chrome). The Windows engine build runs it (scripts/windows/unit-tests.py).
 test("bay_core_unittests") {
   sources = [
+    "action_icon.cc",
+    "action_icon.h",
+    "action_icon_unittest.cc",
     "nn_page_menu.cc",
     "nn_page_menu.h",
     "nn_page_menu_unittest.cc",

@@ -32,7 +32,7 @@ use crate::adapters::{
     ProfileRecord, SettingsAdapter, SpacesAdapter, history_expired, resolve_link_rule_spaces,
 };
 use crate::doc::{APP_SCOPE, DataTypes, JOURNAL_FILE, ProfileLink, SYNC_DOC, SyncDoc};
-use crate::folder::{Folders, has_sync_data};
+use crate::folder::{FolderInfo, Folders, has_sync_data};
 use crate::host::{Host, on_store};
 use crate::mirror::{MirrorIndex, MirrorTransport};
 use crate::vault::{FolderTransport, Vault};
@@ -89,6 +89,8 @@ pub struct SyncUi {
     pub status: SyncStatus,
     pub enabled: bool,
     pub folder: Option<String>,
+    /// Cached folder metadata probed on sync's worker thread so UI renders never block on disk I/O.
+    pub folder_info: FolderInfo,
     pub types: DataTypes,
     pub profiles: IndexMap<String, ProfileLink>,
     pub last_synced_at: Option<i64>,
@@ -479,9 +481,6 @@ impl Engine {
         existed: bool,
         result: &Result<CycleResult, String>,
     ) {
-        if result.as_ref().is_ok_and(|cycle| cycle.snapshot_deferred) {
-            self.host.snapshot_deferred();
-        }
         // A failed cycle can have made partial progress. Compare that scope alone with the
         // cached serialization before resealing every scope on each unchanged offline retry.
         if existed
@@ -638,8 +637,7 @@ impl Engine {
             &mut self.scopes,
             self.host.now(),
         ) {
-            Ok(bytes) => {
-                self.host.state_written(bytes);
+            Ok(()) => {
                 self.scopes_dirty = false;
                 // Keep pending file names until the state covering the batch is committed.
                 let seqs = self
@@ -705,11 +703,9 @@ impl Engine {
                 .map_err(|e| format!("Couldn’t save {name}: {e}"))
         };
         // The state must be on disk before the journal entries it covers can go.
-        let bytes = self
-            .local
+        self.local
             .finish(self.setup.dir.root(), state)
             .map_err(|e| format!("Couldn’t save sync state: {e}"))?;
-        self.host.state_written(bytes);
         write(JOURNAL_FILE, &sealed_journal)?;
         write(SYNC_DOC, &metadata)?;
         self.saved_json = metadata;
@@ -748,10 +744,12 @@ impl Engine {
         } else {
             None
         };
+        let folder_info = self.setup.folders.info(self.doc.folder.as_deref());
         {
             let mut ui = self.ui.lock().unwrap_or_else(PoisonError::into_inner);
             ui.enabled = self.doc.enabled;
             ui.folder = self.doc.folder.clone();
+            ui.folder_info = folder_info;
             ui.types = self.doc.types.clone();
             ui.profiles = self.doc.profiles.clone();
             ui.last_synced_at = self.doc.last_synced_at;
@@ -778,6 +776,23 @@ impl Engine {
             }
         }
         self.host.changed();
+    }
+
+    /// Re-probes the sync folder on the worker thread and notifies the UI only when it changed.
+    pub fn refresh_folder_info(&mut self) {
+        let info = self.setup.folders.info(self.doc.folder.as_deref());
+        let changed = {
+            let mut ui = self.ui.lock().unwrap_or_else(PoisonError::into_inner);
+            if ui.folder_info == info {
+                false
+            } else {
+                ui.folder_info = info;
+                true
+            }
+        };
+        if changed {
+            self.host.changed();
+        }
     }
 
     fn publish_pending(&mut self, pending: i64) {
@@ -1089,6 +1104,7 @@ impl Engine {
             _ => {}
         }
         let (transport, mirror) = self.transport(folder)?;
+        let chain_state = block_on(transport.chain_state());
         self.share_links();
         let joining = self.doc.joining;
         if self.doc.types.settings {
@@ -1096,6 +1112,7 @@ impl Engine {
         }
         let adapters = self.app_adapters(retiring);
         let options = ScopeOptions {
+            chain_state,
             persist: self.persist_scope(APP_SCOPE),
             ..ScopeOptions::default()
         };
@@ -1145,6 +1162,7 @@ impl Engine {
             let owns = spaces.get(&space).copied().unwrap_or(false);
             let adapters = self.profile_adapters(&space, retire, owns);
             let options = ScopeOptions {
+                chain_state,
                 expired: Some(Arc::new(history_expired)),
                 persist: self.persist_scope(&scope),
                 ..ScopeOptions::default()

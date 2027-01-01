@@ -137,12 +137,12 @@ pub fn layer(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElem
         .tip("Disconnect all sessions and turn off terminal control")
         .size(ButtonSize::Small)
         .when(live, |b| {
-            b.on_click(move |_, _, cx| socket::stop_from_pill(public, cx))
+            b.on_click(move |_, _, cx| socket::stop_from_pill(cx))
         });
     let dismiss = IconButton::new("cli-control-pill-dismiss", "xmark", "Hide", r)
         .size(IconButtonSize::Small)
         .when(live, |b| {
-            b.on_click(move |_, _, cx| socket::dismiss_pill(public, cx))
+            b.on_click(move |_, _, cx| socket::dismiss_pill(cx))
         });
     // Zero-width at rest, so the pill is only as wide as what it says.
     let dismiss = div()
@@ -270,7 +270,7 @@ fn session_list(r: &Roles, public: bool, cx: &App) -> gpui::Div {
                     r,
                 )
                 .size(ButtonSize::Small)
-                .on_click(move |_, _, cx| socket::disconnect_from_pill(id, public, cx)),
+                .on_click(move |_, _, cx| socket::disconnect_from_pill(id, cx)),
             )
             .child(text(
                 TextRole::Support,

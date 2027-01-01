@@ -431,7 +431,6 @@ fn set_little_bay_shortcut(
             .iter()
             .any(|(_, other)| combo_id(other) == combo_id(&combo))
     {
-        host.pin_shortcut_rejected(b, false);
         let keys = format_shortcut(&combo);
         view.pane_state.shortcut_error = Some((
             "littleBay".into(),

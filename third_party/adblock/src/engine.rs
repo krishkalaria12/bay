@@ -408,6 +408,17 @@ impl Engine {
             .iter()
     }
 
+    /// Sorted injection keys, including entity rules and duplicates. The same index
+    /// backs hostname_scriptlets for freshly compiled and deserialized lists.
+    pub fn scriptlet_hashes(&self) -> impl Iterator<Item = u64> + '_ {
+        self.filter_data_context
+            .memory
+            .root()
+            .cosmetic_filters()
+            .hostname_inject_script_index()
+            .iter()
+    }
+
     /// Returns only the injected scriptlet code for `url`, avoiding `$generichide` checks and
     /// generic/specific cosmetic selector materialization.
     pub fn url_scriptlets(&self, url: &str) -> String {

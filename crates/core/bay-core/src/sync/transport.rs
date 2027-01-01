@@ -117,6 +117,10 @@ pub enum TransportError {
     Folder(String),
 }
 
+/// Completed batches may be merged immediately. Only the final listing can
+/// establish absence, pending downloads or permission to prune.
+pub type BatchSink<'a> = dyn FnMut(Vec<(String, String)>) -> Result<(), TransportError> + Send + 'a;
+
 /// Where a scope's files live: the relay on the phone, a folder (and the relay too) on a computer.
 #[async_trait::async_trait]
 pub trait Transport: Send + Sync {
@@ -136,6 +140,22 @@ pub trait Transport: Send + Sync {
     async fn write_snapshot(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
         self.write(scope, payload).await
     }
+    /// Sample once before a cycle. Failure disables the shortcut, so a relay
+    /// without this endpoint still works through the ordinary scope requests.
+    async fn chain_state(&self) -> Option<ChainState> {
+        None
+    }
+
+    async fn read_batches(
+        &self,
+        scope: &str,
+        known: &[String],
+        _unchanged: bool,
+        _sink: &mut BatchSink<'_>,
+    ) -> Result<Listing, TransportError> {
+        self.read(scope, known).await
+    }
+
     /// Reads the files not in `known`.
     async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError>;
     async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError>;
@@ -240,6 +260,34 @@ impl Transport for RelayTransport {
     }
 
     async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
+        let mut files = Vec::new();
+        let mut listing = self
+            .read_batches(scope, known, false, &mut |batch| {
+                files.extend(batch);
+                Ok(())
+            })
+            .await?;
+        listing.files = files;
+        Ok(listing)
+    }
+
+    async fn chain_state(&self) -> Option<ChainState> {
+        self.state().await.ok().flatten()
+    }
+
+    async fn read_batches(
+        &self,
+        scope: &str,
+        known: &[String],
+        unchanged: bool,
+        sink: &mut BatchSink<'_>,
+    ) -> Result<Listing, TransportError> {
+        if unchanged {
+            return Ok(Listing {
+                present: known.to_vec(),
+                ..Listing::default()
+            });
+        }
         let auth = [("authorization", self.authorization.as_str())];
         let json = [
             ("authorization", self.authorization.as_str()),
@@ -260,39 +308,61 @@ impl Transport for RelayTransport {
             .collect();
         let mut gone: HashSet<String> = HashSet::new();
         while !wanted.is_empty() {
-            let batches: Vec<Vec<String>> = wanted
-                .chunks(READ_BATCH)
-                .map(|chunk| chunk.to_vec())
-                .collect();
-            let futures: Vec<_> = batches
-                .into_iter()
-                .map(|ids| {
-                    let body = serde_json::to_vec(&Ids { ids }).expect("ids serialize");
-                    let path = &read_path;
-                    async move {
-                        self.relay
-                            .json::<ReadAnswer>("POST", path, &json, Some(body))
-                            .await
-                    }
-                })
-                .collect();
-            let answers = try_join_bounded(futures, BATCH_CONCURRENCY).await?;
             let mut next_wanted = Vec::new();
-            for answer in answers {
-                let made_progress = !answer.files.is_empty() || !answer.missing.is_empty();
-                for file in answer.files {
-                    let opened = from_base64(&file.data)
-                        .and_then(|bytes| self.keys.open(&bytes, &scope_tag, &file.id).ok());
-                    match opened {
-                        Some(plain) => listing
-                            .files
-                            .push((file.id, String::from_utf8_lossy(&plain).into_owned())),
-                        None => listing.damaged.push((file.id, 0)),
+            // Bound retained answers as well as in-flight requests. Keep each
+            // group in input order and checkpoint it before the next await.
+            for group in wanted.chunks(READ_BATCH * BATCH_CONCURRENCY) {
+                let futures = group
+                    .chunks(READ_BATCH)
+                    .map(|ids| {
+                        let body =
+                            serde_json::to_vec(&Ids { ids: ids.to_vec() }).expect("ids serialize");
+                        let path = &read_path;
+                        async move {
+                            self.relay
+                                .json::<ReadAnswer>("POST", path, &json, Some(body))
+                                .await
+                        }
+                    })
+                    .collect();
+                let answers = try_join_bounded(futures, BATCH_CONCURRENCY).await?;
+                for (ids, answer) in group.chunks(READ_BATCH).zip(answers) {
+                    // A truncated or looping response cannot authorize a prune
+                    // or mark the scope current for the next version check.
+                    let mut expected: HashSet<_> = ids.iter().collect();
+                    let complete = answer
+                        .files
+                        .iter()
+                        .map(|file| &file.id)
+                        .chain(&answer.missing)
+                        .chain(&answer.later)
+                        .all(|id| expected.remove(id))
+                        && expected.is_empty();
+                    if !complete || answer.later.len() >= ids.len() {
+                        return Err(RelayError::Refused {
+                            status: 200,
+                            code: "incomplete".into(),
+                        }
+                        .into());
                     }
-                }
-                // A file removed since the listing is gone, as one removed from a folder is.
-                gone.extend(answer.missing);
-                if made_progress {
+                    let mut batch = Vec::with_capacity(answer.files.len());
+                    for file in answer.files {
+                        let opened = from_base64(&file.data)
+                            .and_then(|bytes| self.keys.open(&bytes, &scope_tag, &file.id).ok());
+                        match opened {
+                            Some(plain) => {
+                                let payload = String::from_utf8(plain).unwrap_or_else(|error| {
+                                    String::from_utf8_lossy(error.as_bytes()).into_owned()
+                                });
+                                batch.push((file.id, payload));
+                            }
+                            None => listing.damaged.push((file.id, 0)),
+                        }
+                    }
+                    if !batch.is_empty() {
+                        sink(batch)?;
+                    }
+                    gone.extend(answer.missing);
                     next_wanted.extend(answer.later);
                 }
             }
@@ -598,6 +668,109 @@ mod tests {
             for (id, payload) in &listing.files {
                 assert_eq!(expected.get(id), Some(payload));
             }
+        });
+    }
+
+    #[test]
+    fn a_dropped_ninth_wave_resumes_after_restart_without_pruning_or_losing_changes() {
+        use crate::sync::hlc::Clock;
+        use crate::sync::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
+        use crate::sync::scope::{FileKind, FileMeta, ScopeOptions, ScopeState, sync_scope};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct Waves {
+            inner: StandInRelay,
+            calls: AtomicUsize,
+        }
+        #[async_trait::async_trait]
+        impl HttpClient for Waves {
+            async fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, HttpError> {
+                if !request.url.ends_with("/read") {
+                    return self.inner.send(request).await;
+                }
+                let wave = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
+                if wave == 9 {
+                    return Err(HttpError::Offline {
+                        reason: "dropped".into(),
+                    });
+                }
+                let mut ids: Ids = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+                let later = ids.ids.split_off(1);
+                request.body = Some(serde_json::to_vec(&ids).unwrap());
+                let response = self.inner.send(request).await?;
+                let mut answer: ReadAnswer = serde_json::from_slice(&response.body).unwrap();
+                answer.later = later;
+                Ok(HttpResponse::new(200, serde_json::to_vec(&answer).unwrap()))
+            }
+        }
+        pollster::block_on(async {
+            let waves = Arc::new(Waves::default());
+            let client = RelayTransport::new(
+                Arc::new(SyncKeys::new([77; 32])),
+                Relay::new("https://relay.test", waves.clone()),
+            );
+            for i in 1..=10 {
+                let log = serde_json::json!({"v":1,"kind":"log","device":"peer","seq":i,"at":1,
+                    "ops":[{"k":format!("x:{i}"),"h":format!("000000001.{i:04}.peer"),"v":i}]});
+                client.write("app", &log.to_string()).await.unwrap();
+            }
+            let mut state = ScopeState::default();
+            state.files.insert(
+                "gone".into(),
+                FileMeta {
+                    d: "old".into(),
+                    k: FileKind::Bad,
+                    bytes: 0,
+                    s: None,
+                    vv: None,
+                    at: 1,
+                },
+            );
+            state.damaged.insert("old".into(), 1);
+            state.pending = 7;
+            let mut clock = Clock::new("local", None, Box::new(|| 123));
+            let options = ScopeOptions {
+                chain_state: client.chain_state().await,
+                ..Default::default()
+            };
+            assert!(
+                sync_scope(
+                    "app",
+                    &mut state,
+                    &client,
+                    &mut [],
+                    &mut clock,
+                    "local",
+                    &options
+                )
+                .await
+                .is_err()
+            );
+            assert!(state.files.contains_key("gone"));
+            assert!(state.damaged.contains_key("old"));
+            assert_eq!(state.pending, 7);
+            assert_eq!(state.unapplied.len(), 8);
+            let mut resumed: ScopeState =
+                serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+            sync_scope(
+                "app",
+                &mut resumed,
+                &client,
+                &mut [],
+                &mut clock,
+                "local",
+                &options,
+            )
+            .await
+            .unwrap();
+            assert_eq!(waves.calls.load(Ordering::Relaxed), 11);
+            assert_eq!(resumed.files.len(), 10);
+            assert_eq!(resumed.vv["peer"], 10);
+            assert_eq!(resumed.unapplied.len(), 10);
+            assert!(!resumed.files.contains_key("gone"));
+            assert!(resumed.damaged.is_empty());
+            assert_eq!(resumed.pending, 0);
         });
     }
 

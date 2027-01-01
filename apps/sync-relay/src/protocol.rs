@@ -2,8 +2,6 @@
 //! a request's secret against the digest it keeps and encoding the files it hands out. None of it needs the runtime,
 //! so it is tested by `cargo test` on any machine.
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 
 pub use bay_sync_protocol::*;
@@ -47,10 +45,6 @@ pub fn same_digest(a: &str, b: &str) -> bool {
         .zip(b.bytes())
         .fold(0u8, |diff, (a, b)| diff | (a ^ b))
         == 0
-}
-
-pub fn base64(bytes: &[u8]) -> String {
-    STANDARD.encode(bytes)
 }
 
 #[cfg(test)]

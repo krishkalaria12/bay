@@ -678,3 +678,36 @@ fn asynchronous_actions_remain_bound_to_the_selected_document_and_profiles() {
         Some(initial)
     );
 }
+
+#[test]
+fn action_fallback_backs_off_and_queries_only_the_focused_window() {
+    let (mut b, normal, private) = windows();
+    let all = lists(vec![
+        Extension {
+            pinned: true,
+            incognito: true,
+            ..ext("a")
+        },
+        ext("b"),
+    ]);
+    b.ui.focused_window_id = Some(private.clone());
+    let queries = |b: &Browser, fallback| {
+        action_windows(&all, b, None, fallback)
+            .map(|(w, ids)| (w.to_string(), ids))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(queries(&b, true), [(private, vec![String::from("a")])]);
+    assert_eq!(queries(&b, false).len(), 2);
+    b.ui.focused_window_id = Some(normal.clone());
+    assert_eq!(queries(&b, true), [(normal, vec![String::from("a")])]);
+    let mut poll = service::ActionPoll::default();
+    poll.refreshed(0., false);
+    assert_eq!(poll.next, 1500.);
+    for _ in 0..10 {
+        poll.refreshed(poll.next, true);
+    }
+    poll.refreshed(100_000., true);
+    assert_eq!(poll.next, 130_000.);
+    poll.refreshed(101_000., false);
+    assert_eq!(poll.next, 102_500.);
+}

@@ -91,7 +91,7 @@ fn symbol(name: &str, r: &Roles) -> AnyElement {
 
 impl CommandBar {
     fn visit(&self, url: &str, cx: &App) -> Option<f64> {
-        if let Some((_, source)) = self.source.as_ref() {
+        if let Some(source) = self.source.as_ref() {
             return source.last_visit(url);
         }
         let b = self.host.store(cx);
@@ -535,11 +535,6 @@ impl CommandBar {
                     .flex_1()
                     .min_w_0()
                     .text_color(ink(r.text))
-                    .capture_action(cx.listener(
-                        |this, _: &bay_widgets::text_input::Backspace, window, cx| {
-                            this.record_rejection(window, cx);
-                        },
-                    ))
                     .child(self.field.clone()),
             )
             .when_some(offer, |d, scope| {

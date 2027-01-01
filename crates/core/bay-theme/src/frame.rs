@@ -80,13 +80,17 @@ impl FrameLayer {
         };
         let behind = material(dark_material, desktop);
         let steps = ((1. - least) / LAYER_STEP).round() as u8;
+        let base_tint = FrameGlass::new(tint, dark, least).tint;
         let share = (0..steps)
             .map(|step| least + LAYER_STEP * f32::from(step))
             .find(|&share| {
-                FrameGlass::new(tint, dark, share)
-                    .over(gray(behind))
-                    .iter()
-                    .all(|&under| contrast(ink, under) >= TEXT_CONTRAST)
+                FrameGlass {
+                    layer: layer_of(dark, share),
+                    tint: base_tint,
+                }
+                .over(gray(behind))
+                .iter()
+                .all(|&under| contrast(ink, under) >= TEXT_CONTRAST)
             })
             .unwrap_or(1.);
         Self { share, behind }
@@ -101,12 +105,30 @@ impl FrameLayer {
 impl Theme {
     /// The frame's glass, for a window that shows it.
     pub fn frame_glass(&self) -> FrameGlass {
+        if let Some(cache) = self.cached()
+            && cache.matches_frame_glass(self)
+        {
+            return cache.frame_glass;
+        }
+        self.compute_frame_glass()
+    }
+
+    pub(crate) fn compute_frame_glass(&self) -> FrameGlass {
         FrameGlass::new(&self.backdrop, self.dark, self.frame_layer.share)
     }
 
     /// The glass of the part of the frame that slides out over a page: its layer is as thick as keeps what's under the
     /// text no harder to read on than the frame can be.
     pub fn frame_over_page(&self) -> FrameGlass {
+        if let Some(cache) = self.cached()
+            && cache.matches_frame_over_page(self)
+        {
+            return cache.frame_over_page;
+        }
+        self.compute_frame_over_page_with(self.frame_glass())
+    }
+
+    pub(crate) fn compute_frame_over_page_with(&self, frame_glass: FrameGlass) -> FrameGlass {
         let FrameLayer { share, behind } = self.frame_layer;
         let frame = over(layer_of(self.dark, share), gray(behind)).r;
         let [darkest, lightest] = glass_shades(self.dark).map(|shade| shade.r);
@@ -115,11 +137,14 @@ impl Theme {
         } else {
             1. - (1. - frame) / (1. - darkest)
         };
-        FrameGlass::new(&self.backdrop, self.dark, needed.max(LAYER_OVER_PAGE))
+        FrameGlass {
+            layer: layer_of(self.dark, needed.max(LAYER_OVER_PAGE)),
+            tint: frame_glass.tint,
+        }
     }
 
     /// The frame's colors where the desktop makes them hardest to read on.
-    pub(crate) fn frame_at_worst(&self) -> [Rgba; 3] {
-        self.frame_glass().over(gray(self.frame_layer.behind))
+    pub(crate) fn frame_at_worst_with(&self, frame_glass: FrameGlass) -> [Rgba; 3] {
+        frame_glass.over(gray(self.frame_layer.behind))
     }
 }

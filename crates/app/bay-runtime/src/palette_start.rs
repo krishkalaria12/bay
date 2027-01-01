@@ -187,7 +187,7 @@ fn palette_start_inner(
             }
         })
         .collect();
-    let is_search = |url: &str| templates.is_some_and(|t| t.recognize(url).is_some());
+    let is_search = |url: &str| templates.is_some_and(|t| t.is_search(url));
     let fallback_recent = if templates.is_some() && recent.len() < 2 {
         history
             .iter()

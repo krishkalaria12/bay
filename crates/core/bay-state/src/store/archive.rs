@@ -49,6 +49,10 @@ pub struct Archive {
     entries: OnceCell<Vec<ClosedTab>>,
     dirty: Cell<bool>,
     forgotten: RefCell<HashSet<String>>,
+    /// Active sidebar-undo recording state: captures pre-edit archive IDs lazily only if `update`
+    /// is actually called during `record_sidebar_edit` (avoiding disk loads and scans otherwise).
+    recording: bool,
+    recorded_before_ids: Option<Vec<String>>,
 }
 
 impl Archive {
@@ -168,11 +172,27 @@ impl Archive {
         });
     }
 
+    pub(super) fn start_recording(&mut self) {
+        self.recording = true;
+        self.recorded_before_ids = None;
+    }
+
+    pub(super) fn finish_recording(&mut self) -> Option<Vec<String>> {
+        self.recording = false;
+        self.recorded_before_ids.take()
+    }
+
     /// Return true only when the edit changed the archive. Checking notices
     /// and declining an oversized batch both leave it clean.
     pub fn update(&mut self, edit: impl FnOnce(&mut Vec<ClosedTab>) -> bool) -> bool {
         if self.load().is_err() {
             return false;
+        }
+        if self.recording
+            && self.recorded_before_ids.is_none()
+            && let Some(entries) = self.entries.get()
+        {
+            self.recorded_before_ids = Some(entries.iter().map(|c| c.id.clone()).collect());
         }
         let changed = self.entries.get_mut().is_some_and(edit);
         if changed {

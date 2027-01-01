@@ -17,7 +17,7 @@ pub mod local;
 use super::canon::{canonical, without_lone_surrogates};
 use super::hlc::{Clock, Hlc, hlc_wall};
 use super::http::RelayError;
-use super::transport::{Listing, Transport, TransportError};
+use super::transport::{ChainState, Listing, Transport, TransportError};
 
 /// The device and batch a record was written in.
 pub type Origin = (String, i64);
@@ -185,6 +185,10 @@ pub struct ScopeState {
     pub pending: i64,
     #[serde(skip)]
     base_cache: BaseCache,
+    /// A successful, complete listing only. Revalidate occasionally even if
+    /// a deleted and recreated chain happens to reuse its version and size.
+    #[serde(skip)]
+    last_read: Option<(ChainState, i64)>,
     #[serde(skip)]
     changes: Option<Box<local::Changes>>,
 }
@@ -244,6 +248,7 @@ impl ScopeState {
     }
 
     fn set_file(&mut self, id: String, meta: FileMeta) {
+        self.last_read = None;
         if let Some(changes) = &mut self.changes {
             changes.files.put(&id);
         }
@@ -344,11 +349,7 @@ pub trait Adapter: Send {
         base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool;
     /// Visible records the local store could not keep. They stay on the chain, outside the deletion baseline.
-    fn not_stored(
-        &self,
-        _view: &IndexMap<String, Value>,
-        _changed: &IndexSet<String>,
-    ) -> std::collections::HashSet<String> {
+    fn not_stored(&self, _view: &IndexMap<String, Value>) -> std::collections::HashSet<String> {
         Default::default()
     }
     /// When a value was made, for a record published for the first time.
@@ -380,6 +381,7 @@ pub type Expired = Arc<dyn Fn(&str, &Value, i64) -> bool + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ScopeOptions {
+    pub chain_state: Option<ChainState>,
     pub expired: Option<Expired>,
     pub tombstone_ttl: i64,
     pub compact_after_files: usize,
@@ -392,6 +394,7 @@ pub struct ScopeOptions {
 impl Default for ScopeOptions {
     fn default() -> Self {
         Self {
+            chain_state: None,
             expired: None,
             tombstone_ttl: 45 * 86_400_000,
             // Allow up to one relay removal batch when small logs would
@@ -883,6 +886,7 @@ pub fn written_seq(state: &ScopeState) -> i64 {
             .map_or(0, |journal| journal.len() as i64)
 }
 
+#[derive(Default)]
 struct Pulled {
     changed: IndexSet<String>,
     mutated: bool,
@@ -904,18 +908,59 @@ async fn pull_inner(
         .filter(|id| Some(id.as_str()) != verify)
         .cloned()
         .collect();
-    let listing = transport.read(scope, &known).await?;
+    // Use the pre-cycle version only after this scope has completed a read.
+    // Never advance it on an error or cancellation, or renew it on a hit.
+    let cached = state.last_read.take().filter(|&(version, at)| {
+        Some(version) == options.chain_state
+            && (0..300_000).contains(&now.saturating_sub(at))
+            && verify.is_none()
+            && state.damaged.is_empty()
+            && state.pending == 0
+    });
+    let mut progress = Pulled::default();
+    let previous = state.unapplied.len();
+    let listing = transport
+        .read_batches(scope, &known, cached.is_some(), &mut |files| {
+            let batch = Listing {
+                files,
+                ..Listing::default()
+            };
+            let merged = ingest_batch(state, clock, now, options, verify, &batch);
+            // An interrupted pull must replay these keys to adapters even though
+            // the next listing will skip their already-merged files.
+            for key in merged.changed {
+                if progress.changed.insert(key.clone()) {
+                    state.unapplied.push(key);
+                }
+            }
+            progress.mutated |= merged.mutated;
+            progress.verified_snapshot = progress
+                .verified_snapshot
+                .take()
+                .or(merged.verified_snapshot);
+            Ok(())
+        })
+        .await?;
+    state.unapplied.truncate(previous);
     let verify = verify.filter(|id| transport.can_verify(scope, id));
-    Ok(merge_listing(state, clock, now, options, verify, listing))
+    let mut pulled = merge_listing(state, clock, now, options, verify, listing);
+    state.last_read = cached.or_else(|| options.chain_state.map(|version| (version, now)));
+    pulled.mutated |= progress.mutated;
+    progress.changed.extend(pulled.changed);
+    pulled.changed = progress.changed;
+    if verify.is_some() && progress.verified_snapshot.is_some() {
+        pulled.verified_snapshot = progress.verified_snapshot;
+    }
+    Ok(pulled)
 }
 
-fn merge_listing(
+fn ingest_batch(
     state: &mut ScopeState,
     clock: &mut Clock,
     now: i64,
     options: &ScopeOptions,
     verify: Option<&str>,
-    listing: Listing,
+    listing: &Listing,
 ) -> Pulled {
     let mut verified_snapshot = None;
     let mut changed = IndexSet::new();
@@ -1015,27 +1060,39 @@ fn merge_listing(
         state.damaged.shift_remove(id);
     }
 
-    let present: HashSet<&String> = listing.present.iter().collect();
-    let files_before = state.files.len();
-    state.retain_files(|id| present.contains(id));
-    if state.files.len() != files_before {
-        mutated = true;
-    }
-    let damaged_before = state.damaged.len();
-    state.damaged.retain(|id, _| present.contains(id));
-    if state.damaged.len() != damaged_before {
-        mutated = true;
-    }
-    let next_pending = listing.pending.len() as i64;
-    if state.pending != next_pending {
-        state.pending = next_pending;
-        mutated = true;
-    }
     Pulled {
         changed,
         mutated,
         verified_snapshot,
     }
+}
+
+fn merge_listing(
+    state: &mut ScopeState,
+    clock: &mut Clock,
+    now: i64,
+    options: &ScopeOptions,
+    verify: Option<&str>,
+    listing: Listing,
+) -> Pulled {
+    let mut pulled = ingest_batch(state, clock, now, options, verify, &listing);
+    let present: HashSet<&String> = listing.present.iter().collect();
+    let files_before = state.files.len();
+    state.retain_files(|id| present.contains(id));
+    if state.files.len() != files_before {
+        pulled.mutated = true;
+    }
+    let damaged_before = state.damaged.len();
+    state.damaged.retain(|id, _| present.contains(id));
+    if state.damaged.len() != damaged_before {
+        pulled.mutated = true;
+    }
+    let next_pending = listing.pending.len() as i64;
+    if state.pending != next_pending {
+        state.pending = next_pending;
+        pulled.mutated = true;
+    }
+    pulled
 }
 
 impl SnapshotFile {
@@ -1103,7 +1160,7 @@ pub fn apply_adapter(
     if !adapter.apply(&view, &mine, &|key| parse_base(state.base.get(key))) {
         return false;
     }
-    let mut remove_keys = adapter.not_stored(&view, &mine);
+    let mut remove_keys = adapter.not_stored(&view);
     for key in mine {
         if remove_keys.contains(&key) {
             continue;
@@ -1338,7 +1395,6 @@ pub struct CycleResult {
     pub changed: usize,
     pub pending: i64,
     pub compacted: bool,
-    pub snapshot_deferred: bool,
     /// Whether any persisted field of `ScopeState` was mutated during this cycle.
     pub mutated: bool,
 }
@@ -1441,7 +1497,6 @@ pub async fn sync_scope(
         changed: changed_count,
         pending: state.pending,
         compacted,
-        snapshot_deferred,
         mutated,
     })
 }

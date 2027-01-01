@@ -67,6 +67,18 @@ impl Folders {
         resolved_location(folder).is_some_and(|resolved| !resolved.starts_with(&self.icloud_drive))
     }
 
+    /// Non-I/O snapshot before the worker thread probes the folder on disk.
+    pub(crate) fn placeholder_info(&self, path: Option<&str>) -> FolderInfo {
+        let folder = path.map_or_else(|| self.default.clone(), PathBuf::from);
+        FolderInfo {
+            path: folder.to_string_lossy().into_owned(),
+            is_default: folder == self.default,
+            icloud_available: self.test || !self.forbid_icloud,
+            exists: false,
+            has_sync_data: false,
+        }
+    }
+
     /// What the folder at `path` is (the default one when there's none picked).
     pub fn info(&self, path: Option<&str>) -> FolderInfo {
         let folder = path.map_or_else(|| self.default.clone(), PathBuf::from);
