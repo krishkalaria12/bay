@@ -87,19 +87,21 @@ impl InputLatencyTracker {
     }
 }
 
-/// One presented frame's line in the latency log, in milliseconds except for
-/// the flag and the last column: the input kind, input to presentation,
-/// whether the frame missed its target, presentation after the target, input
-/// to the window receiving it, receipt to the update that drew it, that update
-/// to its target, and the presentation time in host-time seconds. Frames
-/// without a target show `-` for the columns that need one.
-///
-/// Returns `None` when the drawable was never presented.
-pub fn latency_line(input: PendingInput, presented_time: f64, frame: FrameTimes) -> Option<String> {
-    if presented_time <= 0.0 || !presented_time.is_finite() {
-        return None;
-    }
+/// One frame's line in the latency log, in milliseconds except for the flag
+/// and the last two columns: the input kind, input to presentation, whether
+/// the frame missed its target, presentation after the target, input to the
+/// window receiving it, receipt to the update that drew it, that update to its
+/// target, and the times it was presented and its input received in host-time
+/// seconds. Columns that need a target show `-` without one, and so do those
+/// that need a presentation when a newer frame took this one's place.
+pub fn latency_line(input: PendingInput, presented_time: Option<f64>, frame: FrameTimes) -> String {
     let ms = |seconds: f64| format!("{:.2}", seconds * 1000.0);
+    let received = ms(input.received - input.timestamp);
+    let waited = ms(frame.update_start - input.received);
+    let kind = label(input.kind);
+    let Some(presented_time) = presented_time else {
+        return format!("{kind} - - - {received} {waited} - - {:.4}\n", input.received);
+    };
     let (late, past_target, lead) = match frame.target {
         Some(target) => (
             u8::from(presented_time > target + LATE_TOLERANCE_SECONDS).to_string(),
@@ -108,13 +110,11 @@ pub fn latency_line(input: PendingInput, presented_time: f64, frame: FrameTimes)
         ),
         None => ("-".into(), "-".into(), "-".into()),
     };
-    Some(format!(
-        "{} {} {late} {past_target} {} {} {lead} {presented_time:.4}\n",
-        label(input.kind),
+    format!(
+        "{kind} {} {late} {past_target} {received} {waited} {lead} {presented_time:.4} {:.4}\n",
         ms(presented_time - input.timestamp),
-        ms(input.received - input.timestamp),
-        ms(frame.update_start - input.received),
-    ))
+        input.received,
+    )
 }
 
 /// The host time `seconds` as an [`Instant`], given the host time and the
@@ -201,23 +201,22 @@ impl LatencySink {
     }
 }
 
-/// Reports that `input`'s frame reached the display at `presented_time`: a
-/// line in the latency log file and a presentation for the sink, for
-/// whichever are open. Called from the drawable's presented handler.
+/// Reports that `input`'s frame reached the display at `presented_time`, or
+/// never did if that is zero: a line in the latency log file, and for a shown
+/// frame a presentation for the sink, for whichever are open. Called from the
+/// drawable's presented handler.
 pub fn report_presentation(
     presented: PresentedInput,
     file: Option<&Mutex<File>>,
     sink: Option<&LatencySink>,
 ) {
-    let Some(line) = latency_line(presented.input, presented.presented_time, presented.frame)
-    else {
-        return;
-    };
+    let shown = Some(presented.presented_time).filter(|time| time.is_finite() && *time > 0.0);
     if let Some(file) = file {
+        let line = latency_line(presented.input, shown, presented.frame);
         let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
         file.write_all(line.as_bytes()).ok();
     }
-    if let Some(sink) = sink {
+    if let Some(sink) = sink.filter(|_| shown.is_some()) {
         sink.push(presented);
     }
 }
@@ -314,4 +313,25 @@ impl InputLatencyLog {
         }
         self.tracker.borrow_mut().end_frame(drew, went_idle);
     }
+}
+
+#[test]
+fn a_replaced_frame_still_logs_when_its_input_arrived() {
+    let input = PendingInput {
+        kind: InputKind::Key,
+        timestamp: 10.0,
+        received: 10.001,
+    };
+    let frame = FrameTimes {
+        update_start: 10.002,
+        target: None,
+    };
+    assert_eq!(
+        latency_line(input, Some(10.02), frame),
+        "key 20.00 - - 1.00 1.00 - 10.0200 10.0010\n"
+    );
+    assert_eq!(
+        latency_line(input, None, frame),
+        "key - - - 1.00 1.00 - - 10.0010\n"
+    );
 }
