@@ -85,7 +85,6 @@ struct Bridge<R, W> {
     logs: Vec<String>,
     truncated: bool,
     deadline: Rc<Cell<Instant>>,
-    scratch: bool,
 }
 
 impl<R: BufRead, W: Write> Bridge<R, W> {
@@ -110,15 +109,14 @@ impl<R: BufRead, W: Write> Bridge<R, W> {
         if request.len() > MAX_OUTPUT {
             return Ok(r#"{"error":"plugin request too large"}"#.into());
         }
-        let waiting = self.scratch.then(Instant::now);
+        let waiting = Instant::now();
         write_frame(&mut self.output, &request)?;
         let frame = read_frame(&mut self.input, MAX_INPUT)?
             .ok_or_else(|| io::Error::other("missing plugin reply"))?;
-        // Scratch file operations can block on the parent for longer than TURN.
-        // The CLI still caps the entire exchange, including these waits, at two seconds.
-        if let Some(waiting) = waiting {
-            self.deadline.set(self.deadline.get() + waiting.elapsed());
-        }
+        // Host calls (storage, workers, network, scratch files) can block on the parent
+        // for longer than TURN. The supervisor still caps the entire turn, including
+        // these waits, with its own wall-clock deadline.
+        self.deadline.set(self.deadline.get() + waiting.elapsed());
         if !frame.as_object().is_some_and(|o| {
             o.len() == 1 && (o.contains_key("ok") || o.get("error").is_some_and(Value::is_string))
         }) {
@@ -169,7 +167,6 @@ fn run(
         logs: Vec::new(),
         truncated: false,
         deadline: deadline.clone(),
-        scratch,
     }));
     let setup_error = |error: rquickjs::Error| io::Error::other(error.to_string());
     let runtime = Runtime::new().map_err(setup_error)?;
@@ -572,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn scratch_allows_a_slow_host_reply_without_timing_out_javascript() {
+    fn slow_host_replies_do_not_time_out_javascript() {
         struct SlowReply(Cursor<&'static [u8]>);
 
         impl Read for SlowReply {
@@ -586,6 +583,17 @@ mod tests {
 
         let start =
             json!({"kind":"start","source":"console.log(await bay.storage.get({key:'count'}))"});
+
+        let input =
+            Cursor::new(format!("{start}\n")).chain(SlowReply(Cursor::new(b"{\"ok\":42}\n")));
+        let sink = Sink::default();
+        run(BufReader::new(input), sink.clone(), false).unwrap();
+        let output = sink.0.borrow();
+        let reply: Value =
+            serde_json::from_slice(output.split(|byte| *byte == b'\n').nth(1).unwrap()).unwrap();
+        assert_eq!(reply["error"], Value::Null);
+        assert_eq!(reply["logs"], json!(["42"]));
+
         let input =
             Cursor::new(format!("{start}\n")).chain(SlowReply(Cursor::new(b"{\"ok\":42}\n")));
         let sink = Sink::default();
