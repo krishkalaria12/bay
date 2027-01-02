@@ -17,6 +17,13 @@ input latency and frame timing, and Bay's image atlas and text changes.
 On macOS, upstream's switch from CAMetalDisplayLink to CADisplayLink (#67486) and the display-link rebuild on show
 (#67878) are reverted: Bay presents its frames from CAMetalDisplayLink's drawables.
 
+On macOS a window draws as input arrives instead of at its display link's next frame: trackpad scrolls, keys, mouse
+buttons, wheel ticks and pointer moves, at most once a refresh. What a key or click animates then follows the display's
+refreshes, and the window goes back to the display link once it has been quiet for a quarter of a second, or at once for
+a large motion (`Window::request_steady_animation_frame`). `ARDIA_GPUI_GESTURE_PRESENT=scroll` leaves drawing on input
+to trackpad scrolls and `=0` turns it off. `ARDIA_GPUI_LATENCY_LOG=<file>` logs how long each input took to reach the
+screen.
+
 Fixes to upstream's own code, each its own commit with a test, that upstream could take: a foreground journal records
 again once it's enabled again, Tab reaches past a handle that is in the tab order twice, a key held down is one keyboard
 click, pasting rich text moves on from a format with no text in it, and a window that went idle without parking its

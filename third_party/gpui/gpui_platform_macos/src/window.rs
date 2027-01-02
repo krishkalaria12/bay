@@ -1587,6 +1587,7 @@ impl Drop for MacWindow {
         match &mut this.frame_source {
             FrameSource::Metal(metal_frames) => {
                 metal_frames.replace(None);
+                metal_frames.close_refresh_clock();
                 metal_frames.set_latency_sink(None);
             }
             FrameSource::DisplayLink(frame_source) => drop(frame_source.take()),
@@ -2573,6 +2574,12 @@ impl PlatformWindow for MacWindow {
             metal_frames.wake();
         }
         schedule_hidden_frame(&self.0);
+    }
+
+    fn prefer_steady_frames(&self) {
+        if let Some(metal_frames) = &self.2 {
+            metal_frames.prefer_steady_frames();
+        }
     }
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {

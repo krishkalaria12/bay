@@ -337,6 +337,8 @@ const DRAWABLE_REQUEST_TIMEOUT: f64 = 0.04;
 /// Frame requests during trackpad scroll gestures. See [`GesturePresenter`].
 #[derive(Default)]
 struct GestureFrames {
+    /// Leaves single inputs on the display link.
+    scroll_only: bool,
     presenter: RefCell<GesturePresenter>,
     /// Whether GPUI asked for a frame since the last gesture draw.
     wanted: Cell<bool>,
@@ -346,6 +348,8 @@ struct GestureFrames {
     old_timeout: Cell<Option<bool>>,
     old_display_sync: Cell<Option<bool>>,
     refresh_interval: Cell<f64>,
+    /// Reports the display's refreshes while a single input's frames follow them.
+    refresh_clock: RefCell<Option<WindowFrameSource>>,
     frame_started: Cell<f64>,
     /// When the current frame committed, for its presented handler.
     frame_committed: RefCell<Arc<AtomicU64>>,
@@ -392,7 +396,11 @@ impl GestureFrames {
 }
 
 fn gesture_frames(value: Option<&str>) -> Option<GestureFrames> {
-    (value.map(str::trim) != Some("0")).then(GestureFrames::default)
+    let value = value.map(str::trim);
+    (value != Some("0")).then(|| GestureFrames {
+        scroll_only: value == Some("scroll"),
+        ..Default::default()
+    })
 }
 
 impl MetalFrames {
@@ -432,6 +440,9 @@ impl MetalFrames {
         };
         if !self.is_in_gesture_mode() && (!self.is_attached() || gesture.acquiring.get().is_some())
         {
+            return GestureTransition::Stay;
+        }
+        if phase == GesturePhase::Input && gesture.scroll_only {
             return GestureTransition::Stay;
         }
         gesture
@@ -474,10 +485,57 @@ impl MetalFrames {
         }
     }
 
+    /// Has `callback(view)` run at every refresh of `display_id` until gesture
+    /// mode ends, unless it already does.
+    pub fn start_refresh_clock(
+        &self,
+        display_id: CGDirectDisplayID,
+        view: *mut c_void,
+        callback: extern "C" fn(*mut c_void),
+    ) {
+        if let Some(gesture) = &self.gesture {
+            let mut clock = gesture.refresh_clock.borrow_mut();
+            let clock = clock.get_or_insert_with(|| WindowFrameSource::new(view, callback));
+            if !clock.is_running() {
+                clock.start(display_id).log_err();
+            }
+        }
+    }
+
+    /// Releases the refresh clock, whose callback uses the window's view.
+    pub fn close_refresh_clock(&self) {
+        if let Some(gesture) = &self.gesture {
+            gesture.refresh_clock.take();
+        }
+    }
+
+    /// Leaves single inputs to the display link while a large motion runs.
+    pub fn prefer_steady_frames(&self) {
+        if let Some(gesture) = &self.gesture {
+            gesture
+                .presenter
+                .borrow_mut()
+                .prefer_steady_frames(host_time_seconds());
+        }
+    }
+
+    /// Records that the display refreshed.
+    pub fn refreshed(&self) {
+        if let Some(gesture) = &self.gesture {
+            gesture
+                .presenter
+                .borrow_mut()
+                .refreshed(host_time_seconds());
+        }
+    }
+
     /// Returns the layer to the window before the display link restarts.
     pub fn exit_gesture_mode(&self, renderer: &mut crate::renderer::Renderer) {
         if let Some(gesture) = &self.gesture {
             gesture.presenter.borrow_mut().abandon();
+            if let Some(clock) = &mut *gesture.refresh_clock.borrow_mut() {
+                clock.stop();
+            }
             if let (Some(layer), Some(timeout)) = (renderer.layer(), gesture.old_timeout.take()) {
                 layer.setAllowsNextDrawableTimeout(timeout);
                 if let Some(sync) = gesture.old_display_sync.take() {

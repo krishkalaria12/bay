@@ -1493,6 +1493,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     fn draw(&self, scene: &Scene);
     fn schedule_frame(&self) {}
+    /// A large motion runs for the next moment: keep its frames evenly spaced
+    /// over showing them, or what an input changes, as soon as possible.
+    fn prefer_steady_frames(&self) {}
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
     fn is_subpixel_rendering_supported(&self) -> bool;
 

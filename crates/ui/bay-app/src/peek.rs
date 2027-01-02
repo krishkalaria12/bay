@@ -207,7 +207,7 @@ pub fn layer(
     if entry.visible_in.as_deref() != Some(&view.id) {
         entry.visible_in = Some(view.id.clone());
         if entry.motion.moving(now, reduced) {
-            window.request_animation_frame();
+            window.request_steady_animation_frame();
         }
         let (shell, id, tab) = (view.shell.clone(), view.id.clone(), peek.tab_id.clone());
         let handle = window.window_handle();

@@ -3776,6 +3776,13 @@ impl Window {
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
 
+    /// [`Self::request_animation_frame`] for a large motion, like a panel that
+    /// slides a page along, where an uneven frame shows more than a later one.
+    pub fn request_steady_animation_frame(&self) {
+        self.platform_window.prefer_steady_frames();
+        self.request_animation_frame();
+    }
+
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
