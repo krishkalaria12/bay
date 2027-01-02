@@ -192,11 +192,24 @@
     return absolute([...art].sort((a, b) => size(b) - size(a))[0].src);
   };
 
+  const isYouTubeHost = /(^|\.)youtube(?:-nocookie)?\.com$/i.test(location.hostname);
+  const youTubePlayers = new WeakMap();
+
   // YouTube's player, which knows more than its video element: subtitles, and where a live stream's end is.
   const youTubePlayer = (v) => {
+    if (!isYouTubeHost || v.tagName !== "VIDEO") return null;
+    const cached = youTubePlayers.get(v);
+
+    if (cached && cached.isConnected) return cached;
     const player = v.closest(".html5-video-player");
 
-    return player && player.getOption instanceof FN && player.setOption instanceof FN ? player : null;
+    if (player && player.getOption instanceof FN && player.setOption instanceof FN) {
+      youTubePlayers.set(v, player);
+
+      return player;
+    }
+
+    return null;
   };
 
   // YouTube pads a live video's duration an hour past the live edge, so its seekable end never moves: the edge is
@@ -320,7 +333,10 @@
     }
 
     // Another stream in the same element (YouTube's next video) is measured again.
-    if (e.type === "emptied") liveSeen.delete(m);
+    if (e.type === "emptied") {
+      liveSeen.delete(m);
+      youTubePlayers.delete(m);
+    }
 
     if (blockAutoplay && e.type === "play" && !(navigator.userActivation && navigator.userActivation.hasBeenActive)) {
       m.pause();
@@ -376,11 +392,13 @@
       if (ctx.state !== "running") continue;
       running = true;
       taps.get(ctx).getFloatTimeDomainData(samples);
-      let peak = 0;
 
-      for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
-
-      if (peak > 1e-4) webAudioUntil = Date.now() + QUIET_MS;
+      for (let i = 0; i < samples.length; i++) {
+        if (samples[i] > 1e-4 || samples[i] < -1e-4) {
+          webAudioUntil = Date.now() + QUIET_MS;
+          break;
+        }
+      }
     }
 
     if (!running && !webAudible()) {
@@ -402,7 +420,7 @@
         const Ctx = window.AudioContext;
         const ctx = Dest && target instanceof Dest ? target.context : null;
 
-        if (!Ctx || !(ctx instanceof Ctx)) return;
+        if (!Ctx || !(ctx instanceof Ctx) || ctx.state === "closed") return;
 
         if (!taps) {
           taps = new WeakMap();
@@ -415,11 +433,19 @@
           tap.fftSize = samples.length;
           taps.set(ctx, tap);
           audioContexts.add(ctx);
-          ctx.addEventListener("statechange", () => (ctx.state === "running" ? pollAudio() : pollWebAudio()));
+          ctx.addEventListener("statechange", () => {
+            if (ctx.state === "running") pollAudio();
+            else {
+              if (ctx.state === "closed") audioContexts.delete(ctx);
+
+              if (audioPoll || webAudible()) pollWebAudio();
+            }
+          });
         }
 
         connect.call(this, taps.get(ctx), output || 0);
-        pollAudio();
+
+        if (ctx.state === "running") pollAudio();
       })();
 
       return result;
@@ -857,6 +883,7 @@
     document.addEventListener(
       "click",
       (e) => {
+        if (!revealedField) return;
         const b = e.target.closest && e.target.closest('button, input[type="submit"], [role="button"]');
 
         if (b && eyeHost && !eyeHost.contains(b)) conceal();
@@ -2356,11 +2383,46 @@
         .join("")
         .toUpperCase();
 
+    const fastColor = (value) => {
+      let m = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(value);
+
+      if (m) {
+        const h = m[1].toUpperCase();
+
+        if (h.length === 3) return "#" + h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+
+        if (h.length === 4) return h[3] === "0" ? null : "#" + h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+
+        if (h.length === 6) return "#" + h;
+
+        return h.slice(6) === "00" ? null : "#" + h.slice(0, 6);
+      }
+
+      m = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*\.?\d+)(%?))?\s*\)$/i.exec(value);
+
+      if (m) {
+        const a = m[4] === undefined ? 1 : m[5] ? +m[4] / 100 : +m[4];
+
+        if (!(a > 0)) return null;
+
+        return hex({ r: Math.min(255, +m[1]), g: Math.min(255, +m[2]), b: Math.min(255, +m[3]) });
+      }
+
+      return undefined;
+    };
+
     const normalize = (value) => {
+      if (!value) return null;
+      const direct = fastColor(value);
+
+      if (direct !== undefined) return direct;
       const probe = document.createElement("span");
       probe.style.color = value;
 
       if (!probe.style.color) return null;
+      const parsed = fastColor(probe.style.color);
+
+      if (parsed !== undefined) return parsed;
 
       // A cached literal must normalize independently of author rules such as `span { color: ... !important }`.
       if (staticColor(value)) probe.style.setProperty("color", value, "important");
@@ -2477,6 +2539,7 @@
     };
 
     let lastTheme;
+    let lastThemeSource = null;
     let lastThemeSample = -Infinity;
     let scrollThemeTimer;
 
@@ -2497,6 +2560,7 @@
         source = header ? "header" : "background";
       }
 
+      lastThemeSource = source;
       const key = color + source;
 
       if (key === lastTheme) return;
@@ -2505,14 +2569,39 @@
     });
 
     let themeQueued = false;
+    let scrollThemeAny = false;
+    let scrollThemeTarget = null;
 
-    const scheduleTheme = () => {
+    const queueThemeFrame = () => {
+      if (scrollThemeTimer) {
+        clearTimeout(scrollThemeTimer);
+        scrollThemeTimer = undefined;
+      }
       if (themeQueued) return;
       themeQueued = true;
       requestAnimationFrame(() => {
         themeQueued = false;
+        const any = scrollThemeAny;
+        const target = scrollThemeTarget;
+        scrollThemeAny = false;
+        scrollThemeTarget = null;
+        if (!any && target && target.nodeType === 1 && target.getBoundingClientRect) {
+          const r = target.getBoundingClientRect();
+
+          if (r.top > 1 || r.bottom < 1) {
+            lastThemeSample = performance.now();
+
+            return;
+          }
+        }
         reportTheme();
       });
+    };
+
+    const scheduleTheme = () => {
+      scrollThemeAny = true;
+      scrollThemeTarget = null;
+      queueThemeFrame();
     };
 
     const invalidateTheme = () => {
@@ -2522,11 +2611,60 @@
 
     // One pending sample covers the whole burst. Later events must not postpone it indefinitely.
     const SCROLL_THEME_INTERVAL = 100;
-    const scheduleScrollTheme = () => {
+    const scheduleScrollTheme = (e) => {
+      if (lastThemeSource === "meta") return;
+      const target = e?.target;
+
+      if (!target || target === document || target === document.documentElement || target === document.body) {
+        scrollThemeAny = true;
+        scrollThemeTarget = null;
+      } else if (!scrollThemeAny) {
+        if (!scrollThemeTarget) scrollThemeTarget = target;
+        else if (scrollThemeTarget !== target) {
+          scrollThemeAny = true;
+          scrollThemeTarget = null;
+        }
+      }
+
       if (themeQueued || scrollThemeTimer) return;
       const remaining = SCROLL_THEME_INTERVAL - (performance.now() - lastThemeSample);
-      if (remaining <= 0) scheduleTheme();
-      else scrollThemeTimer = setTimeout(scheduleTheme, remaining);
+      if (remaining <= 0) queueThemeFrame();
+      else scrollThemeTimer = setTimeout(queueThemeFrame, remaining);
+    };
+
+    const isThemeMeta = (node) => node?.nodeType === 1 && node.tagName === "META" && /^theme-color$/i.test(node.getAttribute("name") || "");
+    const isStylesheetLink = (node) => node?.nodeType === 1 && node.tagName === "LINK" && /\bstylesheet\b/i.test(node.getAttribute("rel") || "");
+    const isThemeNode = (node) => node?.nodeType === 1 && (node.tagName === "HEAD" || node.tagName === "STYLE" || isThemeMeta(node) || isStylesheetLink(node));
+    const isThemeMutation = (record) => {
+      const target = record.target;
+
+      if (record.type === "attributes") {
+        if (target === document.documentElement || target === document.body) return true;
+        if (target.nodeType !== 1) return false;
+        const tag = target.tagName;
+
+        if (tag === "META") return record.attributeName === "name" || isThemeMeta(target);
+
+        if (tag === "STYLE") return record.attributeName === "media" || record.attributeName === "disabled";
+
+        if (tag === "LINK") return record.attributeName === "rel" || isStylesheetLink(target);
+
+        return false;
+      }
+
+      if (record.type === "characterData") return target.parentElement?.tagName === "STYLE";
+
+      if (record.type === "childList") {
+        if (target.nodeType === 1 && target.tagName === "STYLE") return true;
+
+        for (let i = 0; i < record.addedNodes.length; i++) if (isThemeNode(record.addedNodes[i])) return true;
+
+        for (let i = 0; i < record.removedNodes.length; i++) if (isThemeNode(record.removedNodes[i])) return true;
+
+        return false;
+      }
+
+      return false;
     };
 
     const startTheme = () => {
@@ -2537,8 +2675,16 @@
         for (const ms of [300, 1000, 3000]) setTimeout(invalidateTheme, ms);
       };
 
-      const observer = new MutationObserver(() => {
-        if (!document.hidden) invalidateTheme();
+      const observer = new MutationObserver((records) => {
+        if (document.hidden) return;
+
+        for (let i = 0; i < records.length; i++) {
+          if (isThemeMutation(records[i])) {
+            invalidateTheme();
+
+            return;
+          }
+        }
       });
       observer.observe(document.head || document.documentElement, {
         childList: true,

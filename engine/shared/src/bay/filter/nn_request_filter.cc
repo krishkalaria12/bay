@@ -279,55 +279,100 @@ struct FilterHop {
   raw_ptr<const NNFilterHooks> hooks = nullptr;
   std::unique_ptr<const BayFilterRequest, void (*)(const BayFilterRequest*)> request{nullptr,
                                                                                      nullptr};
+  std::optional<RequestContext> context;
+  const char* type = nullptr;
   int64_t navigation_id = 0;
   BlockingRepair::Lease repair;
   bool main_frame = false;
+
+  void InvalidateContext() {
+    context.reset();
+    type = nullptr;
+  }
+
+  const RequestContext& Context(const network::ResourceRequest& resource,
+                                const std::string& factory_source,
+                                const std::string& factory_top) {
+    if (!context) {
+      context = ContextOf(resource, factory_source, factory_top);
+    }
+    return *context;
+  }
+
+  const char* Type(const network::ResourceRequest& resource) {
+    if (!type) {
+      type = TypeOf(resource);
+    }
+    return type;
+  }
 
   bool Paused(const network::ResourceRequest& resource, const std::string& top) const {
     return PausedFor(repair, main_frame, resource.url, top);
   }
 
   // Only desktop hosts with the prepared hooks have separate security rules.
-  bool SecurityBlocked(const std::string& url, const char* type) const {
-    return request && hooks->match(request.get(), url.c_str(), /*top=*/nullptr, type,
+  bool SecurityBlocked(const std::string& url, const char* request_type) const {
+    return request && hooks->match(request.get(), url.c_str(), /*top=*/nullptr, request_type,
                                    nullptr, nullptr);
   }
 
-  void Prepare(const std::string& url, const std::string& source, const char* type,
+  void Prepare(const std::string& url, const std::string& source, const char* request_type,
                const char* method) {
     request.reset();
     hooks = g_hooks.load(std::memory_order_acquire);
     if (hooks) {
-      request = {hooks->prepare(url.c_str(), source.c_str(), type, method, navigation_id),
+      request = {hooks->prepare(url.c_str(), source.c_str(), request_type, method, navigation_id),
                  hooks->release};
     }
   }
 };
 
+bool HasPostStartHooks(bool navigation) {
+  if (g_response_filter.load(std::memory_order_acquire) ||
+      g_cname_filter.load(std::memory_order_acquire)) {
+    return true;
+  }
+  if (g_body_filter_gate.load(std::memory_order_acquire) &&
+      g_body_filter.load(std::memory_order_acquire)) {
+    return true;
+  }
+  if (navigation) {
+    return g_csp_source.load(std::memory_order_acquire) != nullptr;
+  }
+  return g_request_header_names.load(std::memory_order_acquire) != nullptr;
+}
+
 Decision Match(const network::ResourceRequest& request, const std::string& factory_source,
-               const std::string& factory_top, FilterHop& hop, bool reuse = false) {
-  RequestFilter filter = g_filter.load(std::memory_order_acquire);
+               const std::string& factory_top, FilterHop& hop, bool reuse = false,
+               RequestFilter loaded_filter = nullptr) {
+  RequestFilter filter =
+      loaded_filter ? loaded_filter : g_filter.load(std::memory_order_acquire);
   if (!filter || !IsWeb(request.url)) {
     hop.request.reset();
+    hop.InvalidateContext();
     return {};
   }
-  const RequestContext context = ContextOf(request, factory_source, factory_top);
+  if (!reuse || !hop.context) {
+    hop.context = ContextOf(request, factory_source, factory_top);
+  }
+  const RequestContext& context = *hop.context;
+  const char* type = hop.Type(request);
   char* redirect = nullptr;
   bool any_origin = false;
   Decision result;
   if (!reuse || !hop.request) {
-    hop.Prepare(request.url.spec(), context.source, TypeOf(request), request.method.c_str());
+    hop.Prepare(request.url.spec(), context.source, type, request.method.c_str());
   }
   if (hop.Paused(request, factory_top)) {
-    result.blocked = hop.SecurityBlocked(request.url.spec(), TypeOf(request));
+    result.blocked = hop.SecurityBlocked(request.url.spec(), type);
     return result;
   }
   result.blocked =
       hop.request
           ? hop.hooks->match(hop.request.get(), request.url.spec().c_str(),
-                             context.TopOr(context.source), TypeOf(request), &redirect, &any_origin)
+                             context.TopOr(context.source), type, &redirect, &any_origin)
           : filter(request.url.spec().c_str(), context.source.c_str(), context.top.c_str(),
-                   TypeOf(request), request.method.c_str(), &redirect, &any_origin);
+                   type, request.method.c_str(), &redirect, &any_origin);
   if (redirect) {
     result.redirect = redirect;
     free(redirect);
@@ -421,7 +466,7 @@ void CompleteBlocked(
 // The host's Content-Security-Policy for a navigation's response ($csp), as one more header.
 // Chrome enforces the parsed headers, so those are parsed again (NavigationURLLoaderImpl
 // does it when they're missing, as for a webRequest extension's changes).
-void AddContentSecurityPolicy(const FilterHop& hop, const network::ResourceRequest& request,
+void AddContentSecurityPolicy(FilterHop& hop, const network::ResourceRequest& request,
                               const std::string& factory_source, const std::string& factory_top,
                               network::mojom::URLResponseHead& head) {
   ContentSecurityPolicySource policy_source =
@@ -430,10 +475,10 @@ void AddContentSecurityPolicy(const FilterHop& hop, const network::ResourceReque
       hop.Paused(request, factory_top)) {
     return;
   }
-  const RequestContext context = ContextOf(request, factory_source, factory_top);
+  const RequestContext& context = hop.Context(request, factory_source, factory_top);
   char* policy = hop.request ? hop.hooks->csp(hop.request.get(), context.TopOr(request.url.spec()))
                              : policy_source(request.url.spec().c_str(), context.source.c_str(),
-                                             context.top.c_str(), TypeOf(request));
+                                             context.top.c_str(), hop.Type(request));
   if (!policy) {
     return;
   }
@@ -480,7 +525,7 @@ struct ResponseVerdict {
 // Applies the host's response rules ($header, $ipaddress, $permissions, ##^responseheader). Changes are
 // made on a copy of the headers, then parsed headers are cleared so Chrome parses them again (as for a
 // webRequest extension's changes).
-ResponseVerdict ApplyResponseFilter(const FilterHop& hop, const network::ResourceRequest& request,
+ResponseVerdict ApplyResponseFilter(FilterHop& hop, const network::ResourceRequest& request,
                                     const std::string& factory_source,
                                     const std::string& factory_top,
                                     network::mojom::URLResponseHead& head) {
@@ -490,7 +535,7 @@ ResponseVerdict ApplyResponseFilter(const FilterHop& hop, const network::Resourc
       hop.Paused(request, factory_top)) {
     return verdict;
   }
-  const RequestContext context = ContextOf(request, factory_source, factory_top);
+  const RequestContext& context = hop.Context(request, factory_source, factory_top);
   const std::string ip = RemoteAddress(head);
   char* answer;
   if (hop.request) {
@@ -507,7 +552,7 @@ ResponseVerdict ApplyResponseFilter(const FilterHop& hop, const network::Resourc
   } else {
     const std::string headers = HeadersJSON(*head.headers);
     answer = filter(request.url.spec().c_str(), context.source.c_str(), context.top.c_str(),
-                    TypeOf(request), request.method.c_str(), ip.empty() ? nullptr : ip.c_str(),
+                    hop.Type(request), request.method.c_str(), ip.empty() ? nullptr : ip.c_str(),
                     headers.c_str());
   }
   if (!answer) {
@@ -739,6 +784,7 @@ class FilteringLoader : public network::mojom::URLLoader,
     const bool changed = new_url && *new_url != request_.url;
     if (changed) {
       request_.url = *new_url;
+      hop_.InvalidateContext();
     }
     // Keep the saved request in step with the network loader. A later blocker rewrite
     // starts a new loader from it, so an earlier redirect's removed credentials must
@@ -750,7 +796,8 @@ class FilteringLoader : public network::mojom::URLLoader,
     request_.headers.MergeFrom(headers.modified_headers);
     request_.cors_exempt_headers.MergeFrom(headers.modified_cors_exempt_headers);
     if (navigation_ && (restart_pending_ || changed)) {
-      hop_.Prepare(request_.url.spec(), ContextOf(request_, source_, top_).source, TypeOf(request_),
+      const RequestContext& context = hop_.Context(request_, source_, top_);
+      hop_.Prepare(request_.url.spec(), context.source, hop_.Type(request_),
                    request_.method.c_str());
     }
     if (restart_pending_) {
@@ -929,11 +976,11 @@ class FilteringLoader : public network::mojom::URLLoader,
         hop_.Paused(request_, top_)) {
       return std::move(next).Run();
     }
-    const RequestContext context = ContextOf(request_, source_, top_);
+    const RequestContext& context = hop_.Context(request_, source_, top_);
     char* wanted = hop_.request
                        ? hop_.hooks->names(hop_.request.get(), context.TopOr(request_.url.spec()))
                        : names(request_.url.spec().c_str(), context.source.c_str(),
-                               context.top.c_str(), TypeOf(request_), request_.method.c_str());
+                               context.top.c_str(), hop_.Type(request_), request_.method.c_str());
     if (!wanted) {
       return std::move(next).Run();
     }
@@ -975,13 +1022,13 @@ class FilteringLoader : public network::mojom::URLLoader,
     if (!cookie.empty()) {
       AppendHeader(headers, "Cookie", cookie);
     }
-    const RequestContext context = ContextOf(request_, source_, top_);
+    const RequestContext& context = hop_.Context(request_, source_, top_);
     const std::string json = base::WriteJson(headers).value_or("[]");
     if (hop_.request
             ? hop_.hooks->blocked(hop_.request.get(), context.TopOr(request_.url.spec()),
                                   json.c_str())
             : filter(request_.url.spec().c_str(), context.source.c_str(), context.top.c_str(),
-                     TypeOf(request_), request_.method.c_str(), json.c_str())) {
+                     hop_.Type(request_), request_.method.c_str(), json.c_str())) {
       return Block({.blocked = true});
     }
     std::move(next).Run();
@@ -995,12 +1042,12 @@ class FilteringLoader : public network::mojom::URLLoader,
         hop_.Paused(request_, top_)) {
       return false;
     }
-    const RequestContext context = ContextOf(request_, source_, top_);
+    const RequestContext& context = hop_.Context(request_, source_, top_);
     for (const std::string& alias : head.dns_aliases) {
       if (hop_.request ? hop_.hooks->cname(hop_.request.get(), context.TopOr(request_.url.spec()),
                                            alias.c_str())
                        : filter(request_.url.spec().c_str(), alias.c_str(), context.source.c_str(),
-                                context.top.c_str(), TypeOf(request_), request_.method.c_str())) {
+                                context.top.c_str(), hop_.Type(request_), request_.method.c_str())) {
         return true;
       }
     }
@@ -1039,7 +1086,7 @@ class FilteringLoader : public network::mojom::URLLoader,
         !head.client_side_content_decoding_types.empty()) {
       return false;
     }
-    const RequestContext context = ContextOf(request_, source_, top_);
+    const RequestContext& context = hop_.Context(request_, source_, top_);
     const std::string disposition =
         head.headers->GetNormalizedHeader("Content-Disposition").value_or(std::string());
     if (hop_.request) {
@@ -1048,7 +1095,7 @@ class FilteringLoader : public network::mojom::URLLoader,
                                     disposition.c_str());
     }
     return gate(request_.url.spec().c_str(), context.source.c_str(), context.top.c_str(),
-                TypeOf(request_), request_.method.c_str(), head.headers->response_code(),
+                hop_.Type(request_), request_.method.c_str(), head.headers->response_code(),
                 ContentTypeOf(head).c_str(), disposition.c_str());
   }
 
@@ -1079,8 +1126,8 @@ class FilteringLoader : public network::mojom::URLLoader,
   // `pending_` to the client's pipe, reading more only as that drains.
   void Pump() {
     while (true) {
-      if (writing_ && written_ < pending_.size()) {
-        const auto rest = base::as_byte_span(pending_).subspan(written_);
+      if (writing_ && written_ < pending_size_) {
+        const auto rest = base::as_byte_span(pending_).first(pending_size_).subspan(written_);
         size_t count = 0;
         const MojoResult result = producer_->WriteData(rest.first(std::min(rest.size(), kBodyChunk)),
                                                        MOJO_WRITE_DATA_FLAG_NONE, count);
@@ -1091,6 +1138,7 @@ class FilteringLoader : public network::mojom::URLLoader,
         if (result != MOJO_RESULT_OK) {
           // The client stopped reading. It can still hear how the request ended.
           pending_.clear();
+          pending_size_ = 0;
           written_ = 0;
           source_watcher_.Cancel();
           body_source_.reset();
@@ -1108,16 +1156,24 @@ class FilteringLoader : public network::mojom::URLLoader,
         return Finish();
       }
       if (writing_) {
-        pending_.clear();
+        pending_size_ = 0;
         written_ = 0;
       }
-      const size_t held = pending_.size();
-      pending_.resize(held + kBodyChunk);
+      // Track `pending_size_` separately from `pending_.size()` so partial reads,
+      // SHOULD_WAIT retries, and streaming chunks reuse the backing buffer without
+      // zero-filling kBodyChunk bytes on every iteration.
+      if (pending_.size() - pending_size_ < kBodyChunk) {
+        const size_t min_size = pending_size_ + kBodyChunk;
+        const size_t grown =
+            writing_ ? min_size
+                     : std::min(std::max(min_size, pending_.size() * 2),
+                                kMaxBodyToFilter + kBodyChunk);
+        pending_.resize(grown);
+      }
       size_t count = 0;
       const MojoResult result = body_source_->ReadData(
           MOJO_READ_DATA_FLAG_NONE,
-          base::as_writable_byte_span(pending_).subspan(held), count);
-      pending_.resize(held + (result == MOJO_RESULT_OK ? count : 0));
+          base::as_writable_byte_span(pending_).subspan(pending_size_, kBodyChunk), count);
       if (result == MOJO_RESULT_SHOULD_WAIT) {
         source_watcher_.ArmOrNotify();
         return;
@@ -1127,7 +1183,8 @@ class FilteringLoader : public network::mojom::URLLoader,
         body_source_.reset();
         continue;
       }
-      if (!writing_ && pending_.size() > kMaxBodyToFilter && !ReleaseResponse()) {
+      pending_size_ += count;
+      if (!writing_ && pending_size_ > kMaxBodyToFilter && !ReleaseResponse()) {
         return;
       }
     }
@@ -1146,17 +1203,20 @@ class FilteringLoader : public network::mojom::URLLoader,
       return;
     }
     filtering_ = true;
-    const RequestContext context = ContextOf(request_, source_, top_);
+    const RequestContext context = hop_.Context(request_, source_, top_);
+    const char* type = hop_.Type(request_);
+    pending_.resize(pending_size_);
     BodyJob job{.hop = std::move(hop_),
                 .filter = filter,
                 .url = request_.url.spec(),
                 .source = context.source,
                 .top = context.top,
-                .type = TypeOf(request_),
+                .type = type,
                 .method = request_.method,
                 .content_type = ContentTypeOf(*head_),
                 .body = std::move(pending_)};
     pending_.clear();
+    pending_size_ = 0;
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::TaskPriority::USER_BLOCKING, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
@@ -1168,17 +1228,19 @@ class FilteringLoader : public network::mojom::URLLoader,
     filtering_ = false;
     if (job.filtered) {
       pending_ = std::move(*job.filtered);
+      pending_size_ = pending_.size();
       // The network service's Content-Encoding is long undone, and its length is the old body's.
       auto updated =
           base::MakeRefCounted<net::HttpResponseHeaders>(head_->headers->raw_headers());
       updated->RemoveHeader("Content-Length");
       head_->headers = std::move(updated);
-      head_->content_length = pending_.size();
+      head_->content_length = pending_size_;
       // Code cached from the old text: V8 only compares a script's length.
       metadata_.reset();
-      completion_->decoded_body_length = base::ByteSize(pending_.size());
+      completion_->decoded_body_length = base::ByteSize(pending_size_);
     } else {
       pending_ = std::move(job.body);
+      pending_size_ = pending_.size();
     }
     if (ReleaseResponse()) {
       Pump();
@@ -1249,6 +1311,7 @@ class FilteringLoader : public network::mojom::URLLoader,
     network_client_.reset();
     target_.reset();
     UpdateRequestOnRedirect(info);
+    hop_.InvalidateContext();
     restart_pending_ = true;
     client_->OnReceiveRedirect(info, std::move(head));
   }
@@ -1295,6 +1358,7 @@ class FilteringLoader : public network::mojom::URLLoader,
   std::optional<mojo_base::BigBuffer> metadata_;
   int32_t held_transfer_size_ = 0;
   std::string pending_;
+  size_t pending_size_ = 0;
   size_t written_ = 0;
   std::optional<network::URLLoaderCompletionStatus> completion_;
   mojo::ScopedDataPipeConsumerHandle body_source_;
@@ -1332,18 +1396,42 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
       const network::ResourceRequest& request,
       mojo::PendingRemote<network::mojom::URLLoaderClient> client,
       const net::MutableNetworkTrafficAnnotationTag& annotation) override {
+    // Non-web schemes (data:, blob:, file:, about:, ...) are never filtered and
+    // cannot issue HTTP redirects; pass directly without allocating FilteringLoader.
+    if (!IsWeb(request.url)) {
+      target_->CreateLoaderAndStart(std::move(loader), request_id, options,
+                                    request, std::move(client), annotation);
+      return;
+    }
+    RequestFilter filter = g_filter.load(std::memory_order_acquire);
+    if (!filter && !HasPostStartHooks(navigation_)) {
+      target_->CreateLoaderAndStart(std::move(loader), request_id, options,
+                                    request, std::move(client), annotation);
+      return;
+    }
     FilterHop hop;
     hop.navigation_id = navigation_id_;
     hop.repair = repair_;
     hop.main_frame = main_frame_;
-    const Decision decision = Match(request, source_, top_, hop);
+    const Decision decision =
+        Match(request, source_, top_, hop, /*reuse=*/false, filter);
     if (decision.blocked && !navigation_) {
       return CompleteBlocked(std::move(client), decision, frame_, request.url);
+    }
+    const GURL rewrite = RewriteOf(decision, request.url);
+    // When allowed with no rewrite, no post-start hooks, and redirects cannot be
+    // followed, bypass FilteringLoader (avoids 4 Mojo endpoints + ResourceRequest copy).
+    if (!rewrite.is_valid() && !navigation_ &&
+        request.redirect_mode == network::mojom::RedirectMode::kError &&
+        !HasPostStartHooks(/*navigation=*/false)) {
+      target_->CreateLoaderAndStart(std::move(loader), request_id, options,
+                                    request, std::move(client), annotation);
+      return;
     }
     auto* proxy = new FilteringLoader(weak_factory_.GetWeakPtr(), std::move(loader),
                                       std::move(client), request, request_id, options,
                                       annotation, source_, top_, frame_, navigation_, main_frame_);
-    proxy->Start(RewriteOf(decision, request.url), std::move(hop));
+    proxy->Start(rewrite, std::move(hop));
   }
 
   void Clone(mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver)
@@ -1420,14 +1508,12 @@ void FilteringLoader::StartNetwork() {
       base::BindOnce(&FilteringLoader::NetworkGone, base::Unretained(this)));
 }
 
-// Every interceptor runs here: off the UI thread, one sequence for all (a check takes
-// microseconds).
-scoped_refptr<base::SequencedTaskRunner> FilterTaskRunner() {
-  static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> runner(
-      base::ThreadPool::CreateSequencedTaskRunner(
-          {base::TaskPriority::USER_BLOCKING,
-           base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
-  return *runner;
+// Each factory gets its own sequence off the UI thread so tabs, frames and workers
+// don't serialize behind a single global task queue; all shared filter hooks are atomic/thread-safe.
+scoped_refptr<base::SequencedTaskRunner> CreateFilterTaskRunner() {
+  return base::ThreadPool::CreateSequencedTaskRunner(
+      {base::TaskPriority::USER_BLOCKING,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN});
 }
 
 // Keep the throttle's reference until the loader takes its own, or the
@@ -1798,7 +1884,8 @@ ResponseCookieFilterInstaller MaybeFilterURLLoaderFactory(
       },
       OriginURL(request_initiator), top, main_frame, repair);
   auto [receiver, target] = factory_builder.Append();
-  FilterTaskRunner()->PostTask(
+  auto runner = CreateFilterTaskRunner();
+  runner->PostTask(
       FROM_HERE, base::BindOnce(&FilteringFactory::Create, std::move(receiver), std::move(target),
                                 OriginURL(request_initiator), std::move(top),
                                 frame ? std::make_optional(frame->GetGlobalId()) : std::nullopt,
@@ -1809,7 +1896,7 @@ ResponseCookieFilterInstaller MaybeFilterURLLoaderFactory(
          mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>* client) {
         WrapResponseCookieFilter(client, std::move(policy), std::move(runner));
       },
-      std::move(policy), FilterTaskRunner());
+      std::move(policy), std::move(runner));
 }
 
 void MaybeAddRequestFilterThrottle(content::NavigationThrottleRegistry& registry) {

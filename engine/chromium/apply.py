@@ -66,6 +66,21 @@ def sync(source: Path, destination: Path) -> None:
             shutil.copyfile(item, target)
 
 
+def compact_page_script(raw: str) -> str:
+    """Strip full-line comments, blank lines and leading/trailing horizontal whitespace.
+
+    Matches macOS NNCoreHost.mm CompactPageScript so inline tokens (regex literals,
+    URL strings, template literals) are never altered.
+    """
+    lines = []
+    for line in raw.splitlines():
+        trimmed = line.strip(" \t")
+        if not trimmed or trimmed.startswith("//"):
+            continue
+        lines.append(trimmed)
+    return "\n".join(lines)
+
+
 @contextlib.contextmanager
 def layer_source(here: Path, owned: str):
     """Materialize canonical package code inside the GN-owned Chromium layer."""
@@ -76,7 +91,9 @@ def layer_source(here: Path, owned: str):
         shutil.copytree(source, staged)
         # One canonical document-start script for every desktop. Embed it in
         # the engine so startup never depends on an editable runtime file.
-        script = (repository / "packages/chromium/macos/page_script.js").read_text(encoding="utf-8")
+        script = compact_page_script(
+            (repository / "packages/chromium/macos/page_script.js").read_text(encoding="utf-8")
+        )
         delimiter = "BAY_PAGE_SCRIPT"
         if f'){delimiter}"' in script:
             raise ValueError("page script contains the generated string delimiter")

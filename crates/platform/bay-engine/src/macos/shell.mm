@@ -1496,7 +1496,7 @@ extern "C" void bay_shell_fetch(const char *url, void *context, void (*done)(voi
 }
 
 // Collects a bounded response before creating its string or JSON; plugin redirects are checked in Rust.
-@interface BayRequestBody : NSObject <NSURLSessionDataDelegate>
+@interface BayRequestEntry : NSObject
 @property(nonatomic) NSUInteger limit;
 @property(nonatomic) BOOL redirects;
 @property(nonatomic, strong) NSMutableData *body;
@@ -1504,38 +1504,109 @@ extern "C" void bay_shell_fetch(const char *url, void *context, void (*done)(voi
 @property(nonatomic, strong) NSError *failure;
 @property(nonatomic, copy) void (^done)(NSData *, NSURLResponse *, NSError *);
 @end
-@implementation BayRequestBody
+@implementation BayRequestEntry
 - (instancetype)init {
   if ((self = [super init])) _body = [NSMutableData data];
   return self;
 }
+@end
+
+// Pooled shared NSURLSessions (standard vs anonymous) keyed by taskIdentifier so bounded,
+// no-redirect, and anonymous requests reuse TCP/TLS/HTTP2 connections instead of creating
+// and invalidating a session per request.
+@interface BayRequestPool : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic, strong, readonly) NSURLSession *session;
+@end
+@implementation BayRequestPool {
+  NSMutableDictionary<NSNumber *, BayRequestEntry *> *_entries;
+}
+- (instancetype)initAnonymous:(BOOL)anonymous {
+  if ((self = [super init])) {
+    _entries = [NSMutableDictionary dictionary];
+    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    if (anonymous) {
+      configuration.URLCredentialStorage = nil;
+      configuration.HTTPCookieStorage = nil;
+    }
+    NSOperationQueue *queue = [NSOperationQueue new];
+    queue.maxConcurrentOperationCount = 1;
+    _session = [NSURLSession sessionWithConfiguration:configuration delegate:self delegateQueue:queue];
+  }
+  return self;
+}
+- (NSURLSessionDataTask *)taskWithRequest:(NSURLRequest *)request
+                                    limit:(NSUInteger)limit
+                                redirects:(BOOL)redirects
+                                     done:(void (^)(NSData *, NSURLResponse *, NSError *))done {
+  BayRequestEntry *entry = [BayRequestEntry new];
+  entry.limit = limit;
+  entry.redirects = redirects;
+  entry.done = done;
+  NSURLSessionDataTask *task = [_session dataTaskWithRequest:request];
+  @synchronized(self) {
+    _entries[@(task.taskIdentifier)] = entry;
+  }
+  return task;
+}
+- (BayRequestEntry *)entryForTask:(NSURLSessionTask *)task {
+  @synchronized(self) {
+    return _entries[@(task.taskIdentifier)];
+  }
+}
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
              completionHandler:(void (^)(NSURLRequest *))completion {
-  completion(self.redirects ? request : nil);
+  BayRequestEntry *entry = [self entryForTask:task];
+  completion(entry && entry.redirects ? request : nil);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
     didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
-  self.response = response;
-  if (self.limit && response.expectedContentLength > 0 && (uint64_t)response.expectedContentLength > self.limit) {
-    self.failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorDataLengthExceedsMaximum userInfo:nil];
+  BayRequestEntry *entry = [self entryForTask:task];
+  if (!entry) return completion(NSURLSessionResponseCancel);
+  entry.response = response;
+  if (entry.limit && response.expectedContentLength > 0 && (uint64_t)response.expectedContentLength > entry.limit) {
+    entry.failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorDataLengthExceedsMaximum userInfo:nil];
     completion(NSURLSessionResponseCancel);
-  } else completion(NSURLSessionResponseAllow);
+  } else {
+    completion(NSURLSessionResponseAllow);
+  }
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
-  if (self.failure) return;
-  if (self.limit && (data.length > self.limit || self.body.length > self.limit - data.length)) {
-    self.failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorDataLengthExceedsMaximum userInfo:nil];
-    [self.body setLength:0];
+  BayRequestEntry *entry = [self entryForTask:task];
+  if (!entry || entry.failure) return;
+  if (entry.limit && (data.length > entry.limit || entry.body.length > entry.limit - data.length)) {
+    entry.failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorDataLengthExceedsMaximum userInfo:nil];
+    [entry.body setLength:0];
     [task cancel];
-  } else [self.body appendData:data];
+  } else {
+    [entry.body appendData:data];
+  }
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-  if (self.done) self.done(self.body, self.response, self.failure ?: error);
-  self.done = nil;
-  [session finishTasksAndInvalidate];
+  BayRequestEntry *entry;
+  @synchronized(self) {
+    NSNumber *key = @(task.taskIdentifier);
+    entry = _entries[key];
+    [_entries removeObjectForKey:key];
+  }
+  if (entry.done) {
+    void (^done)(NSData *, NSURLResponse *, NSError *) = entry.done;
+    entry.done = nil;
+    done(entry.body, entry.response, entry.failure ?: error);
+  }
 }
 @end
+
+static BayRequestPool *RequestPool(BOOL anonymous) {
+  static BayRequestPool *standardPool;
+  static BayRequestPool *anonymousPool;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    standardPool = [[BayRequestPool alloc] initAnonymous:NO];
+    anonymousPool = [[BayRequestPool alloc] initAnonymous:YES];
+  });
+  return anonymous ? anonymousPool : standardPool;
+}
 
 // The requests that may still be cancelled, by their token.
 static NSMutableDictionary<NSNumber *, NSURLSessionDataTask *> *Requests() {
@@ -1601,24 +1672,8 @@ extern "C" uint64_t bay_shell_request_cancellable(const char *json, void *contex
           NSString *text = body ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : @"";
           answer(@{@"status" : @(http.statusCode), @"headers" : headers, @"url" : url, @"body" : text ?: @""});
         };
-  NSURLSessionDataTask *task;
-  if (limit || !redirects || anonymous) {
-    BayRequestBody *collector = [BayRequestBody new];
-    collector.limit = limit;
-    collector.redirects = redirects;
-    collector.done = completed;
-    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-    if (anonymous) {
-      configuration.URLCredentialStorage = nil;
-      configuration.HTTPCookieStorage = nil;
-    }
-    NSURLSession *transport = [NSURLSession sessionWithConfiguration:configuration
-                                                           delegate:collector delegateQueue:nil];
-    task = [transport dataTaskWithRequest:request];
-  } else {
-    static NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
-    task = [session dataTaskWithRequest:request completionHandler:completed];
-  }
+  NSURLSessionDataTask *task =
+      [RequestPool(anonymous) taskWithRequest:request limit:limit redirects:redirects done:completed];
   Requests()[@(token)] = task;
   [task resume];
   return token;

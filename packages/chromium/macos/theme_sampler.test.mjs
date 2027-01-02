@@ -377,3 +377,71 @@ test("on a page whose body scrolls inside a clipped root, a passing block is not
 
   assert.deepEqual(await themeAfter(page, scroll), { color: "#000000", source: "background" });
 });
+
+test(
+  "theme observer ignores unrelated head edits, skips scroll hit-testing for meta/lower boxes, and normalizes hex/rgb without DOM probes",
+  optional,
+  async () => {
+    // 1. Meta theme-color normalizes hex/rgb/rgba/hsl without mutating documentElement and skips scroll elementFromPoint.
+    await withPage(
+      '<meta name="theme-color" content="rgba(23, 62, 118, 0.5)"><style>body{margin:0;height:4000px;background:#000}</style></head><body></body></html>',
+      async (evaluate) => {
+        await sleep(150);
+        const res = await evaluate(`(async () => {
+        let probes = 0;
+        const obs = new MutationObserver((records) => {
+          for (const r of records) {
+            for (const n of r.addedNodes) if (n.nodeType === 1 && n.tagName === "SPAN") probes++;
+          }
+        });
+        obs.observe(document.documentElement, { childList: true });
+        let hitTests = 0;
+        const origEfp = document.elementFromPoint.bind(document);
+        document.elementFromPoint = (...args) => { hitTests++; return origEfp(...args); };
+        const meta = document.querySelector('meta[name="theme-color"]');
+        meta.setAttribute("content", "#123456");
+        await new Promise((r) => setTimeout(r, 80));
+        meta.setAttribute("content", "hsl(120, 100%, 50%)");
+        await new Promise((r) => setTimeout(r, 80));
+        scrollTo(0, 500);
+        await new Promise((r) => setTimeout(r, 180));
+        obs.disconnect();
+        return { probes, hitTests, themes: window.__themes };
+      })()`);
+        assert.equal(res.probes, 0);
+        assert.equal(res.hitTests, 0);
+        assert.deepEqual(
+          res.themes.map((t) => t.color),
+          ["#173E76", "#123456", "#00FF00"],
+        );
+      },
+    );
+
+    // 2. Unrelated head mutations (title, favicon link) and scrolling a lower nested container skip elementFromPoint.
+    await withPage(
+      '<title>A</title><link rel="icon" href="data:,"><style>body{margin:0;background:#112233}#box{margin-top:200px;height:200px;overflow:auto}</style></head><body><div id="box"><div style="height:1000px"></div></div></body></html>',
+      async (evaluate) => {
+        // Wait past the 300 ms settled timer and finish before the 1000 ms one.
+        await sleep(420);
+        const res = await evaluate(`(async () => {
+        let hitTests = 0;
+        const origEfp = document.elementFromPoint.bind(document);
+        document.elementFromPoint = (...args) => { hitTests++; return origEfp(...args); };
+        document.title = "(1) Unread";
+        document.querySelector('link[rel="icon"]').setAttribute("href", "data:,2");
+        document.getElementById("box").scrollTop = 200;
+        await new Promise((r) => setTimeout(r, 180));
+        const afterUnrelated = hitTests;
+        const style = document.createElement("style");
+        style.textContent = "body { background: #445566; }";
+        document.head.appendChild(style);
+        await new Promise((r) => setTimeout(r, 100));
+        return { afterUnrelated, afterStyle: hitTests, last: window.__themes.at(-1) };
+      })()`);
+        assert.equal(res.afterUnrelated, 0);
+        assert.ok(res.afterStyle > 0);
+        assert.deepEqual(res.last, { color: "#445566", source: "background" });
+      },
+    );
+  },
+);
