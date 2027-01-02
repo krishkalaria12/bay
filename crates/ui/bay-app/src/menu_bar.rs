@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use bay_runtime::desktop_text::label;
 use bay_runtime::menu_lists::BookmarkMenus;
 use bay_runtime::shortcuts::{Combo, combo_id, pins};
 use bay_state::Browser;
@@ -50,6 +51,66 @@ fn key(item: MenuItem, key: &str, modifiers: &[&str]) -> MenuItem {
 
 fn std(title: &str, selector: &str) -> MenuItem {
     MenuItem::standard(title, selector)
+}
+
+macro_rules! menu {
+    (@push $out:ident;) => {};
+    (@push $out:ident; ---; $($rest:tt)*) => {
+        $out.push(MenuItem::separator());
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; extend $expr:expr; $($rest:tt)*) => {
+        $out.extend($expr);
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; sub $title:expr => [$($body:tt)*] $(role $role:literal)?; $($rest:tt)*) => {
+        #[allow(unused_mut)]
+        let mut sub = MenuItem::submenu($title, menu!($($body)*));
+        $(sub = sub.role($role);)?
+        $out.push(sub);
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; sub $title:expr => $expr:expr $(, role $role:literal)?; $($rest:tt)*) => {
+        #[allow(unused_mut)]
+        let mut sub = MenuItem::submenu($title, $expr);
+        $(sub = sub.role($role);)?
+        $out.push(sub);
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; std $title:expr => $sel:literal, $k:expr, $m:expr $(, $mod:ident)*; $($rest:tt)*) => {
+        $out.push(key(std($title, $sel), $k, $m)$(.$mod())*);
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; std $title:expr => $sel:literal $(, $mod:ident)*; $($rest:tt)*) => {
+        $out.push(std($title, $sel)$(.$mod())*);
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; arg $title:expr => $cmd:literal | $arg:expr, $k:expr, $m:expr $(, $mod:ident)*; $($rest:tt)*) => {
+        $out.push(key(cmd_arg($title, $cmd, $arg), $k, $m)$(.$mod())*);
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; arg $title:expr => $cmd:literal | $arg:expr $(, $mod:ident)*; $($rest:tt)*) => {
+        $out.push(cmd_arg($title, $cmd, $arg)$(.$mod())*);
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; $title:expr => $cmd:literal, $k:expr, $m:expr $(, $mod:ident)*; $($rest:tt)*) => {
+        $out.push(key(cmd($title, $cmd), $k, $m)$(.$mod())*);
+        menu!(@push $out; $($rest)*);
+    };
+    (@push $out:ident; $title:expr => $cmd:literal $(, $mod:ident)*; $($rest:tt)*) => {
+        $out.push(cmd($title, $cmd)$(.$mod())*);
+        menu!(@push $out; $($rest)*);
+    };
+    ($($tt:tt)*) => {{
+        let mut items = Vec::new();
+        menu!(@push items; $($tt)*);
+        items
+    }};
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+macro_rules! str_list {
+    ($($s:literal)*) => { &[$($s),*] };
 }
 
 /// What the dynamic submenus are built from: the spaces and the windows. Two compare by their shape (a window's title
@@ -136,9 +197,7 @@ impl Dynamic {
             pins: pins::bindings(b, owner.or(b.ui.focused_window_id.as_deref())),
         }
     }
-}
 
-impl Dynamic {
     fn same_bookmarks(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.bookmarks, &other.bookmarks) || self.bookmarks == other.bookmarks
     }
@@ -323,7 +382,7 @@ impl BarState {
         let history = old.closed != dynamic.closed || old.closed_groups != dynamic.closed_groups;
         let bookmarks = !old.same_bookmarks(dynamic);
         let folders = bookmarks && old.bookmarks.folders != dynamic.bookmarks.folders;
-        let tabs = bay_runtime::desktop_text::label("settings.group.tabs");
+        let tabs = label("settings.group.tabs");
         if windows {
             let items = with_shortcuts(move_to_window(dynamic), &dynamic.shortcuts);
             if !bay_widgets::replace_child_submenu(tabs, MOVE_TO_WINDOW, &items) {
@@ -342,10 +401,7 @@ impl BarState {
             let mut items = with_shortcuts(bookmarks_menu(dynamic), &dynamic.shortcuts);
             let ids = command_ids(&items);
             self.bookmark_headers = defer_folders(&mut items);
-            if !bay_widgets::replace_submenu(
-                bay_runtime::desktop_text::label("settings.bookmarks"),
-                &items,
-            ) {
+            if !bay_widgets::replace_submenu(label("settings.bookmarks"), &items) {
                 return false;
             }
             self.replace_ids("openBookmark|", ids);
@@ -359,10 +415,7 @@ impl BarState {
             headers.extend(ids.iter().filter(|id| id.starts_with("header|")).cloned());
             if history {
                 let items = with_shortcuts(items, &dynamic.shortcuts);
-                if !bay_widgets::replace_submenu(
-                    bay_runtime::desktop_text::label("history.title"),
-                    &items,
-                ) {
+                if !bay_widgets::replace_submenu(label("history.title"), &items) {
                     return false;
                 }
                 self.replace_ids("restoreClosed|", ids);
@@ -377,13 +430,12 @@ impl BarState {
     // Argument-bearing commands form a contiguous range in the sorted index.
     // Keep unrelated states, including the other copy of Move to New Window.
     #[cfg(target_os = "macos")]
-    fn replace_ids(&mut self, prefix: &str, ids: Vec<String>) {
+    fn replace_ids(&mut self, prefix: &str, mut commands: Vec<String>) {
         let first = self.ids.partition_point(|id| id.as_str() < prefix);
         let count = self.ids[first..]
             .iter()
             .take_while(|id| id.starts_with(prefix))
             .count();
-        let mut commands = ids;
         commands.retain(|id| {
             if id.starts_with(prefix) {
                 return true;
@@ -412,16 +464,13 @@ impl BarState {
                 #[cfg(target_os = "macos")]
                 BarTarget::Application(sender) => {
                     if !self.replace_dynamic(&dynamic) {
-                        let items = bar(&dynamic);
-                        let mut items = with_shortcuts(items, &dynamic.shortcuts);
+                        let mut items = with_shortcuts(bar(&dynamic), &dynamic.shortcuts);
                         install_pins(&mut items, &dynamic.pins);
                         self.ids = command_ids(&items);
                         self.states.clear();
                         if let Some(bookmarks) = items
                             .iter_mut()
-                            .find(|item| {
-                                item.title == bay_runtime::desktop_text::label("settings.bookmarks")
-                            })
+                            .find(|item| item.title == label("settings.bookmarks"))
                             .and_then(|item| item.children.as_mut())
                         {
                             self.bookmark_headers = defer_folders(bookmarks);
@@ -434,9 +483,8 @@ impl BarState {
                 }
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 BarTarget::Window(native) => {
-                    let items = bar(&dynamic);
                     let mut items = native_items(
-                        items,
+                        bar(&dynamic),
                         b.settings.value("shortcuts"),
                         cfg!(target_os = "linux"),
                         dynamic.small,
@@ -526,22 +574,21 @@ fn defer_folders(items: &mut [MenuItem]) -> Vec<String> {
 
 /// Every command id the bar holds, sorted, for crate::commands::states.
 fn command_ids(items: &[MenuItem]) -> Vec<String> {
+    fn collect(items: &[MenuItem], out: &mut Vec<String>) {
+        for item in items {
+            if let Some(id) = &item.id {
+                out.push(id.clone());
+            }
+            if let Some(children) = &item.children {
+                collect(children, out);
+            }
+        }
+    }
     let mut ids = Vec::new();
     collect(items, &mut ids);
     ids.sort();
     ids.dedup();
     ids
-}
-
-fn collect(items: &[MenuItem], out: &mut Vec<String>) {
-    for item in items {
-        if let Some(id) = &item.id {
-            out.push(id.clone());
-        }
-        if let Some(children) = &item.children {
-            collect(children, out);
-        }
-    }
 }
 
 const EXTRA_ACTIONS: &[(&str, &str)] = &[
@@ -573,464 +620,276 @@ const ADD_TO_FOLDER: &str = "Add Bookmark to Folder";
 
 fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
     let app = "Bay";
-    let select_tab: Vec<MenuItem> = (1..=8)
-        .map(|i| {
-            key(
-                cmd_arg(&format!("Tab {i}"), "selectTab", &i.to_string()),
-                &i.to_string(),
-                CMD,
-            )
-            .hidden()
-        })
-        .collect();
-    let mut tabs = vec![
+    let select_tab = (1..=8).map(|i| {
         key(
-            cmd(bay_runtime::desktop_text::label("pageMenu.back"), "back"),
-            "[",
-            CMD,
-        ),
-        key(
-            cmd(
-                bay_runtime::desktop_text::label("pageMenu.forward"),
-                "forward",
-            ),
-            "]",
-            CMD,
-        ),
-        key(
-            cmd(bay_runtime::desktop_text::label("pageMenu.back"), "back"),
-            LEFT_ARROW,
+            cmd_arg(&format!("Tab {i}"), "selectTab", &i.to_string()),
+            &i.to_string(),
             CMD,
         )
-        .hidden(),
-        key(
-            cmd(
-                bay_runtime::desktop_text::label("pageMenu.forward"),
-                "forward",
-            ),
-            RIGHT_ARROW,
-            CMD,
-        )
-        .hidden(),
-        MenuItem::separator(),
-        key(cmd("Back Through Tabs", "tabBack"), "[", CMD_OPT),
-        key(cmd("Forward Through Tabs", "tabForward"), "]", CMD_OPT),
-        MenuItem::separator(),
-        key(cmd("Next Tab", "nextTab"), "]", CMD_SHIFT),
-        key(cmd("Previous Tab", "previousTab"), "[", CMD_SHIFT),
-        key(cmd("Next Tab", "nextTab"), "}", CMD).hidden(),
-        key(cmd("Previous Tab", "previousTab"), "{", CMD).hidden(),
-        key(cmd("Next Tab", "nextTab"), PAGE_DOWN, CTRL).hidden(),
-        key(cmd("Previous Tab", "previousTab"), PAGE_UP, CTRL).hidden(),
-        key(cmd("Next Tab", "nextTab"), DOWN_ARROW, CMD_OPT).hidden(),
-        key(cmd("Previous Tab", "previousTab"), UP_ARROW, CMD_OPT).hidden(),
-        key(cmd("Move Tab Down", "moveTabDown"), PAGE_DOWN, CTRL_SHIFT).hidden(),
-        key(cmd("Move Tab Up", "moveTabUp"), PAGE_UP, CTRL_SHIFT).hidden(),
-        key(cmd("Search Tabs…", "searchTabs"), "a", CMD_SHIFT),
-        key(
-            cmd_arg("Tab Switcher (Forward)", "tabSwitcher", "forward"),
-            "\t",
-            CTRL,
-        )
-        .hidden(),
-        key(
-            cmd_arg("Tab Switcher (Backward)", "tabSwitcher", "backward"),
-            "\t",
-            CTRL_SHIFT,
-        )
-        .hidden(),
-        key(cmd("Back to Pinned URL", "returnToPinnedUrl"), "\r", CMD).hidden(),
-    ];
-    tabs.extend(select_tab);
-    tabs.extend([
-        key(cmd("Last Tab", "selectLastTab"), "9", CMD).hidden(),
-        MenuItem::separator(),
-        key(cmd("Pin Tab", "togglePinRow"), "d", CMD_SHIFT),
-        cmd("Add to Favorites", "togglePin"),
-        cmd("Keep Tab", "keepTab"),
-        cmd("Duplicate", "duplicateTab"),
-        key(cmd("New Group with Tab", "newGroupWithTabs"), "n", CMD_CTRL),
-        key(cmd("New Group with Tab", "newGroupWithTabs"), "p", CMD_CTRL).hidden(),
-        key(cmd("New Tab in Group", "newTabInGroup"), "c", CMD_CTRL).hidden(),
-        key(cmd("Close Group", "closeTabGroup"), "w", CMD_CTRL).hidden(),
-        MenuItem::separator(),
-        MenuItem::submenu("Move to Space", move_to_space(d)),
-        MenuItem::submenu(MOVE_TO_WINDOW, move_to_window(d)),
-        key(
-            cmd_arg("Move to New Window", "moveTabToWindow", "new"),
-            "n",
-            CMD_OPT_SHIFT,
-        ),
-        MenuItem::separator(),
-        key(cmd("Bookmark This Page", "bookmarkPage"), "d", CMD),
-        MenuItem::submenu(ADD_TO_FOLDER, bookmark_to_folder(d)),
-        MenuItem::separator(),
-        key(cmd("Rename…", "renameTab"), "r", CMD_CTRL),
-        cmd("Change Icon…", "changeTabIcon"),
-        cmd("Mute Site", "toggleMute"),
-        MenuItem::separator(),
-        cmd("Reopen in WebKit", "reopenInEngine"),
-        key(cmd("Ask About This Page…", "askPage"), "a", CMD_OPT),
-    ]);
+        .hidden()
+    });
+    let tabs = menu! {
+        label("pageMenu.back") => "back", "[", CMD;
+        label("pageMenu.forward") => "forward", "]", CMD;
+        label("pageMenu.back") => "back", LEFT_ARROW, CMD, hidden;
+        label("pageMenu.forward") => "forward", RIGHT_ARROW, CMD, hidden;
+        ---;
+        "Back Through Tabs" => "tabBack", "[", CMD_OPT;
+        "Forward Through Tabs" => "tabForward", "]", CMD_OPT;
+        ---;
+        "Next Tab" => "nextTab", "]", CMD_SHIFT;
+        "Previous Tab" => "previousTab", "[", CMD_SHIFT;
+        "Next Tab" => "nextTab", "}", CMD, hidden;
+        "Previous Tab" => "previousTab", "{", CMD, hidden;
+        "Next Tab" => "nextTab", PAGE_DOWN, CTRL, hidden;
+        "Previous Tab" => "previousTab", PAGE_UP, CTRL, hidden;
+        "Next Tab" => "nextTab", DOWN_ARROW, CMD_OPT, hidden;
+        "Previous Tab" => "previousTab", UP_ARROW, CMD_OPT, hidden;
+        "Move Tab Down" => "moveTabDown", PAGE_DOWN, CTRL_SHIFT, hidden;
+        "Move Tab Up" => "moveTabUp", PAGE_UP, CTRL_SHIFT, hidden;
+        "Search Tabs…" => "searchTabs", "a", CMD_SHIFT;
+        arg "Tab Switcher (Forward)" => "tabSwitcher" | "forward", "\t", CTRL, hidden;
+        arg "Tab Switcher (Backward)" => "tabSwitcher" | "backward", "\t", CTRL_SHIFT, hidden;
+        "Back to Pinned URL" => "returnToPinnedUrl", "\r", CMD, hidden;
+        extend select_tab;
+        "Last Tab" => "selectLastTab", "9", CMD, hidden;
+        ---;
+        "Pin Tab" => "togglePinRow", "d", CMD_SHIFT;
+        "Add to Favorites" => "togglePin";
+        "Keep Tab" => "keepTab";
+        "Duplicate" => "duplicateTab";
+        "New Group with Tab" => "newGroupWithTabs", "n", CMD_CTRL;
+        "New Group with Tab" => "newGroupWithTabs", "p", CMD_CTRL, hidden;
+        "New Tab in Group" => "newTabInGroup", "c", CMD_CTRL, hidden;
+        "Close Group" => "closeTabGroup", "w", CMD_CTRL, hidden;
+        ---;
+        sub "Move to Space" => move_to_space(d);
+        sub MOVE_TO_WINDOW => move_to_window(d);
+        arg "Move to New Window" => "moveTabToWindow" | "new", "n", CMD_OPT_SHIFT;
+        ---;
+        "Bookmark This Page" => "bookmarkPage", "d", CMD;
+        sub ADD_TO_FOLDER => bookmark_to_folder(d);
+        ---;
+        "Rename…" => "renameTab", "r", CMD_CTRL;
+        "Change Icon…" => "changeTabIcon";
+        "Mute Site" => "toggleMute";
+        ---;
+        "Reopen in WebKit" => "reopenInEngine";
+        "Ask About This Page…" => "askPage", "a", CMD_OPT;
+    };
 
-    let mut window = vec![
-        key(std("Minimize", "performMiniaturize:"), "m", CMD),
-        key(std("Minimize All", "miniaturizeAll:"), "m", CMD_OPT).alternate(),
-        std("Zoom", "performZoom:"),
-        std("Arrange in Front", "arrangeInFront:"),
-        cmd("Keep Window on Top", "toggleKeepOnTop"),
-        MenuItem::separator(),
-        key(cmd("Downloads", "downloads"), "j", CMD_SHIFT),
-        key(cmd("Downloads", "downloads"), "l", CMD_OPT).hidden(),
-        key(cmd("Downloads", "downloads"), "l", CMD_SHIFT).hidden(),
-        key(cmd("Downloads", "downloads"), "l", OPT_SHIFT).hidden(),
-        cmd("Task Manager", "taskManager"),
-        cmd("Merge All Windows", "mergeAllWindows"),
-    ];
+    let mut window = menu! {
+        std "Minimize" => "performMiniaturize:", "m", CMD;
+        std "Minimize All" => "miniaturizeAll:", "m", CMD_OPT, alternate;
+        std "Zoom" => "performZoom:";
+        std "Arrange in Front" => "arrangeInFront:";
+        "Keep Window on Top" => "toggleKeepOnTop";
+        ---;
+        "Downloads" => "downloads", "j", CMD_SHIFT;
+        "Downloads" => "downloads", "l", CMD_OPT, hidden;
+        "Downloads" => "downloads", "l", CMD_SHIFT, hidden;
+        "Downloads" => "downloads", "l", OPT_SHIFT, hidden;
+        "Task Manager" => "taskManager";
+        "Merge All Windows" => "mergeAllWindows";
+    };
     if d.spaces.len() >= 2 {
         window.push(MenuItem::separator());
         window.push(MenuItem::submenu("Spaces", spaces(d)));
     }
     window.push(key(cmd("Spaces", "openSpaceMenu"), "m", CMD_SHIFT).hidden());
 
-    vec![
-        MenuItem::submenu(
-            app,
-            vec![
-                std(&format!("About {app}"), "orderFrontStandardAboutPanel:"),
-                MenuItem::separator(),
-                key(
-                    cmd(
-                        &format!("{}…", bay_runtime::desktop_text::label("settings.title")),
-                        "openSettings",
-                    ),
-                    ",",
-                    CMD,
-                ),
-                cmd("Import from Another Browser…", "importBrowserData"),
-                MenuItem::separator(),
-                MenuItem::submenu("Services", Vec::new()),
-                MenuItem::separator(),
-                key(std(&format!("Hide {app}"), "hide:"), "h", CMD),
-                key(std("Hide Others", "hideOtherApplications:"), "h", CMD_OPT),
-                std("Show All", "unhideAllApplications:"),
-                MenuItem::separator(),
-                key(
-                    cmd(
-                        &bay_runtime::desktop_text::label("desktop.quitApp").replace("{app}", app),
-                        "quit",
-                    ),
-                    "q",
-                    CMD,
-                ),
-            ],
-        ),
-        MenuItem::submenu(
-            "File",
-            vec![
-                key(
-                    cmd(bay_runtime::desktop_text::label("bar.newTab"), "newTab"),
-                    "t",
-                    CMD,
-                ),
-                key(cmd("New Tab in Group", "newTabInGroup"), "t", CMD_OPT),
-                key(cmd("New Window", "newWindow"), "n", CMD),
-                key(
-                    cmd("New Incognito Window", "newIncognitoWindow"),
-                    "n",
-                    CMD_SHIFT,
-                ),
-                key(cmd("New Little Bay Window", "newLittleBay"), "n", CMD_OPT),
-                cmd(
-                    "Open Links from Other Apps in Main Window",
-                    "toggleOpenLinksInLittleBay",
-                ),
-                key(cmd("Reopen Closed Tab", "reopenClosedTab"), "t", CMD_SHIFT),
-                cmd("Reopen Closed Window", "reopenClosedWindow"),
-                key(cmd("Open File…", "openFile"), "o", CMD),
-                cmd("Edit Markdown File…", "editMarkdownFile"),
-                cmd("Export Markdown to Easel", "markdownToEasel"),
-                key(cmd("Join Meeting", "joinMeeting"), "j", CMD_CTRL),
-                MenuItem::separator(),
-                key(cmd("Open Command Bar", "focusCommandBar"), "l", CMD),
-                key(cmd("Open Command Bar", "focusCommandBar"), F5, CTRL).hidden(),
-                MenuItem::separator(),
-                key(cmd("Close Window", "closeWindow"), "w", CMD_SHIFT),
-                key(
-                    cmd(bay_runtime::desktop_text::label("pin.close"), "closeTab"),
-                    "w",
-                    CMD,
-                ),
-                key(cmd("Close Other Tabs", "closeOtherTabs"), "w", CMD_OPT),
-                key(cmd("Close All Tabs", "closeAllTabs"), "k", CMD_SHIFT),
-                key(cmd("Archive Inactive Tabs", "cleanUpTabs"), "k", CMD_OPT),
-                MenuItem::separator(),
-                cmd("Save Page As…", "savePage"),
-                key(cmd("New Easel", "newEasel"), "e", CTRL_SHIFT),
-                cmd("Open Library", "openLibrary"),
-                key(cmd("Capture", "capture"), "2", CMD_SHIFT),
-                key(cmd("Capture", "capture"), "@", CMD).hidden(),
-                cmd("Capture Full Page", "captureFullPage"),
-                key(
-                    cmd("Capture in Portrait", "capturePortrait"),
-                    "",
-                    &["option"],
-                )
-                .alternate(),
-                cmd("Boost This Site", "newBoost"),
-                cmd("Zap Elements", "zapElements"),
-                cmd("Share…", "share"),
-                key(
-                    cmd("Email Page Location", "emailPageLocation"),
-                    "i",
-                    CMD_SHIFT,
-                ),
-                key(cmd("Print…", "print"), "p", CMD),
-                key(
-                    cmd("Print Using System Dialog…", "printWithSystemDialog"),
-                    "p",
-                    CMD_OPT,
-                ),
-            ],
-        ),
-        MenuItem::submenu(
-            "Edit",
-            vec![
-                key(std("Undo", "undo:"), "z", CMD),
-                key(std("Redo", "redo:"), "z", CMD_SHIFT),
-                MenuItem::separator(),
-                key(std("Cut", "cut:"), "x", CMD),
-                key(std("Copy", "copy:"), "c", CMD),
-                key(cmd("Copy URL", "copyUrl"), "c", CMD_SHIFT),
-                key(
-                    cmd("Copy URL as Markdown", "copyUrlAsMarkdown"),
-                    "c",
-                    CMD_OPT_SHIFT,
-                ),
-                key(std("Paste", "paste:"), "v", CMD),
-                key(
-                    std("Paste and Match Style", "pasteAsPlainText:"),
-                    "v",
-                    CMD_SHIFT,
-                ),
-                std("Delete", "delete:"),
-                key(std("Select All", "selectAll:"), "a", CMD),
-                MenuItem::separator(),
-                MenuItem::submenu(
-                    "Find",
-                    vec![
-                        key(cmd("Find…", "findInPage"), "f", CMD),
-                        key(cmd("Find and Replace…", "findAndReplace"), "f", CMD_OPT),
-                        key(cmd("Find Next", "findNext"), "g", CMD),
-                        key(cmd("Find Previous", "findPrevious"), "g", CMD_SHIFT),
-                        key(
-                            cmd("Use Selection for Find", "useSelectionForFind"),
-                            "e",
-                            CMD,
-                        ),
-                        key(cmd("Jump to Selection", "jumpToSelection"), "j", CMD),
-                    ],
-                ),
-                MenuItem::submenu(
-                    "Spelling and Grammar",
-                    vec![
-                        key(
-                            std("Show Spelling and Grammar", "showGuessPanel:"),
-                            ":",
-                            CMD,
-                        ),
-                        key(std("Check Document Now", "checkSpelling:"), ";", CMD),
-                        MenuItem::separator(),
-                        std(
-                            "Check Spelling While Typing",
-                            "toggleContinuousSpellChecking:",
-                        ),
-                        std("Check Grammar With Spelling", "toggleGrammarChecking:"),
-                        std(
-                            "Correct Spelling Automatically",
-                            "toggleAutomaticSpellingCorrection:",
-                        ),
-                    ],
-                ),
-                MenuItem::submenu(
-                    "Substitutions",
-                    vec![
-                        std("Show Substitutions", "orderFrontSubstitutionsPanel:"),
-                        MenuItem::separator(),
-                        std("Smart Copy/Paste", "toggleSmartInsertDelete:"),
-                        std("Smart Quotes", "toggleAutomaticQuoteSubstitution:"),
-                        std("Smart Dashes", "toggleAutomaticDashSubstitution:"),
-                        std("Smart Links", "toggleAutomaticLinkDetection:"),
-                        std("Data Detectors", "toggleAutomaticDataDetection:"),
-                        std("Text Replacement", "toggleAutomaticTextReplacement:"),
-                    ],
-                ),
-                MenuItem::submenu(
-                    "Transformations",
-                    vec![
-                        std("Make Upper Case", "uppercaseWord:"),
-                        std("Make Lower Case", "lowercaseWord:"),
-                        std("Capitalize", "capitalizeWord:"),
-                    ],
-                ),
-                MenuItem::submenu(
-                    "Speech",
-                    vec![
-                        std("Start Speaking", "startSpeaking:"),
-                        std("Stop Speaking", "stopSpeaking:"),
-                    ],
-                ),
-                MenuItem::submenu(
-                    "AutoFill",
-                    vec![
-                        cmd_arg("Contact…", "autofill", "contact"),
-                        cmd_arg("Passwords…", "autofill", "passwords"),
-                        cmd_arg("Credit Card…", "autofill", "creditCard"),
-                    ],
-                ),
-            ],
-        ),
-        MenuItem::submenu(
-            "View",
-            vec![
-                MenuItem::submenu(
-                    "Appearance",
-                    vec![
-                        cmd_arg("Automatic", "setAppearance", "auto"),
-                        cmd_arg("Light", "setAppearance", "light"),
-                        cmd_arg("Dark", "setAppearance", "dark"),
-                    ],
-                ),
-                cmd(bay_runtime::desktop_text::label("pageMenu.stop"), "stop"),
-                key(
-                    cmd(
-                        bay_runtime::desktop_text::label("pageMenu.reload"),
-                        "reload",
-                    ),
-                    "r",
-                    CMD,
-                ),
-                key(cmd("Force Reload Page", "forceReload"), "r", CMD_SHIFT).alternate(),
-                MenuItem::separator(),
-                key(
-                    cmd("Show Tabs in Sidebar", "toggleTabLayout"),
-                    "s",
-                    CMD_SHIFT,
-                ),
-                key(cmd("Auto-Hide Tabs", "toggleSidebar"), "s", CMD),
-                key(cmd("Auto-Hide Tabs", "toggleSidebar"), "f", CMD_SHIFT).hidden(),
-                key(cmd("Focus Sidebar", "focusSidebar"), ".", CMD),
-                MenuItem::separator(),
-                key(cmd("Split View Actions…", "splitActions"), "y", CTRL_SHIFT),
-                key(cmd("Open Split Pane", "openSplitPane"), "=", CTRL_SHIFT),
-                key(
-                    cmd("Focus Next Split Pane", "focusNextPane"),
-                    "]",
-                    CTRL_SHIFT,
-                ),
-                key(
-                    cmd("Focus Previous Split Pane", "focusPreviousPane"),
-                    "[",
-                    CTRL_SHIFT,
-                ),
-                key(
-                    cmd("Remove Pane from Split", "removeFromSplit"),
-                    "-",
-                    CTRL_SHIFT,
-                ),
-                key(cmd("Open Split Pane", "openSplitPane"), "+", CTRL).hidden(),
-                key(cmd("Remove Pane from Split", "removeFromSplit"), "_", CTRL).hidden(),
-                key(cmd("Focus Next Split Pane", "focusNextPane"), "}", CTRL).hidden(),
-                key(
-                    cmd("Focus Previous Split Pane", "focusPreviousPane"),
-                    "{",
-                    CTRL,
-                )
-                .hidden(),
-                MenuItem::separator(),
-                MenuItem::submenu(
-                    "Show Bookmarks Bar",
-                    vec![
-                        cmd_arg("Always", "setBookmarksBar", "always"),
-                        cmd_arg("On New Tab Only", "setBookmarksBar", "newTab"),
-                        cmd_arg("Never", "setBookmarksBar", "never"),
-                        MenuItem::separator(),
-                        key(
-                            cmd("Toggle Bookmarks Bar", "toggleBookmarksBar"),
-                            "b",
-                            CMD_SHIFT,
-                        ),
-                    ],
-                ),
-                MenuItem::separator(),
-                cmd("Show Full URL", "toggleFullUrl"),
-                cmd("Show Address Bar in Sidebar", "toggleAddressBar"),
-                cmd("Show Sidebar on Right", "toggleSidebarPosition"),
-                cmd("Adaptive Dark Mode", "toggleAdaptiveDarkMode"),
-                cmd(
-                    "Adaptive Dark Mode for This Site",
-                    "toggleAdaptiveDarkModeForSite",
-                ),
-                cmd("Cast…", "cast"),
-                MenuItem::separator(),
-                key(cmd("Actual Size", "zoomReset"), "0", CMD),
-                key(cmd("Zoom In", "zoomIn"), "+", CMD),
-                key(cmd("Zoom In", "zoomIn"), "=", CMD).hidden(),
-                key(cmd("Zoom Out", "zoomOut"), "-", CMD),
-                MenuItem::separator(),
-                key(
-                    std("Enter Full Screen", "toggleFullScreen:"),
-                    "f",
-                    &["function"],
-                ),
-                key(std("Enter Full Screen", "toggleFullScreen:"), "f", CMD_CTRL).hidden(),
-                MenuItem::separator(),
-                MenuItem::submenu(
-                    "Developer",
-                    vec![
-                        key(cmd("View Source", "viewSource"), "u", CMD_OPT),
-                        key(cmd("Developer Tools", "devTools"), "i", CMD_OPT),
-                        key(cmd("Inspect Elements", "inspectElements"), "c", CMD_OPT),
-                        key(cmd("JavaScript Console", "javaScriptConsole"), "j", CMD_OPT),
-                        key(cmd("Developer Tools", "toggleDevTools"), F12, &[]).hidden(),
-                        key(cmd("Caret Browsing", "caretBrowsing"), F7, &[]).hidden(),
-                    ],
-                ),
-            ],
-        ),
-        MenuItem::submenu(
-            bay_runtime::desktop_text::label("settings.group.tabs"),
-            tabs,
-        ),
-        MenuItem::submenu(
-            bay_runtime::desktop_text::label("settings.bookmarks"),
-            bookmarks_menu(d),
-        ),
-        MenuItem::submenu(
-            bay_runtime::desktop_text::label("history.title"),
-            history_menu(d),
-        ),
-        MenuItem::submenu("Extensions", extensions_menu(d)),
-        MenuItem::submenu("Window", window).role("windows"),
-        MenuItem::submenu(
-            "Help",
-            vec![
-                key(cmd("Report a Problem…", "sendFeedback"), "i", CMD_OPT_SHIFT),
-                cmd("Keyboard Shortcuts", "keyboardShortcuts"),
-                cmd("Tool Tour", "toolTour"),
-                MenuItem::separator(),
-                cmd("Copy Diagnostics", "copyDiagnostics"),
-                cmd("Copy Last Freeze", "copyLastFreeze"),
-                cmd("Record Performance Issue…", "recordPerformanceIssue"),
-            ],
-        )
-        .role("help"),
-    ]
+    menu! {
+        sub app => [
+            std &format!("About {app}") => "orderFrontStandardAboutPanel:";
+            ---;
+            &format!("{}…", label("settings.title")) => "openSettings", ",", CMD;
+            "Import from Another Browser…" => "importBrowserData";
+            ---;
+            sub "Services" => Vec::new();
+            ---;
+            std &format!("Hide {app}") => "hide:", "h", CMD;
+            std "Hide Others" => "hideOtherApplications:", "h", CMD_OPT;
+            std "Show All" => "unhideAllApplications:";
+            ---;
+            &label("desktop.quitApp").replace("{app}", app) => "quit", "q", CMD;
+        ];
+        sub "File" => [
+            label("bar.newTab") => "newTab", "t", CMD;
+            "New Tab in Group" => "newTabInGroup", "t", CMD_OPT;
+            "New Window" => "newWindow", "n", CMD;
+            "New Incognito Window" => "newIncognitoWindow", "n", CMD_SHIFT;
+            "New Little Bay Window" => "newLittleBay", "n", CMD_OPT;
+            "Open Links from Other Apps in Main Window" => "toggleOpenLinksInLittleBay";
+            "Reopen Closed Tab" => "reopenClosedTab", "t", CMD_SHIFT;
+            "Reopen Closed Window" => "reopenClosedWindow";
+            "Open File…" => "openFile", "o", CMD;
+            "Edit Markdown File…" => "editMarkdownFile";
+            "Export Markdown to Easel" => "markdownToEasel";
+            "Join Meeting" => "joinMeeting", "j", CMD_CTRL;
+            ---;
+            "Open Command Bar" => "focusCommandBar", "l", CMD;
+            "Open Command Bar" => "focusCommandBar", F5, CTRL, hidden;
+            ---;
+            "Close Window" => "closeWindow", "w", CMD_SHIFT;
+            label("pin.close") => "closeTab", "w", CMD;
+            "Close Other Tabs" => "closeOtherTabs", "w", CMD_OPT;
+            "Close All Tabs" => "closeAllTabs", "k", CMD_SHIFT;
+            "Archive Inactive Tabs" => "cleanUpTabs", "k", CMD_OPT;
+            ---;
+            "Save Page As…" => "savePage";
+            "New Easel" => "newEasel", "e", CTRL_SHIFT;
+            "Open Library" => "openLibrary";
+            "Capture" => "capture", "2", CMD_SHIFT;
+            "Capture" => "capture", "@", CMD, hidden;
+            "Capture Full Page" => "captureFullPage";
+            "Capture in Portrait" => "capturePortrait", "", &["option"], alternate;
+            "Boost This Site" => "newBoost";
+            "Zap Elements" => "zapElements";
+            "Share…" => "share";
+            "Email Page Location" => "emailPageLocation", "i", CMD_SHIFT;
+            "Print…" => "print", "p", CMD;
+            "Print Using System Dialog…" => "printWithSystemDialog", "p", CMD_OPT;
+        ];
+        sub "Edit" => [
+            std "Undo" => "undo:", "z", CMD;
+            std "Redo" => "redo:", "z", CMD_SHIFT;
+            ---;
+            std "Cut" => "cut:", "x", CMD;
+            std "Copy" => "copy:", "c", CMD;
+            "Copy URL" => "copyUrl", "c", CMD_SHIFT;
+            "Copy URL as Markdown" => "copyUrlAsMarkdown", "c", CMD_OPT_SHIFT;
+            std "Paste" => "paste:", "v", CMD;
+            std "Paste and Match Style" => "pasteAsPlainText:", "v", CMD_SHIFT;
+            std "Delete" => "delete:";
+            std "Select All" => "selectAll:", "a", CMD;
+            ---;
+            sub "Find" => [
+                "Find…" => "findInPage", "f", CMD;
+                "Find and Replace…" => "findAndReplace", "f", CMD_OPT;
+                "Find Next" => "findNext", "g", CMD;
+                "Find Previous" => "findPrevious", "g", CMD_SHIFT;
+                "Use Selection for Find" => "useSelectionForFind", "e", CMD;
+                "Jump to Selection" => "jumpToSelection", "j", CMD;
+            ];
+            sub "Spelling and Grammar" => [
+                std "Show Spelling and Grammar" => "showGuessPanel:", ":", CMD;
+                std "Check Document Now" => "checkSpelling:", ";", CMD;
+                ---;
+                std "Check Spelling While Typing" => "toggleContinuousSpellChecking:";
+                std "Check Grammar With Spelling" => "toggleGrammarChecking:";
+                std "Correct Spelling Automatically" => "toggleAutomaticSpellingCorrection:";
+            ];
+            sub "Substitutions" => [
+                std "Show Substitutions" => "orderFrontSubstitutionsPanel:";
+                ---;
+                std "Smart Copy/Paste" => "toggleSmartInsertDelete:";
+                std "Smart Quotes" => "toggleAutomaticQuoteSubstitution:";
+                std "Smart Dashes" => "toggleAutomaticDashSubstitution:";
+                std "Smart Links" => "toggleAutomaticLinkDetection:";
+                std "Data Detectors" => "toggleAutomaticDataDetection:";
+                std "Text Replacement" => "toggleAutomaticTextReplacement:";
+            ];
+            sub "Transformations" => [
+                std "Make Upper Case" => "uppercaseWord:";
+                std "Make Lower Case" => "lowercaseWord:";
+                std "Capitalize" => "capitalizeWord:";
+            ];
+            sub "Speech" => [
+                std "Start Speaking" => "startSpeaking:";
+                std "Stop Speaking" => "stopSpeaking:";
+            ];
+            sub "AutoFill" => [
+                arg "Contact…" => "autofill" | "contact";
+                arg "Passwords…" => "autofill" | "passwords";
+                arg "Credit Card…" => "autofill" | "creditCard";
+            ];
+        ];
+        sub "View" => [
+            sub "Appearance" => [
+                arg "Automatic" => "setAppearance" | "auto";
+                arg "Light" => "setAppearance" | "light";
+                arg "Dark" => "setAppearance" | "dark";
+            ];
+            label("pageMenu.stop") => "stop";
+            label("pageMenu.reload") => "reload", "r", CMD;
+            "Force Reload Page" => "forceReload", "r", CMD_SHIFT, alternate;
+            ---;
+            "Show Tabs in Sidebar" => "toggleTabLayout", "s", CMD_SHIFT;
+            "Auto-Hide Tabs" => "toggleSidebar", "s", CMD;
+            "Auto-Hide Tabs" => "toggleSidebar", "f", CMD_SHIFT, hidden;
+            "Focus Sidebar" => "focusSidebar", ".", CMD;
+            ---;
+            "Split View Actions…" => "splitActions", "y", CTRL_SHIFT;
+            "Open Split Pane" => "openSplitPane", "=", CTRL_SHIFT;
+            "Focus Next Split Pane" => "focusNextPane", "]", CTRL_SHIFT;
+            "Focus Previous Split Pane" => "focusPreviousPane", "[", CTRL_SHIFT;
+            "Remove Pane from Split" => "removeFromSplit", "-", CTRL_SHIFT;
+            "Open Split Pane" => "openSplitPane", "+", CTRL, hidden;
+            "Remove Pane from Split" => "removeFromSplit", "_", CTRL, hidden;
+            "Focus Next Split Pane" => "focusNextPane", "}", CTRL, hidden;
+            "Focus Previous Split Pane" => "focusPreviousPane", "{", CTRL, hidden;
+            ---;
+            sub "Show Bookmarks Bar" => [
+                arg "Always" => "setBookmarksBar" | "always";
+                arg "On New Tab Only" => "setBookmarksBar" | "newTab";
+                arg "Never" => "setBookmarksBar" | "never";
+                ---;
+                "Toggle Bookmarks Bar" => "toggleBookmarksBar", "b", CMD_SHIFT;
+            ];
+            ---;
+            "Show Full URL" => "toggleFullUrl";
+            "Show Address Bar in Sidebar" => "toggleAddressBar";
+            "Show Sidebar on Right" => "toggleSidebarPosition";
+            "Adaptive Dark Mode" => "toggleAdaptiveDarkMode";
+            "Adaptive Dark Mode for This Site" => "toggleAdaptiveDarkModeForSite";
+            "Cast…" => "cast";
+            ---;
+            "Actual Size" => "zoomReset", "0", CMD;
+            "Zoom In" => "zoomIn", "+", CMD;
+            "Zoom In" => "zoomIn", "=", CMD, hidden;
+            "Zoom Out" => "zoomOut", "-", CMD;
+            ---;
+            std "Enter Full Screen" => "toggleFullScreen:", "f", &["function"];
+            std "Enter Full Screen" => "toggleFullScreen:", "f", CMD_CTRL, hidden;
+            ---;
+            sub "Developer" => [
+                "View Source" => "viewSource", "u", CMD_OPT;
+                "Developer Tools" => "devTools", "i", CMD_OPT;
+                "Inspect Elements" => "inspectElements", "c", CMD_OPT;
+                "JavaScript Console" => "javaScriptConsole", "j", CMD_OPT;
+                "Developer Tools" => "toggleDevTools", F12, &[], hidden;
+                "Caret Browsing" => "caretBrowsing", F7, &[], hidden;
+            ];
+        ];
+        sub label("settings.group.tabs") => tabs;
+        sub label("settings.bookmarks") => bookmarks_menu(d);
+        sub label("history.title") => history_menu(d);
+        sub "Extensions" => extensions_menu(d);
+        sub "Window" => window, role "windows";
+        sub "Help" => [
+            "Report a Problem…" => "sendFeedback", "i", CMD_OPT_SHIFT;
+            "Keyboard Shortcuts" => "keyboardShortcuts";
+            "Tool Tour" => "toolTour";
+            ---;
+            "Copy Diagnostics" => "copyDiagnostics";
+            "Copy Last Freeze" => "copyLastFreeze";
+            "Record Performance Issue…" => "recordPerformanceIssue";
+        ] role "help";
+    }
+}
+
+/// Dynamic submenu with an optional separator before a trailing list of static items.
+fn list_then(mut items: Vec<MenuItem>, tail: impl IntoIterator<Item = MenuItem>) -> Vec<MenuItem> {
+    if !items.is_empty() {
+        items.push(MenuItem::separator());
+    }
+    items.extend(tail);
+    items
 }
 
 /// The window's extensions, then Add, Manage and Pin (Menus.swift buildExtensions).
 fn extensions_menu(d: &Dynamic) -> Vec<MenuItem> {
-    let mut items: Vec<MenuItem> = d
+    let items = d
         .extensions
         .iter()
         .map(|(id, name, icon)| MenuItem {
@@ -1038,15 +897,14 @@ fn extensions_menu(d: &Dynamic) -> Vec<MenuItem> {
             ..cmd_arg(name, "openExtension", id)
         })
         .collect();
-    if !items.is_empty() {
-        items.push(MenuItem::separator());
-    }
-    items.extend([
-        cmd("Add Extension…", "addExtension"),
-        cmd("Manage Extensions…", "manageExtensions"),
-        cmd("Pin Extensions…", "pinExtensions"),
-    ]);
-    items
+    list_then(
+        items,
+        menu! {
+            "Add Extension…" => "addExtension";
+            "Manage Extensions…" => "manageExtensions";
+            "Pin Extensions…" => "pinExtensions";
+        },
+    )
 }
 
 fn spaces(d: &Dynamic) -> Vec<MenuItem> {
@@ -1063,14 +921,14 @@ fn spaces(d: &Dynamic) -> Vec<MenuItem> {
             }
         })
         .collect();
-    items.extend([
-        MenuItem::separator(),
-        key(cmd("Next Space", "nextSpace"), RIGHT_ARROW, CMD_OPT),
-        key(cmd("Previous Space", "previousSpace"), LEFT_ARROW, CMD_OPT),
-        MenuItem::separator(),
-        cmd("All Spaces…", "showSpaceOverview"),
-        cmd("New Space…", "newSpace"),
-    ]);
+    items.extend(menu! {
+        ---;
+        "Next Space" => "nextSpace", RIGHT_ARROW, CMD_OPT;
+        "Previous Space" => "previousSpace", LEFT_ARROW, CMD_OPT;
+        ---;
+        "All Spaces…" => "showSpaceOverview";
+        "New Space…" => "newSpace";
+    });
     items
 }
 
@@ -1086,16 +944,13 @@ fn move_to_space(d: &Dynamic) -> Vec<MenuItem> {
 }
 
 fn move_to_window(d: &Dynamic) -> Vec<MenuItem> {
-    let mut items: Vec<MenuItem> = d
-        .windows
-        .iter()
-        .map(|(id, title)| cmd_arg(title, "moveTabToWindow", id))
-        .collect();
-    if !items.is_empty() {
-        items.push(MenuItem::separator());
-    }
-    items.push(cmd_arg("New Window", "moveTabToWindow", "new"));
-    items
+    list_then(
+        d.windows
+            .iter()
+            .map(|(id, title)| cmd_arg(title, "moveTabToWindow", id))
+            .collect(),
+        [cmd_arg("New Window", "moveTabToWindow", "new")],
+    )
 }
 
 /// A line that names what follows and does nothing ("Recently Closed").
@@ -1127,12 +982,12 @@ fn folder_item(title: &str, children: &[bay_runtime::menu_lists::MenuBookmark]) 
 
 /// Bookmarks (Menus.swift buildBookmarks): its commands, the newest bookmarks, and both roots' trees.
 fn bookmarks_menu(d: &Dynamic) -> Vec<MenuItem> {
-    let mut items = vec![
-        key(cmd("Bookmark This Page", "bookmarkPage"), "d", CMD),
-        cmd("Bookmark All Tabs…", "bookmarkAllTabs"),
-        key(cmd("Manage Bookmarks", "manageBookmarks"), "b", CMD_OPT),
-        MenuItem::separator(),
-    ];
+    let mut items = menu! {
+        "Bookmark This Page" => "bookmarkPage", "d", CMD;
+        "Bookmark All Tabs…" => "bookmarkAllTabs";
+        "Manage Bookmarks" => "manageBookmarks", "b", CMD_OPT;
+        ---;
+    };
     if !d.bookmarks.recent.is_empty() {
         items.push(header("Recent Bookmarks"));
         items.extend(bookmark_items(&d.bookmarks.recent));
@@ -1145,38 +1000,24 @@ fn bookmarks_menu(d: &Dynamic) -> Vec<MenuItem> {
 
 /// Tabs › Add Bookmark to Folder: the space's top folders, then a new one.
 fn bookmark_to_folder(d: &Dynamic) -> Vec<MenuItem> {
-    let mut items: Vec<MenuItem> = d
-        .bookmarks
-        .folders
-        .iter()
-        .map(|(id, title)| cmd_arg(title, "addBookmarkToFolder", id))
-        .collect();
-    if !items.is_empty() {
-        items.push(MenuItem::separator());
-    }
-    items.push(cmd_arg("New Folder…", "addBookmarkToFolder", "new"));
-    items
+    list_then(
+        d.bookmarks
+            .folders
+            .iter()
+            .map(|(id, title)| cmd_arg(title, "addBookmarkToFolder", id))
+            .collect(),
+        [cmd_arg("New Folder…", "addBookmarkToFolder", "new")],
+    )
 }
 
 /// History (Menus.swift buildHistory): its commands, then what was closed, and the closed groups.
 fn history_menu(d: &Dynamic) -> Vec<MenuItem> {
-    let mut items = vec![
-        key(
-            cmd(
-                &format!("{}…", bay_runtime::desktop_text::label("history.title")),
-                "showHistory",
-            ),
-            "y",
-            CMD,
-        ),
-        key(
-            cmd("Clear Browsing Data…", "clearBrowsingData"),
-            BACKSPACE,
-            CMD_SHIFT,
-        ),
-        MenuItem::separator(),
-        header("Recently Closed"),
-    ];
+    let mut items = menu! {
+        &format!("{}…", label("history.title")) => "showHistory", "y", CMD;
+        "Clear Browsing Data…" => "clearBrowsingData", BACKSPACE, CMD_SHIFT;
+        ---;
+    };
+    items.push(header("Recently Closed"));
     items.extend(
         d.closed
             .iter()
@@ -1325,7 +1166,7 @@ fn with_shortcuts(
             } else if let Some(id) = item.id.as_deref()
                 && item.selector.is_none()
             {
-                let own = bay_runtime::shortcuts::Combo {
+                let own = Combo {
                     key: item.key.clone(),
                     modifiers: item.modifiers.clone(),
                 };
@@ -1361,82 +1202,31 @@ fn native_items(
 ) -> Vec<MenuItem> {
     use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-    const MACOS_ONLY_SELECTORS: &[&str] = &[
-        "orderFrontStandardAboutPanel:",
-        "hide:",
-        "hideOtherApplications:",
-        "unhideAllApplications:",
-        "arrangeInFront:",
-        "showGuessPanel:",
-        "checkSpelling:",
-        "toggleContinuousSpellChecking:",
-        "toggleGrammarChecking:",
-        "toggleAutomaticSpellingCorrection:",
-        "orderFrontSubstitutionsPanel:",
-        "toggleSmartInsertDelete:",
-        "toggleAutomaticQuoteSubstitution:",
-        "toggleAutomaticDashSubstitution:",
-        "toggleAutomaticLinkDetection:",
-        "toggleAutomaticDataDetection:",
-        "toggleAutomaticTextReplacement:",
-        "uppercaseWord:",
-        "lowercaseWord:",
-        "capitalizeWord:",
-        "startSpeaking:",
-        "stopSpeaking:",
-    ];
+    const MACOS_ONLY_SELECTORS: &[&str] = str_list! {
+        "orderFrontStandardAboutPanel:" "hide:" "hideOtherApplications:" "unhideAllApplications:"
+        "arrangeInFront:" "showGuessPanel:" "checkSpelling:" "toggleContinuousSpellChecking:"
+        "toggleGrammarChecking:" "toggleAutomaticSpellingCorrection:" "orderFrontSubstitutionsPanel:"
+        "toggleSmartInsertDelete:" "toggleAutomaticQuoteSubstitution:" "toggleAutomaticDashSubstitution:"
+        "toggleAutomaticLinkDetection:" "toggleAutomaticDataDetection:" "toggleAutomaticTextReplacement:"
+        "uppercaseWord:" "lowercaseWord:" "capitalizeWord:" "startSpeaking:" "stopSpeaking:"
+    };
 
     const LITTLE_BAY_TOP_MENUS: &[&str] = &["Bay", "File", "Edit", "View", "Window", "Help"];
 
-    const LITTLE_BAY_COMMANDS: &[&str] = &[
-        "openSettings",
-        "quit",
-        "newWindow",
-        "newIncognitoWindow",
-        "newLittleBay",
-        "openFile",
-        "focusCommandBar",
-        "closeWindow",
-        "closeTab",
-        "savePage",
-        "print",
-        "printWithSystemDialog",
-        "copyUrl",
-        "copyUrlAsMarkdown",
-        "findInPage",
-        "findAndReplace",
-        "findNext",
-        "findPrevious",
-        "useSelectionForFind",
-        "jumpToSelection",
-        "setAppearance",
-        "stop",
-        "reload",
-        "forceReload",
-        "zoomReset",
-        "zoomIn",
-        "zoomOut",
-        "viewSource",
-        "devTools",
-        "inspectElements",
-        "javaScriptConsole",
-        "toggleDevTools",
-        "caretBrowsing",
-        "toggleKeepOnTop",
-        "sendFeedback",
-        "keyboardShortcuts",
-        "copyDiagnostics",
-    ];
+    const LITTLE_BAY_COMMANDS: &[&str] = str_list! {
+        "openSettings" "quit" "newWindow" "newIncognitoWindow" "newLittleBay" "openFile"
+        "focusCommandBar" "closeWindow" "closeTab" "savePage" "print" "printWithSystemDialog"
+        "copyUrl" "copyUrlAsMarkdown" "findInPage" "findAndReplace" "findNext" "findPrevious"
+        "useSelectionForFind" "jumpToSelection" "setAppearance" "stop" "reload" "forceReload"
+        "zoomReset" "zoomIn" "zoomOut" "viewSource" "devTools" "inspectElements"
+        "javaScriptConsole" "toggleDevTools" "caretBrowsing" "toggleKeepOnTop" "sendFeedback"
+        "keyboardShortcuts" "copyDiagnostics"
+    };
 
     fn keep_command(id: &str, small: bool) -> bool {
         let cmd = id.split('|').next().unwrap_or(id);
-        if !crate::platform::capabilities::Capabilities::CHROMIUM_DESKTOP.allows_command(cmd) {
-            return false;
-        }
-        if !small {
-            return true;
-        }
-        LITTLE_BAY_COMMANDS.contains(&cmd)
+        crate::platform::capabilities::Capabilities::CHROMIUM_DESKTOP.allows_command(cmd)
+            && (!small || LITTLE_BAY_COMMANDS.contains(&cmd))
     }
 
     fn prune(items: Vec<MenuItem>, small: bool, top_level: bool) -> Vec<MenuItem> {
@@ -1464,18 +1254,14 @@ fn native_items(
                 continue;
             }
             if let Some(selector) = item.selector.as_deref() {
-                if MACOS_ONLY_SELECTORS.contains(&selector) {
-                    continue;
+                if !MACOS_ONLY_SELECTORS.contains(&selector) {
+                    out.push(item);
                 }
+                continue;
+            }
+            if item.id.as_deref().is_none_or(|id| keep_command(id, small)) {
                 out.push(item);
-                continue;
             }
-            if let Some(id) = item.id.as_deref()
-                && !keep_command(id, small)
-            {
-                continue;
-            }
-            out.push(item);
         }
         while out.last().is_some_and(|item| item.separator) {
             out.pop();

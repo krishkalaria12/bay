@@ -13,6 +13,32 @@ use crate::output::{fail, say};
 use super::client::{BrowseClientOptions, send_command};
 use super::script_runner::{load_script_source, run_script};
 
+macro_rules! put {
+    ($map:expr;) => {};
+    ($map:expr; $k:literal => ?$v:expr $(, $($rest:tt)*)?) => {
+        if let Some(val) = $v {
+            $map.insert($k.into(), json!(val));
+        }
+        put!($map; $($($rest)*)?);
+    };
+    ($map:expr; $k:literal => if $v:expr $(, $($rest:tt)*)?) => {
+        if $v {
+            $map.insert($k.into(), json!(true));
+        }
+        put!($map; $($($rest)*)?);
+    };
+    ($map:expr; $k:literal => !empty $v:expr $(, $($rest:tt)*)?) => {
+        if !$v.is_empty() {
+            $map.insert($k.into(), json!($v));
+        }
+        put!($map; $($($rest)*)?);
+    };
+    ($map:expr; $k:literal => $v:expr $(, $($rest:tt)*)?) => {
+        $map.insert($k.into(), json!($v));
+        put!($map; $($($rest)*)?);
+    };
+}
+
 pub const BROWSE_DESCRIPTION: &str =
     "Fast persistent-session page automation against Bay via a warm background daemon.
 
@@ -48,6 +74,19 @@ pub struct BrowseArgs {
     pub command: BrowseCommand,
 }
 
+#[derive(Args)]
+pub struct NavOpts {
+    /// block images, fonts, media, and common trackers in this session tab
+    #[arg(long)]
+    pub lean: bool,
+    /// disable CSS animations and transitions in this session tab
+    #[arg(long = "instant-motion")]
+    pub instant_motion: bool,
+    /// emulate viewport dimensions, e.g. 1280x800
+    #[arg(long)]
+    pub viewport: Option<String>,
+}
+
 #[derive(Subcommand)]
 pub enum BrowseCommand {
     /// inspect the running browse daemon and warm session state
@@ -61,25 +100,14 @@ pub enum BrowseCommand {
     /// open a new tab owned by this session
     Open {
         url: Option<String>,
-        /// block images, fonts, media, and common trackers in this session tab
-        #[arg(long)]
-        lean: bool,
-        /// disable CSS animations and transitions in this session tab
-        #[arg(long = "instant-motion")]
-        instant_motion: bool,
-        /// emulate viewport dimensions, e.g. 1280x800
-        #[arg(long)]
-        viewport: Option<String>,
+        #[command(flatten)]
+        nav: NavOpts,
     },
     /// navigate the current tab to a URL
     Goto {
         url: String,
-        #[arg(long)]
-        lean: bool,
-        #[arg(long = "instant-motion")]
-        instant_motion: bool,
-        #[arg(long)]
-        viewport: Option<String>,
+        #[command(flatten)]
+        nav: NavOpts,
     },
     /// close the current tab (or --all-owned for every tab opened by this session)
     Close {
@@ -420,6 +448,359 @@ pub enum FlowSubcommand {
     Delete { name: String },
 }
 
+fn insert_nav_opts(
+    base: &mut Map<String, Value>,
+    subcmd: &str,
+    nav: NavOpts,
+) -> Result<(), String> {
+    put!(base; "lean" => if nav.lean, "instantMotion" => if nav.instant_motion);
+    if let Some(vp) = nav.viewport {
+        let (w, h) = parse_viewport(&vp).map_err(|msg| format!("bay browse {subcmd}: {msg}"))?;
+        base.insert("viewport".into(), json!({ "width": w, "height": h }));
+    }
+    Ok(())
+}
+
+fn parse_json_arg(prefix: &str, raw: &str) -> Result<Value, String> {
+    serde_json::from_str(raw).map_err(|err| format!("{prefix}: {err}"))
+}
+
+fn build_request(
+    command: BrowseCommand,
+    base: &mut Map<String, Value>,
+    timeout: Duration,
+) -> Result<(&'static str, bool, Option<String>), String> {
+    let mut spawn = true;
+    let mut screenshot_out = None;
+    let cmd = match command {
+        BrowseCommand::Status => "status",
+        BrowseCommand::Stop => {
+            spawn = false;
+            "stop"
+        }
+        BrowseCommand::Tabs => "tabs",
+        BrowseCommand::Use { target_id } => {
+            put!(base; "targetId" => target_id);
+            "use"
+        }
+        BrowseCommand::Open { url, nav } => {
+            put!(base; "url" => ?url);
+            insert_nav_opts(base, "open", nav)?;
+            "open"
+        }
+        BrowseCommand::Goto { url, nav } => {
+            put!(base; "url" => url);
+            insert_nav_opts(base, "goto", nav)?;
+            "goto"
+        }
+        BrowseCommand::Close { all_owned } => {
+            put!(base; "allOwned" => if all_owned);
+            "close"
+        }
+        BrowseCommand::Get {
+            what,
+            selector,
+            attr,
+        } => {
+            put!(base; "what" => what, "selector" => ?selector, "attr" => ?attr);
+            "get"
+        }
+        BrowseCommand::Eval {
+            expression,
+            isolated,
+        } => {
+            put!(base; "expression" => expression, "isolated" => isolated);
+            "eval"
+        }
+        BrowseCommand::Snapshot {
+            interactive,
+            compact,
+            depth,
+            scope,
+            urls,
+            fold,
+            cached,
+            all,
+            full,
+            find,
+            with_screenshot,
+            no_content_boundaries,
+        } => {
+            put!(base;
+                "interactive" => interactive,
+                "compact" => compact,
+                "depth" => ?depth,
+                "scope" => ?scope,
+                "urls" => urls,
+                "fold" => fold,
+                "cached" => cached,
+                "all" => all,
+                "full" => full,
+                "find" => ?find,
+                "withScreenshot" => ?with_screenshot,
+                "contentBoundaries" => !no_content_boundaries
+            );
+            "snapshot"
+        }
+        BrowseCommand::Find { query } => {
+            put!(base; "query" => query);
+            "find"
+        }
+        BrowseCommand::Here { all } => {
+            put!(base; "all" => all);
+            "here"
+        }
+        BrowseCommand::Clone => {
+            put!(base; "timeoutMs" => timeout.as_millis());
+            "clone"
+        }
+        BrowseCommand::Click {
+            selector,
+            x,
+            y,
+            button,
+            count,
+            force,
+            humanize,
+            no_changes,
+        } => {
+            put!(base;
+                "selector" => ?selector, "x" => ?x, "y" => ?y,
+                "button" => button, "count" => count,
+                "force" => force, "humanize" => humanize, "changes" => !no_changes
+            );
+            "click"
+        }
+        BrowseCommand::Hover { selector, x, y } => {
+            put!(base; "selector" => ?selector, "x" => ?x, "y" => ?y);
+            "hover"
+        }
+        BrowseCommand::Fill {
+            selector,
+            value,
+            no_changes,
+        } => {
+            put!(base; "selector" => selector, "value" => value, "changes" => !no_changes);
+            "fill"
+        }
+        BrowseCommand::Select {
+            selector,
+            value,
+            no_changes,
+        } => {
+            put!(base; "selector" => selector, "value" => value, "changes" => !no_changes);
+            "select"
+        }
+        BrowseCommand::Check {
+            selector,
+            no_changes,
+        } => {
+            put!(base; "selector" => selector, "changes" => !no_changes);
+            "check"
+        }
+        BrowseCommand::Uncheck {
+            selector,
+            no_changes,
+        } => {
+            put!(base; "selector" => selector, "changes" => !no_changes);
+            "uncheck"
+        }
+        BrowseCommand::FillOtp { code, scope } => {
+            put!(base; "code" => code, "scope" => ?scope);
+            "fill-otp"
+        }
+        BrowseCommand::EditCell { selector, value } => {
+            put!(base; "selector" => selector, "value" => value);
+            "edit-cell"
+        }
+        BrowseCommand::Drag { from, to } => {
+            put!(base; "from" => from, "to" => to);
+            "drag"
+        }
+        BrowseCommand::Batch {
+            steps,
+            file,
+            bail,
+            parallel,
+        } => {
+            let raw = load_script_source(steps.as_deref(), file.as_deref())
+                .map_err(|err| format!("bay browse batch: {err}"))?;
+            let parsed = parse_json_arg("bay browse batch: invalid JSON", &raw)?;
+            if !parsed.is_array() {
+                return Err("bay browse batch: expected a JSON array of steps".into());
+            }
+            put!(base; "steps" => parsed, "bail" => bail, "parallel" => parallel);
+            "batch"
+        }
+        BrowseCommand::Read {
+            fast,
+            scroll,
+            data,
+            no_content_boundaries,
+        } => {
+            put!(base; "fast" => fast, "scroll" => scroll, "data" => data, "contentBoundaries" => !no_content_boundaries);
+            "read"
+        }
+        BrowseCommand::ReadUrls {
+            urls,
+            no_content_boundaries,
+        } => {
+            put!(base; "urls" => urls, "contentBoundaries" => !no_content_boundaries);
+            "read-urls"
+        }
+        BrowseCommand::Query { selector, fields } => {
+            put!(base; "selector" => selector);
+            if let Some(f) = fields {
+                let parsed = parse_json_arg("bay browse query: invalid --fields JSON", &f)?;
+                base.insert("fields".into(), parsed);
+            }
+            "query"
+        }
+        BrowseCommand::Form => "form",
+        BrowseCommand::Links => "links",
+        BrowseCommand::Flow { command } => match command {
+            FlowSubcommand::List => "flow.list",
+            FlowSubcommand::Save { definition } => {
+                let text = match definition.strip_prefix('@') {
+                    Some(path) => std::fs::read_to_string(path)
+                        .map_err(|err| format!("bay browse flow save: {err}"))?,
+                    None => definition,
+                };
+                let v = parse_json_arg("bay browse flow save: invalid JSON", &text)?;
+                base.insert("flow".into(), v);
+                "flow.save"
+            }
+            FlowSubcommand::Run { name, vars } => {
+                flow_params(base, "run", name, vars)?;
+                "flow.run"
+            }
+            FlowSubcommand::Heal { name, vars } => {
+                flow_params(base, "heal", name, vars)?;
+                "flow.heal"
+            }
+            FlowSubcommand::Delete { name } => {
+                put!(base; "name" => name);
+                "flow.delete"
+            }
+        },
+        BrowseCommand::Script { .. } => unreachable!("handled before build_request"),
+        BrowseCommand::Console { wait_ms } => {
+            put!(base; "waitMs" => wait_ms);
+            "console"
+        }
+        BrowseCommand::Errors { wait_ms } => {
+            put!(base; "waitMs" => wait_ms);
+            "errors"
+        }
+        BrowseCommand::Issues { wait_ms } => {
+            put!(base; "waitMs" => wait_ms);
+            "issues"
+        }
+        BrowseCommand::Styles { selector, props } => {
+            put!(base; "selector" => selector, "props" => !empty props);
+            "styles"
+        }
+        BrowseCommand::Vitals => "vitals",
+        BrowseCommand::Perf => "perf",
+        BrowseCommand::A11y => "a11y",
+        BrowseCommand::Network { action, block } => {
+            put!(base; "action" => action, "block" => !empty block);
+            "network"
+        }
+        BrowseCommand::Diff => "diff",
+        BrowseCommand::Pdf { out, landscape } => {
+            put!(base; "out" => ?out, "landscape" => landscape);
+            "pdf"
+        }
+        BrowseCommand::Cdp { method, params } => {
+            put!(base; "method" => method);
+            if let Some(p) = params {
+                let parsed = parse_json_arg("bay browse cdp: invalid params JSON", &p)?;
+                base.insert("params".into(), parsed);
+            }
+            "cdp"
+        }
+        BrowseCommand::Tools => "tools",
+        BrowseCommand::Tool { name, input } => {
+            put!(base; "name" => name);
+            if let Some(i) = input {
+                let parsed = parse_json_arg("bay browse tool: invalid input JSON", &i)?;
+                base.insert("input".into(), parsed);
+            }
+            "tool"
+        }
+        BrowseCommand::Type { text } => {
+            put!(base; "text" => text);
+            "type"
+        }
+        BrowseCommand::Press { key, hold_ms } => {
+            put!(base; "key" => key, "holdMs" => ?(hold_ms > 0).then_some(hold_ms));
+            "press"
+        }
+        BrowseCommand::Scroll { dx, dy } => {
+            put!(base; "dx" => dx, "dy" => dy);
+            "scroll"
+        }
+        BrowseCommand::Wait {
+            selector,
+            ms,
+            timeout_ms,
+        } => {
+            put!(base; "selector" => ?selector, "ms" => ?ms, "timeoutMs" => timeout_ms);
+            "wait"
+        }
+        BrowseCommand::Back => "back",
+        BrowseCommand::Forward => "forward",
+        BrowseCommand::Reload { ignore_cache } => {
+            put!(base; "ignoreCache" => ignore_cache);
+            "reload"
+        }
+        BrowseCommand::Screenshot {
+            out,
+            format,
+            full_page,
+        } => {
+            put!(base; "format" => format, "fullPage" => full_page);
+            screenshot_out = out;
+            "screenshot"
+        }
+        BrowseCommand::Viewport { size, clear } => {
+            if clear {
+                put!(base; "clear" => true);
+            } else if let Some(s) = size {
+                let (w, h) =
+                    parse_viewport(&s).map_err(|msg| format!("bay browse viewport: {msg}"))?;
+                put!(base; "width" => w, "height" => h);
+            } else {
+                return Err("bay browse viewport: pass WxH (e.g. 1280x800) or --clear".into());
+            }
+            "viewport"
+        }
+    };
+    Ok((cmd, spawn, screenshot_out))
+}
+
+fn save_screenshot(path: &str, value: &Value, as_json: bool) -> Result<(), String> {
+    let b64 = value
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or("bay browse screenshot: daemon returned no image data")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|err| format!("bay browse screenshot: invalid base64: {err}"))?;
+    std::fs::write(path, &bytes)
+        .map_err(|err| format!("bay browse screenshot: couldn't write {path}: {err}"))?;
+    if as_json {
+        say(&json!({ "saved": path, "bytes": bytes.len() }).to_string());
+    } else {
+        say(&format!(
+            "Saved screenshot to {path} ({} bytes)",
+            bytes.len()
+        ));
+    }
+    Ok(())
+}
+
 pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
     if !args.timeout.is_finite() || args.timeout <= 0.0 || args.timeout > 600.0 {
         return (
@@ -436,508 +817,23 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
         idle_exit_secs: None,
     };
     let timeout = Duration::from_secs_f64(args.timeout);
-    let mut base = Map::new();
-    if let Some(tab) = args.tab {
-        base.insert("targetId".into(), json!(tab));
+
+    if let BrowseCommand::Script { code, file } = args.command {
+        let source = match load_script_source(code.as_deref(), file.as_deref()) {
+            Ok(s) => s,
+            Err(err) => return (fail(2, &format!("bay browse script: {err}")).status, false),
+        };
+        return (run_script(&source, &opts, timeout, args.json), false);
     }
 
-    let (cmd, params, spawn, screenshot_out) = match args.command {
-        BrowseCommand::Status => ("status", Value::Object(base), true, None),
-        BrowseCommand::Stop => ("stop", Value::Object(base), false, None),
-        BrowseCommand::Tabs => ("tabs", Value::Object(base), true, None),
-        BrowseCommand::Use { target_id } => {
-            base.insert("targetId".into(), json!(target_id));
-            ("use", Value::Object(base), true, None)
-        }
-        BrowseCommand::Open {
-            url,
-            lean,
-            instant_motion,
-            viewport,
-        } => {
-            if let Some(u) = url {
-                base.insert("url".into(), json!(u));
-            }
-            if lean {
-                base.insert("lean".into(), json!(true));
-            }
-            if instant_motion {
-                base.insert("instantMotion".into(), json!(true));
-            }
-            if let Some(vp) = viewport {
-                match parse_viewport(&vp) {
-                    Ok((w, h)) => {
-                        base.insert("viewport".into(), json!({ "width": w, "height": h }));
-                    }
-                    Err(msg) => return (fail(2, &format!("bay browse open: {msg}")).status, false),
-                }
-            }
-            ("open", Value::Object(base), true, None)
-        }
-        BrowseCommand::Goto {
-            url,
-            lean,
-            instant_motion,
-            viewport,
-        } => {
-            base.insert("url".into(), json!(url));
-            if lean {
-                base.insert("lean".into(), json!(true));
-            }
-            if instant_motion {
-                base.insert("instantMotion".into(), json!(true));
-            }
-            if let Some(vp) = viewport {
-                match parse_viewport(&vp) {
-                    Ok((w, h)) => {
-                        base.insert("viewport".into(), json!({ "width": w, "height": h }));
-                    }
-                    Err(msg) => return (fail(2, &format!("bay browse goto: {msg}")).status, false),
-                }
-            }
-            ("goto", Value::Object(base), true, None)
-        }
-        BrowseCommand::Close { all_owned } => {
-            if all_owned {
-                base.insert("allOwned".into(), json!(true));
-            }
-            ("close", Value::Object(base), true, None)
-        }
-        BrowseCommand::Get {
-            what,
-            selector,
-            attr,
-        } => {
-            base.insert("what".into(), json!(what));
-            if let Some(s) = selector {
-                base.insert("selector".into(), json!(s));
-            }
-            if let Some(a) = attr {
-                base.insert("attr".into(), json!(a));
-            }
-            ("get", Value::Object(base), true, None)
-        }
-        BrowseCommand::Eval {
-            expression,
-            isolated,
-        } => {
-            base.insert("expression".into(), json!(expression));
-            base.insert("isolated".into(), json!(isolated));
-            ("eval", Value::Object(base), true, None)
-        }
-        BrowseCommand::Snapshot {
-            interactive,
-            compact,
-            depth,
-            scope,
-            urls,
-            fold,
-            cached,
-            all,
-            full,
-            find,
-            with_screenshot,
-            no_content_boundaries,
-        } => {
-            base.insert("interactive".into(), json!(interactive));
-            base.insert("compact".into(), json!(compact));
-            if let Some(d) = depth {
-                base.insert("depth".into(), json!(d));
-            }
-            if let Some(s) = scope {
-                base.insert("scope".into(), json!(s));
-            }
-            base.insert("urls".into(), json!(urls));
-            base.insert("fold".into(), json!(fold));
-            base.insert("cached".into(), json!(cached));
-            base.insert("all".into(), json!(all));
-            base.insert("full".into(), json!(full));
-            if let Some(q) = find {
-                base.insert("find".into(), json!(q));
-            }
-            if let Some(path) = with_screenshot {
-                base.insert("withScreenshot".into(), json!(path));
-            }
-            base.insert("contentBoundaries".into(), json!(!no_content_boundaries));
-            ("snapshot", Value::Object(base), true, None)
-        }
-        BrowseCommand::Find { query } => {
-            base.insert("query".into(), json!(query));
-            ("find", Value::Object(base), true, None)
-        }
-        BrowseCommand::Here { all } => {
-            base.insert("all".into(), json!(all));
-            ("here", Value::Object(base), true, None)
-        }
-        BrowseCommand::Clone => {
-            base.insert("timeoutMs".into(), json!(timeout.as_millis()));
-            ("clone", Value::Object(base), true, None)
-        }
-        BrowseCommand::Click {
-            selector,
-            x,
-            y,
-            button,
-            count,
-            force,
-            humanize,
-            no_changes,
-        } => {
-            if let Some(s) = selector {
-                base.insert("selector".into(), json!(s));
-            }
-            if let Some(xv) = x {
-                base.insert("x".into(), json!(xv));
-            }
-            if let Some(yv) = y {
-                base.insert("y".into(), json!(yv));
-            }
-            base.insert("button".into(), json!(button));
-            base.insert("count".into(), json!(count));
-            base.insert("force".into(), json!(force));
-            base.insert("humanize".into(), json!(humanize));
-            base.insert("changes".into(), json!(!no_changes));
-            ("click", Value::Object(base), true, None)
-        }
-        BrowseCommand::Hover { selector, x, y } => {
-            if let Some(s) = selector {
-                base.insert("selector".into(), json!(s));
-            }
-            if let Some(xv) = x {
-                base.insert("x".into(), json!(xv));
-            }
-            if let Some(yv) = y {
-                base.insert("y".into(), json!(yv));
-            }
-            ("hover", Value::Object(base), true, None)
-        }
-        BrowseCommand::Fill {
-            selector,
-            value,
-            no_changes,
-        } => {
-            base.insert("selector".into(), json!(selector));
-            base.insert("value".into(), json!(value));
-            base.insert("changes".into(), json!(!no_changes));
-            ("fill", Value::Object(base), true, None)
-        }
-        BrowseCommand::Select {
-            selector,
-            value,
-            no_changes,
-        } => {
-            base.insert("selector".into(), json!(selector));
-            base.insert("value".into(), json!(value));
-            base.insert("changes".into(), json!(!no_changes));
-            ("select", Value::Object(base), true, None)
-        }
-        BrowseCommand::Check {
-            selector,
-            no_changes,
-        } => {
-            base.insert("selector".into(), json!(selector));
-            base.insert("changes".into(), json!(!no_changes));
-            ("check", Value::Object(base), true, None)
-        }
-        BrowseCommand::Uncheck {
-            selector,
-            no_changes,
-        } => {
-            base.insert("selector".into(), json!(selector));
-            base.insert("changes".into(), json!(!no_changes));
-            ("uncheck", Value::Object(base), true, None)
-        }
-        BrowseCommand::FillOtp { code, scope } => {
-            base.insert("code".into(), json!(code));
-            if let Some(s) = scope {
-                base.insert("scope".into(), json!(s));
-            }
-            ("fill-otp", Value::Object(base), true, None)
-        }
-        BrowseCommand::EditCell { selector, value } => {
-            base.insert("selector".into(), json!(selector));
-            base.insert("value".into(), json!(value));
-            ("edit-cell", Value::Object(base), true, None)
-        }
-        BrowseCommand::Drag { from, to } => {
-            base.insert("from".into(), json!(from));
-            base.insert("to".into(), json!(to));
-            ("drag", Value::Object(base), true, None)
-        }
-        BrowseCommand::Batch {
-            steps,
-            file,
-            bail,
-            parallel,
-        } => {
-            let raw = match load_script_source(steps.as_deref(), file.as_deref()) {
-                Ok(s) => s,
-                Err(err) => return (fail(2, &format!("bay browse batch: {err}")).status, false),
-            };
-            let parsed_steps: Value = match serde_json::from_str::<Value>(&raw) {
-                Ok(v) if v.is_array() => v,
-                Ok(_) => {
-                    return (
-                        fail(2, "bay browse batch: expected a JSON array of steps").status,
-                        false,
-                    );
-                }
-                Err(err) => {
-                    return (
-                        fail(2, &format!("bay browse batch: invalid JSON: {err}")).status,
-                        false,
-                    );
-                }
-            };
-            base.insert("steps".into(), parsed_steps);
-            base.insert("bail".into(), json!(bail));
-            base.insert("parallel".into(), json!(parallel));
-            ("batch", Value::Object(base), true, None)
-        }
-        BrowseCommand::Read {
-            fast,
-            scroll,
-            data,
-            no_content_boundaries,
-        } => {
-            base.insert("fast".into(), json!(fast));
-            base.insert("scroll".into(), json!(scroll));
-            base.insert("data".into(), json!(data));
-            base.insert("contentBoundaries".into(), json!(!no_content_boundaries));
-            ("read", Value::Object(base), true, None)
-        }
-        BrowseCommand::ReadUrls {
-            urls,
-            no_content_boundaries,
-        } => {
-            base.insert("urls".into(), json!(urls));
-            base.insert("contentBoundaries".into(), json!(!no_content_boundaries));
-            ("read-urls", Value::Object(base), true, None)
-        }
-        BrowseCommand::Query { selector, fields } => {
-            base.insert("selector".into(), json!(selector));
-            if let Some(f) = fields {
-                match serde_json::from_str::<Value>(&f) {
-                    Ok(v) => {
-                        base.insert("fields".into(), v);
-                    }
-                    Err(err) => {
-                        return (
-                            fail(
-                                2,
-                                &format!("bay browse query: invalid --fields JSON: {err}"),
-                            )
-                            .status,
-                            false,
-                        );
-                    }
-                }
-            }
-            ("query", Value::Object(base), true, None)
-        }
-        BrowseCommand::Form => ("form", Value::Object(base), true, None),
-        BrowseCommand::Links => ("links", Value::Object(base), true, None),
-        BrowseCommand::Flow { command } => match command {
-            FlowSubcommand::List => ("flow.list", Value::Object(base), true, None),
-            FlowSubcommand::Save { definition } => {
-                let text = if let Some(path) = definition.strip_prefix('@') {
-                    match std::fs::read_to_string(path) {
-                        Ok(s) => s,
-                        Err(err) => {
-                            return (
-                                fail(2, &format!("bay browse flow save: {err}")).status,
-                                false,
-                            );
-                        }
-                    }
-                } else {
-                    definition
-                };
-                match serde_json::from_str::<Value>(&text) {
-                    Ok(v) => {
-                        base.insert("flow".into(), v);
-                        ("flow.save", Value::Object(base), true, None)
-                    }
-                    Err(err) => {
-                        return (
-                            fail(2, &format!("bay browse flow save: invalid JSON: {err}")).status,
-                            false,
-                        );
-                    }
-                }
-            }
-            FlowSubcommand::Run { name, vars } => {
-                if let Err(status) = flow_params(&mut base, "run", name, vars) {
-                    return (status, false);
-                }
-                ("flow.run", Value::Object(base), true, None)
-            }
-            FlowSubcommand::Heal { name, vars } => {
-                if let Err(status) = flow_params(&mut base, "heal", name, vars) {
-                    return (status, false);
-                }
-                ("flow.heal", Value::Object(base), true, None)
-            }
-            FlowSubcommand::Delete { name } => {
-                base.insert("name".into(), json!(name));
-                ("flow.delete", Value::Object(base), true, None)
-            }
-        },
-        BrowseCommand::Script { code, file } => {
-            let source = match load_script_source(code.as_deref(), file.as_deref()) {
-                Ok(s) => s,
-                Err(err) => return (fail(2, &format!("bay browse script: {err}")).status, false),
-            };
-            return (run_script(&source, &opts, timeout, args.json), false);
-        }
-        BrowseCommand::Console { wait_ms } => {
-            base.insert("waitMs".into(), json!(wait_ms));
-            ("console", Value::Object(base), true, None)
-        }
-        BrowseCommand::Errors { wait_ms } => {
-            base.insert("waitMs".into(), json!(wait_ms));
-            ("errors", Value::Object(base), true, None)
-        }
-        BrowseCommand::Issues { wait_ms } => {
-            base.insert("waitMs".into(), json!(wait_ms));
-            ("issues", Value::Object(base), true, None)
-        }
-        BrowseCommand::Styles { selector, props } => {
-            base.insert("selector".into(), json!(selector));
-            if !props.is_empty() {
-                base.insert("props".into(), json!(props));
-            }
-            ("styles", Value::Object(base), true, None)
-        }
-        BrowseCommand::Vitals => ("vitals", Value::Object(base), true, None),
-        BrowseCommand::Perf => ("perf", Value::Object(base), true, None),
-        BrowseCommand::A11y => ("a11y", Value::Object(base), true, None),
-        BrowseCommand::Network { action, block } => {
-            base.insert("action".into(), json!(action));
-            if !block.is_empty() {
-                base.insert("block".into(), json!(block));
-            }
-            ("network", Value::Object(base), true, None)
-        }
-        BrowseCommand::Diff => ("diff", Value::Object(base), true, None),
-        BrowseCommand::Pdf { out, landscape } => {
-            if let Some(p) = out {
-                base.insert("out".into(), json!(p));
-            }
-            base.insert("landscape".into(), json!(landscape));
-            ("pdf", Value::Object(base), true, None)
-        }
-        BrowseCommand::Cdp { method, params } => {
-            base.insert("method".into(), json!(method));
-            if let Some(p) = params {
-                match serde_json::from_str::<Value>(&p) {
-                    Ok(v) => {
-                        base.insert("params".into(), v);
-                    }
-                    Err(err) => {
-                        return (
-                            fail(2, &format!("bay browse cdp: invalid params JSON: {err}")).status,
-                            false,
-                        );
-                    }
-                }
-            }
-            ("cdp", Value::Object(base), true, None)
-        }
-        BrowseCommand::Tools => ("tools", Value::Object(base), true, None),
-        BrowseCommand::Tool { name, input } => {
-            base.insert("name".into(), json!(name));
-            if let Some(i) = input {
-                match serde_json::from_str::<Value>(&i) {
-                    Ok(v) => {
-                        base.insert("input".into(), v);
-                    }
-                    Err(err) => {
-                        return (
-                            fail(2, &format!("bay browse tool: invalid input JSON: {err}")).status,
-                            false,
-                        );
-                    }
-                }
-            }
-            ("tool", Value::Object(base), true, None)
-        }
-        BrowseCommand::Type { text } => {
-            base.insert("text".into(), json!(text));
-            ("type", Value::Object(base), true, None)
-        }
-        BrowseCommand::Press { key, hold_ms } => {
-            base.insert("key".into(), json!(key));
-            if hold_ms > 0 {
-                base.insert("holdMs".into(), json!(hold_ms));
-            }
-            ("press", Value::Object(base), true, None)
-        }
-        BrowseCommand::Scroll { dx, dy } => {
-            base.insert("dx".into(), json!(dx));
-            base.insert("dy".into(), json!(dy));
-            ("scroll", Value::Object(base), true, None)
-        }
-        BrowseCommand::Wait {
-            selector,
-            ms,
-            timeout_ms,
-        } => {
-            if let Some(s) = selector {
-                base.insert("selector".into(), json!(s));
-            }
-            if let Some(m) = ms {
-                base.insert("ms".into(), json!(m));
-            }
-            base.insert("timeoutMs".into(), json!(timeout_ms));
-            ("wait", Value::Object(base), true, None)
-        }
-        BrowseCommand::Back => ("back", Value::Object(base), true, None),
-        BrowseCommand::Forward => ("forward", Value::Object(base), true, None),
-        BrowseCommand::Reload { ignore_cache } => {
-            base.insert("ignoreCache".into(), json!(ignore_cache));
-            ("reload", Value::Object(base), true, None)
-        }
-        BrowseCommand::Screenshot {
-            out,
-            format,
-            full_page,
-        } => {
-            base.insert("format".into(), json!(format));
-            base.insert("fullPage".into(), json!(full_page));
-            ("screenshot", Value::Object(base), true, out)
-        }
-        BrowseCommand::Viewport { size, clear } => {
-            if clear {
-                base.insert("clear".into(), json!(true));
-            } else if let Some(s) = size {
-                match parse_viewport(&s) {
-                    Ok((w, h)) => {
-                        base.insert("width".into(), json!(w));
-                        base.insert("height".into(), json!(h));
-                    }
-                    Err(msg) => {
-                        return (
-                            fail(2, &format!("bay browse viewport: {msg}")).status,
-                            false,
-                        );
-                    }
-                }
-            } else {
-                return (
-                    fail(
-                        2,
-                        "bay browse viewport: pass WxH (e.g. 1280x800) or --clear",
-                    )
-                    .status,
-                    false,
-                );
-            }
-            ("viewport", Value::Object(base), true, None)
-        }
+    let mut base = Map::new();
+    put!(base; "targetId" => ?args.tab);
+    let (cmd, spawn, screenshot_out) = match build_request(args.command, &mut base, timeout) {
+        Ok(plan) => plan,
+        Err(msg) => return (fail(2, &msg).status, false),
     };
 
-    let reply = match send_command(&opts, cmd, params, timeout, spawn).await {
+    let reply = match send_command(&opts, cmd, Value::Object(base), timeout, spawn).await {
         Ok(r) => r,
         Err(err) => {
             return (
@@ -948,40 +844,10 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
     };
 
     if let Some(path) = screenshot_out {
-        let Some(b64) = reply.value.get("data").and_then(Value::as_str) else {
-            return (
-                fail(1, "bay browse screenshot: daemon returned no image data").status,
-                reply.cold_start,
-            );
+        return match save_screenshot(&path, &reply.value, args.json) {
+            Ok(()) => (0, reply.cold_start),
+            Err(msg) => (fail(1, &msg).status, reply.cold_start),
         };
-        let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
-            Ok(b) => b,
-            Err(err) => {
-                return (
-                    fail(1, &format!("bay browse screenshot: invalid base64: {err}")).status,
-                    reply.cold_start,
-                );
-            }
-        };
-        if let Err(err) = std::fs::write(&path, &bytes) {
-            return (
-                fail(
-                    1,
-                    &format!("bay browse screenshot: couldn't write {path}: {err}"),
-                )
-                .status,
-                reply.cold_start,
-            );
-        }
-        if args.json {
-            say(&json!({ "saved": path, "bytes": bytes.len() }).to_string());
-        } else {
-            say(&format!(
-                "Saved screenshot to {path} ({} bytes)",
-                bytes.len()
-            ));
-        }
-        return (0, reply.cold_start);
     }
 
     if args.json {
@@ -1010,19 +876,19 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
     (status, reply.cold_start)
 }
 
-/// Adds a flow command's name and `--vars` to its request, or gives the exit status of what's wrong with them.
+/// Adds a flow command's name and `--vars` to its request, or gives an error message.
 fn flow_params(
     base: &mut Map<String, Value>,
     action: &str,
     name: String,
     vars: Option<String>,
-) -> Result<(), i32> {
-    base.insert("name".into(), json!(name));
+) -> Result<(), String> {
+    put!(base; "name" => name);
     if let Some(vars) = vars {
-        let parsed = serde_json::from_str(&vars).map_err(|err| {
-            let message = format!("bay browse flow {action}: invalid --vars JSON: {err}");
-            fail(2, &message).status
-        })?;
+        let parsed = parse_json_arg(
+            &format!("bay browse flow {action}: invalid --vars JSON"),
+            &vars,
+        )?;
         base.insert("vars".into(), parsed);
     }
     Ok(())
@@ -1046,17 +912,13 @@ fn parse_viewport(raw: &str) -> Result<(u32, u32), String> {
     let (w, h) = raw
         .split_once(['x', 'X'])
         .ok_or_else(|| format!("expected WxH (e.g. 1280x800), got '{raw}'"))?;
-    let width: u32 = w
-        .parse()
-        .ok()
-        .filter(|&n| (100..=10000).contains(&n))
-        .ok_or_else(|| format!("invalid viewport width '{w}'"))?;
-    let height: u32 = h
-        .parse()
-        .ok()
-        .filter(|&n| (100..=10000).contains(&n))
-        .ok_or_else(|| format!("invalid viewport height '{h}'"))?;
-    Ok((width, height))
+    let dim = |s: &str, axis: &str| {
+        s.parse::<u32>()
+            .ok()
+            .filter(|&n| (100..=10000).contains(&n))
+            .ok_or_else(|| format!("invalid viewport {axis} '{s}'"))
+    };
+    Ok((dim(w, "width")?, dim(h, "height")?))
 }
 
 #[test]

@@ -12,6 +12,31 @@ use crate::call_cli::format_outline;
 use crate::control_client::{ControlClient, DEFAULT_TIMEOUT_SECS, sanitize_terminal_text};
 use crate::output::{fail, say};
 
+macro_rules! params {
+    (@acc $map:ident;) => {};
+    (@acc $map:ident; $k:literal => ?$v:expr $(, $($rest:tt)*)?) => {
+        if let Some(val) = $v {
+            $map.insert($k.into(), json!(val));
+        }
+        params!(@acc $map; $($($rest)*)?);
+    };
+    (@acc $map:ident; $k:literal => if $v:expr $(, $($rest:tt)*)?) => {
+        if $v {
+            $map.insert($k.into(), json!(true));
+        }
+        params!(@acc $map; $($($rest)*)?);
+    };
+    (@acc $map:ident; $k:literal => $v:expr $(, $($rest:tt)*)?) => {
+        $map.insert($k.into(), json!($v));
+        params!(@acc $map; $($($rest)*)?);
+    };
+    ($($tt:tt)*) => {{
+        let mut map = Map::new();
+        params!(@acc map; $($tt)*);
+        Value::Object(map)
+    }};
+}
+
 fn default_timeout() -> Duration {
     Duration::from_secs_f64(DEFAULT_TIMEOUT_SECS)
 }
@@ -37,17 +62,21 @@ fn print_json(value: &Value) {
     say(&text);
 }
 
+#[derive(Args)]
+pub struct CommonArgs {
+    /// print JSON
+    #[arg(long, global = true)]
+    pub json: bool,
+    /// Bay's data folder
+    #[arg(long = "data-dir", global = true)]
+    pub data_dir: Option<String>,
+}
+
 /// Calls `method` and prints its answer; the exit status.
-async fn send(
-    cmd_label: &str,
-    data_dir: Option<&str>,
-    method: &str,
-    params: Value,
-    json: bool,
-) -> i32 {
-    match invoke(cmd_label, data_dir, method, params).await {
+async fn send(cmd_label: &str, common: &CommonArgs, method: &str, params: Value) -> i32 {
+    match invoke(cmd_label, common.data_dir.as_deref(), method, params).await {
         Ok(val) => {
-            if json {
+            if common.json {
                 print_json(&val);
             } else {
                 say(&format_outline(&val, 0));
@@ -76,12 +105,8 @@ pub struct TabsArgs {
     /// include process memory and CPU usage (when listing)
     #[arg(long)]
     pub usage: bool,
-    /// print JSON
-    #[arg(long, global = true)]
-    pub json: bool,
-    /// Bay's data folder
-    #[arg(long = "data-dir", global = true)]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
     #[command(subcommand)]
     pub command: Option<TabsCommand>,
 }
@@ -200,27 +225,19 @@ pub enum TabsCommand {
 }
 
 pub async fn run_tabs(args: TabsArgs) -> i32 {
-    let dd = args.data_dir.as_deref();
     let (method, params) = match args.command {
         None => {
-            let mut p = Map::new();
-            if let Some(w) = args.window {
-                p.insert("windowId".into(), json!(w));
-            }
-            if let Some(s) = args.space {
-                p.insert("spaceId".into(), json!(s));
-            }
-            if args.pinned {
-                p.insert("pinned".into(), json!(true));
-            }
-            if args.usage {
-                p.insert("usage".into(), json!(true));
-            }
-            let res = match invoke("tabs", dd, "tabs.list", Value::Object(p)).await {
+            let p = params!(
+                "windowId" => ?args.window,
+                "spaceId" => ?args.space,
+                "pinned" => if args.pinned,
+                "usage" => if args.usage
+            );
+            let res = match invoke("tabs", args.common.data_dir.as_deref(), "tabs.list", p).await {
                 Ok(v) => v,
                 Err(code) => return code,
             };
-            if args.json {
+            if args.common.json {
                 print_json(&res);
             } else {
                 format_tabs_table(&res);
@@ -234,36 +251,22 @@ pub async fn run_tabs(args: TabsArgs) -> i32 {
             background,
             pinned,
             index,
-        }) => {
-            let mut p = Map::new();
-            if let Some(u) = url {
-                p.insert("url".into(), json!(u));
-            }
-            if let Some(w) = window {
-                p.insert("windowId".into(), json!(w));
-            }
-            if let Some(s) = space {
-                p.insert("spaceId".into(), json!(s));
-            }
-            if background {
-                p.insert("background".into(), json!(true));
-            }
-            if pinned {
-                p.insert("pinned".into(), json!(true));
-            }
-            if let Some(i) = index {
-                p.insert("index".into(), json!(i));
-            }
-            ("tabs.open", Value::Object(p))
-        }
+        }) => (
+            "tabs.open",
+            params!(
+                "url" => ?url,
+                "windowId" => ?window,
+                "spaceId" => ?space,
+                "background" => if background,
+                "pinned" => if pinned,
+                "index" => ?index
+            ),
+        ),
         Some(TabsCommand::Close { tab_ids }) => ("tabs.close", json!({ "tabIds": tab_ids })),
-        Some(TabsCommand::Activate { tab_id, window }) => {
-            let mut p = json!({ "tabId": tab_id });
-            if let Some(w) = window {
-                p["windowId"] = json!(w);
-            }
-            ("tabs.activate", p)
-        }
+        Some(TabsCommand::Activate { tab_id, window }) => (
+            "tabs.activate",
+            params!("tabId" => tab_id, "windowId" => ?window),
+        ),
         Some(TabsCommand::Navigate { tab_id, url }) => {
             ("tabs.navigate", json!({ "tabId": tab_id, "url": url }))
         }
@@ -284,33 +287,24 @@ pub async fn run_tabs(args: TabsArgs) -> i32 {
             tab_id,
             space_id,
             window,
-        }) => {
-            let mut p = json!({ "tabId": tab_id, "spaceId": space_id });
-            if let Some(w) = window {
-                p["windowId"] = json!(w);
-            }
-            ("tabs.moveToSpace", p)
-        }
-        Some(TabsCommand::MoveToWindow { tab_ids, window }) => {
-            let mut p = json!({ "tabIds": tab_ids });
-            if let Some(w) = window {
-                p["windowId"] = json!(w);
-            }
-            ("tabs.moveToWindow", p)
-        }
+        }) => (
+            "tabs.moveToSpace",
+            params!("tabId" => tab_id, "spaceId" => space_id, "windowId" => ?window),
+        ),
+        Some(TabsCommand::MoveToWindow { tab_ids, window }) => (
+            "tabs.moveToWindow",
+            params!("tabIds" => tab_ids, "windowId" => ?window),
+        ),
         Some(TabsCommand::Pin { tab_ids }) => {
             ("tabs.pin", json!({ "tabIds": tab_ids, "pinned": true }))
         }
         Some(TabsCommand::Unpin { tab_ids }) => {
             ("tabs.pin", json!({ "tabIds": tab_ids, "pinned": false }))
         }
-        Some(TabsCommand::PinRow { tab_ids, folder }) => {
-            let mut p = json!({ "tabIds": tab_ids, "pinned": true });
-            if let Some(f) = folder {
-                p["folderId"] = json!(f);
-            }
-            ("tabs.pinRow", p)
-        }
+        Some(TabsCommand::PinRow { tab_ids, folder }) => (
+            "tabs.pinRow",
+            params!("tabIds" => tab_ids, "pinned" => true, "folderId" => ?folder),
+        ),
         Some(TabsCommand::UnpinRow { tab_ids }) => {
             ("tabs.pinRow", json!({ "tabIds": tab_ids, "pinned": false }))
         }
@@ -329,46 +323,27 @@ pub async fn run_tabs(args: TabsArgs) -> i32 {
         }) => {
             let val = if clear {
                 Value::Null
+            } else if let Some(t) = title {
+                json!(t)
             } else {
-                match title {
-                    Some(t) => json!(t),
-                    None => {
-                        return fail(2, "bay tabs rename: pass a TITLE or --clear").status;
-                    }
-                }
+                return fail(2, "bay tabs rename: pass a TITLE or --clear").status;
             };
             (
                 "tabs.update",
                 json!({ "tabId": tab_id, "customTitle": val }),
             )
         }
-        Some(TabsCommand::Tidy { window }) => {
-            let mut p = Map::new();
-            if let Some(w) = window {
-                p.insert("windowId".into(), json!(w));
-            }
-            ("workspace.tidy", Value::Object(p))
-        }
-        Some(TabsCommand::CleanUp { window, space }) => {
-            let mut p = Map::new();
-            if let Some(w) = window {
-                p.insert("windowId".into(), json!(w));
-            }
-            if let Some(s) = space {
-                p.insert("spaceId".into(), json!(s));
-            }
-            ("workspace.cleanUp", Value::Object(p))
-        }
+        Some(TabsCommand::Tidy { window }) => ("workspace.tidy", params!("windowId" => ?window)),
+        Some(TabsCommand::CleanUp { window, space }) => (
+            "workspace.cleanUp",
+            params!("windowId" => ?window, "spaceId" => ?space),
+        ),
         Some(TabsCommand::UndoSidebar { window }) => {
-            let mut p = Map::new();
-            if let Some(w) = window {
-                p.insert("windowId".into(), json!(w));
-            }
-            ("workspace.undoSidebar", Value::Object(p))
+            ("workspace.undoSidebar", params!("windowId" => ?window))
         }
     };
 
-    send("tabs", dd, method, params, args.json).await
+    send("tabs", &args.common, method, params).await
 }
 
 fn format_tabs_table(res: &Value) {
@@ -377,30 +352,27 @@ fn format_tabs_table(res: &Value) {
             say("(no tabs)");
         } else {
             for tab in tabs {
-                let id = tab.get("id").and_then(Value::as_str).unwrap_or("");
-                let active = if tab.get("active").and_then(Value::as_bool) == Some(true) {
-                    "*"
-                } else {
-                    " "
-                };
-                let pin = if tab.get("pinned").and_then(Value::as_bool) == Some(true) {
+                let s = |k| tab.get(k).and_then(Value::as_str).unwrap_or("");
+                let b = |k| tab.get(k).and_then(Value::as_bool) == Some(true);
+                let active = if b("active") { "*" } else { " " };
+                let pin = if b("pinned") {
                     "[fav]"
-                } else if tab.get("pinnedRow").and_then(Value::as_bool) == Some(true) {
+                } else if b("pinnedRow") {
                     "[pin]"
                 } else {
                     "     "
                 };
-                let space = tab.get("spaceId").and_then(Value::as_str).unwrap_or("");
                 let label = tab
                     .get("label")
                     .or_else(|| tab.get("title"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let url = tab.get("url").and_then(Value::as_str).unwrap_or("");
                 say(&format!(
-                    "{active} {id:<18} {pin} {space:<10} {}  {}",
+                    "{active} {:<18} {pin} {:<10} {}  {}",
+                    s("id"),
+                    s("spaceId"),
                     sanitize_terminal_text(label),
-                    sanitize_terminal_text(url)
+                    sanitize_terminal_text(s("url"))
                 ));
             }
         }
@@ -424,10 +396,8 @@ pub struct GroupsArgs {
     /// filter by space ID (when listing)
     #[arg(long)]
     pub space: Option<String>,
-    #[arg(long, global = true)]
-    pub json: bool,
-    #[arg(long = "data-dir", global = true)]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
     #[command(subcommand)]
     pub command: Option<GroupsCommand>,
 }
@@ -477,59 +447,40 @@ pub enum GroupsCommand {
 }
 
 pub async fn run_groups(args: GroupsArgs) -> i32 {
-    let dd = args.data_dir.as_deref();
     let (method, params) = match args.command {
-        None => {
-            let mut p = Map::new();
-            if let Some(s) = args.space {
-                p.insert("spaceId".into(), json!(s));
-            }
-            ("groups.list", Value::Object(p))
-        }
+        None => ("groups.list", params!("spaceId" => ?args.space)),
         Some(GroupsCommand::Create {
             tab_ids,
             name,
             color,
             icon,
             pinned,
-        }) => {
-            let mut p = json!({ "tabIds": tab_ids });
-            if let Some(n) = name {
-                p["name"] = json!(n);
-            }
-            if let Some(c) = color {
-                p["color"] = json!(c);
-            }
-            if let Some(i) = icon {
-                p["icon"] = json!(i);
-            }
-            if pinned {
-                p["pinned"] = json!(true);
-            }
-            ("groups.create", p)
-        }
+        }) => (
+            "groups.create",
+            params!(
+                "tabIds" => tab_ids,
+                "name" => ?name,
+                "color" => ?color,
+                "icon" => ?icon,
+                "pinned" => if pinned
+            ),
+        ),
         Some(GroupsCommand::Update {
             group_id,
             name,
             color,
             collapsed,
             pinned,
-        }) => {
-            let mut p = json!({ "groupId": group_id });
-            if let Some(n) = name {
-                p["name"] = json!(n);
-            }
-            if let Some(c) = color {
-                p["color"] = json!(c);
-            }
-            if let Some(c) = collapsed {
-                p["collapsed"] = json!(c);
-            }
-            if let Some(pin) = pinned {
-                p["pinned"] = json!(pin);
-            }
-            ("groups.update", p)
-        }
+        }) => (
+            "groups.update",
+            params!(
+                "groupId" => group_id,
+                "name" => ?name,
+                "color" => ?color,
+                "collapsed" => ?collapsed,
+                "pinned" => ?pinned
+            ),
+        ),
         Some(GroupsCommand::Add { group_id, tab_ids }) => (
             "groups.addTabs",
             json!({ "groupId": group_id, "tabIds": tab_ids }),
@@ -542,7 +493,7 @@ pub async fn run_groups(args: GroupsArgs) -> i32 {
         }
         Some(GroupsCommand::Close { group_id }) => ("groups.close", json!({ "groupId": group_id })),
     };
-    send("groups", dd, method, params, args.json).await
+    send("groups", &args.common, method, params).await
 }
 
 // ============================================================================
@@ -551,10 +502,8 @@ pub async fn run_groups(args: GroupsArgs) -> i32 {
 
 #[derive(Args)]
 pub struct SpacesArgs {
-    #[arg(long, global = true)]
-    pub json: bool,
-    #[arg(long = "data-dir", global = true)]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
     #[command(subcommand)]
     pub command: Option<SpacesCommand>,
 }
@@ -599,7 +548,6 @@ pub enum SpacesCommand {
 }
 
 pub async fn run_spaces(args: SpacesArgs) -> i32 {
-    let dd = args.data_dir.as_deref();
     let (method, params) = match args.command {
         None => ("spaces.list", json!({})),
         Some(SpacesCommand::Create {
@@ -607,44 +555,23 @@ pub async fn run_spaces(args: SpacesArgs) -> i32 {
             color,
             icon,
             share_with,
-        }) => {
-            let mut p = json!({ "name": name });
-            if let Some(c) = color {
-                p["color"] = json!(c);
-            }
-            if let Some(i) = icon {
-                p["icon"] = json!(i);
-            }
-            if let Some(s) = share_with {
-                p["shareWith"] = json!(s);
-            }
-            ("spaces.create", p)
-        }
+        }) => (
+            "spaces.create",
+            params!("name" => name, "color" => ?color, "icon" => ?icon, "shareWith" => ?share_with),
+        ),
         Some(SpacesCommand::Update {
             space_id,
             name,
             color,
             icon,
-        }) => {
-            let mut p = json!({ "spaceId": space_id });
-            if let Some(n) = name {
-                p["name"] = json!(n);
-            }
-            if let Some(c) = color {
-                p["color"] = json!(c);
-            }
-            if let Some(i) = icon {
-                p["icon"] = json!(i);
-            }
-            ("spaces.update", p)
-        }
-        Some(SpacesCommand::Switch { space_id, window }) => {
-            let mut p = json!({ "spaceId": space_id });
-            if let Some(w) = window {
-                p["windowId"] = json!(w);
-            }
-            ("spaces.switch", p)
-        }
+        }) => (
+            "spaces.update",
+            params!("spaceId" => space_id, "name" => ?name, "color" => ?color, "icon" => ?icon),
+        ),
+        Some(SpacesCommand::Switch { space_id, window }) => (
+            "spaces.switch",
+            params!("spaceId" => space_id, "windowId" => ?window),
+        ),
         Some(SpacesCommand::Reorder { space_ids }) => {
             ("spaces.reorder", json!({ "spaceIds": space_ids }))
         }
@@ -655,7 +582,7 @@ pub async fn run_spaces(args: SpacesArgs) -> i32 {
             ("spaces.delete", json!({ "spaceId": space_id }))
         }
     };
-    send("spaces", dd, method, params, args.json).await
+    send("spaces", &args.common, method, params).await
 }
 
 // ============================================================================
@@ -664,10 +591,8 @@ pub async fn run_spaces(args: SpacesArgs) -> i32 {
 
 #[derive(Args)]
 pub struct WindowsArgs {
-    #[arg(long, global = true)]
-    pub json: bool,
-    #[arg(long = "data-dir", global = true)]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
     #[command(subcommand)]
     pub command: Option<WindowsCommand>,
 }
@@ -717,7 +642,6 @@ pub enum WindowsCommand {
 }
 
 pub async fn run_windows(args: WindowsArgs) -> i32 {
-    let dd = args.data_dir.as_deref();
     let (method, params) = match args.command {
         None => ("windows.list", json!({})),
         Some(WindowsCommand::Create {
@@ -725,16 +649,10 @@ pub async fn run_windows(args: WindowsArgs) -> i32 {
             space,
             small,
             background,
-        }) => {
-            let mut p = json!({ "small": small, "background": background });
-            if let Some(u) = url {
-                p["url"] = json!(u);
-            }
-            if let Some(s) = space {
-                p["spaceId"] = json!(s);
-            }
-            ("windows.create", p)
-        }
+        }) => (
+            "windows.create",
+            params!("small" => small, "background" => background, "url" => ?url, "spaceId" => ?space),
+        ),
         Some(WindowsCommand::Close { window_id }) => {
             ("windows.close", json!({ "windowId": window_id }))
         }
@@ -747,36 +665,22 @@ pub async fn run_windows(args: WindowsArgs) -> i32 {
             width,
             height,
             window,
-        }) => {
-            let mut p = json!({ "frame": [x, y, width, height] });
-            if let Some(w) = window {
-                p["windowId"] = json!(w);
-            }
-            ("windows.setFrame", p)
-        }
-        Some(WindowsCommand::SetLayout { layout, window }) => {
-            let mut p = json!({ "layout": layout });
-            if let Some(w) = window {
-                p["windowId"] = json!(w);
-            }
-            ("windows.setLayout", p)
-        }
+        }) => (
+            "windows.setFrame",
+            params!("frame" => [x, y, width, height], "windowId" => ?window),
+        ),
+        Some(WindowsCommand::SetLayout { layout, window }) => (
+            "windows.setLayout",
+            params!("layout" => layout, "windowId" => ?window),
+        ),
         Some(WindowsCommand::ToggleSidebar { window }) => {
-            let mut p = Map::new();
-            if let Some(w) = window {
-                p.insert("windowId".into(), json!(w));
-            }
-            ("windows.toggleSidebar", Value::Object(p))
+            ("windows.toggleSidebar", params!("windowId" => ?window))
         }
         Some(WindowsCommand::MergeAll { window }) => {
-            let mut p = Map::new();
-            if let Some(w) = window {
-                p.insert("windowId".into(), json!(w));
-            }
-            ("windows.mergeAll", Value::Object(p))
+            ("windows.mergeAll", params!("windowId" => ?window))
         }
     };
-    send("windows", dd, method, params, args.json).await
+    send("windows", &args.common, method, params).await
 }
 
 // ============================================================================
@@ -793,10 +697,8 @@ pub struct ApplyArgs {
     /// validate operations without committing mutations
     #[arg(long = "dry-run")]
     pub dry_run: bool,
-    #[arg(long)]
-    pub json: bool,
-    #[arg(long = "data-dir")]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
 }
 
 fn apply_params(parsed: Value, flag: bool) -> Result<(Value, bool), String> {
@@ -846,9 +748,9 @@ pub async fn run_apply(args: ApplyArgs) -> i32 {
         Ok(request) => request,
         Err(message) => return fail(2, &format!("bay apply: {message}")).status,
     };
-    match invoke("apply", args.data_dir.as_deref(), "apply", params).await {
+    match invoke("apply", args.common.data_dir.as_deref(), "apply", params).await {
         Ok(val) => {
-            if args.json {
+            if args.common.json {
                 print_json(&val);
             } else {
                 let count = val.get("applied").and_then(Value::as_u64).unwrap_or(0);
@@ -870,10 +772,8 @@ pub async fn run_apply(args: ApplyArgs) -> i32 {
 
 #[derive(Args)]
 pub struct CommandsArgs {
-    #[arg(long)]
-    pub json: bool,
-    #[arg(long = "data-dir")]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
 }
 
 #[derive(Args)]
@@ -888,23 +788,21 @@ pub struct RunArgs {
     /// target tab ID
     #[arg(long)]
     pub tab: Option<String>,
-    #[arg(long)]
-    pub json: bool,
-    #[arg(long = "data-dir")]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
 }
 
 pub async fn run_commands(args: CommandsArgs) -> i32 {
     match invoke(
         "commands",
-        args.data_dir.as_deref(),
+        args.common.data_dir.as_deref(),
         "commands.list",
         json!({}),
     )
     .await
     {
         Ok(val) => {
-            if args.json {
+            if args.common.json {
                 print_json(&val);
             } else if let Some(list) = val.get("commands").and_then(Value::as_array) {
                 for item in list {
@@ -931,19 +829,15 @@ pub async fn run_commands(args: CommandsArgs) -> i32 {
 }
 
 pub async fn run_app_command(args: RunArgs) -> i32 {
-    let mut p = json!({ "command": args.command });
-    if let Some(a) = args.arg {
-        p["arg"] = json!(a);
-    }
-    if let Some(w) = args.window {
-        p["windowId"] = json!(w);
-    }
-    if let Some(t) = args.tab {
-        p["tabId"] = json!(t);
-    }
-    match invoke("run", args.data_dir.as_deref(), "commands.run", p).await {
+    let p = params!(
+        "command" => &args.command,
+        "arg" => ?args.arg,
+        "windowId" => ?args.window,
+        "tabId" => ?args.tab
+    );
+    match invoke("run", args.common.data_dir.as_deref(), "commands.run", p).await {
         Ok(val) => {
-            if args.json {
+            if args.common.json {
                 print_json(&val);
             } else {
                 say(&format!("✓ {}", args.command));
@@ -975,10 +869,8 @@ pub struct HistoryArgs {
     /// restrict to one space ID
     #[arg(long, global = true)]
     pub space: Option<String>,
-    #[arg(long, global = true)]
-    pub json: bool,
-    #[arg(long = "data-dir", global = true)]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
     #[command(subcommand)]
     pub command: Option<HistoryCommand>,
 }
@@ -1003,49 +895,38 @@ fn history_request(args: HistoryArgs) -> Result<(&'static str, Value), &'static 
     {
         return Err("bay history: search filters cannot be used with clear or remove");
     }
-    let (method, params) = match args.command {
-        None => {
-            let mut p = json!({ "limit": args.limit.unwrap_or(50), "domains": args.domains });
-            if let Some(q) = args.query {
-                p["query"] = json!(q);
-            }
-            if let Some(d) = args.days {
-                p["days"] = json!(d);
-            }
-            if let Some(s) = args.space {
-                p["spaceId"] = json!(s);
-            }
-            ("history.search", p)
-        }
-        Some(HistoryCommand::Remove { urls }) => {
-            let mut p = json!({ "urls": urls });
-            if let Some(s) = args.space {
-                p["spaceId"] = json!(s);
-            }
-            ("history.remove", p)
-        }
-        Some(HistoryCommand::Clear { since_ms }) => {
-            let mut p = Map::new();
-            if let Some(s) = args.space {
-                p.insert("spaceId".into(), json!(s));
-            }
-            if let Some(ms) = since_ms {
-                p.insert("sinceMs".into(), json!(ms));
-            }
-            ("history.clear", Value::Object(p))
-        }
-    };
-    Ok((method, params))
+    Ok(match args.command {
+        None => (
+            "history.search",
+            params!(
+                "limit" => args.limit.unwrap_or(50),
+                "domains" => args.domains,
+                "query" => ?args.query,
+                "days" => ?args.days,
+                "spaceId" => ?args.space
+            ),
+        ),
+        Some(HistoryCommand::Remove { urls }) => (
+            "history.remove",
+            params!("urls" => urls, "spaceId" => ?args.space),
+        ),
+        Some(HistoryCommand::Clear { since_ms }) => (
+            "history.clear",
+            params!("spaceId" => ?args.space, "sinceMs" => ?since_ms),
+        ),
+    })
 }
 
 pub async fn run_history(args: HistoryArgs) -> i32 {
-    let dd = args.data_dir.clone();
-    let json = args.json;
+    let common = CommonArgs {
+        json: args.common.json,
+        data_dir: args.common.data_dir.clone(),
+    };
     let (method, params) = match history_request(args) {
         Ok(request) => request,
         Err(message) => return fail(2, message).status,
     };
-    send("history", dd.as_deref(), method, params, json).await
+    send("history", &common, method, params).await
 }
 
 #[derive(Args)]
@@ -1056,10 +937,8 @@ pub struct BookmarksArgs {
     pub query: Option<String>,
     #[arg(long)]
     pub limit: Option<usize>,
-    #[arg(long, global = true)]
-    pub json: bool,
-    #[arg(long = "data-dir", global = true)]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
     #[command(subcommand)]
     pub command: Option<BookmarksCommand>,
 }
@@ -1114,74 +993,45 @@ fn bookmarks_request(args: BookmarksArgs) -> Result<(&'static str, Value), &'sta
     {
         return Err("bay bookmarks: --space only applies to listing or adding bookmarks");
     }
-    let (method, params) = match args.command {
-        None => {
-            let mut p = Map::new();
-            if let Some(s) = args.space {
-                p.insert("spaceId".into(), json!(s));
-            }
-            if let Some(q) = args.query {
-                p.insert("query".into(), json!(q));
-            }
-            if let Some(l) = args.limit {
-                p.insert("limit".into(), json!(l));
-            }
-            ("bookmarks.list", Value::Object(p))
-        }
-        Some(BookmarksCommand::Add { url, title, parent }) => {
-            let mut p = json!({ "url": url, "title": title });
-            if let Some(s) = args.space {
-                p["spaceId"] = json!(s);
-            }
-            if let Some(par) = parent {
-                p["parentId"] = json!(par);
-            }
-            ("bookmarks.add", p)
-        }
-        Some(BookmarksCommand::AddFolder { title, parent }) => {
-            let mut p = json!({ "title": title });
-            if let Some(s) = args.space {
-                p["spaceId"] = json!(s);
-            }
-            if let Some(par) = parent {
-                p["parentId"] = json!(par);
-            }
-            ("bookmarks.addFolder", p)
-        }
-        Some(BookmarksCommand::Update { id, title, url }) => {
-            let mut p = json!({ "id": id });
-            if let Some(t) = title {
-                p["title"] = json!(t);
-            }
-            if let Some(u) = url {
-                p["url"] = json!(u);
-            }
-            ("bookmarks.update", p)
-        }
+    Ok(match args.command {
+        None => (
+            "bookmarks.list",
+            params!("spaceId" => ?args.space, "query" => ?args.query, "limit" => ?args.limit),
+        ),
+        Some(BookmarksCommand::Add { url, title, parent }) => (
+            "bookmarks.add",
+            params!("url" => url, "title" => title, "spaceId" => ?args.space, "parentId" => ?parent),
+        ),
+        Some(BookmarksCommand::AddFolder { title, parent }) => (
+            "bookmarks.addFolder",
+            params!("title" => title, "spaceId" => ?args.space, "parentId" => ?parent),
+        ),
+        Some(BookmarksCommand::Update { id, title, url }) => (
+            "bookmarks.update",
+            params!("id" => id, "title" => ?title, "url" => ?url),
+        ),
         Some(BookmarksCommand::Move {
             id,
             parent_id,
             index,
-        }) => {
-            let mut p = json!({ "id": id, "parentId": parent_id });
-            if let Some(i) = index {
-                p["index"] = json!(i);
-            }
-            ("bookmarks.move", p)
-        }
+        }) => (
+            "bookmarks.move",
+            params!("id" => id, "parentId" => parent_id, "index" => ?index),
+        ),
         Some(BookmarksCommand::Remove { id }) => ("bookmarks.remove", json!({ "id": id })),
-    };
-    Ok((method, params))
+    })
 }
 
 pub async fn run_bookmarks(args: BookmarksArgs) -> i32 {
-    let dd = args.data_dir.clone();
-    let json = args.json;
+    let common = CommonArgs {
+        json: args.common.json,
+        data_dir: args.common.data_dir.clone(),
+    };
     let (method, params) = match bookmarks_request(args) {
         Ok(request) => request,
         Err(message) => return fail(2, message).status,
     };
-    send("bookmarks", dd.as_deref(), method, params, json).await
+    send("bookmarks", &common, method, params).await
 }
 
 #[derive(Args)]
@@ -1190,10 +1040,8 @@ pub struct DownloadsArgs {
     pub state: Option<String>,
     #[arg(long)]
     pub limit: Option<usize>,
-    #[arg(long, global = true)]
-    pub json: bool,
-    #[arg(long = "data-dir", global = true)]
-    pub data_dir: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
     #[command(subcommand)]
     pub command: Option<DownloadsCommand>,
 }
@@ -1216,31 +1064,20 @@ pub enum DownloadsCommand {
 }
 
 pub async fn run_downloads(args: DownloadsArgs) -> i32 {
-    let dd = args.data_dir.as_deref();
     let (method, params) = match args.command {
-        None => {
-            let mut p = Map::new();
-            if let Some(st) = args.state {
-                p.insert("state".into(), json!(st));
-            }
-            if let Some(l) = args.limit {
-                p.insert("limit".into(), json!(l));
-            }
-            ("downloads.list", Value::Object(p))
-        }
+        None => (
+            "downloads.list",
+            params!("state" => ?args.state, "limit" => ?args.limit),
+        ),
         Some(DownloadsCommand::Pause { id }) => ("downloads.pause", json!({ "id": id })),
         Some(DownloadsCommand::Resume { id }) => ("downloads.resume", json!({ "id": id })),
         Some(DownloadsCommand::Cancel { id }) => ("downloads.cancel", json!({ "id": id })),
         Some(DownloadsCommand::Clear { window }) => {
-            let mut p = Map::new();
-            if let Some(w) = window {
-                p.insert("windowId".into(), json!(w));
-            }
-            ("downloads.clear", Value::Object(p))
+            ("downloads.clear", params!("windowId" => ?window))
         }
         Some(DownloadsCommand::Reveal { id }) => ("downloads.reveal", json!({ "id": id })),
     };
-    send("downloads", dd, method, params, args.json).await
+    send("downloads", &args.common, method, params).await
 }
 
 #[test]
