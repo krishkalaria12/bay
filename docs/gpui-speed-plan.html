@@ -402,7 +402,7 @@
         <li><strong>CPU is unchanged</strong>: about 0.9 s for 4.4 s of fast hovering either way, and the same when idle.</li>
         <li><strong>Unchanged frames are gone</strong>: after fast hovering, 53 of 146 frames used to repeat the last one. Now none do.</li>
         <li>
-          <strong>Aiming one refresh ahead did nothing.</strong> <code>ARDIA_GPUI_FRAME_LATENCY=1</code> gave the same times, so it couldn’t replace step 1.
+          <strong>Aiming one refresh ahead did nothing.</strong> <code>BAY_GPUI_FRAME_LATENCY=1</code> gave the same times, so it couldn’t replace step 1.
         </li>
         <li>
           <strong>Sleeping tabs</strong> ask for their page about 25 ms after the press, while the button is still down, and load once. Closing one never loads
@@ -458,7 +458,7 @@
           8.8 ms in a single sample.
         </li>
         <li>
-          <strong>The measuring script wasn’t kept.</strong> <code>ARDIA_GPUI_LATENCY_LOG</code> is in the app; a script for <code>scripts/gpui</code> still has
+          <strong>The measuring script wasn’t kept.</strong> <code>BAY_GPUI_LATENCY_LOG</code> is in the app; a script for <code>scripts/gpui</code> still has
           to be written.
         </li>
       </ul>
@@ -473,7 +473,7 @@
           <li>
             Add key, click, hover and mouse wheel to the kinds in
             <a href="../third_party/gpui/gpui_platform_macos/src/display_link/input_latency.rs">input_latency.rs</a>. Keep it behind
-            <code>ARDIA_GPUI_LATENCY_LOG</code>, so nothing changes for users.
+            <code>BAY_GPUI_LATENCY_LOG</code>, so nothing changes for users.
           </li>
           <li>Also log how long sending a frame takes, its GPU time, and whether the frame had changed.</li>
           <li>
@@ -482,7 +482,7 @@
           </li>
           <li>Run it with the display awake, at 60 Hz and 120 Hz if a 120 Hz screen is available, and on the 4 GB Windows PC.</li>
           <li>
-            Repeat with <code>ARDIA_GPUI_FRAME_LATENCY=1</code>, which aims frames one refresh ahead. Bay’s frames are short enough that this may work with no
+            Repeat with <code>BAY_GPUI_FRAME_LATENCY=1</code>, which aims frames one refresh ahead. Bay’s frames are short enough that this may work with no
             new code.
           </li>
           <li>Open the command bar cold several times to find out whether the 8.8 ms is real.</li>
@@ -547,7 +547,7 @@
           <ul>
             <li>Median delay for keys and clicks falls by at least half a refresh, and the slowest 5% is no worse.</li>
             <li>No more late or dropped frames than the baseline, and idle wake-ups are unchanged.</li>
-            <li><code>ARDIA_GPUI_GESTURE_PRESENT=0</code> still turns all of it off.</li>
+            <li><code>BAY_GPUI_GESTURE_PRESENT=0</code> still turns all of it off.</li>
           </ul>
         </div>
       </section>

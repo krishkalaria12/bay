@@ -20,8 +20,8 @@ On macOS, upstream's switch from CAMetalDisplayLink to CADisplayLink (#67486) an
 On macOS a window draws as input arrives instead of at its display link's next frame: trackpad scrolls, keys, mouse
 buttons, wheel ticks and pointer moves, at most once a refresh. What a key or click animates then follows the display's
 refreshes, and the window goes back to the display link once it has been quiet for a quarter of a second, or at once for
-a large motion (`Window::request_steady_animation_frame`). `ARDIA_GPUI_GESTURE_PRESENT=scroll` leaves drawing on input
-to trackpad scrolls and `=0` turns it off. `ARDIA_GPUI_LATENCY_LOG=<file>` logs how long each input took to reach the
+a large motion (`Window::request_steady_animation_frame`). `BAY_GPUI_GESTURE_PRESENT=scroll` leaves drawing on input
+to trackpad scrolls and `=0` turns it off. `BAY_GPUI_LATENCY_LOG=<file>` logs how long each input took to reach the
 screen. On a display with one refresh rate, fast input no longer keeps presenting frames that haven't changed; macOS is
 the only platform that reports it.
 

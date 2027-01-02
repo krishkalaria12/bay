@@ -329,7 +329,7 @@ pub struct MetalFrames {
     gesture: Option<GestureFrames>,
 }
 
-const GESTURE_PRESENT_ENV: &str = "ARDIA_GPUI_GESTURE_PRESENT";
+const GESTURE_PRESENT_ENV: &str = "BAY_GPUI_GESTURE_PRESENT";
 const FALLBACK_REFRESH_INTERVAL: f64 = 1.0 / 60.0;
 // Resume display-link rendering before a slow pool request can stall the gesture.
 const DRAWABLE_REQUEST_TIMEOUT: f64 = 0.04;

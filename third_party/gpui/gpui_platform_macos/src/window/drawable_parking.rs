@@ -12,7 +12,7 @@ use gpui::{DevicePixels, Size, size};
 /// The drawable size of a window that is not visible.
 pub(super) const PARKED_DRAWABLE_SIZE: Size<DevicePixels> = size(DevicePixels(1), DevicePixels(1));
 
-const PARK_DRAWABLES_ENV: &str = "ARDIA_GPUI_PARK_DRAWABLES";
+const PARK_DRAWABLES_ENV: &str = "BAY_GPUI_PARK_DRAWABLES";
 
 /// Remembers the full drawable size of a parked window.
 #[derive(Debug)]
@@ -33,7 +33,7 @@ impl Default for DrawableParking {
 }
 
 impl DrawableParking {
-    /// Parking is on unless `ARDIA_GPUI_PARK_DRAWABLES=0`.
+    /// Parking is on unless `BAY_GPUI_PARK_DRAWABLES=0`.
     pub(super) fn from_env() -> Self {
         Self {
             enabled: std::env::var(PARK_DRAWABLES_ENV).map_or(true, |value| value != "0"),

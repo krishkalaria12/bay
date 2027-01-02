@@ -1,7 +1,7 @@
 //! During trackpad scroll gestures, and after a key, a mouse button, a wheel
 //! tick or a pointer move, prepare at most one Metal drawable off the main
 //! thread. Draw the latest input when it arrives, then submit it to the GPU
-//! without waiting for the command buffer. ARDIA_GPUI_GESTURE_PRESENT=0 keeps
+//! without waiting for the command buffer. BAY_GPUI_GESTURE_PRESENT=0 keeps
 //! every event on the display link, and =scroll all but the scroll gestures.
 
 use super::{
