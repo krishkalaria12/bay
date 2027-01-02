@@ -182,6 +182,61 @@ fn launch_keeps_an_address_and_a_private_window() {
             .any(|t| t.url == "https://example.test/form")
     );
 }
+/// A link that starts Bay, and a second one given with it.
+fn launch_with_links(b: &mut Browser) {
+    let first = Offer {
+        launch: true,
+        ..offer("bay-tab:link")
+    };
+    assert!(adoption::accept(b, first));
+    let second = Offer {
+        launch: true,
+        disposition: "background",
+        source_offer: Some("bay-tab:link"),
+        ..offer("bay-tab:second")
+    };
+    assert!(adoption::accept(b, second));
+}
+
+#[test]
+fn a_link_that_starts_bay_opens_in_the_restored_window() {
+    let mut b = browser();
+    let saved = b.create_window(CreateWindow {
+        url: Some("https://saved.test".into()),
+        ..Default::default()
+    });
+    b.create_window(CreateWindow {
+        incognito: true,
+        ..Default::default()
+    });
+    launch_with_links(&mut b);
+    assert_eq!(b.windows.len(), 2, "no window is added");
+    let active = &b.tabs[&b.active_tab_id(&saved, None).unwrap()];
+    assert_eq!(active.adopt_id.as_deref(), Some("bay-tab:link"));
+    assert_eq!(b.view_tab_ids(&saved, None).len(), 3);
+    assert_eq!(b.ui.focused_window_id.as_ref(), Some(&saved));
+}
+
+#[test]
+fn a_link_that_starts_bay_opens_a_window_without_one_to_use_or_when_asked() {
+    let mut other_profile = browser();
+    let work = other_profile.create_space("Work", None, None, None, None);
+    other_profile.create_window(CreateWindow {
+        space_id: Some(work),
+        ..Default::default()
+    });
+    let mut asked = browser();
+    asked.create_window(CreateWindow::default());
+    asked.settings.set(
+        "externalLinkDefault",
+        serde_json::json!({"kind": "newWindow"}),
+    );
+    for mut b in [other_profile, asked] {
+        launch_with_links(&mut b);
+        assert_eq!(b.windows.len(), 2);
+    }
+}
+
 #[test]
 fn external_private_launch_retains_offer_in_a_private_window() {
     let mut b = browser();

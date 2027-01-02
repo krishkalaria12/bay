@@ -1,7 +1,8 @@
 //! Store changes for pages Chrome already owns. No navigation is replayed here.
 use bay_state::{
     Browser, JsNumber,
-    store::{CreateWindow, DEFAULT_SPACE_ID, NewTab},
+    model::BrowserWindow,
+    store::{CreateWindow, DEFAULT_SPACE_ID, LinkDestination, NewTab, normalize_link_destination},
 };
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -27,6 +28,33 @@ fn is_new_tab_page(url: &str) -> bool {
         matches!(scheme, "chrome" | "bay")
             && matches!(rest.trim_end_matches('/'), "newtab" | "new-tab-page")
     })
+}
+
+/// The frontmost of Bay's main windows on the engine profile that `wanted` accepts.
+fn main_window(
+    b: &Browser,
+    profile: &str,
+    wanted: impl Fn(&BrowserWindow) -> bool,
+) -> Option<String> {
+    b.ui.focus_order
+        .iter()
+        .find(|id| {
+            b.windows.get(*id).is_some_and(|w| {
+                !w.incognito
+                    && !w.is_small()
+                    && b.engine_profile_ref(&w.space_id) == profile
+                    && wanted(w)
+            })
+        })
+        .cloned()
+}
+
+/// Whether Settings sends links from other apps to a window of their own.
+fn links_open_windows(b: &Browser) -> bool {
+    b.settings
+        .value("externalLinkDefault")
+        .and_then(normalize_link_destination)
+        == Some(LinkDestination::NewWindow)
 }
 
 /// Accepts the token into the exact source context, or a new matching window. False: the page isn't wanted.
@@ -124,17 +152,27 @@ pub fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
     if blank && offer.launch && !offer.private {
         // HoldShow still names this released page as the source of every sibling. Reuse a
         // matching Bay window once. Without one, the first sibling opens the destination.
-        if let Some(id) = b.ui.focus_order.iter().find(|id| {
-            b.windows.get(*id).is_some_and(|w| {
-                !w.incognito
-                    && !w.is_small()
-                    && w.first_offer.is_none()
-                    && b.engine_profile_ref(&w.space_id) == offer.profile
-            })
-        }) {
-            b.windows[id].first_offer = Some(offer.id.into());
+        if let Some(id) = main_window(b, offer.profile, |w| w.first_offer.is_none()) {
+            b.windows[&id].first_offer = Some(offer.id.into());
         }
         return false;
+    }
+    // A link that starts Bay opens as a tab in the window Bay brought back. In a window of its own, it would be saved
+    // and come back beside one more at each launch.
+    if offer.launch
+        && offer.disposition == "window"
+        && !offer.private
+        && !links_open_windows(b)
+        && let Some(id) = main_window(b, offer.profile, |_| true)
+    {
+        let tab = NewTab {
+            url: Some(offer.url.into()),
+            adopt_id: Some(offer.id.into()),
+            ..Default::default()
+        };
+        let accepted = b.new_tab(&id, tab).is_some();
+        b.set_focused_window(&id);
+        return accepted;
     }
     let id = b.create_window(CreateWindow {
         space_id: space,
