@@ -1185,7 +1185,7 @@ impl Render for BrowserWindow {
                 .library
                 .follow(current_library, tabs_width, now, cx.reduce_motion());
         if library.moving {
-            window.request_animation_frame();
+            window.request_steady_animation_frame();
         }
         let sidebar_width = library.width;
         let dock = self.motion.sidebar_dock.get_or_insert_with(|| {
@@ -1195,7 +1195,7 @@ impl Render for BrowserWindow {
         let dock_progress = dock.value(now) as f32;
         let dock_mounted = sidebar_open || dock.moving(now);
         if dock.moving(now) {
-            window.request_animation_frame();
+            window.request_steady_animation_frame();
         }
         // Docked while it's slid out over the page: the same sidebar goes to its place.
         let settling = self.motion.sidebar_settling.follow(
@@ -1332,7 +1332,7 @@ impl Render for BrowserWindow {
             })
         });
         if self.motion.sidebar_peek.moving(now) {
-            window.request_animation_frame();
+            window.request_steady_animation_frame();
         } else if !self.peek_target {
             self.peek_out = false;
         }

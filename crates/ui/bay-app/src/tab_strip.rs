@@ -25,7 +25,8 @@ use gpui::{
 
 use crate::app::update_store;
 use crate::sidebar::rows::{
-    roomy_title, sound_button, sound_mark, spoken_name, unread_badge, unread_of,
+    own_press, press_tab, roomy_title, sound_button, sound_mark, spoken_name, unread_badge,
+    unread_of,
 };
 use crate::sidebar::tab_title;
 use crate::window::{BrowserWindow, layout};
@@ -650,7 +651,7 @@ fn tab_button(
     roles: &Roles,
 ) -> Stateful<Div> {
     let (hover, pressed) = (ink(roles.control), ink(roles.control_pressed));
-    div()
+    own_press(div())
         .id(id)
         .size(px(CLOSE))
         .flex_none()
@@ -859,6 +860,10 @@ fn tab_chip(
             )
     }))
     .when(keyboard, |c| c.child(item_cursor(r)))
+    .on_mouse_down(MouseButton::Left, {
+        let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
+        move |event, window, cx| press_tab(&shell, &tab, event, window, cx)
+    })
     .on_click(move |event, _, cx| {
         if !drag::suppress_click(&w) {
             crate::sidebar::rows::click_tab(&activate, &w, &t1, event.modifiers(), cx);
@@ -976,6 +981,10 @@ fn pinned_cell(
         .children(unread.map(|unread| unread_badge(unread, false, r)))
         .when(keyboard, |d| d.child(cursor(radius, r).inset(px(INSET))))
         .map(|row| strip_hover(row, tab_id, cx))
+        .on_mouse_down(MouseButton::Left, {
+            let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
+            move |event, window, cx| press_tab(&shell, &tab, event, window, cx)
+        })
         .on_click(move |event, _, cx| {
             if !drag::suppress_click(&w) {
                 crate::sidebar::rows::click_tab(&shell, &w, &t, event.modifiers(), cx);
@@ -1120,6 +1129,10 @@ fn split_chip(
                             cx.stop_propagation();
                             crate::sidebar::menus::tab_menu(&shell, &w, &t, cx);
                         }
+                    })
+                    .on_mouse_down(MouseButton::Left, {
+                        let (shell, t) = (shell.clone(), t.clone());
+                        move |event, window, cx| press_tab(&shell, &t, event, window, cx)
                     })
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();

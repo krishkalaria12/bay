@@ -20,7 +20,12 @@ static NSRect Away(NSRect r) {
 }
 
 static NSInteger BackgroundLevel(void) {
+#ifdef BAY_FILMING
+  // Nothing may cover the sliver, or macOS stops showing the window's frames.
+  return NSFloatingWindowLevel;
+#else
   return CGWindowLevelForKey(kCGDesktopWindowLevelKey) - 1;
+#endif
 }
 
 static NSWindowCollectionBehavior BackgroundBehavior(NSWindowCollectionBehavior behavior) {

@@ -17,6 +17,22 @@ input latency and frame timing, and Bay's image atlas and text changes.
 On macOS, upstream's switch from CAMetalDisplayLink to CADisplayLink (#67486) and the display-link rebuild on show
 (#67878) are reverted: Bay presents its frames from CAMetalDisplayLink's drawables.
 
+On macOS a window draws as input arrives instead of at its display link's next frame: trackpad scrolls, keys, mouse
+buttons, wheel ticks and pointer moves, at most once a refresh. What a key or click animates then follows the display's
+refreshes, and the window goes back to the display link once it has been quiet for a quarter of a second. Until then it
+has a third drawable, so that a frame needn't wait for the display to let go of one. `BAY_GPUI_GESTURE_PRESENT=scroll`
+leaves drawing on input to trackpad scrolls and `=0` turns it off. `BAY_GPUI_LATENCY_LOG=<file>` logs how long each input
+took to reach the screen, and `scripts/gpui/bench-frames.mjs` measures it from the window server's own frames.
+
+Native views move in the same refresh as what GPUI draws around them. They move with a Core Animation commit, and a
+display link's frame shows a refresh after one, so there they wait for the link's next update; a frame drawn on input is
+presented in the transaction that moves them. Frames that move one, and those of a large motion
+(`Window::request_steady_animation_frame`), start right after a refresh, which leaves the GPU time to finish before the
+views move.
+
+On a display with one refresh rate, fast input no longer keeps presenting frames that haven't changed; macOS is
+the only platform that reports it.
+
 Fixes to upstream's own code, each its own commit with a test, that upstream could take: a foreground journal records
 again once it's enabled again, Tab reaches past a handle that is in the tab order twice, a key held down is one keyboard
 click, pasting rich text moves on from a format with no text in it, and a window that went idle without parking its

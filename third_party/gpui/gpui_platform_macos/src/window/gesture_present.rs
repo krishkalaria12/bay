@@ -1,10 +1,16 @@
-//! During trackpad scroll gestures, prepare at most one Metal drawable
-//! off the main thread. Draw the latest input when it arrives, then submit
-//! it to the GPU without waiting for the command buffer. Unphased wheel events
-//! stay on the display link, as do all events with ARDIA_GPUI_GESTURE_PRESENT=0.
+//! During trackpad scroll gestures, and after a key, a mouse button, a wheel
+//! tick or a pointer move, prepare at most one Metal drawable off the main
+//! thread. Draw the latest input when it arrives, then submit it to the GPU
+//! without waiting for the command buffer. BAY_GPUI_GESTURE_PRESENT=0 keeps
+//! every event on the display link, and =scroll all but the scroll gestures.
 
-use super::{FrameSource, MacWindowState, frame_drawable, native_views};
-use crate::{GesturePhase, GestureTransition, MetalFrames};
+use super::{
+    FrameSource, MacWindowState, display_id_for_screen, frame_drawable, get_window_state,
+    native_views,
+};
+use crate::{
+    GesturePhase, GestureTransition, InputKind, MetalFrames, display_link::host_time_seconds,
+};
 use gpui::{FrameRequestSource, PlatformFrameSignal, RequestFrameOptions};
 use objc2::{
     Message, msg_send,
@@ -14,19 +20,77 @@ use objc2::{
 use objc2_quartz_core::CAMetalLayer;
 use objc2_app_kit::{NSEventPhase, NSEventType};
 use parking_lot::Mutex;
-use std::rc::Rc;
+use std::{ffi::c_void, rc::Rc};
 
-pub(super) fn gesture_phase(native_event: *mut AnyObject) -> Option<GesturePhase> {
+/// What an event does to the frame source, given the kind `logged_kind` found for it.
+fn gesture_phase(native_event: *mut AnyObject, logged: Option<InputKind>) -> Option<GesturePhase> {
     let event_type: NSEventType = unsafe { msg_send![native_event, type] };
-    let momentum = match event_type {
-        NSEventType::ScrollWheel => {
-            let momentum: NSEventPhase = unsafe { msg_send![native_event, momentumPhase] };
-            momentum
-        }
-        _ => return None,
-    };
+    if event_type != NSEventType::ScrollWheel {
+        return logged.map(|_| GesturePhase::Input);
+    }
+    let momentum: NSEventPhase = unsafe { msg_send![native_event, momentumPhase] };
     let phase: NSEventPhase = unsafe { msg_send![native_event, phase] };
-    Some(GesturePhase::from_bits(phase.0 as u64, momentum.0 as u64))
+    Some(
+        match GesturePhase::from_bits(phase.0 as u64, momentum.0 as u64) {
+            GesturePhase::Unphased => GesturePhase::Input,
+            phase => phase,
+        },
+    )
+}
+
+/// An event around its dispatch.
+pub(super) struct Dispatch {
+    phase: Option<GesturePhase>,
+    /// What the latency log calls it, when it happened and when it arrived.
+    logged: Option<(InputKind, f64, f64)>,
+}
+
+impl Dispatch {
+    pub(super) fn begin(state: &MacWindowState, native_event: *mut AnyObject) -> Self {
+        let kind = logged_kind(native_event);
+        let phase = gesture_phase(native_event, kind);
+        let logged = kind.map(|kind| {
+            let timestamp: f64 = unsafe { msg_send![native_event, timestamp] };
+            (kind, timestamp, host_time_seconds())
+        });
+        if phase.is_some()
+            && let Some(metal_frames) = metal_frames(state)
+        {
+            metal_frames.begin_gesture_dispatch();
+        }
+        Self { phase, logged }
+    }
+
+    /// Draws what the event changed, unless the display link will.
+    pub(super) fn finish(self, window_state: &Rc<Mutex<MacWindowState>>) {
+        if let Some((kind, timestamp, received)) = self.logged
+            && let Some(metal_frames) = metal_frames(&window_state.lock())
+        {
+            metal_frames.record_logged_input(kind, timestamp, received);
+        }
+        if let Some(phase) = self.phase {
+            after_dispatch(window_state, phase);
+        }
+    }
+}
+
+/// The kind of an event that `record_latency_input` leaves out.
+fn logged_kind(native_event: *mut AnyObject) -> Option<InputKind> {
+    let event_type: NSEventType = unsafe { msg_send![native_event, type] };
+    match event_type {
+        NSEventType::KeyDown => Some(InputKind::Key),
+        NSEventType::LeftMouseDown
+        | NSEventType::LeftMouseUp
+        | NSEventType::RightMouseDown
+        | NSEventType::RightMouseUp
+        | NSEventType::OtherMouseDown
+        | NSEventType::OtherMouseUp => Some(InputKind::Click),
+        NSEventType::MouseMoved
+        | NSEventType::LeftMouseDragged
+        | NSEventType::RightMouseDragged
+        | NSEventType::OtherMouseDragged => Some(InputKind::Hover),
+        _ => None,
+    }
 }
 
 fn metal_frames(state: &MacWindowState) -> Option<Rc<MetalFrames>> {
@@ -36,23 +100,41 @@ fn metal_frames(state: &MacWindowState) -> Option<Rc<MetalFrames>> {
     }
 }
 
-pub(super) fn before_dispatch(state: &MacWindowState) {
-    if let Some(metal_frames) = metal_frames(state) {
-        metal_frames.begin_gesture_dispatch();
-    }
-}
-
-pub(super) fn after_dispatch(window_state: &Rc<Mutex<MacWindowState>>, phase: GesturePhase) {
+fn after_dispatch(window_state: &Rc<Mutex<MacWindowState>>, phase: GesturePhase) {
     let Some(metal_frames) = metal_frames(&window_state.lock()) else {
         return;
     };
     if metal_frames.gesture_after_event(phase) == GestureTransition::Enter {
         let mut lock = window_state.lock();
         let refresh_interval = refresh_interval(&lock);
+        metal_frames.enter_gesture_mode(&mut lock.renderer, refresh_interval);
+    }
+    if phase == GesturePhase::Moving && metal_frames.is_in_gesture_mode() {
+        let lock = window_state.lock();
         let windowed = !lock.is_fullscreen() && lock.simple_fullscreen_state.is_none();
-        metal_frames.enter_gesture_mode(&mut lock.renderer, refresh_interval, windowed);
+        if windowed && let Some(layer) = lock.renderer.layer() {
+            metal_frames.skip_display_sync(layer);
+        }
+    }
+    if phase == GesturePhase::Input && metal_frames.is_in_gesture_mode() {
+        let lock = window_state.lock();
+        let screen: *mut AnyObject = unsafe { msg_send![lock.native_window, screen] };
+        if let Some(display_id) = display_id_for_screen(screen) {
+            let view = lock.native_view.as_ptr() as *mut c_void;
+            metal_frames.start_refresh_clock(display_id, view, refreshed);
+        }
     }
     present_if_due(window_state, &metal_frames);
+}
+
+/// The display refreshed: draws the next frame of what an input animates.
+extern "C" fn refreshed(view: *mut c_void) {
+    let window_state = unsafe { get_window_state(&*(view as *mut AnyObject)) };
+    let Some(metal_frames) = metal_frames(&window_state.lock()) else {
+        return;
+    };
+    metal_frames.refreshed();
+    present_if_due(&window_state, &metal_frames);
 }
 
 fn present_if_due(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &Rc<MetalFrames>) {
@@ -158,6 +240,7 @@ fn draw(
     };
     drop(lock);
     metal_frames.end_gesture_frame(used_drawable);
+    leave_if_over(window_state, metal_frames);
     native_views::check_pointer_after_frame(window_state);
 }
 
@@ -185,11 +268,18 @@ fn tick(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     };
     metal_frames.gesture_tick_fired();
-    if metal_frames.gesture_tick() == GestureTransition::Exit {
+    if !leave_if_over(window_state, &metal_frames) {
+        present_if_due(window_state, &metal_frames);
+    }
+}
+
+/// Goes back to the display link once the input or gesture needs no more.
+fn leave_if_over(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) -> bool {
+    let over = metal_frames.gesture_tick() == GestureTransition::Exit;
+    if over {
         let mut lock = window_state.lock();
         metal_frames.exit_gesture_mode(&mut lock.renderer);
         lock.start_display_link(window_state);
-        return;
     }
-    present_if_due(window_state, &metal_frames);
+    over
 }

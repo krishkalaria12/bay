@@ -76,7 +76,7 @@ use objc2::{
     msg_send,
     runtime::{AnyObject, ProtocolObject},
 };
-use objc2_quartz_core::{CAMetalDisplayLinkUpdate, CAMetalDrawable};
+use objc2_quartz_core::{CAMetalDisplayLinkUpdate, CAMetalDrawable, CAMetalLayer};
 use gpui_scheduler::Instant;
 use std::{
     cell::{Cell, RefCell},
@@ -323,11 +323,13 @@ pub struct MetalFrames {
     source: RefCell<Option<MetalFrameSource>>,
     /// Whether GPUI asked for a frame since the current update began.
     woken: Cell<bool>,
+    /// Whether GPUI asked for a frame since the current input was dispatched.
+    input_woke: Cell<bool>,
     latency_log: RefCell<Option<InputLatencyLog>>,
     gesture: Option<GestureFrames>,
 }
 
-const GESTURE_PRESENT_ENV: &str = "ARDIA_GPUI_GESTURE_PRESENT";
+const GESTURE_PRESENT_ENV: &str = "BAY_GPUI_GESTURE_PRESENT";
 const FALLBACK_REFRESH_INTERVAL: f64 = 1.0 / 60.0;
 // Resume display-link rendering before a slow pool request can stall the gesture.
 const DRAWABLE_REQUEST_TIMEOUT: f64 = 0.04;
@@ -335,6 +337,8 @@ const DRAWABLE_REQUEST_TIMEOUT: f64 = 0.04;
 /// Frame requests during trackpad scroll gestures. See [`GesturePresenter`].
 #[derive(Default)]
 struct GestureFrames {
+    /// Leaves single inputs on the display link.
+    scroll_only: bool,
     presenter: RefCell<GesturePresenter>,
     /// Whether GPUI asked for a frame since the last gesture draw.
     wanted: Cell<bool>,
@@ -343,7 +347,10 @@ struct GestureFrames {
     acquiring: Cell<Option<f64>>,
     old_timeout: Cell<Option<bool>>,
     old_display_sync: Cell<Option<bool>>,
+    old_drawable_count: Cell<Option<usize>>,
     refresh_interval: Cell<f64>,
+    /// Reports the display's refreshes while a single input's frames follow them.
+    refresh_clock: RefCell<Option<WindowFrameSource>>,
     frame_started: Cell<f64>,
     /// When the current frame committed, for its presented handler.
     frame_committed: RefCell<Arc<AtomicU64>>,
@@ -390,7 +397,11 @@ impl GestureFrames {
 }
 
 fn gesture_frames(value: Option<&str>) -> Option<GestureFrames> {
-    (value.map(str::trim) != Some("0")).then(GestureFrames::default)
+    let value = value.map(str::trim);
+    (value != Some("0")).then(|| GestureFrames {
+        scroll_only: value == Some("scroll"),
+        ..Default::default()
+    })
 }
 
 impl MetalFrames {
@@ -415,6 +426,7 @@ impl MetalFrames {
     /// Require the first event to dirty the window. During a gesture, keep
     /// any frame still owed from a previous event.
     pub fn begin_gesture_dispatch(&self) {
+        self.input_woke.set(false);
         if let Some(gesture) = &self.gesture
             && !self.is_in_gesture_mode()
         {
@@ -431,6 +443,9 @@ impl MetalFrames {
         {
             return GestureTransition::Stay;
         }
+        if phase == GesturePhase::Input && gesture.scroll_only {
+            return GestureTransition::Stay;
+        }
         gesture
             .presenter
             .borrow_mut()
@@ -442,7 +457,6 @@ impl MetalFrames {
         &self,
         renderer: &mut crate::renderer::Renderer,
         refresh_interval: f64,
-        windowed: bool,
     ) {
         self.replace(None);
         // The gesture supplies drawables too. Keep normal asynchronous
@@ -454,12 +468,13 @@ impl MetalFrames {
                     .old_timeout
                     .set(Some(layer.allowsNextDrawableTimeout()));
                 layer.setAllowsNextDrawableTimeout(true);
-                // The presenter already paces windowed gestures. Waiting for
-                // another vsync in Metal queues input behind older frames.
-                // Keep sync for fullscreen layers that may scan out directly.
-                if windowed {
-                    gesture.old_display_sync.set(Some(layer.displaySyncEnabled()));
-                    layer.setDisplaySyncEnabled(false);
+                // With two, a frame waits for the display to let go of one and
+                // starts half a refresh late.
+                if self.is_for_single_input() {
+                    gesture
+                        .old_drawable_count
+                        .set(Some(layer.maximumDrawableCount()));
+                    layer.setMaximumDrawableCount(3);
                 }
             }
             let interval = if refresh_interval.is_finite() && refresh_interval > 0.0 {
@@ -471,12 +486,93 @@ impl MetalFrames {
         }
     }
 
+    /// Has `callback(view)` run at every refresh of `display_id` until gesture
+    /// mode ends, unless it already does.
+    pub fn start_refresh_clock(
+        &self,
+        display_id: CGDirectDisplayID,
+        view: *mut c_void,
+        callback: extern "C" fn(*mut c_void),
+    ) {
+        if let Some(gesture) = &self.gesture {
+            let mut clock = gesture.refresh_clock.borrow_mut();
+            let clock = clock.get_or_insert_with(|| WindowFrameSource::new(view, callback));
+            if !clock.is_running() {
+                clock.start(display_id).log_err();
+            }
+        }
+    }
+
+    /// Releases the refresh clock, whose callback uses the window's view.
+    pub fn close_refresh_clock(&self) {
+        if let Some(gesture) = &self.gesture {
+            gesture.refresh_clock.take();
+        }
+    }
+
+    /// Keeps the frames of a large motion evenly spaced while it runs.
+    pub fn prefer_steady_frames(&self) {
+        if let Some(gesture) = &self.gesture {
+            gesture
+                .presenter
+                .borrow_mut()
+                .prefer_steady_frames(host_time_seconds());
+        }
+    }
+
+    /// Whether gesture mode draws for a single input rather than a gesture.
+    pub fn is_for_single_input(&self) -> bool {
+        self.gesture
+            .as_ref()
+            .is_some_and(|gesture| gesture.presenter.borrow().is_for_single_input())
+    }
+
+    /// Shows a windowed gesture's frames without waiting for a refresh. The
+    /// presenter already paces them, and another wait in Metal queues input
+    /// behind older frames. Full screen keeps the wait, as its layer may scan
+    /// out directly. So do single inputs: the display stays uneven for a while
+    /// after frames like these, which shows in what a click or a key animates.
+    pub fn skip_display_sync(&self, layer: &CAMetalLayer) {
+        if let Some(gesture) = &self.gesture
+            && gesture.old_display_sync.get().is_none()
+        {
+            gesture.old_display_sync.set(Some(layer.displaySyncEnabled()));
+            layer.setDisplaySyncEnabled(false);
+        }
+    }
+
+    /// Whether a large motion runs.
+    pub fn prefers_steady_frames(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|gesture| {
+            gesture
+                .presenter
+                .borrow()
+                .prefers_steady_frames(host_time_seconds())
+        })
+    }
+
+    /// Records that the display refreshed.
+    pub fn refreshed(&self) {
+        if let Some(gesture) = &self.gesture {
+            gesture
+                .presenter
+                .borrow_mut()
+                .refreshed(host_time_seconds());
+        }
+    }
+
     /// Returns the layer to the window before the display link restarts.
     pub fn exit_gesture_mode(&self, renderer: &mut crate::renderer::Renderer) {
         if let Some(gesture) = &self.gesture {
             gesture.presenter.borrow_mut().abandon();
+            if let Some(clock) = &mut *gesture.refresh_clock.borrow_mut() {
+                clock.stop();
+            }
             if let (Some(layer), Some(timeout)) = (renderer.layer(), gesture.old_timeout.take()) {
                 layer.setAllowsNextDrawableTimeout(timeout);
+                if let Some(count) = gesture.old_drawable_count.take() {
+                    layer.setMaximumDrawableCount(count);
+                }
                 if let Some(sync) = gesture.old_display_sync.take() {
                     layer.setDisplaySyncEnabled(sync);
                 }
@@ -616,6 +712,22 @@ impl MetalFrames {
         *log = InputLatencyLog::with_sink(log.take(), sink);
     }
 
+    /// Records an input that isn't a scroll or pinch for the latency log file,
+    /// once its dispatch has asked for a frame. Nothing else counts these, so
+    /// they never take a scroll's place in what a window observes.
+    pub fn record_logged_input(&self, kind: InputKind, timestamp: f64, received: f64) {
+        if let Some(log) = &*self.latency_log.borrow()
+            && log.writes_file()
+            && self.input_woke.get()
+        {
+            log.record_input(PendingInput {
+                kind,
+                timestamp,
+                received,
+            });
+        }
+    }
+
     /// Records an input for the latency log, if one is open.
     pub fn record_input(&self, kind: InputKind, timestamp: f64) {
         if let Some(log) = &*self.latency_log.borrow() {
@@ -637,6 +749,7 @@ impl MetalFrames {
 
     pub fn wake(&self) {
         self.woken.set(true);
+        self.input_woke.set(true);
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(true);
         }
@@ -704,7 +817,7 @@ impl MetalFrames {
     }
 }
 
-fn host_time_seconds() -> f64 {
+pub fn host_time_seconds() -> f64 {
     objc2_foundation::NSProcessInfo::processInfo().systemUptime()
 }
 

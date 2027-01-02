@@ -129,7 +129,7 @@ fn checks_bar(
         }
         d.with_animation(
             "live-checks-pulse",
-            gpui::Animation::new(PULSE).repeat(),
+            gpui::Animation::new(PULSE).repeat().with_max_fps(30.),
             |d, t| {
                 let leg = if t < 0.5 { t * 2. } else { 2. - t * 2. };
                 let eased = if leg < 0.5 {

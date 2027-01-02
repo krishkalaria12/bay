@@ -9,7 +9,7 @@ use objc2_quartz_core::{
 };
 use std::sync::OnceLock;
 
-const FRAME_LATENCY_ENV: &str = "ARDIA_GPUI_FRAME_LATENCY";
+const FRAME_LATENCY_ENV: &str = "BAY_GPUI_FRAME_LATENCY";
 const DEFAULT_FRAME_LATENCY: f32 = 2.0;
 
 struct MetalDisplayLinkDelegateIvars {
@@ -47,7 +47,7 @@ impl MetalDisplayLinkDelegate {
 
 /// How many refreshes ahead each frame targets, read once per process.
 ///
-/// Two frames by default, as upstream; `ARDIA_GPUI_FRAME_LATENCY` overrides it within the
+/// Two frames by default, as upstream; `BAY_GPUI_FRAME_LATENCY` overrides it within the
 /// one to three frames `CAMetalDisplayLink` accepts.
 pub fn preferred_frame_latency() -> f32 {
     static LATENCY: OnceLock<f32> = OnceLock::new();

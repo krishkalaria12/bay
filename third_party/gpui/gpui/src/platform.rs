@@ -1094,6 +1094,12 @@ pub enum InputLatencyKind {
     Momentum,
     /// A trackpad pinch.
     Magnify,
+    /// A key pressed down.
+    Key,
+    /// A mouse button pressed or released.
+    Click,
+    /// The pointer moving, with a button held or not.
+    Hover,
 }
 
 /// How long one input took to reach the display: from the input event to the
@@ -1487,6 +1493,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     fn draw(&self, scene: &Scene);
     fn schedule_frame(&self) {}
+    /// A large motion runs for the next moment: keep its frames evenly spaced
+    /// over showing them, or what an input changes, as soon as possible.
+    fn prefer_steady_frames(&self) {}
+    /// Whether the window's display refreshes at one rate only, so presenting
+    /// an unchanged scene can't keep it from slowing down.
+    fn has_fixed_refresh_rate(&self) -> bool {
+        false
+    }
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
     fn is_subpixel_rendering_supported(&self) -> bool;
 

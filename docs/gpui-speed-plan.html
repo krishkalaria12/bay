@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bay · GPUI speed plan</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --page: #ffffff;
+        --ink: #211e33;
+        --sub: #615e74;
+        --rule: #dedde7;
+        --soft: #f4f3fa;
+        --link: #5940bb;
+        --wait: #d9d6e8;
+        --ahead: #bdb3ee;
+        --saved: #12635f;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --page: #17151f;
+          --ink: #f3f1fc;
+          --sub: #bebace;
+          --rule: #423f52;
+          --soft: #24222f;
+          --link: #c5b5ff;
+          --wait: #423f55;
+          --ahead: #6a5bb0;
+          --saved: #83dfcb;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font: 16px/1.6 var(--sans);
+        -webkit-text-size-adjust: 100%;
+      }
+      main {
+        width: min(100% - 40px, 800px);
+        margin: 0 auto;
+        padding: 64px 0 96px;
+      }
+      h1,
+      h2,
+      h3 {
+        margin: 0;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(32px, 6vw, 46px);
+        letter-spacing: -0.035em;
+      }
+      h2 {
+        font-size: 27px;
+        margin-top: 72px;
+      }
+      h3 {
+        font-size: 17px;
+        letter-spacing: -0.01em;
+        margin-top: 28px;
+      }
+      p,
+      ul,
+      ol {
+        margin: 12px 0 0;
+      }
+      .lead {
+        font-size: 19px;
+        line-height: 1.5;
+        margin-top: 18px;
+      }
+      .quiet {
+        color: var(--sub);
+        font-size: 14.5px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li + li {
+        margin-top: 7px;
+      }
+      li::marker {
+        color: var(--sub);
+      }
+      a {
+        color: var(--link);
+        text-underline-offset: 3px;
+      }
+      a:focus-visible {
+        outline: 3px solid var(--link);
+        outline-offset: 3px;
+        border-radius: 3px;
+      }
+      code {
+        font: 0.88em/1.4 var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .scroll {
+        overflow-x: auto;
+        margin-top: 18px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 15px;
+        line-height: 1.45;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 11px 18px 11px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+      th {
+        font-weight: 600;
+        color: var(--sub);
+        font-size: 14px;
+      }
+      td:last-child,
+      th:last-child {
+        padding-right: 0;
+      }
+      tbody th {
+        color: var(--ink);
+        font-size: 15px;
+      }
+      .n {
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .order table {
+        min-width: 600px;
+      }
+
+      /* One click against the screen's refreshes: 4 refreshes (66.7 ms) wide. */
+      figure {
+        margin: 32px 0 0;
+      }
+      figcaption {
+        margin-top: 14px;
+      }
+      .lane + .lane {
+        margin-top: 24px;
+      }
+      .lane p {
+        margin: 0 0 8px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2px 16px;
+      }
+      .time {
+        font-variant-numeric: tabular-nums;
+      }
+      .bar {
+        position: relative;
+        height: 50px;
+        background:
+          linear-gradient(var(--sub), var(--sub)) 20% 0 / 1px 100% no-repeat,
+          linear-gradient(var(--sub), var(--sub)) 45% 0 / 1px 100% no-repeat,
+          linear-gradient(var(--sub), var(--sub)) 70% 0 / 1px 100% no-repeat,
+          var(--soft);
+        border-radius: 6px;
+      }
+      .bar i {
+        position: absolute;
+        top: 12px;
+        height: 26px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        font-style: normal;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .wait {
+        background: var(--wait);
+        border-radius: 5px 0 0 5px;
+      }
+      .ahead {
+        background: var(--ahead);
+        border-left: 5px solid var(--link);
+        border-radius: 0 5px 5px 0;
+      }
+      .key {
+        margin-bottom: 8px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 20px;
+      }
+      .key span {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .key i {
+        width: 14px;
+        height: 14px;
+        border-radius: 3px;
+      }
+      .key .draw {
+        width: 5px;
+        background: var(--link);
+      }
+      .key .line {
+        width: 1px;
+        background: var(--sub);
+      }
+
+      .step {
+        border-top: 1px solid var(--rule);
+        margin-top: 56px;
+        padding-top: 30px;
+      }
+      .step h2 {
+        margin-top: 0;
+      }
+      .done {
+        background: var(--soft);
+        border-radius: 10px;
+        padding: 16px 20px 18px;
+        margin-top: 26px;
+      }
+      .done h3 {
+        margin-top: 0;
+      }
+      .done ul {
+        margin-top: 8px;
+      }
+      @media (max-width: 560px) {
+        main {
+          padding-top: 40px;
+        }
+        h2 {
+          font-size: 24px;
+          margin-top: 56px;
+        }
+        .bar i {
+          font-size: 11.5px;
+        }
+      }
+      @media print {
+        main {
+          width: auto;
+          padding: 0;
+        }
+        .done,
+        figure,
+        tr {
+          break-inside: avoid;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Make Bay respond two refreshes sooner</h1>
+      <p class="lead">
+        Bay drew a frame in about 1 ms, then took tens of milliseconds to show it. Steps 0 to 4 cut that wait and are built. Step 5, the drawing itself, waits
+        for a reason to start.
+      </p>
+      <p class="quiet">2 January 2027 · steps 0 to 4 built and measured on a Mac · step 5 not started</p>
+
+      <figure>
+        <div class="lane">
+          <p><strong>Click on a tab before</strong><span class="time">64 ms at 60 Hz</span></p>
+          <div
+            class="bar"
+            role="img"
+            aria-label="Before, a click waited 14 milliseconds for the next refresh, was drawn there, and appeared three refreshes later."
+          >
+            <i class="wait" style="left: 0; width: 20%">waits</i>
+            <i class="ahead" style="left: 20%; width: 75%">three refreshes ahead</i>
+          </div>
+        </div>
+        <div class="lane">
+          <p><strong>Click on a tab after step 1</strong><span class="time">33 ms at 60 Hz</span></p>
+          <div class="bar" role="img" aria-label="After step 1 a click is drawn at once and appears about two refreshes later.">
+            <i class="ahead" style="left: 0; width: 50%; border-radius: 5px">drawn at once</i>
+          </div>
+        </div>
+        <figcaption class="quiet">
+          <span class="key">
+            <span><i class="line"></i>screen refresh</span>
+            <span><i class="draw"></i>Bay draws</span>
+            <span><i style="background: var(--ahead)"></i>frame on its way to the screen</span>
+          </span>
+          Medians from a hidden release build on an M5 Mac’s 60 Hz screen, from the click reaching Bay to macOS reporting the frame as shown.
+        </figcaption>
+      </figure>
+
+      <h2>The order</h2>
+      <div class="scroll order">
+        <table>
+          <thead>
+            <tr>
+              <th>Step</th>
+              <th>What you’d notice</th>
+              <th>Where</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th><a href="#s0">0. Measure on screen</a></th>
+              <td>Nothing; it gives every later step a before and after</td>
+              <td>GPUI patch, scripts</td>
+              <td>Built</td>
+            </tr>
+            <tr>
+              <th><a href="#s1">1. Draw on input</a></th>
+              <td>Typing, clicks and mouse wheels feel tighter</td>
+              <td>GPUI patch, Mac</td>
+              <td>Built, Mac</td>
+            </tr>
+            <tr>
+              <th><a href="#s2">2. Stop re-sending unchanged frames</a></th>
+              <td>Less battery used while you type and hover</td>
+              <td>GPUI patch</td>
+              <td>Built, Mac</td>
+            </tr>
+            <tr>
+              <th><a href="#s3">3. Wake sleeping tabs on press</a></th>
+              <td>A sleeping tab starts loading sooner</td>
+              <td>Bay</td>
+              <td>Built</td>
+            </tr>
+            <tr>
+              <th><a href="#s4">4. Calm the looping pulse</a></th>
+              <td>Less work while a live folder’s card is open</td>
+              <td>Bay</td>
+              <td>Built</td>
+            </tr>
+            <tr>
+              <th><a href="#s5">5. Redraw only what changed</a></th>
+              <td>Smoother on slow PCs, less battery elsewhere</td>
+              <td>Bay and GPUI patch</td>
+              <td>Not started</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Step 5 only goes ahead if slow frames show up on a weaker machine, or hovering uses noticeable battery.</p>
+
+      <h2>Results</h2>
+      <p>
+        Time from Bay receiving an input to the first new picture, read from the window server’s own frames: the median, then the time 90% beat. A fixed 60 Hz
+        screen, 4 tabs, 40 inputs each. <code>scripts/gpui/bench-frames.mjs --both</code> repeats it.
+      </p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Before</th>
+              <th>After</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Hover a row</th>
+              <td class="n">60.4 / 70.4 ms</td>
+              <td class="n">23.5 / 29.8 ms</td>
+            </tr>
+            <tr>
+              <th>Arrow keys in the command bar</th>
+              <td class="n">50.6 / 57.8 ms</td>
+              <td class="n">20.2 / 24.9 ms</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>How pages move with the window around them. Before this work, the page ran one frame ahead for the whole of a sidebar slide.</p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Motion</th>
+              <th>Steps</th>
+              <th>Late</th>
+              <th>Page and window apart</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>20 sidebar slides, each 40 ms after a pointer move</th>
+              <td class="n">139</td>
+              <td class="n">0</td>
+              <td class="n">0</td>
+            </tr>
+            <tr>
+              <th>Dragging a split’s divider</th>
+              <td class="n">111</td>
+              <td class="n">0</td>
+              <td class="n">1</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><strong>CPU is unchanged</strong>: about 0.9 s for 4.4 s of fast hovering either way, and the same when idle.</li>
+        <li><strong>Unchanged frames are gone</strong>: after fast hovering, 53 of 146 frames used to repeat the last one. Now none do.</li>
+        <li>
+          <strong>Aiming one refresh ahead did nothing.</strong> <code>BAY_GPUI_FRAME_LATENCY=1</code> gave the same times, so it couldn’t replace step 1.
+        </li>
+        <li>
+          <strong>Sleeping tabs</strong> ask for their page about 25 ms after the press, while the button is still down, and load once. Closing one never loads
+          it, and neither does a press with a modifier key held. Checked in the sidebar and the tab strip.
+        </li>
+      </ul>
+      <h3>How long drawing takes</h3>
+      <p>
+        Time for Bay to rebuild the whole window once, in a hidden release build on an M5 Mac. The first figure is the median; 95% of frames were faster than
+        the second.
+      </p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>12 tabs</th>
+              <th>60 tabs</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Hover another row</th>
+              <td class="n">0.8 / 2.0 ms</td>
+              <td class="n">1.3 / 2.2 ms</td>
+            </tr>
+            <tr>
+              <th>Switch tab</th>
+              <td class="n">0.8 / 1.2 ms</td>
+              <td class="n">1.2 / 1.5 ms</td>
+            </tr>
+            <tr>
+              <th>Type in the command bar</th>
+              <td class="n">0.7 / 0.9 ms</td>
+              <td class="n">0.9 / 1.2 ms</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>What made the slides uneven</h3>
+      <ul>
+        <li>
+          <strong>Skipping Metal’s display sync.</strong> Frames shown without waiting for a refresh leave the display uneven for about 150 ms, which a slide
+          started by a click falls into. Inputs now keep the sync. Trackpad scrolling still skips it.
+        </li>
+        <li><strong>Handing back to the frame timer.</strong> Its first frames came late, so a motion that an input starts now ends without one.</li>
+        <li>
+          <strong>Two frame buffers.</strong> Each frame waited about 8 ms for the display to let go of one. A third, kept only while Bay draws on input, took
+          that away and made up for the sync. It costs 16 MB, which is free again a few seconds later.
+        </li>
+        <li>
+          <strong>Pages moving ahead of the window.</strong> Page moves reach the screen one refresh before a frame-timer frame, so they now wait for it. A
+          frame drawn on input is shown together with its page moves.
+        </li>
+      </ul>
+      <h2>Known gaps</h2>
+      <ul>
+        <li>
+          <strong>Not tested:</strong> a 120 Hz screen, two screens and full screen. The code takes its pace from whichever screen the window is on, and inputs
+          follow the same display sync in full screen as in a window, so no difference is expected.
+        </li>
+        <li>
+          <strong>Not measured:</strong> GPU time, Windows, Linux and the 4 GB Windows PC that decides step 5. Opening the command bar for the first time took
+          8.8 ms in a single sample.
+        </li>
+      </ul>
+
+      <section class="step" id="s0">
+        <h2>0. Measure on screen</h2>
+        <p>
+          GPUI can already log the time from input to screen, but only for scrolling and pinching. Extend that log to the rest of the input, then take a
+          baseline.
+        </p>
+        <ol>
+          <li>
+            Add key, click, hover and mouse wheel to the kinds in
+            <a href="../third_party/gpui/gpui_platform_macos/src/display_link/input_latency.rs">input_latency.rs</a>. Keep it behind
+            <code>BAY_GPUI_LATENCY_LOG</code>, so nothing changes for users.
+          </li>
+          <li>Also log how long sending a frame takes, its GPU time, and whether the frame had changed.</li>
+          <li>
+            Write one script that hovers rows, types in the command bar, switches tabs, slides the sidebar and turns the wheel, using a hidden copy of Bay with
+            its own data.
+          </li>
+          <li>Run it with the display awake, at 60 Hz and 120 Hz if a 120 Hz screen is available, and on the 4 GB Windows PC.</li>
+          <li>
+            Repeat with <code>BAY_GPUI_FRAME_LATENCY=1</code>, which aims frames one refresh ahead. Bay’s frames are short enough that this may work with no new
+            code.
+          </li>
+          <li>Open the command bar cold several times to find out whether the 8.8 ms is real.</li>
+        </ol>
+        <div class="done">
+          <h3>Done when</h3>
+          <ul>
+            <li>Three runs in a row agree closely enough to show a half-refresh change.</li>
+            <li>The baseline is written into this page.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="step" id="s1">
+        <h2>1. Draw on input</h2>
+        <p>
+          Bay already draws the moment input arrives, but only for trackpad scrolling. Keys, clicks and wheels wait for the next refresh. The trackpad path is
+          the base to build on.
+        </p>
+        <h3>The hard part</h3>
+        <p>
+          Drawing on input means taking the window off the Mac’s frame timer (<code>CAMetalDisplayLink</code>), and starting a new timer costs several
+          refreshes. That is fine after a long scroll. For a single key it could make the fade that follows stutter, so the window should stay off the timer
+          until it has gone quiet.
+        </p>
+        <h3>Work</h3>
+        <ol>
+          <li>
+            In <a href="../third_party/gpui/gpui_platform_macos/src/display_link/gesture_mode.rs">gesture_mode.rs</a>, add a second kind of input beside
+            trackpad gestures: a single event with no beginning or end.
+          </li>
+          <li>
+            In <a href="../third_party/gpui/gpui_platform_macos/src/window/gesture_present.rs">gesture_present.rs</a>, accept key presses, mouse buttons and
+            plain wheel events, and draw when they changed something.
+          </li>
+          <li>Keep the existing limit of one frame per refresh. Extra input in the same refresh joins the next frame.</li>
+          <li>
+            Time the frames of a fade by the display’s own refresh signal. A plain timer drifts across refreshes: it held a frame twice as long 13 times in ten
+            sidebar slides. Go back to the frame timer once the window has been quiet for a quarter of a second.
+          </li>
+          <li>
+            Start each frame of a motion that moves the page (sidebar, Library, a split’s divider) right after a refresh. They need even frames more than early
+            ones. The call is <code>request_steady_animation_frame</code>.
+          </li>
+          <li>Add hover last, since it sends the most events and gains the least.</li>
+          <li>Extend the tests in <code>gesture_mode.rs</code>: one key, a held key, fast typing, a click during a scroll, and a key during an animation.</li>
+        </ol>
+        <h3>Risks</h3>
+        <ul>
+          <li>
+            <strong>Running out of frame buffers.</strong> Bay keeps two to save memory, and a third only while it draws on input. If a buffer is late, the code
+            falls back to the frame timer after 40 ms.
+          </li>
+          <li>
+            <strong>Page and window drifting apart.</strong> Web pages are native views moved together with GPUI’s frame. Check the sidebar slide, split
+            resizing and Peek frame by frame.
+          </li>
+          <li><strong>Full screen.</strong> It uses different sync rules, so test it separately.</li>
+        </ul>
+        <div class="done">
+          <h3>Done when</h3>
+          <ul>
+            <li>Median delay for keys and clicks falls by at least half a refresh, and the slowest 5% is no worse.</li>
+            <li>No more late or dropped frames than the baseline, and idle wake-ups are unchanged.</li>
+            <li><code>BAY_GPUI_GESTURE_PRESENT=0</code> still turns all of it off.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="step" id="s2">
+        <h2>2. Stop re-sending unchanged frames</h2>
+        <p>
+          After a burst of input, GPUI sends a frame every refresh for up to a second, even if nothing changed. This stops a variable-rate screen from slowing
+          down. On a fixed 60 Hz screen it does nothing useful.
+        </p>
+        <ol>
+          <li>On a Mac screen with one fixed rate, skip these extra frames. macOS reports each screen’s fastest and slowest refresh.</li>
+          <li>
+            On a 120 Hz Mac screen, test whether setting the frame timer’s preferred rate holds the speed without sending frames. If it doesn’t, keep today’s
+            behavior there.
+          </li>
+          <li>Leave Windows and Linux as they are until they’ve been measured.</li>
+          <li>
+            In <a href="../third_party/gpui/gpui/src/window.rs">window.rs</a>, change only the part that sends frames. The same signal also lifts the slower
+            frame rate of background windows, and that must keep working.
+          </li>
+        </ol>
+        <div class="done">
+          <h3>Done when</h3>
+          <ul>
+            <li>A fixed-rate screen gets no unchanged frames after typing or hovering.</li>
+            <li>A 120 Hz screen still scrolls at 120 Hz straight after a pause.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="step" id="s3">
+        <h2>3. Wake sleeping tabs on press</h2>
+        <p>
+          Tabs switch when you release the mouse button, so a sleeping tab also waits for the release before it starts to load. Starting on the press gains
+          however long you hold the button, without guessing where the pointer is going.
+        </p>
+        <ol>
+          <li>
+            On a left press on a sidebar row, pinned tile or tab strip tab, wake the page if it’s asleep or was never loaded. Switching still happens on
+            release.
+          </li>
+          <li>Ignore presses on the close, mute and other small buttons inside a tab.</li>
+          <li>If the press turns into a drag, let the page finish waking. The usual sleep rules will put it back to sleep later.</li>
+        </ol>
+        <p>
+          The work is in <a href="../crates/ui/bay-app/src/sidebar/rows.rs">rows.rs</a>, <a href="../crates/ui/bay-app/src/tab_strip.rs">tab_strip.rs</a> and
+          <code>wake_page</code> in <a href="../crates/ui/bay-app/src/app/resources.rs">resources.rs</a>. A tab that was never loaded takes a different path
+          (<code>wake_tab</code>) from one that was put to sleep, so cover both.
+        </p>
+        <div class="done">
+          <h3>Done when</h3>
+          <ul>
+            <li>A sleeping tab starts loading on press in both layouts and loads only once.</li>
+            <li>Closing a sleeping tab never loads it.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="step" id="s4">
+        <h2>4. Calm the looping pulse</h2>
+        <p>
+          A live folder’s hover card pulses while checks are running, and redraws its window every refresh to do so. It only shows while you hover, so this is a
+          small fix.
+        </p>
+        <ol>
+          <li>
+            Add <code>.with_max_fps(30.)</code> to the pulse in <a href="../crates/ui/bay-live-ui/src/card.rs">card.rs</a>, as the plugin pulse already has.
+          </li>
+          <li>
+            Don’t build a general “let the system animate it” feature yet. The page loading pill already has its own version, and nothing else runs long enough
+            to need one.
+          </li>
+        </ol>
+        <div class="done">
+          <h3>Done when</h3>
+          <ul>
+            <li>The open card redraws at most 30 times a second, and the pulse still looks smooth.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="step" id="s5">
+        <h2>5. Redraw only what changed</h2>
+        <p>
+          One view, <code>BrowserWindow</code>, draws the whole window, and Bay never uses GPUI’s view cache. So a 90 ms hover fade on one row rebuilds
+          everything on every frame. On an M5 that is about 1 ms a time, which is why this comes last.
+        </p>
+        <h3>Go ahead only if</h3>
+        <p>
+          Step 0 shows the slowest 5% of frames taking more than a quarter of a refresh (about 4 ms at 60 Hz) on the 4 GB Windows PC, or hovering uses
+          noticeable battery on a Mac.
+        </p>
+        <h3>Work, each part useful alone</h3>
+        <ol>
+          <li>
+            <strong>Sidebar first.</strong> Make it its own view and embed it with <code>.cached()</code>. Its state lives in <code>BrowserWindow</code> today,
+            so moving that state is most of the work.
+          </li>
+          <li><strong>Then the tab strip and floating panels</strong>, the same way.</li>
+          <li>
+            <strong>Fewer full refreshes.</strong> In <a href="../third_party/gpui/gpui/src/elements/div.rs">div.rs</a>, some tooltip and press changes refresh
+            the whole window and skip every cache. Update only the view they belong to. Switching between keyboard and mouse does the same in
+            <code>window.rs</code>.
+          </li>
+          <li>
+            <strong>Reuse a view that only moved.</strong> In <a href="../third_party/gpui/gpui/src/view.rs">view.rs</a>, any change of position throws the
+            cached view away. Allow moves by whole pixels, and shift its drawing, hover areas, native views and accessibility frames together. This helps the
+            sidebar slide.
+          </li>
+        </ol>
+        <h3>Main risk</h3>
+        <p>
+          A cached view that misses an update shows old content. Before splitting the sidebar, list everything it reads: theme, space color, settings, window
+          focus, downloads, media and drag state.
+        </p>
+        <div class="done">
+          <h3>Done when</h3>
+          <ul>
+            <li>Hovering a row no longer rebuilds the page card, toolbar or panels.</li>
+            <li>The layout check and reference pictures match, in light, dark and Glass.</li>
+            <li>The slowest 5% of hover frames improve on the machine that justified the work.</li>
+          </ul>
+        </div>
+      </section>
+
+      <h2>Decided</h2>
+      <div class="scroll order">
+        <table>
+          <thead>
+            <tr>
+              <th>Question</th>
+              <th>Answer</th>
+              <th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Wake tabs by guessing from the pointer’s path?</th>
+              <td>Not now; do press only</td>
+              <td>A wrong guess reloads a page you didn’t ask for, using data, memory and battery</td>
+            </tr>
+            <tr>
+              <th>Draw on input for Windows and Linux too?</th>
+              <td>Mac first</td>
+              <td>Each system times frames differently, and neither has been measured</td>
+            </tr>
+            <tr>
+              <th>How should it land?</th>
+              <td>Steps 3 and 4 first, then 0 to 2 together, then 5 on its own</td>
+              <td>Steps 1 and 2 both change when frames are sent, so they should be tested together</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Not in this plan</h2>
+      <ul>
+        <li>
+          <strong>Redrawing only part of the window on the GPU.</strong> Coffee’s version needs an opaque window, and Bay’s usually isn’t, because of web pages
+          and Glass. Look again if GPU time turns out to be high.
+        </li>
+        <li><strong>A new layout or text engine.</strong> GPUI already keeps both results between frames.</li>
+        <li>
+          <strong>Any code from Coffee.</strong> Its licence forbids a UI framework “translated or adapted from its code”, and Bay’s GPUI fork is public. Use
+          the ideas and write the code from scratch.
+        </li>
+      </ul>
+
+      <h2>Before each step lands</h2>
+      <ul>
+        <li>The usual Rust checks pass, including Windows and Linux builds for anything in the shared GPUI code.</li>
+        <li>Step 0’s script has run before and after, and both results are added to this page.</li>
+        <li>Anything left unfinished is written here, not only in chat.</li>
+        <li>GPUI fork versions stay at 0.3.0, and the fork’s README describes the new behavior.</li>
+        <li>A nightly ships after steps 1 and 5.</li>
+      </ul>
+    </main>
+  </body>
+</html>

@@ -491,6 +491,7 @@ impl<'a> RowContext<'a> {
         tile: bool,
     ) -> Stateful<Div> {
         let (click, close, menu) = (self.shell.clone(), self.shell.clone(), self.shell.clone());
+        let (press, pressed) = (self.shell.clone(), tab_id.to_owned());
         let (w1, w2) = (self.window_id.clone(), self.window_id.clone());
         let view = self.view.clone();
         let (t1, t2, t3) = (tab_id.to_owned(), tab_id.to_owned(), tab_id.to_owned());
@@ -506,6 +507,9 @@ impl<'a> RowContext<'a> {
                     return;
                 }
                 click_tab(&click, &w1, &t1, event.modifiers(), cx);
+            })
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                press_tab(&press, &pressed, event, window, cx);
             })
             .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
                 update_store(&close, cx, |b| b.close_tab(&t2));
@@ -673,7 +677,7 @@ impl<'a> RowContext<'a> {
             .when(away || badge.abs() > 0.001, |t| {
                 // Away from its pinned page: the way back, in the top right (PinnedGrid's back-to-pin badge).
                 t.child(
-                    div()
+                    own_press(div())
                         .id(SharedString::from(format!("back-to-pin:{id}")))
                         .absolute()
                         .top(px(3.))
@@ -1237,6 +1241,10 @@ impl<'a> RowContext<'a> {
                         menus::tab_menu(&shell, &window, &tab, cx);
                     }
                 })
+                .on_mouse_down(MouseButton::Left, {
+                    let (shell, tab) = (pane_shell.clone(), pane_tab.clone());
+                    move |event, window, cx| press_tab(&shell, &tab, event, window, cx)
+                })
                 .on_click(move |event, _, cx| {
                     cx.stop_propagation();
                     click_tab(&pane_shell, &pane_window, &pane_tab, event.modifiers(), cx);
@@ -1591,7 +1599,7 @@ pub(crate) fn sound_button(id: String, muted: bool, roles: &Roles) -> Stateful<D
     const SIDE: f32 = 18.;
     let name = if muted { "Unmute Site" } else { "Mute Site" };
     let (hover, pressed) = (ink(roles.control), ink(roles.control_pressed));
-    div()
+    own_press(div())
         .id(SharedString::from(id))
         .role(Role::Button)
         .aria_label(name)
@@ -1748,12 +1756,32 @@ fn hover_slot(rest: Option<Spinner>, button: IconButton, shown: bool) -> Div {
                 .map(|rest| place().group_hover("row", |d| d.invisible()).child(rest)),
         )
         .child(
-            place()
+            own_press(place())
                 .when(!shown, |d| {
                     d.invisible().group_hover("row", |d| d.visible())
                 })
                 .child(button),
         )
+}
+
+/// A left press on a tab, before the click that shows it: its page wakes. Not with a modifier held, which selects or
+/// opens a menu, nor on one of the tab's own buttons (`own_press`).
+pub(crate) fn press_tab(
+    shell: &Entity<Shell>,
+    tab_id: &str,
+    event: &gpui::MouseDownEvent,
+    window: &Window,
+    cx: &mut App,
+) {
+    if event.modifiers.modified() || window.default_prevented() {
+        return;
+    }
+    shell.update(cx, |shell, cx| shell.wake_pressed(tab_id, cx));
+}
+
+/// A button in a tab takes the press: the tab under it isn't the one pressed.
+pub(crate) fn own_press<E: InteractiveElement>(button: E) -> E {
+    button.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 /// A click on a tab's row (sidebar/actions.ts clickTab): ⌘ adds it to the selection, ⇧ selects from the last clicked

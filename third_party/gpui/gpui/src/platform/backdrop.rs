@@ -201,7 +201,7 @@ impl BackdropGradient {
         )
     }
 
-    /// The base layer of Ardia's theme gradient (`ArcGradientLayer`): the
+    /// The base layer of Bay's theme gradient (`ArcGradientLayer`): the
     /// first two colours mixed in OKLab over [`ARC_GRADIENT_SAMPLES`] steps,
     /// laid along `angle` (clockwise degrees from up) for bounds of `size`.
     pub fn arc_base(angle: f32, colors: &[Rgba], size: [f32; 2]) -> Option<Self> {
@@ -225,7 +225,7 @@ impl BackdropGradient {
         ))
     }
 
-    /// The overlay layer of Ardia's theme gradient: the third colour faded
+    /// The overlay layer of Bay's theme gradient: the third colour faded
     /// in from transparent along `angle + 45°`, across the full bounds.
     pub fn arc_overlay(angle: f32, colors: &[Rgba], size: [f32; 2]) -> Option<Self> {
         let color = *colors.get(2)?;
@@ -310,7 +310,7 @@ impl Default for BackdropGradients {
 }
 
 impl BackdropGradients {
-    /// Both layers of Ardia's theme gradient (`ArcGradientLayer`) for theme
+    /// Both layers of Bay's theme gradient (`ArcGradientLayer`) for theme
     /// `colors`, `angle` and backdrop bounds of `size`, in points.
     pub fn arc(angle: f32, colors: &[Rgba], size: [f32; 2]) -> Self {
         Self {

@@ -104,6 +104,16 @@ impl Shell {
         self.advance_sleep();
     }
 
+    /// A sleeping or never loaded tab starts loading as it's pressed: the click that shows it comes only on release.
+    pub(crate) fn wake_pressed(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
+        if !self.is_asleep(id) {
+            return;
+        }
+        self.wake_page(id);
+        self.store.wake_tab(id);
+        self.changed(cx);
+    }
+
     pub(super) fn advance_sleep(&mut self) {
         while let Some((id, automatic, ticket)) = self.sleep_queue.next(self.store.now()) {
             if !self.may_sleep(&id, automatic) {

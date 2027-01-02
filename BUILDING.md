@@ -131,6 +131,10 @@ Development and `--release` bundles include the dev harness: a script writes a c
 never in a released build. A Windows or Linux engine build leaves it out unless `BAY_HARNESS=1` is set for
 `scripts/engine.py build`.
 
+On macOS, `node scripts/gpui/bench-frames.mjs <build folder>` measures a `--release` bundle with it: how soon a hover and
+a key show, and whether the page keeps up with the window while the sidebar slides and a split's divider moves. It takes
+about 45 seconds; `--both` adds a run without drawing on input to compare with.
+
 The bundle is signed ad hoc, which works without an Apple Developer account. It leaves out the restricted keychain
 entitlements, so passkeys saved in the Chrome profile (Touch ID) aren't available. Passkeys from your phone or a
 security key still work. An ad hoc build never opens your installed data (it picks a scratch folder unless

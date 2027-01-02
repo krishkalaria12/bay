@@ -509,6 +509,20 @@ pub(super) struct Layout {
     idle: bool,
 }
 
+impl Layout {
+    /// Whether a view that was already showing changes place.
+    pub(super) fn moves_shown_view(&self, state: &MacWindowState) -> bool {
+        self.placements.iter().any(|(id, placement)| {
+            placement.is_some()
+                && state
+                    .native_views
+                    .views
+                    .iter()
+                    .any(|attached| attached.id == *id && attached.placement.is_some())
+        })
+    }
+}
+
 /// Works out which attached views the scene moves, shows, hides, or restacks.
 pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
     let scale_factor = state.scale_factor() as f64;
