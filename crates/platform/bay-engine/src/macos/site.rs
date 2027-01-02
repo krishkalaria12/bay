@@ -6,22 +6,11 @@ use std::ffi::{c_char, c_void};
 use super::c;
 use super::shell::PageView;
 
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
-    fn bay_site_blocking_repair(page: *mut c_void, origin: *const c_char, pause: i32) -> i32;
+ffi_stubs! {
+    fn bay_site_blocking_repair(page: *mut c_void, origin: *const c_char, pause: i32) -> i32 => -1;
     fn bay_site_share(page: *mut c_void, address: *const c_char, title: *const c_char);
     fn bay_site_set_search_engine_name(name: *const c_char);
 }
-
-// Builds without the engine's framework (tests of the crates above) ask nothing.
-#[cfg(bay_engine_stub)]
-unsafe fn bay_site_blocking_repair(_: *mut c_void, _: *const c_char, _: i32) -> i32 {
-    -1
-}
-#[cfg(bay_engine_stub)]
-unsafe fn bay_site_share(_: *mut c_void, _: *const c_char, _: *const c_char) {}
-#[cfg(bay_engine_stub)]
-unsafe fn bay_site_set_search_engine_name(_: *const c_char) {}
 
 /// Query or change this live tab's pause. Older NNCore and WebKit return None.
 pub fn blocking_repair(

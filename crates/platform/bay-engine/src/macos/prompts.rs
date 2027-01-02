@@ -3,9 +3,7 @@
 //! them. Main thread only.
 
 use std::cell::RefCell;
-use std::ffi::c_char;
-#[cfg(not(bay_engine_stub))]
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::shell::PageView;
@@ -13,14 +11,13 @@ use super::{c, text};
 
 type HostHandler = unsafe extern "C" fn(*const c_char, *const c_char);
 
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
+ffi_stubs! {
     fn bay_prompts_set_handler(handler: HostHandler);
     fn bay_prompts_resolve_permission(id: *const c_char, result: *const c_char, remember: bool);
     fn bay_prompts_resolve_external_app(id: *const c_char, open: bool, remember: bool);
     fn bay_prompts_chooser_select(id: i32, index: i32);
     fn bay_prompts_chooser_action(id: i32, action: *const c_char);
-    fn bay_prompts_show_autofill_suggestions(browser_id: i32, passwords: bool) -> bool;
+    fn bay_prompts_show_autofill_suggestions(browser_id: i32, passwords: bool) -> bool => false;
     fn bay_prompts_page_resolve_password(
         page: *mut c_void,
         action: *const c_char,
@@ -32,62 +29,9 @@ unsafe extern "C" {
         action: *const c_char,
     );
     fn bay_prompts_page_open_blocked_popup(page: *mut c_void, id: *const c_char, always: bool);
-    fn bay_prompts_page_make_active(page: *mut c_void) -> bool;
-    fn bay_prompts_dev_bluetooth_chooser(browser_id: i32, unauthorized: bool) -> bool;
-    fn bay_prompts_dev_records() -> *mut c_char;
-    fn free(pointer: *mut c_void);
-}
-
-#[cfg(bay_engine_stub)]
-use stub::*;
-
-/// Without the engine framework nothing asks and answers go nowhere.
-#[cfg(bay_engine_stub)]
-mod stub {
-    use std::ffi::{c_char, c_long, c_void};
-    use std::ptr;
-
-    pub(super) unsafe fn bay_prompts_set_handler(_: super::HostHandler) {}
-    pub(super) unsafe fn bay_prompts_resolve_permission(
-        _: *const c_char,
-        _: *const c_char,
-        _: bool,
-    ) {
-    }
-    pub(super) unsafe fn bay_prompts_resolve_external_app(_: *const c_char, _: bool, _: bool) {}
-    pub(super) unsafe fn bay_prompts_chooser_select(_: i32, _: i32) {}
-    pub(super) unsafe fn bay_prompts_chooser_action(_: i32, _: *const c_char) {}
-    pub(super) unsafe fn bay_prompts_show_autofill_suggestions(_: i32, _: bool) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_prompts_page_resolve_password(
-        _: *mut c_void,
-        _: *const c_char,
-        _: *const c_char,
-    ) {
-    }
-    pub(super) unsafe fn bay_prompts_page_resolve_autofill(
-        _: *mut c_void,
-        _: c_long,
-        _: *const c_char,
-    ) {
-    }
-    pub(super) unsafe fn bay_prompts_page_open_blocked_popup(
-        _: *mut c_void,
-        _: *const c_char,
-        _: bool,
-    ) {
-    }
-    pub(super) unsafe fn bay_prompts_page_make_active(_: *mut c_void) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_prompts_dev_bluetooth_chooser(_: i32, _: bool) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_prompts_dev_records() -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn free(_: *mut c_void) {}
+    fn bay_prompts_page_make_active(page: *mut c_void) -> bool => false;
+    fn bay_prompts_dev_bluetooth_chooser(browser_id: i32, unauthorized: bool) -> bool => false;
+    fn bay_prompts_dev_records() -> *mut c_char => std::ptr::null_mut();
 }
 
 type HostSink = Box<dyn Fn(&str, &str)>;
@@ -201,12 +145,7 @@ pub fn dev_bluetooth_chooser(browser_id: i64, unauthorized: bool) -> bool {
 /// Tests: `{chooser: [what the test chooser told the page], launches: [app links recorded, not opened]}`.
 pub fn dev_records() -> serde_json::Value {
     // SAFETY: main thread; a malloc'd string or null comes back, freed once here.
-    let raw = unsafe { bay_prompts_dev_records() };
-    if raw.is_null() {
-        return serde_json::Value::Null;
-    }
-    let json = text(raw);
-    // SAFETY: as above.
-    unsafe { free(raw.cast()) };
-    serde_json::from_str(&json).unwrap_or_default()
+    unsafe { super::owned(bay_prompts_dev_records()) }
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
 }

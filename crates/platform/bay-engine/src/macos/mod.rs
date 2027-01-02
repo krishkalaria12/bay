@@ -33,35 +33,87 @@ struct HostedHooks {
     tab_out: unsafe extern "C" fn(*mut c_void, bool) -> bool,
 }
 
-#[cfg(not(bay_engine_stub))]
+/// Declares each C FFI function once: as `unsafe extern "C"` when the NNCore framework is linked, and as a stub
+/// function when building with `cfg(bay_engine_stub)` (CI or a checkout without the framework).
+macro_rules! ffi_stubs {
+    () => {};
+    (
+        fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) $( -> $ret:ty )? => { $($body:tt)* };
+        $($rest:tt)*
+    ) => {
+        #[cfg(not(bay_engine_stub))]
+        unsafe extern "C" { fn $name ( $($arg : $ty),* ) $( -> $ret )?; }
+        #[cfg(bay_engine_stub)]
+        #[allow(unused_variables, clippy::too_many_arguments)]
+        unsafe fn $name ( $($arg : $ty),* ) $( -> $ret )? { $($body)* }
+        ffi_stubs!($($rest)*);
+    };
+    (
+        fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) $( -> $ret:ty )? => $body:expr;
+        $($rest:tt)*
+    ) => {
+        #[cfg(not(bay_engine_stub))]
+        unsafe extern "C" { fn $name ( $($arg : $ty),* ) $( -> $ret )?; }
+        #[cfg(bay_engine_stub)]
+        #[allow(unused_variables, clippy::too_many_arguments)]
+        unsafe fn $name ( $($arg : $ty),* ) $( -> $ret )? { $body }
+        ffi_stubs!($($rest)*);
+    };
+    (
+        fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? );
+        $($rest:tt)*
+    ) => {
+        #[cfg(not(bay_engine_stub))]
+        unsafe extern "C" { fn $name ( $($arg : $ty),* ); }
+        #[cfg(bay_engine_stub)]
+        #[allow(unused_variables, clippy::too_many_arguments)]
+        unsafe fn $name ( $($arg : $ty),* ) {}
+        ffi_stubs!($($rest)*);
+    };
+}
+
 unsafe extern "C" {
+    #[link_name = "free"]
+    pub(super) fn libc_free(pointer: *mut c_void);
+}
+
+type AppHandler = unsafe extern "C" fn(kind: *const c_char);
+type ServiceReply = unsafe extern "C" fn(context: *mut c_void, json: *const c_char);
+type EventHandler =
+    unsafe extern "C" fn(context: *mut c_void, topic: *const c_char, json: *const c_char);
+
+ffi_stubs! {
     fn bay_engine_run(
         argc: c_int,
         argv: *mut *mut c_char,
         launched: Launched,
         context: *mut c_void,
-    ) -> c_int;
-    fn bay_engine_window_open(x: f64, y: f64, width: f64, height: f64) -> *mut c_void;
-    fn bay_engine_window_ns_window(window: *mut c_void) -> *mut c_void;
-    fn bay_engine_window_host_view(window: *mut c_void) -> *mut c_void;
+    ) -> c_int => {
+        eprintln!(
+            "bay: built without the NNCore framework (packages/chromium/scripts/stage-framework.sh, then rebuild)"
+        );
+        1
+    };
+    fn bay_engine_window_open(x: f64, y: f64, width: f64, height: f64) -> *mut c_void => ptr::null_mut();
+    fn bay_engine_window_ns_window(window: *mut c_void) -> *mut c_void => ptr::null_mut();
+    fn bay_engine_window_host_view(window: *mut c_void) -> *mut c_void => ptr::null_mut();
     fn bay_engine_window_show(window: *mut c_void);
-    fn bay_engine_window_open_tab(
-        window: *mut c_void,
-        url: *const c_char,
-        foreground: bool,
-    ) -> *mut c_void;
-    fn bay_engine_tab_view(tab: *mut c_void) -> *mut c_void;
+    fn bay_engine_window_open_tab(window: *mut c_void, url: *const c_char, foreground: bool) -> *mut c_void => ptr::null_mut();
+    fn bay_engine_tab_view(tab: *mut c_void) -> *mut c_void => ptr::null_mut();
     fn bay_engine_tab_navigate(tab: *mut c_void, url: *const c_char);
     fn bay_engine_release(object: *mut c_void);
-    fn bay_engine_route_window(ns_window: *mut c_void, hooks: *const HostedHooks) -> bool;
-    fn bay_engine_abi_version() -> c_int;
+    fn bay_engine_route_window(ns_window: *mut c_void, hooks: *const HostedHooks) -> bool => false;
+    fn bay_engine_abi_version() -> c_int => 0;
     fn bay_engine_service_call(
         name: *const c_char,
         profile: *const c_char,
         args: *const c_char,
         reply: ServiceReply,
         context: *mut c_void,
-    );
+    ) => {
+        let answer = c"{\"error\":\"built without the engine\"}";
+        unsafe { reply(context, answer.as_ptr()) };
+    };
     fn bay_engine_set_event_handler(handler: Option<EventHandler>, context: *mut c_void);
     fn bay_engine_secret_call(
         name: *const c_char,
@@ -70,122 +122,20 @@ unsafe extern "C" {
         length: usize,
         reply: ServiceReply,
         context: *mut c_void,
-    );
-    fn bay_engine_data_directory() -> *mut c_char;
-    fn bay_engine_uses_mock_keychain() -> bool;
-    fn free(pointer: *mut c_void);
+    ) => unsafe { bay_engine_service_call(name, profile, args, reply, context) };
+    fn bay_engine_data_directory() -> *mut c_char => ptr::null_mut();
+    fn bay_engine_uses_mock_keychain() -> bool => true;
     fn bay_engine_set_app_handler(handler: Option<AppHandler>);
     fn bay_engine_reply_terminate(quit: bool);
     fn bay_engine_system_state(memory: *mut u64, low_power: *mut bool, on_battery: *mut bool);
     fn bay_engine_terminate();
     fn bay_engine_little_bay_menu_bar(on: bool);
-    fn bay_engine_little_bay_hot_key(key_code: c_int, modifiers: u32) -> c_int;
-}
-
-type AppHandler = unsafe extern "C" fn(kind: *const c_char);
-
-type ServiceReply = unsafe extern "C" fn(context: *mut c_void, json: *const c_char);
-type EventHandler =
-    unsafe extern "C" fn(context: *mut c_void, topic: *const c_char, json: *const c_char);
-
-#[cfg(bay_engine_stub)]
-use stub::*;
-
-/// A build without the engine framework (CI, a checkout that hasn't built or fetched one): everything compiles and
-/// links, and running says what is missing. build.rs picks it.
-#[cfg(bay_engine_stub)]
-mod stub {
-    use super::{HostedHooks, Launched};
-    use std::ffi::{c_char, c_int, c_void};
-    use std::ptr;
-
-    pub(super) unsafe fn bay_engine_run(
-        _: c_int,
-        _: *mut *mut c_char,
-        _: Launched,
-        _: *mut c_void,
-    ) -> c_int {
-        eprintln!(
-            "bay: built without the NNCore framework (packages/chromium/scripts/stage-framework.sh, then rebuild)"
-        );
-        1
-    }
-    pub(super) unsafe fn bay_engine_window_open(_: f64, _: f64, _: f64, _: f64) -> *mut c_void {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_engine_window_ns_window(_: *mut c_void) -> *mut c_void {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_engine_window_host_view(_: *mut c_void) -> *mut c_void {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_engine_window_show(_: *mut c_void) {}
-    pub(super) unsafe fn bay_engine_window_open_tab(
-        _: *mut c_void,
-        _: *const c_char,
-        _: bool,
-    ) -> *mut c_void {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_engine_tab_view(_: *mut c_void) -> *mut c_void {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_engine_tab_navigate(_: *mut c_void, _: *const c_char) {}
-    pub(super) unsafe fn bay_engine_release(_: *mut c_void) {}
-    pub(super) unsafe fn bay_engine_route_window(_: *mut c_void, _: *const HostedHooks) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_engine_abi_version() -> c_int {
-        0
-    }
-    pub(super) unsafe fn bay_engine_service_call(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        reply: super::ServiceReply,
-        context: *mut c_void,
-    ) {
-        let answer = c"{\"error\":\"built without the engine\"}";
-        unsafe { reply(context, answer.as_ptr()) };
-    }
-    pub(super) unsafe fn bay_engine_set_event_handler(
-        _: Option<super::EventHandler>,
-        _: *mut c_void,
-    ) {
-    }
-    pub(super) unsafe fn bay_engine_secret_call(
-        name: *const c_char,
-        profile: *const c_char,
-        args: *const c_char,
-        _: usize,
-        reply: super::ServiceReply,
-        context: *mut c_void,
-    ) {
-        unsafe { bay_engine_service_call(name, profile, args, reply, context) };
-    }
-    pub(super) unsafe fn bay_engine_data_directory() -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_engine_uses_mock_keychain() -> bool {
-        true
-    }
-    pub(super) unsafe fn free(_: *mut c_void) {}
-    pub(super) unsafe fn bay_engine_set_app_handler(_: Option<super::AppHandler>) {}
-    pub(super) unsafe fn bay_engine_reply_terminate(_: bool) {}
-    pub(super) unsafe fn bay_engine_system_state(_: *mut u64, _: *mut bool, _: *mut bool) {}
-    pub(super) unsafe fn bay_engine_terminate() {}
-    pub(super) unsafe fn bay_engine_little_bay_menu_bar(_: bool) {}
-    pub(super) unsafe fn bay_engine_little_bay_hot_key(
-        _: std::ffi::c_int,
-        _: u32,
-    ) -> std::ffi::c_int {
-        0
-    }
+    fn bay_engine_little_bay_hot_key(key_code: c_int, modifiers: u32) -> c_int => 0;
 }
 
 /// Runs Chromium on this thread (the process's main thread) and returns its exit code when the app quits.
 /// `launched` runs once, inside Chromium's loop, when the engine is up and windows can be made.
-pub fn run(args: impl IntoIterator<Item = String>, launched: impl FnOnce() + 'static) -> i32 {
+pub fn run<F: FnOnce() + 'static>(args: impl IntoIterator<Item = String>, launched: F) -> i32 {
     // Chromium reads argv for the process's life (its helpers relaunch with it): the strings are never freed.
     let mut argv: Vec<*mut c_char> = args
         .into_iter()
@@ -195,17 +145,23 @@ pub fn run(args: impl IntoIterator<Item = String>, launched: impl FnOnce() + 'st
     let argc = argv.len() as c_int;
     argv.push(ptr::null_mut());
     let argv = Box::leak(argv.into_boxed_slice()).as_mut_ptr();
-    let launched: Box<Box<dyn FnOnce()>> = Box::new(Box::new(launched));
-    unsafe extern "C" fn trampoline(context: *mut c_void) {
+    unsafe extern "C" fn trampoline<F: FnOnce()>(context: *mut c_void) {
         // SAFETY: `context` is the box `run` leaked, and the bridge calls this once.
-        let launched = unsafe { Box::from_raw(context.cast::<Box<dyn FnOnce()>>()) };
+        let launched = unsafe { Box::from_raw(context.cast::<F>()) };
         if catch_unwind(AssertUnwindSafe(launched)).is_err() {
             eprintln!("[bay-engine] the app's launch panicked");
         }
     }
     // SAFETY: argv is a null-terminated array of C strings that lives for the process; the context is a leaked box
     // the trampoline takes back.
-    unsafe { bay_engine_run(argc, argv, trampoline, Box::into_raw(launched).cast()) }
+    unsafe {
+        bay_engine_run(
+            argc,
+            argv,
+            trampoline::<F>,
+            Box::into_raw(Box::new(launched)).cast(),
+        )
+    }
 }
 
 /// An engine window (NNCoreWindow): its AppKit window, and the host's root view the UI draws in.
@@ -545,8 +501,35 @@ unsafe fn owned(raw: *mut c_char) -> Option<String> {
     }
     let value = text(raw);
     // SAFETY: the caller's string, not used after this.
-    unsafe { free(raw.cast()) };
+    unsafe { libc_free(raw.cast()) };
     Some(value)
+}
+
+type StringDone = unsafe extern "C" fn(*mut c_void, *const c_char);
+type BoolDone = unsafe extern "C" fn(*mut c_void, bool);
+
+/// Packs a one-shot string callback into a single heap allocation and a matching C trampoline.
+fn into_string_callback<F: FnOnce(Option<String>) + 'static>(done: F) -> (*mut c_void, StringDone) {
+    unsafe extern "C" fn trampoline<F: FnOnce(Option<String>)>(
+        context: *mut c_void,
+        raw: *const c_char,
+    ) {
+        // SAFETY: `context` is the single-boxed closure `into_string_callback` leaked, taken back once.
+        let done = unsafe { Box::from_raw(context.cast::<F>()) };
+        let answer = (!raw.is_null()).then(|| text(raw));
+        let _ = catch_unwind(AssertUnwindSafe(move || done(answer)));
+    }
+    (Box::into_raw(Box::new(done)).cast(), trampoline::<F>)
+}
+
+/// Packs a one-shot boolean callback into a single heap allocation and a matching C trampoline.
+fn into_bool_callback<F: FnOnce(bool) + 'static>(done: F) -> (*mut c_void, BoolDone) {
+    unsafe extern "C" fn trampoline<F: FnOnce(bool)>(context: *mut c_void, answer: bool) {
+        // SAFETY: `context` is the single-boxed closure `into_bool_callback` leaked, taken back once.
+        let done = unsafe { Box::from_raw(context.cast::<F>()) };
+        let _ = catch_unwind(AssertUnwindSafe(move || done(answer)));
+    }
+    (Box::into_raw(Box::new(done)).cast(), trampoline::<F>)
 }
 
 fn text(ptr: *const c_char) -> String {
@@ -598,13 +581,9 @@ fn wipe(value: &mut serde_json::Value) {
 /// Bay's own engine data folder, once the engine has started.
 pub fn data_directory() -> Option<std::path::PathBuf> {
     // SAFETY: a malloc'd string (or null from the stand-in), freed once.
-    let raw = unsafe { bay_engine_data_directory() };
-    if raw.is_null() {
-        return None;
-    }
-    let dir = text(raw);
-    unsafe { free(raw.cast()) };
-    (!dir.is_empty()).then(|| dir.into())
+    unsafe { owned(bay_engine_data_directory()) }
+        .filter(|dir| !dir.is_empty())
+        .map(Into::into)
 }
 
 /// Whether the engine seals its secrets with the stand-in Keychain item ("mock_password").

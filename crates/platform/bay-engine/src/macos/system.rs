@@ -2,73 +2,24 @@
 //! events (packages/desktop/macos/Calendar.swift), and the app's icon (settings/panes/app_icon.rs). Calendar reads may run on a worker.
 
 use std::ffi::{CString, c_char, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::c;
+use super::{BoolDone as Granted, c, into_bool_callback};
 
-type Granted = unsafe extern "C" fn(*mut c_void, bool);
-
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
-    fn bay_system_key_code(key: *const c_char) -> i32;
-    fn bay_system_calendar_status() -> i32;
-    fn bay_system_calendars() -> *mut c_char;
-    fn bay_system_calendar_request(context: *mut c_void, done: Granted);
-    fn bay_system_calendar_events(start: f64, end: f64, ids: *const c_char) -> *mut c_char;
-    fn bay_system_calendar_changed() -> bool;
+ffi_stubs! {
+    fn bay_system_key_code(key: *const c_char) -> i32 => -1;
+    fn bay_system_calendar_status() -> i32 => 0;
+    fn bay_system_calendars() -> *mut c_char => std::ptr::null_mut();
+    fn bay_system_calendar_request(context: *mut c_void, done: Granted)
+        => unsafe { done(context, false) };
+    fn bay_system_calendar_events(start: f64, end: f64, ids: *const c_char) -> *mut c_char
+        => std::ptr::null_mut();
+    fn bay_system_calendar_changed() -> bool => false;
     fn bay_system_set_app_icon(bytes: *const u8, length: usize);
-    fn bay_system_default_string(key: *const c_char) -> *mut c_char;
+    fn bay_system_default_string(key: *const c_char) -> *mut c_char => std::ptr::null_mut();
     fn bay_system_set_default_string(key: *const c_char, value: *const c_char);
-    fn bay_system_open_url(address: *const c_char) -> bool;
-    fn bay_system_choose_folder(prompt: *const c_char, message: *const c_char) -> *mut c_char;
-}
-
-#[cfg(bay_engine_stub)]
-use stub::*;
-
-/// Without the engine framework there's no Calendar access and the icon stays.
-#[cfg(bay_engine_stub)]
-mod stub {
-    use std::ffi::{c_char, c_void};
-    use std::ptr;
-
-    pub(super) unsafe fn bay_system_key_code(_: *const c_char) -> i32 {
-        -1
-    }
-    pub(super) unsafe fn bay_system_calendar_status() -> i32 {
-        0
-    }
-    pub(super) unsafe fn bay_system_calendars() -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_system_calendar_request(context: *mut c_void, done: super::Granted) {
-        // SAFETY: the context is the reply the caller boxed; answering takes it back.
-        unsafe { done(context, false) }
-    }
-    pub(super) unsafe fn bay_system_calendar_events(
-        _: f64,
-        _: f64,
-        _: *const c_char,
-    ) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_system_calendar_changed() -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_system_set_app_icon(_: *const u8, _: usize) {}
-    pub(super) unsafe fn bay_system_default_string(_: *const c_char) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_system_set_default_string(_: *const c_char, _: *const c_char) {}
-    pub(super) unsafe fn bay_system_open_url(_: *const c_char) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_system_choose_folder(
-        _: *const c_char,
-        _: *const c_char,
-    ) -> *mut c_char {
-        ptr::null_mut()
-    }
+    fn bay_system_open_url(address: *const c_char) -> bool => false;
+    fn bay_system_choose_folder(prompt: *const c_char, message: *const c_char) -> *mut c_char
+        => std::ptr::null_mut();
 }
 
 pub use crate::host::CalendarAccess;
@@ -112,16 +63,9 @@ pub fn calendar_changed() -> bool {
     unsafe { bay_system_calendar_changed() }
 }
 
-unsafe extern "C" fn granted(context: *mut c_void, answer: bool) {
-    // SAFETY: the context `request_calendar_access` boxed, given back once.
-    let done = unsafe { Box::from_raw(context as *mut Box<dyn FnOnce(bool)>) };
-    let _ = catch_unwind(AssertUnwindSafe(move || done(answer)));
-}
-
 /// Asks the person for Calendar access (macOS shows its prompt); `done` hears whether it was given.
 pub fn request_calendar_access(done: impl FnOnce(bool) + 'static) {
-    let done: Box<dyn FnOnce(bool)> = Box::new(done);
-    let context = Box::into_raw(Box::new(done)) as *mut c_void;
+    let (context, granted) = into_bool_callback(done);
     // SAFETY: main thread; `granted` takes the context back once.
     unsafe { bay_system_calendar_request(context, granted) }
 }

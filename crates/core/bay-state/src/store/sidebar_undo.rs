@@ -3,6 +3,7 @@
 //! has changed since. Each window has its own stack. The app runs its sidebar edits (closing, moving, pinning,
 //! grouping…) through `record_sidebar_edit`; page reports and the automatic clean-up don't go through it.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
@@ -14,8 +15,8 @@ use super::splits::sanitize_splits;
 use super::tracked_map::{TrackedMap, UndoLog};
 use super::{Browser, keep_last};
 use crate::model::{
-    EnginePick, Extra, LiveItem, LocalFilePin, NewTabHistory, PinnedFolder, Space, SpaceTheme,
-    SplitStack, SplitView, Tab, TabGroup,
+    EnginePick, Extra, LiveItem, LocalFilePin, NewTabHistory, PinnedFolder, Space, SplitView, Tab,
+    TabGroup,
 };
 use crate::number::JsNumber;
 
@@ -32,35 +33,109 @@ const MAX_REMOVED_RUNS: usize = 16;
 /// full `reverse_order` directly with negligible memory (<2 KB).
 const COMPACT_LIST_MIN_LEN: usize = 64;
 
-/// A single non-runtime field diff on a `Tab`. Storing only changed fields avoids cloning untouched
-/// large payloads (like 4 KB base64 favicons) or round-tripping through `serde_json::Value`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum TabFieldChange {
-    Id(String, String),
-    WindowId(String, String),
-    SpaceId(String, String),
-    Url(String, String),
-    Title(String, String),
-    Favicon(Option<String>, Option<String>),
-    Pinned(bool, bool),
-    Muted(bool, bool),
-    Zoom(JsNumber, JsNumber),
-    CustomTitle(Option<String>, Option<String>),
-    CustomIcon(Option<String>, Option<String>),
-    PinnedUrl(Option<String>, Option<String>),
-    OpenerId(Option<String>, Option<String>),
-    CreatedAt(JsNumber, JsNumber),
-    PinnedRow(Option<bool>, Option<bool>),
-    FolderId(Option<String>, Option<String>),
-    Kept(Option<bool>, Option<bool>),
-    LiveItem(Option<LiveItem>, Option<LiveItem>),
-    PeekOf(Option<String>, Option<String>),
-    Unloaded(Option<bool>, Option<bool>),
-    Engine(Option<String>, Option<String>),
-    EnginePick(Option<EnginePick>, Option<EnginePick>),
-    NewTabHistory(Option<NewTabHistory>, Option<NewTabHistory>),
-    FavoriteOrder(Option<u64>, Option<u64>),
-    Extra(String, Option<Value>, Option<Value>),
+/// Generates `TabFieldChange`, `diff_tab_fields`, and `apply_tab_field_reversals` from one field list so the enum,
+/// diff, and undo reversal never drift apart.
+macro_rules! define_tab_fields {
+    ( $( $field:ident : $variant:ident ($ty:ty) ),* $(,)? ) => {
+        /// A single non-runtime field diff on a `Tab`. Storing only changed fields avoids cloning untouched
+        /// large payloads (like 4 KB base64 favicons) or round-tripping through `serde_json::Value`.
+        #[derive(Clone, Debug, PartialEq)]
+        pub enum TabFieldChange {
+            $( $variant($ty, $ty), )*
+            Extra(String, Option<Value>, Option<Value>),
+        }
+
+        fn diff_tab_fields(before: &Tab, after: &Tab) -> Vec<TabFieldChange> {
+            let mut fields = Vec::new();
+            $(
+                if before.$field != after.$field {
+                    fields.push(TabFieldChange::$variant(
+                        before.$field.clone(),
+                        after.$field.clone(),
+                    ));
+                }
+            )*
+            if before.extra != after.extra {
+                for (k, b_val) in &before.extra {
+                    if RUNTIME_TAB_KEYS.contains(&k.as_str()) {
+                        continue;
+                    }
+                    let a_val = after.extra.get(k);
+                    if Some(b_val) != a_val {
+                        fields.push(TabFieldChange::Extra(
+                            k.clone(),
+                            Some(b_val.clone()),
+                            a_val.cloned(),
+                        ));
+                    }
+                }
+                for (k, a_val) in &after.extra {
+                    if RUNTIME_TAB_KEYS.contains(&k.as_str()) || before.extra.contains_key(k) {
+                        continue;
+                    }
+                    fields.push(TabFieldChange::Extra(k.clone(), None, Some(a_val.clone())));
+                }
+            }
+            fields
+        }
+
+        fn apply_tab_field_reversals(tab: &mut Tab, fields: &[TabFieldChange]) -> bool {
+            let mut changed = false;
+            for f in fields {
+                match f {
+                    $(
+                        TabFieldChange::$variant(b, a) => {
+                            if tab.$field == *a {
+                                tab.$field = b.clone();
+                                changed = true;
+                            }
+                        }
+                    )*
+                    TabFieldChange::Extra(k, b, a) => {
+                        if tab.extra.get(k) == a.as_ref() {
+                            match b {
+                                Some(v) => {
+                                    tab.extra.insert(k.clone(), v.clone());
+                                }
+                                None => {
+                                    tab.extra.shift_remove(k);
+                                }
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            changed
+        }
+    };
+}
+
+define_tab_fields! {
+    id: Id(String),
+    window_id: WindowId(String),
+    space_id: SpaceId(String),
+    url: Url(String),
+    title: Title(String),
+    favicon: Favicon(Option<String>),
+    pinned: Pinned(bool),
+    muted: Muted(bool),
+    zoom: Zoom(JsNumber),
+    custom_title: CustomTitle(Option<String>),
+    custom_icon: CustomIcon(Option<String>),
+    pinned_url: PinnedUrl(Option<String>),
+    opener_id: OpenerId(Option<String>),
+    created_at: CreatedAt(JsNumber),
+    pinned_row: PinnedRow(Option<bool>),
+    folder_id: FolderId(Option<String>),
+    kept: Kept(Option<bool>),
+    live_item: LiveItem(Option<LiveItem>),
+    peek_of: PeekOf(Option<String>),
+    unloaded: Unloaded(Option<bool>),
+    engine: Engine(Option<String>),
+    engine_pick: EnginePick(Option<EnginePick>),
+    new_tab_history: NewTabHistory(Option<NewTabHistory>),
+    favorite_order: FavoriteOrder(Option<u64>),
 }
 
 /// Typed delta for a single tab in a sidebar edit.
@@ -190,66 +265,6 @@ fn same_created_tab(current: &Tab, after: &Tab) -> bool {
         && current.kept == after.kept
 }
 
-fn diff_tab_fields(before: &Tab, after: &Tab) -> Vec<TabFieldChange> {
-    let mut fields = Vec::new();
-    macro_rules! check {
-        ($field:ident, $variant:ident) => {
-            if before.$field != after.$field {
-                fields.push(TabFieldChange::$variant(
-                    before.$field.clone(),
-                    after.$field.clone(),
-                ));
-            }
-        };
-    }
-    check!(id, Id);
-    check!(window_id, WindowId);
-    check!(space_id, SpaceId);
-    check!(url, Url);
-    check!(title, Title);
-    check!(favicon, Favicon);
-    check!(pinned, Pinned);
-    check!(muted, Muted);
-    check!(zoom, Zoom);
-    check!(custom_title, CustomTitle);
-    check!(custom_icon, CustomIcon);
-    check!(pinned_url, PinnedUrl);
-    check!(opener_id, OpenerId);
-    check!(created_at, CreatedAt);
-    check!(pinned_row, PinnedRow);
-    check!(folder_id, FolderId);
-    check!(kept, Kept);
-    check!(live_item, LiveItem);
-    check!(peek_of, PeekOf);
-    check!(unloaded, Unloaded);
-    check!(engine, Engine);
-    check!(engine_pick, EnginePick);
-    check!(new_tab_history, NewTabHistory);
-    check!(favorite_order, FavoriteOrder);
-    if before.extra != after.extra {
-        for (k, b_val) in &before.extra {
-            if RUNTIME_TAB_KEYS.contains(&k.as_str()) {
-                continue;
-            }
-            let a_val = after.extra.get(k);
-            if Some(b_val) != a_val {
-                fields.push(TabFieldChange::Extra(
-                    k.clone(),
-                    Some(b_val.clone()),
-                    a_val.cloned(),
-                ));
-            }
-        }
-        for (k, a_val) in &after.extra {
-            if RUNTIME_TAB_KEYS.contains(&k.as_str()) || before.extra.contains_key(k) {
-                continue;
-            }
-            fields.push(TabFieldChange::Extra(k.clone(), None, Some(a_val.clone())));
-        }
-    }
-    fields
-}
-
 fn target_space_after_tab_reversal<'a>(current: &'a Tab, fields: &'a [TabFieldChange]) -> &'a str {
     for f in fields {
         if let TabFieldChange::SpaceId(before, after) = f {
@@ -261,60 +276,6 @@ fn target_space_after_tab_reversal<'a>(current: &'a Tab, fields: &'a [TabFieldCh
         }
     }
     current.space_id.as_str()
-}
-
-fn apply_tab_field_reversals(tab: &mut Tab, fields: &[TabFieldChange]) -> bool {
-    let mut changed = false;
-    macro_rules! revert {
-        ($target:expr, $before:expr, $after:expr) => {
-            if $target == *$after {
-                $target = $before.clone();
-                changed = true;
-            }
-        };
-    }
-    for f in fields {
-        match f {
-            TabFieldChange::Id(b, a) => revert!(tab.id, b, a),
-            TabFieldChange::WindowId(b, a) => revert!(tab.window_id, b, a),
-            TabFieldChange::SpaceId(b, a) => revert!(tab.space_id, b, a),
-            TabFieldChange::Url(b, a) => revert!(tab.url, b, a),
-            TabFieldChange::Title(b, a) => revert!(tab.title, b, a),
-            TabFieldChange::Favicon(b, a) => revert!(tab.favicon, b, a),
-            TabFieldChange::Pinned(b, a) => revert!(tab.pinned, b, a),
-            TabFieldChange::Muted(b, a) => revert!(tab.muted, b, a),
-            TabFieldChange::Zoom(b, a) => revert!(tab.zoom, b, a),
-            TabFieldChange::CustomTitle(b, a) => revert!(tab.custom_title, b, a),
-            TabFieldChange::CustomIcon(b, a) => revert!(tab.custom_icon, b, a),
-            TabFieldChange::PinnedUrl(b, a) => revert!(tab.pinned_url, b, a),
-            TabFieldChange::OpenerId(b, a) => revert!(tab.opener_id, b, a),
-            TabFieldChange::CreatedAt(b, a) => revert!(tab.created_at, b, a),
-            TabFieldChange::PinnedRow(b, a) => revert!(tab.pinned_row, b, a),
-            TabFieldChange::FolderId(b, a) => revert!(tab.folder_id, b, a),
-            TabFieldChange::Kept(b, a) => revert!(tab.kept, b, a),
-            TabFieldChange::LiveItem(b, a) => revert!(tab.live_item, b, a),
-            TabFieldChange::PeekOf(b, a) => revert!(tab.peek_of, b, a),
-            TabFieldChange::Unloaded(b, a) => revert!(tab.unloaded, b, a),
-            TabFieldChange::Engine(b, a) => revert!(tab.engine, b, a),
-            TabFieldChange::EnginePick(b, a) => revert!(tab.engine_pick, b, a),
-            TabFieldChange::NewTabHistory(b, a) => revert!(tab.new_tab_history, b, a),
-            TabFieldChange::FavoriteOrder(b, a) => revert!(tab.favorite_order, b, a),
-            TabFieldChange::Extra(k, b, a) => {
-                if tab.extra.get(k) == a.as_ref() {
-                    match b {
-                        Some(v) => {
-                            tab.extra.insert(k.clone(), v.clone());
-                        }
-                        None => {
-                            tab.extra.shift_remove(k);
-                        }
-                    }
-                    changed = true;
-                }
-            }
-        }
-    }
-    changed
 }
 
 fn reverse_extra(current: &mut Extra, before: &Extra, after: &Extra) -> bool {
@@ -338,103 +299,43 @@ fn reverse_extra(current: &mut Extra, before: &Extra, after: &Extra) -> bool {
     changed
 }
 
-macro_rules! reverse_field {
-    ($cur:expr, $bef:expr, $aft:expr, $field:ident, $changed:expr) => {
-        if $bef.$field != $aft.$field && $cur.$field == $aft.$field {
-            $cur.$field = $bef.$field.clone();
-            $changed = true;
-        }
-    };
-}
-
 trait ReversibleRecord: Clone + PartialEq {
     fn reverse_fields_in_place(&mut self, before: &Self, after: &Self) -> bool;
 }
 
-impl ReversibleRecord for TabGroup {
-    fn reverse_fields_in_place(&mut self, before: &Self, after: &Self) -> bool {
-        let mut changed = false;
-        reverse_field!(self, before, after, id, changed);
-        reverse_field!(self, before, after, space_id, changed);
-        reverse_field!(self, before, after, name, changed);
-        reverse_field!(self, before, after, icon, changed);
-        reverse_field!(self, before, after, color, changed);
-        reverse_field!(self, before, after, collapsed, changed);
-        reverse_field!(self, before, after, pinned, changed);
-        reverse_field!(self, before, after, tab_ids, changed);
-        reverse_field!(self, before, after, created_at, changed);
-        reverse_field!(self, before, after, auto_ungroup, changed);
-        reverse_field!(self, before, after, pinned_opener_id, changed);
-        changed |= reverse_extra(&mut self.extra, &before.extra, &after.extra);
-        changed
-    }
+macro_rules! impl_reversible_record {
+    ($ty:ty => [ $($field:ident),* $(,)? ]) => {
+        impl ReversibleRecord for $ty {
+            fn reverse_fields_in_place(&mut self, before: &Self, after: &Self) -> bool {
+                let mut changed = false;
+                $(
+                    if before.$field != after.$field && self.$field == after.$field {
+                        self.$field = before.$field.clone();
+                        changed = true;
+                    }
+                )*
+                changed |= reverse_extra(&mut self.extra, &before.extra, &after.extra);
+                changed
+            }
+        }
+    };
 }
 
-impl ReversibleRecord for PinnedFolder {
-    fn reverse_fields_in_place(&mut self, before: &Self, after: &Self) -> bool {
-        let mut changed = false;
-        reverse_field!(self, before, after, id, changed);
-        reverse_field!(self, before, after, parent_id, changed);
-        reverse_field!(self, before, after, before_id, changed);
-        reverse_field!(self, before, after, space_id, changed);
-        reverse_field!(self, before, after, name, changed);
-        reverse_field!(self, before, after, icon, changed);
-        reverse_field!(self, before, after, collapsed, changed);
-        reverse_field!(self, before, after, created_at, changed);
-        changed |= reverse_extra(&mut self.extra, &before.extra, &after.extra);
-        changed
-    }
-}
-
-impl ReversibleRecord for Space {
-    fn reverse_fields_in_place(&mut self, before: &Self, after: &Self) -> bool {
-        let mut changed = false;
-        reverse_field!(self, before, after, id, changed);
-        reverse_field!(self, before, after, name, changed);
-        reverse_field!(self, before, after, color, changed);
-        reverse_field!(self, before, after, icon, changed);
-        reverse_field!(self, before, after, created_at, changed);
-        reverse_field!(self, before, after, profile_id, changed);
-        reverse_field!(self, before, after, shares_sign_ins, changed);
-        let _: &Option<Option<SpaceTheme>> = &self.theme;
-        reverse_field!(self, before, after, theme, changed);
-        reverse_field!(self, before, after, follow_site, changed);
-        reverse_field!(self, before, after, clean_up_after_hours, changed);
-        reverse_field!(self, before, after, folded, changed);
-        changed |= reverse_extra(&mut self.extra, &before.extra, &after.extra);
-        changed
-    }
-}
-
-impl ReversibleRecord for SplitView {
-    fn reverse_fields_in_place(&mut self, before: &Self, after: &Self) -> bool {
-        let mut changed = false;
-        reverse_field!(self, before, after, id, changed);
-        reverse_field!(self, before, after, tab_ids, changed);
-        reverse_field!(self, before, after, orientation, changed);
-        reverse_field!(self, before, after, sizes, changed);
-        let _: &Vec<SplitStack> = &self.stacks;
-        reverse_field!(self, before, after, stacks, changed);
-        changed |= reverse_extra(&mut self.extra, &before.extra, &after.extra);
-        changed
-    }
-}
-
-impl ReversibleRecord for LocalFilePin {
-    fn reverse_fields_in_place(&mut self, before: &Self, after: &Self) -> bool {
-        let mut changed = false;
-        reverse_field!(self, before, after, id, changed);
-        reverse_field!(self, before, after, space_id, changed);
-        reverse_field!(self, before, after, path, changed);
-        reverse_field!(self, before, after, name, changed);
-        reverse_field!(self, before, after, kind, changed);
-        reverse_field!(self, before, after, created_at, changed);
-        reverse_field!(self, before, after, order, changed);
-        reverse_field!(self, before, after, expanded, changed);
-        changed |= reverse_extra(&mut self.extra, &before.extra, &after.extra);
-        changed
-    }
-}
+impl_reversible_record!(TabGroup => [
+    id, space_id, name, icon, color, collapsed, pinned, tab_ids, created_at, auto_ungroup,
+    pinned_opener_id,
+]);
+impl_reversible_record!(PinnedFolder => [
+    id, parent_id, before_id, space_id, name, icon, collapsed, created_at,
+]);
+impl_reversible_record!(Space => [
+    id, name, color, icon, created_at, profile_id, shares_sign_ins, theme, follow_site,
+    clean_up_after_hours, folded,
+]);
+impl_reversible_record!(SplitView => [id, tab_ids, orientation, sizes, stacks]);
+impl_reversible_record!(LocalFilePin => [
+    id, space_id, path, name, kind, created_at, order, expanded,
+]);
 
 fn apply_record_change<T: ReversibleRecord>(
     map: &mut TrackedMap<T>,
@@ -465,6 +366,19 @@ fn apply_record_change<T: ReversibleRecord>(
         }
         (None, None) => {}
     }
+}
+
+fn take_next_anchors(slice: &[String]) -> Vec<String> {
+    slice.iter().take(LIST_ANCHOR_WINDOW).cloned().collect()
+}
+
+fn take_prev_anchors(slice: &[String]) -> Vec<String> {
+    slice
+        .iter()
+        .rev()
+        .take(LIST_ANCHOR_WINDOW)
+        .cloned()
+        .collect()
 }
 
 impl ListDelta {
@@ -499,22 +413,11 @@ impl ListDelta {
         if before.len() > COMPACT_LIST_MIN_LEN {
             // Pure contiguous deletion (e.g. `close_tab`, contiguous `close_tabs`).
             if a_mid.is_empty() {
-                let next_anchors = before[b_end..]
-                    .iter()
-                    .take(LIST_ANCHOR_WINDOW)
-                    .cloned()
-                    .collect();
-                let prev_anchors = before[..common_prefix]
-                    .iter()
-                    .rev()
-                    .take(LIST_ANCHOR_WINDOW)
-                    .cloned()
-                    .collect();
                 return Some(Self::Removed {
                     runs: vec![RemovedRun {
                         items: b_mid.to_vec(),
-                        next_anchors,
-                        prev_anchors,
+                        next_anchors: take_next_anchors(&before[b_end..]),
+                        prev_anchors: take_prev_anchors(&before[..common_prefix]),
                     }],
                 });
             }
@@ -539,21 +442,10 @@ impl ListDelta {
                             break;
                         }
                         let anchor_at = common_prefix + ai;
-                        let next_anchors = after[anchor_at..]
-                            .iter()
-                            .take(LIST_ANCHOR_WINDOW)
-                            .cloned()
-                            .collect();
-                        let prev_anchors = after[..anchor_at]
-                            .iter()
-                            .rev()
-                            .take(LIST_ANCHOR_WINDOW)
-                            .cloned()
-                            .collect();
                         runs.push(RemovedRun {
                             items: b_mid[run_start..bi].to_vec(),
-                            next_anchors,
-                            prev_anchors,
+                            next_anchors: take_next_anchors(&after[anchor_at..]),
+                            prev_anchors: take_prev_anchors(&after[..anchor_at]),
                         });
                     }
                 }
@@ -576,17 +468,8 @@ impl ListDelta {
                         // `b_mid[..k]` moved forward past `b_mid[k..]`.
                         return Some(Self::BlockMove {
                             block: b_mid[..k].to_vec(),
-                            old_next: before[common_prefix + k..]
-                                .iter()
-                                .take(LIST_ANCHOR_WINDOW)
-                                .cloned()
-                                .collect(),
-                            old_prev: before[..common_prefix]
-                                .iter()
-                                .rev()
-                                .take(LIST_ANCHOR_WINDOW)
-                                .cloned()
-                                .collect(),
+                            old_next: take_next_anchors(&before[common_prefix + k..]),
+                            old_prev: take_prev_anchors(&before[..common_prefix]),
                             new_prev: Some(after[common_prefix + r - 1].clone()),
                             new_next: after.get(a_end).cloned(),
                         });
@@ -594,17 +477,8 @@ impl ListDelta {
                     // `b_mid[k..]` (len `r`) moved backward ahead of `b_mid[..k]`.
                     return Some(Self::BlockMove {
                         block: b_mid[k..].to_vec(),
-                        old_next: before[b_end..]
-                            .iter()
-                            .take(LIST_ANCHOR_WINDOW)
-                            .cloned()
-                            .collect(),
-                        old_prev: before[..common_prefix + k]
-                            .iter()
-                            .rev()
-                            .take(LIST_ANCHOR_WINDOW)
-                            .cloned()
-                            .collect(),
+                        old_next: take_next_anchors(&before[b_end..]),
+                        old_prev: take_prev_anchors(&before[..common_prefix + k]),
                         new_prev: common_prefix.checked_sub(1).map(|i| after[i].clone()),
                         new_next: Some(after[common_prefix + r].clone()),
                     });
@@ -952,7 +826,11 @@ fn diff_added_ids<'a>(
         .collect()
 }
 
-fn diff_tab_log(log: UndoLog<Tab>, now: &TrackedMap<Tab>, changes: &mut Vec<Change>) {
+fn for_each_undo_diff<T: Clone>(
+    log: UndoLog<T>,
+    now: &TrackedMap<T>,
+    mut visit: impl FnMut(Cow<'_, str>, Option<Cow<'_, T>>, Option<&T>),
+) {
     if let Some(was) = log.full_snapshot {
         let mut matched = 0usize;
         for (i, (id, prev)) in was.iter().enumerate() {
@@ -960,90 +838,67 @@ fn diff_tab_log(log: UndoLog<Tab>, now: &TrackedMap<Tab>, changes: &mut Vec<Chan
                 Some((now_id, curr)) if now_id == id => Some(curr),
                 _ => now.get(id),
             };
-            if let Some(curr) = curr {
+            if curr.is_some() {
                 matched += 1;
-                if prev == curr || prev.peek_of.is_some() {
-                    continue;
-                }
-                let fields = diff_tab_fields(prev, curr);
-                let loaded_before = tab_was_loaded(prev);
-                let unloaded_after = curr.unloaded == Some(true);
-                if !fields.is_empty() || (loaded_before && unloaded_after) {
-                    changes.push(Change::Tab {
-                        id: id.clone(),
-                        delta: TabDelta::Modified {
-                            loaded_before,
-                            unloaded_after,
-                            fields,
-                        },
-                    });
-                }
-            } else if prev.peek_of.is_none() {
-                changes.push(Change::Tab {
-                    id: id.clone(),
-                    delta: TabDelta::Deleted {
-                        loaded_before: tab_was_loaded(prev),
-                        before: Box::new(prev.clone()),
-                    },
-                });
             }
+            visit(Cow::Borrowed(id), Some(Cow::Borrowed(prev)), curr);
         }
         if matched < now.len() {
             let was_keys: HashSet<&str> = was.iter().map(|(k, _)| k.as_str()).collect();
             for (id, curr) in now {
                 if !was_keys.contains(id.as_str()) {
-                    changes.push(Change::Tab {
-                        id: id.clone(),
-                        delta: TabDelta::Created(Box::new(curr.clone())),
-                    });
+                    visit(Cow::Borrowed(id), None, Some(curr));
                 }
             }
         }
         return;
     }
-
     for (id, before) in log.before {
         let curr = now.get(&id);
-        match (before, curr) {
-            (Some(prev), Some(curr)) => {
-                if prev == *curr || prev.peek_of.is_some() {
-                    continue;
-                }
-                let fields = diff_tab_fields(&prev, curr);
-                let loaded_before = tab_was_loaded(&prev);
-                let unloaded_after = curr.unloaded == Some(true);
-                if !fields.is_empty() || (loaded_before && unloaded_after) {
-                    changes.push(Change::Tab {
-                        id,
-                        delta: TabDelta::Modified {
-                            loaded_before,
-                            unloaded_after,
-                            fields,
-                        },
-                    });
-                }
+        visit(Cow::Owned(id), before.map(Cow::Owned), curr);
+    }
+}
+
+fn diff_tab_log(log: UndoLog<Tab>, now: &TrackedMap<Tab>, changes: &mut Vec<Change>) {
+    for_each_undo_diff(log, now, |id, before, curr| match (before, curr) {
+        (Some(prev), Some(curr)) => {
+            if prev.as_ref() == curr || prev.peek_of.is_some() {
+                return;
             }
-            (Some(prev), None) => {
-                if prev.peek_of.is_none() {
-                    let loaded_before = tab_was_loaded(&prev);
-                    changes.push(Change::Tab {
-                        id,
-                        delta: TabDelta::Deleted {
-                            before: Box::new(prev),
-                            loaded_before,
-                        },
-                    });
-                }
-            }
-            (None, Some(curr)) => {
+            let fields = diff_tab_fields(&prev, curr);
+            let loaded_before = tab_was_loaded(&prev);
+            let unloaded_after = curr.unloaded == Some(true);
+            if !fields.is_empty() || (loaded_before && unloaded_after) {
                 changes.push(Change::Tab {
-                    id,
-                    delta: TabDelta::Created(Box::new(curr.clone())),
+                    id: id.into_owned(),
+                    delta: TabDelta::Modified {
+                        loaded_before,
+                        unloaded_after,
+                        fields,
+                    },
                 });
             }
-            (None, None) => {}
         }
-    }
+        (Some(prev), None) => {
+            if prev.peek_of.is_none() {
+                let loaded_before = tab_was_loaded(&prev);
+                changes.push(Change::Tab {
+                    id: id.into_owned(),
+                    delta: TabDelta::Deleted {
+                        before: Box::new(prev.into_owned()),
+                        loaded_before,
+                    },
+                });
+            }
+        }
+        (None, Some(curr)) => {
+            changes.push(Change::Tab {
+                id: id.into_owned(),
+                delta: TabDelta::Created(Box::new(curr.clone())),
+            });
+        }
+        (None, None) => {}
+    });
 }
 
 fn diff_list_log(
@@ -1051,103 +906,41 @@ fn diff_list_log(
     now: &TrackedMap<Vec<String>>,
     changes: &mut Vec<Change>,
 ) {
-    if let Some(was) = log.full_snapshot {
-        let mut matched = 0usize;
-        for (i, (id, prev)) in was.iter().enumerate() {
-            let curr = match now.get_index(i) {
-                Some((now_id, curr)) if now_id == id => Some(curr),
-                _ => now.get(id),
-            };
-            if let Some(curr) = curr {
-                matched += 1;
-                if let Some(delta) = ListDelta::diff(prev, curr) {
-                    changes.push(Change::TabList {
-                        id: id.clone(),
-                        delta,
-                    });
-                }
-            } else if let Some(delta) = ListDelta::diff(prev, &[]) {
-                changes.push(Change::TabList {
-                    id: id.clone(),
-                    delta,
-                });
-            }
-        }
-        if matched < now.len() {
-            let was_keys: HashSet<&str> = was.iter().map(|(k, _)| k.as_str()).collect();
-            for (id, curr) in now {
-                if !was_keys.contains(id.as_str())
-                    && let Some(delta) = ListDelta::diff(&[], curr)
-                {
-                    changes.push(Change::TabList {
-                        id: id.clone(),
-                        delta,
-                    });
-                }
-            }
-        }
-        return;
-    }
-
-    for (id, before) in log.before {
-        let before_slice = before.as_deref().unwrap_or(&[]);
-        let after_slice = now.get(&id).map_or(&[][..], Vec::as_slice);
+    for_each_undo_diff(log, now, |id, before, curr| {
+        let before_slice = before.as_deref().map_or(&[][..], Vec::as_slice);
+        let after_slice = curr.map_or(&[][..], Vec::as_slice);
         if let Some(delta) = ListDelta::diff(before_slice, after_slice) {
-            changes.push(Change::TabList { id, delta });
+            changes.push(Change::TabList {
+                id: id.into_owned(),
+                delta,
+            });
         }
-    }
+    });
 }
 
 fn diff_record_log<T: Clone + PartialEq>(
-    log: UndoLog<T>,
+    log: Option<UndoLog<T>>,
     now: &TrackedMap<T>,
     changes: &mut Vec<Change>,
     make: impl Fn(String, Option<T>, Option<T>) -> Change,
 ) {
-    if let Some(was) = log.full_snapshot {
-        let mut matched = 0usize;
-        for (i, (id, prev)) in was.iter().enumerate() {
-            let curr = match now.get_index(i) {
-                Some((now_id, curr)) if now_id == id => Some(curr),
-                _ => now.get(id),
-            };
-            if let Some(curr) = curr {
-                matched += 1;
-                if prev != curr {
-                    changes.push(make(id.clone(), Some(prev.clone()), Some(curr.clone())));
-                }
-            } else {
-                changes.push(make(id.clone(), Some(prev.clone()), None));
-            }
-        }
-        if matched < now.len() {
-            let was_keys: HashSet<&str> = was.iter().map(|(k, _)| k.as_str()).collect();
-            for (id, curr) in now {
-                if !was_keys.contains(id.as_str()) {
-                    changes.push(make(id.clone(), None, Some(curr.clone())));
-                }
-            }
-        }
+    let Some(log) = log.filter(|l| !l.is_empty()) else {
         return;
-    }
-
-    for (id, before) in log.before {
-        let curr = now.get(&id);
-        match (before, curr) {
-            (Some(prev), Some(curr)) => {
-                if prev != *curr {
-                    changes.push(make(id, Some(prev), Some(curr.clone())));
-                }
+    };
+    for_each_undo_diff(log, now, |id, before, curr| match (before, curr) {
+        (Some(prev), Some(curr)) => {
+            if prev.as_ref() != curr {
+                changes.push(make(
+                    id.into_owned(),
+                    Some(prev.into_owned()),
+                    Some(curr.clone()),
+                ));
             }
-            (Some(prev), None) => {
-                changes.push(make(id, Some(prev), None));
-            }
-            (None, Some(curr)) => {
-                changes.push(make(id, None, Some(curr.clone())));
-            }
-            (None, None) => {}
         }
-    }
+        (Some(prev), None) => changes.push(make(id.into_owned(), Some(prev.into_owned()), None)),
+        (None, Some(curr)) => changes.push(make(id.into_owned(), None, Some(curr.clone()))),
+        (None, None) => {}
+    });
 }
 
 impl Browser {
@@ -1257,60 +1050,48 @@ impl Browser {
         }
 
         let mut changes = Vec::new();
-        if let Some(log) = tabs_log
-            && !log.is_empty()
-        {
+        if let Some(log) = tabs_log.filter(|l| !l.is_empty()) {
             diff_tab_log(log, &self.tabs, &mut changes);
         }
-        if let Some(log) = lists_log
-            && !log.is_empty()
-        {
+        if let Some(log) = lists_log.filter(|l| !l.is_empty()) {
             diff_list_log(log, &self.tab_lists, &mut changes);
         }
-        if let Some(log) = groups_log
-            && !log.is_empty()
-        {
-            diff_record_log(log, &self.groups, &mut changes, |id, before, after| {
-                Change::Group { id, before, after }
-            });
-        }
-        let mut folder_order = None;
-        if let Some(mut log) = folders_log
-            && !log.is_empty()
-        {
-            if let Some(before_order) = log.order_snapshot.take()
-                && !before_order.iter().eq(self.pinned_folders.keys())
-            {
-                folder_order = Some((before_order, self.pinned_folders.keys().cloned().collect()));
-            }
-            diff_record_log(
-                log,
-                &self.pinned_folders,
-                &mut changes,
-                |id, before, after| Change::PinnedFolder { id, before, after },
-            );
-        }
-        if let Some(log) = spaces_log
-            && !log.is_empty()
-        {
-            diff_record_log(log, &self.spaces, &mut changes, |id, before, after| {
-                Change::Space { id, before, after }
-            });
-        }
-        if let Some(log) = splits_log
-            && !log.is_empty()
-        {
-            diff_record_log(log, &self.splits, &mut changes, |id, before, after| {
-                Change::Split { id, before, after }
-            });
-        }
-        if let Some(log) = files_log
-            && !log.is_empty()
-        {
-            diff_record_log(log, &self.local_files, &mut changes, |id, before, after| {
-                Change::LocalFile { id, before, after }
-            });
-        }
+        diff_record_log(
+            groups_log,
+            &self.groups,
+            &mut changes,
+            |id, before, after| Change::Group { id, before, after },
+        );
+        let mut folders_log = folders_log.filter(|l| !l.is_empty());
+        let folder_order = folders_log
+            .as_mut()
+            .and_then(|log| log.order_snapshot.take())
+            .filter(|before_order| !before_order.iter().eq(self.pinned_folders.keys()))
+            .map(|before_order| (before_order, self.pinned_folders.keys().cloned().collect()));
+        diff_record_log(
+            folders_log,
+            &self.pinned_folders,
+            &mut changes,
+            |id, before, after| Change::PinnedFolder { id, before, after },
+        );
+        diff_record_log(
+            spaces_log,
+            &self.spaces,
+            &mut changes,
+            |id, before, after| Change::Space { id, before, after },
+        );
+        diff_record_log(
+            splits_log,
+            &self.splits,
+            &mut changes,
+            |id, before, after| Change::Split { id, before, after },
+        );
+        diff_record_log(
+            files_log,
+            &self.local_files,
+            &mut changes,
+            |id, before, after| Change::LocalFile { id, before, after },
+        );
 
         if changes.is_empty() && folder_order.is_none() {
             return result;
