@@ -8,7 +8,7 @@ use super::bookmarks::{
 };
 use super::handle::BrowserStore;
 use super::model::{Action, HISTORY_LIMIT, PinDraft, create_tab};
-use super::types::{BookmarkNode, Bookmarks, BrowserData, HistoryEntry};
+use super::types::{BookmarkNode, HistoryEntry};
 use crate::imports::{ExportContents, ImportedTab, bookmark_drafts, draft_link_count};
 
 /// Which parts of an export to add.
@@ -44,34 +44,31 @@ pub(super) fn new_id() -> String {
     )
 }
 
-fn space_bookmarks(data: &BrowserData, space_id: &str) -> Bookmarks {
-    data.bookmarks
-        .get(space_id)
-        .cloned()
-        .unwrap_or_else(empty_bookmarks)
-}
-
 #[uniffi::export]
 impl BrowserStore {
     /// Opens pasted links as background tabs in the space showing, or files them in its archive. Returns how many
     /// were added: a link already open (or archived) isn't added again.
     pub fn import_tabs(&self, tabs: Vec<ImportedTab>, archive: bool, now: i64) -> u32 {
-        let before = self.snapshot();
-        let archived: HashSet<_> = before
-            .archive
-            .iter()
-            .map(|row| row.tab.url.as_str())
-            .collect();
-        let created: Vec<_> = tabs
-            .iter()
-            .filter(|entry| !archive || !archived.contains(entry.url.as_str()))
-            .map(|entry| {
-                let mut tab =
-                    create_tab(&new_id(), now, &entry.url, false, &before.active_space_id);
-                tab.title = entry.title.clone();
-                tab
-            })
-            .collect();
+        let created: Vec<_> = self.read(|before| {
+            let archived: HashSet<&str> = if archive {
+                before
+                    .archive
+                    .iter()
+                    .map(|row| row.tab.url.as_str())
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            tabs.iter()
+                .filter(|entry| !archive || !archived.contains(entry.url.as_str()))
+                .map(|entry| {
+                    let mut tab =
+                        create_tab(&new_id(), now, &entry.url, false, &before.active_space_id);
+                    tab.title = entry.title.clone();
+                    tab
+                })
+                .collect()
+        });
         let ids: HashSet<_> = created.iter().map(|tab| tab.id.clone()).collect();
         self.dispatch(if archive {
             Action::ImportArchive { tabs: created, now }
@@ -99,15 +96,18 @@ impl BrowserStore {
         folder_name: String,
         now: i64,
     ) -> ImportCounts {
-        let before = self.snapshot();
-        let space_id = before.active_space_id.clone();
-        let tree = space_bookmarks(&before, &space_id);
+        let space_id = self.read(|data| data.active_space_id.clone());
         let mut counts = ImportCounts::default();
 
         if choice.bookmarks {
-            let drafts = bookmark_drafts(&contents.bookmarks, &tree);
-            if !drafts.is_empty() {
-                let folder = folder_children(&tree, BOOKMARKS_ROOT)
+            let bookmark_plan = self.read(|data| {
+                let empty = empty_bookmarks();
+                let tree = data.bookmarks.get(&space_id).unwrap_or(&empty);
+                let drafts = bookmark_drafts(&contents.bookmarks, tree);
+                if drafts.is_empty() {
+                    return None;
+                }
+                let folder = folder_children(tree, BOOKMARKS_ROOT)
                     .into_iter()
                     .flatten()
                     .find(|id| matches!(tree.get(id.as_str()), Some(BookmarkNode::Folder { title, .. }) if *title == folder_name))
@@ -115,7 +115,7 @@ impl BrowserStore {
                 let mut id = new_id;
                 let nodes = match folder {
                     Some(folder) => {
-                        draft_nodes(&drafts, &folder, &mut id, now, bookmark_room(&tree))
+                        draft_nodes(&drafts, &folder, &mut id, now, bookmark_room(tree))
                     }
                     None => {
                         let wrapper = super::bookmarks::BookmarkDraft {
@@ -129,27 +129,31 @@ impl BrowserStore {
                             BOOKMARKS_ROOT,
                             &mut id,
                             now,
-                            bookmark_room(&tree),
+                            bookmark_room(tree),
                         )
                     }
                 };
+                let before_links = bookmark_links(tree, BOOKMARKS_ROOT).len();
+                let draft_links = draft_link_count(&drafts) as usize;
+                Some((nodes, before_links, draft_links))
+            });
+            if let Some((nodes, before_links, draft_links)) = bookmark_plan {
                 self.dispatch(Action::AddBookmarks {
                     space_id: space_id.clone(),
                     nodes,
                 });
-                let added = bookmark_links(
-                    &space_bookmarks(&self.snapshot(), &space_id),
-                    BOOKMARKS_ROOT,
-                )
-                .len()
-                .saturating_sub(bookmark_links(&tree, BOOKMARKS_ROOT).len());
-                counts.bookmarks = (draft_link_count(&drafts) as usize).min(added) as u32;
+                let after_links = self.read(|data| {
+                    data.bookmarks
+                        .get(&space_id)
+                        .map_or(0, |tree| bookmark_links(tree, BOOKMARKS_ROOT).len())
+                });
+                let added = after_links.saturating_sub(before_links);
+                counts.bookmarks = draft_links.min(added) as u32;
             }
         }
 
         if choice.favorites && !contents.favorites.is_empty() {
-            let pinned = |data: &BrowserData| data.pinned_sites.len();
-            let start = pinned(&self.snapshot());
+            let start = self.read(|data| data.pinned_sites.len());
             let sites = contents
                 .favorites
                 .iter()
@@ -164,7 +168,9 @@ impl BrowserStore {
                 })
                 .collect();
             self.dispatch(Action::ImportPins { sites });
-            counts.favorites = pinned(&self.snapshot()).saturating_sub(start) as u32;
+            counts.favorites = self
+                .read(|data| data.pinned_sites.len())
+                .saturating_sub(start) as u32;
         }
 
         if choice.history && !contents.history.is_empty() {
@@ -182,21 +188,27 @@ impl BrowserStore {
                     last_visit: visit.last_visit,
                 })
                 .collect();
-            let mut urls: HashSet<&str> = entries.iter().map(|entry| entry.url.as_str()).collect();
-            for entry in &before.history {
-                if entry.space_id == space_id {
-                    urls.remove(entry.url.as_str());
+            let urls: HashSet<&str> = self.read(|data| {
+                let mut urls: HashSet<&str> = contents
+                    .history
+                    .iter()
+                    .take(HISTORY_LIMIT)
+                    .map(|visit| visit.url.as_str())
+                    .collect();
+                for entry in &data.history {
+                    if entry.space_id == space_id {
+                        urls.remove(entry.url.as_str());
+                    }
                 }
-            }
-            self.dispatch(Action::ImportHistory {
-                entries: entries.clone(),
+                urls
             });
-            counts.history = self
-                .snapshot()
-                .history
-                .iter()
-                .filter(|entry| entry.space_id == space_id && urls.contains(entry.url.as_str()))
-                .count() as u32;
+            self.dispatch(Action::ImportHistory { entries });
+            counts.history = self.read(|data| {
+                data.history
+                    .iter()
+                    .filter(|entry| entry.space_id == space_id && urls.contains(entry.url.as_str()))
+                    .count() as u32
+            });
         }
 
         counts

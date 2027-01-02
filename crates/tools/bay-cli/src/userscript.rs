@@ -4,6 +4,7 @@
 //! the build made one) maps the test's reports back to the source.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -63,9 +64,10 @@ impl From<BundleError> for ScriptError {
 }
 
 pub fn slug(name: &str) -> String {
-    let separator = Regex::new("[^a-z0-9]+").expect("the slug pattern compiles");
+    static SEPARATOR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("[^a-z0-9]+").expect("the slug pattern compiles"));
     let lowered = name.to_lowercase();
-    let text = separator.replace_all(&lowered, "-");
+    let text = SEPARATOR.replace_all(&lowered, "-");
     let text = text.trim_matches('-');
     let text: String = text.chars().take(64).collect();
 
@@ -79,12 +81,18 @@ pub fn slug(name: &str) -> String {
 }
 
 pub fn parse_meta(source: &str, filename: &str) -> Result<Meta, ScriptError> {
-    let header = Regex::new(r"^\s*//\s*==UserScript==\s*$").expect("the header pattern compiles");
-    let footer = Regex::new(r"^\s*//\s*==/UserScript==\s*$").expect("the footer pattern compiles");
-    let entry = Regex::new(r"^\s*//\s*@([\w-]+(?::[\w-]+)?)(?:\s+(.*?))?\s*$")
-        .expect("the entry pattern compiles");
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*//\s*==UserScript==\s*$").expect("the header pattern compiles")
+    });
+    static FOOTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*//\s*==/UserScript==\s*$").expect("the footer pattern compiles")
+    });
+    static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*//\s*@([\w-]+(?::[\w-]+)?)(?:\s+(.*?))?\s*$")
+            .expect("the entry pattern compiles")
+    });
     let lines: Vec<&str> = source.split('\n').collect();
-    let start = lines.iter().position(|line| header.is_match(line));
+    let start = lines.iter().position(|line| HEADER.is_match(line));
     let mut entries: Vec<(String, String)> = Vec::new();
 
     if let Some(start) = start {
@@ -92,7 +100,7 @@ pub fn parse_meta(source: &str, filename: &str) -> Result<Meta, ScriptError> {
             .iter()
             .enumerate()
             .skip(start + 1)
-            .find(|(_, line)| footer.is_match(line))
+            .find(|(_, line)| FOOTER.is_match(line))
             .map(|(index, _)| index);
 
         let Some(end) = end else {
@@ -106,7 +114,7 @@ pub fn parse_meta(source: &str, filename: &str) -> Result<Meta, ScriptError> {
                 continue;
             }
 
-            if let Some(captures) = entry.captures(line) {
+            if let Some(captures) = ENTRY.captures(line) {
                 let key = captures.get(1).map(|key| key.as_str()).unwrap_or_default();
                 let value = captures
                     .get(2)

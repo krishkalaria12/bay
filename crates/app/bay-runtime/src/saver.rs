@@ -2,7 +2,7 @@
 //! has been quiet for SAVE_DELAY_MS, or MAX_WAIT_MS after it when the store never is, and at once on quit. The same
 //! document is never written twice, and one that couldn't be written is tried again without waiting for another change.
 
-use std::hash::Hasher;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -71,7 +71,7 @@ struct Document {
     dir: DataDir,
     /// When the store first and last changed, while a save waits (ms, the store's clock).
     changed: Option<(f64, f64)>,
-    labels: Option<bay_state::store::PageLabels>,
+    labels: Option<PageLabels>,
     labels_due: Option<f64>,
     /// A hash of the document last written (or handed to the writer).
     last: Option<u64>,
@@ -238,9 +238,88 @@ impl Saver {
 }
 
 fn digest(json: &str) -> u64 {
-    let mut hasher = std::hash::DefaultHasher::new();
+    let mut hasher = DefaultHasher::new();
     hasher.write(json.as_bytes());
     hasher.finish()
+}
+
+struct HashWriter(DefaultHasher);
+
+impl std::io::Write for HashWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The page-supplied `(title, favicon)` labels of open saved tabs in the last write.
+#[derive(Default)]
+struct PageLabels {
+    labels: Vec<(String, Option<String>)>,
+    activity: u64,
+}
+
+impl PageLabels {
+    // Selection and pending navigations don't appear in the saved JSON.
+    fn activity(b: &Browser) -> u64 {
+        let mut hash = DefaultHasher::new();
+        for id in b.windows.keys() {
+            b.selection.get(id).hash(&mut hash);
+        }
+        for tab in b.tabs.values() {
+            tab.navigation
+                .as_ref()
+                .map(|n| (&n.url, n.seq, n.user_initiated))
+                .hash(&mut hash);
+        }
+        hash.finish()
+    }
+
+    fn remember(&mut self, b: &Browser) {
+        self.activity = Self::activity(b);
+        let mut count = 0;
+        for (index, tab) in b
+            .tabs
+            .values()
+            .filter(|t| {
+                !bay_state::store::is_incognito_space(&t.space_id)
+                    && !b
+                        .windows
+                        .get(&t.window_id)
+                        .is_some_and(bay_state::model::BrowserWindow::is_small)
+                    && t.peek_of.is_none()
+            })
+            .enumerate()
+        {
+            if let Some((title, icon)) = self.labels.get_mut(index) {
+                title.clone_from(&tab.title);
+                icon.clone_from(&tab.favicon);
+            } else {
+                self.labels.push((tab.title.clone(), tab.favicon.clone()));
+            }
+            count = index + 1;
+        }
+        self.labels.truncate(count);
+    }
+
+    /// Streams the session with previous page labels directly into a `DefaultHasher` without
+    /// allocating an intermediate JSON `String`. Returns `Ok(None)` when non-label activity
+    /// changed or no saved tab label changed.
+    fn hash_with_previous_labels(&self, b: &Browser) -> Result<Option<u64>, DocumentError> {
+        if Self::activity(b) != self.activity {
+            return Ok(None);
+        }
+        let mut writer = HashWriter(DefaultHasher::new());
+        if b.write_session_with_previous_labels(&self.labels, &mut writer)? {
+            Ok(Some(writer.0.finish()))
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 impl Document {
@@ -320,8 +399,8 @@ impl Document {
             // A single notification can include unrelated edits. Keep the ordinary
             // deadline unless restoring just the old labels reproduces the last write.
             if now < limit
-                && let Ok(Some(previous)) = labels.with_previous_labels(b)
-                && digest(&previous) == last
+                && let Ok(Some(previous_hash)) = labels.hash_with_previous_labels(b)
+                && previous_hash == last
             {
                 self.labels_due = Some(limit);
                 self.changed = None;

@@ -5,6 +5,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use regex::Regex;
@@ -121,8 +122,9 @@ pub async fn request_agent_access(
     agent: &str,
     mut options: AccessOptions<'_>,
 ) -> Result<String, AgentAccessError> {
+    static TOKEN_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{40,}$").expect("the token regex compiles"));
     let name = agent_name(agent);
-    let token_re = Regex::new(r"^[A-Za-z0-9_-]{40,}$").expect("the token regex compiles");
     let deadline = Instant::now() + Duration::from_millis(options.wait_ms);
     let mut noticed = false;
 
@@ -145,7 +147,7 @@ pub async fn request_agent_access(
 
         match answer {
             AccessAnswer::Granted { token } => {
-                if !token_re.is_match(&token) {
+                if !TOKEN_RE.is_match(&token) {
                     return Err(AgentAccessError(
                         "this Bay can't give coding agents their own access; update Bay".to_owned(),
                     ));

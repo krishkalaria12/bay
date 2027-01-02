@@ -368,11 +368,39 @@ fn decode(s: &str) -> String {
 }
 
 fn tag(xml: &str, name: &str) -> String {
-    let pattern =
-        Regex::new(&format!(r"<{name}(?:\s[^>]*)?>([\s\S]*?)</{name}>")).expect("pattern");
-    pattern
-        .captures(xml)
-        .map_or_else(String::new, |c| decode(c[1].trim()))
+    let mut search_from = 0;
+    let open_prefix_len = 1 + name.len();
+    while let Some(rel) = xml[search_from..].find('<') {
+        let start = search_from + rel;
+        let after_lt = &xml[start + 1..];
+        if let Some(rest) = after_lt.strip_prefix(name) {
+            let content_start = if rest.starts_with('>') {
+                Some(start + open_prefix_len + 1)
+            } else if rest.chars().next().is_some_and(char::is_whitespace) {
+                rest.find('>').map(|gt| start + open_prefix_len + gt + 1)
+            } else {
+                None
+            };
+            if let Some(content_start) = content_start {
+                let after_open = &xml[content_start..];
+                let mut close_from = 0;
+                while let Some(close_rel) = after_open[close_from..].find("</") {
+                    let close_pos = close_from + close_rel;
+                    let after_slash = &after_open[close_pos + 2..];
+                    if after_slash
+                        .strip_prefix(name)
+                        .is_some_and(|tail| tail.starts_with('>'))
+                    {
+                        return decode(after_open[..close_pos].trim());
+                    }
+                    close_from = close_pos + 2;
+                }
+                return String::new();
+            }
+        }
+        search_from = start + 1;
+    }
+    String::new()
 }
 
 fn parse_time(text: &str) -> f64 {

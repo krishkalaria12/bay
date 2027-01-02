@@ -95,11 +95,11 @@ pub fn downloads_from(downloads: &[DownloadItem], page_url: &str) -> u32 {
 impl BrowserStore {
     /// How many files came from the site a page is on.
     pub fn downloads_from(&self, page_url: &str) -> u32 {
-        downloads_from(&self.snapshot().downloads, page_url)
+        self.read(|data| downloads_from(&data.downloads, page_url))
     }
 
     /// The sites Bay already shows without an icon yet, to fetch theirs.
     pub fn sites_without_icons(&self) -> Vec<String> {
-        known_sites_without_icons(&self.snapshot(), KNOWN_LIMIT)
+        self.read(|data| known_sites_without_icons(data, KNOWN_LIMIT))
     }
 }

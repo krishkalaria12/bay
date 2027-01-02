@@ -120,8 +120,16 @@ pub fn execute_apply(
             ops.len()
         )));
     }
-    // Execute against a clone so any error at op #i leaves `b` completely untouched.
-    let mut staged = b.clone();
+    // Execute against a staged copy (parking unmutated heavy fields like history, downloads, undo
+    // stacks, and when unused bookmarks) so any error at op #i leaves `b` completely untouched.
+    let include_bookmarks = ops.iter().any(|raw_op| {
+        raw_op
+            .as_object()
+            .and_then(|obj| obj.get("op").or_else(|| obj.get("method")))
+            .and_then(Value::as_str)
+            .is_some_and(|op| op.starts_with("bookmarks.") || op == "spaces.create")
+    });
+    let mut staged = b.stage_apply(include_bookmarks);
     let mut results: Vec<Value> = Vec::with_capacity(ops.len());
     let mut controlled_tabs = Vec::new();
     let mut all_effects: Vec<ControlPostEffect> = Vec::new();
@@ -188,7 +196,7 @@ pub fn execute_apply(
     }
 
     if !dry_run {
-        *b = staged;
+        staged.commit();
     }
 
     Ok(ApplyOutcome {

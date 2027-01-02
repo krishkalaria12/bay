@@ -5,6 +5,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde_json::Value;
 use url::Url;
@@ -19,6 +20,10 @@ pub const CONTROL_FILE: &str = "BayControl.json";
 const MAX_CONTROL_FILE: u64 = 64 * 1024;
 const BROWSER_PATH: &str = r"^/devtools/browser/[0-9A-Za-z-]{1,128}$";
 const TOKEN: &str = r"^[\x21-\x7e]{16,1024}$";
+static BROWSER_PATH_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(BROWSER_PATH).expect("the browser pattern compiles"));
+static TOKEN_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(TOKEN).expect("the token pattern compiles"));
 const PORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Debug, Clone)]
@@ -307,21 +312,13 @@ pub fn from_control_file(path: &Path) -> Result<Endpoint, EndpointError> {
 
     let port = port.unwrap_or_default();
 
-    if browser.is_none_or(|browser| {
-        !regex::Regex::new(BROWSER_PATH)
-            .expect("the browser pattern compiles")
-            .is_match(browser)
-    }) {
+    if browser.is_none_or(|browser| !BROWSER_PATH_RE.is_match(browser)) {
         return Err(EndpointError::new(format!(
             "{NOT_REACHABLE} ({name} has no valid browser path)"
         )));
     }
 
-    if token.is_none_or(|token| {
-        !regex::Regex::new(TOKEN)
-            .expect("the token pattern compiles")
-            .is_match(token)
-    }) {
+    if token.is_none_or(|token| !TOKEN_RE.is_match(token)) {
         return Err(EndpointError::new(format!(
             "{NOT_REACHABLE} ({name} has no valid token)"
         )));

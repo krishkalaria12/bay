@@ -1,7 +1,7 @@
 //! Moving tabs between windows and spaces, merging windows, and bringing closed tabs, windows and groups back
 //! (store/windows.ts, store/tabTidying.ts `restoringGroup`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 
@@ -21,22 +21,20 @@ fn restore_id(tab_id: &str) -> String {
 }
 
 /// The tab's page moves to the window; a loaded one loads there.
-fn page_to(browser: &Browser, t: &mut Tab, window_id: &str) {
+fn page_to(env: &super::Env, t: &mut Tab, window_id: &str) {
     if t.window_id == window_id {
         return;
     }
     let loaded = t.is_loaded();
     t.adopt_id = None;
     t.window_id = window_id.to_owned();
-    t.navigation = loaded.then(|| browser.navigation_to(&t.url, false));
+    t.navigation = loaded.then(|| env.navigation_to(&t.url, false));
 }
 
 impl Browser {
     /// The tab's page moves to the window, and its peek's with it.
     pub(crate) fn page_to_window(&mut self, id: &str, window_id: &str) {
-        let mut tab = self.tabs[id].clone();
-        page_to(self, &mut tab, window_id);
-        self.tabs.insert(id.to_owned(), tab);
+        page_to(&self.env, &mut self.tabs[id], window_id);
         self.follow_peek_parent(id);
     }
 
@@ -61,52 +59,74 @@ impl Browser {
     /// The window shows these tabs: their pages move there, and a window that showed one of them shows another. A
     /// Little Bay page moves into its space's list (Little Bay goes).
     pub(crate) fn move_tabs_into(&mut self, ids: &[String], target_id: &str) {
-        let Some(target) = self.windows.get(target_id).cloned() else {
+        let Some((small, target_incognito, target_space_id)) = self
+            .windows
+            .get(target_id)
+            .map(|w| (w.is_small(), w.incognito, w.space_id.clone()))
+        else {
             return;
         };
-        let small = target.is_small();
         if small
             && (ids.len() != 1
                 || !self.list_ids(target_id).is_empty()
                 || self
                     .tabs
                     .get(&ids[0])
-                    .is_none_or(|t| t.space_id != target.space_id))
+                    .is_none_or(|t| t.space_id != target_space_id))
         {
             return;
         }
-        let moving: Vec<Tab> = ids
+        struct MovingTab {
+            id: String,
+            window_id: String,
+            space_id: String,
+            pinned_page: bool,
+            has_peek: bool,
+            from_small: bool,
+        }
+        let target_profile = target_incognito.then(|| self.engine_profile(&target_space_id));
+        let moving: Vec<MovingTab> = ids
             .iter()
             .filter_map(|id| self.tabs.get(id))
             .filter(|t| {
                 t.window_id != target_id
-                    && is_incognito_space(&t.space_id) == target.incognito
-                    && (!target.incognito
+                    && is_incognito_space(&t.space_id) == target_incognito
+                    && (!target_incognito
                         || self.engine_profile(&t.space_id)
-                            == self.engine_profile(&target.space_id))
+                            == *target_profile.as_ref().expect("set when incognito"))
             })
-            .cloned()
+            .map(|t| MovingTab {
+                id: t.id.clone(),
+                window_id: t.window_id.clone(),
+                space_id: t.space_id.clone(),
+                pinned_page: t.pinned_page(),
+                has_peek: t.peek_of.is_some(),
+                from_small: self
+                    .windows
+                    .get(&t.window_id)
+                    .is_some_and(BrowserWindow::is_small),
+            })
             .collect();
         if moving.is_empty()
-            || (small
-                && (moving.len() != 1 || moving[0].pinned_page() || moving[0].peek_of.is_some()))
+            || (small && (moving.len() != 1 || moving[0].pinned_page || moving[0].has_peek))
         {
             return;
         }
         let moving_ids: HashSet<String> = moving.iter().map(|t| t.id.clone()).collect();
-        let before: IndexMap<String, BrowserWindow> = self.windows.clone();
-
-        // A Little Bay page leaves its window for its space's list, at the list's end.
-        let littles: Vec<&Tab> = moving
-            .iter()
-            .filter(|t| {
-                self.windows
-                    .get(&t.window_id)
-                    .is_some_and(BrowserWindow::is_small)
+        let before_shown: HashMap<String, String> = self
+            .windows
+            .values()
+            .filter(|w| w.id != target_id)
+            .filter_map(|w| {
+                w.active_tab_ids
+                    .get(&w.space_id)
+                    .map(|shown| (w.id.clone(), shown.clone()))
             })
             .collect();
+
+        // A Little Bay page leaves its window for its space's list, at the list's end.
         let mut emptied: Vec<String> = Vec::new();
-        for t in &littles {
+        for t in moving.iter().filter(|t| t.from_small) {
             let key = self.space_list_key(&t.space_id);
             if let Some(tab) = self.tabs.get_mut(&t.id) {
                 tab.window_id = String::new();
@@ -167,7 +187,7 @@ impl Browser {
         }
 
         // Shared OTR identity does not merge the frames' private tab lists.
-        if target.incognito {
+        if target_incognito {
             for from in moving.iter().map(|t| &t.space_id).collect::<HashSet<_>>() {
                 let rest = self
                     .list_ids(from)
@@ -180,10 +200,10 @@ impl Browser {
                     tab_ids: rest,
                 });
             }
-            let mut tab_ids = self.list_ids(&target.space_id).to_vec();
+            let mut tab_ids = self.list_ids(&target_space_id).to_vec();
             tab_ids.extend(moving.iter().map(|t| t.id.clone()));
             self.set_list(TabList {
-                key: target.space_id.clone(),
+                key: target_space_id.clone(),
                 tab_ids,
             });
         }
@@ -196,12 +216,11 @@ impl Browser {
             .map(|w| (w.id.clone(), self.successors_of(w, &moving_ids)))
             .collect();
         for t in &moving {
-            let mut tab = self.tabs[&t.id].clone();
-            page_to(self, &mut tab, target_id);
-            if target.incognito {
-                tab.space_id.clone_from(&target.space_id);
+            let tab = &mut self.tabs[&t.id];
+            page_to(&self.env, tab, target_id);
+            if target_incognito {
+                tab.space_id.clone_from(&target_space_id);
             }
-            self.tabs.insert(t.id.clone(), tab);
             self.follow_peek_parent(&t.id);
             self.live.entry(t.id.clone()).or_default();
         }
@@ -211,8 +230,8 @@ impl Browser {
         if let Some(w) = self.windows.get_mut(target_id) {
             for m in &moving {
                 w.active_tab_ids
-                    .entry(if target.incognito {
-                        target.space_id.clone()
+                    .entry(if target_incognito {
+                        target_space_id.clone()
                     } else {
                         m.space_id.clone()
                     })
@@ -226,9 +245,7 @@ impl Browser {
             .filter(|w| w.id != target_id)
             .filter_map(|w| {
                 let shown = w.active_tab_ids.get(&w.space_id)?;
-                let was = before
-                    .get(&w.id)
-                    .and_then(|b| b.active_tab_ids.get(&w.space_id));
+                let was = before_shown.get(&w.id);
                 (was != Some(shown)).then(|| (w.id.clone(), shown.clone()))
             })
             .collect();
@@ -236,9 +253,9 @@ impl Browser {
             self.activate_in(&tab, Some(&window_id));
         }
         // A tab from another space joins the window's.
-        if self.one_window_per_space() && !small && !target.incognito {
+        if self.one_window_per_space() && !small && !target_incognito {
             for t in moving.iter().rev() {
-                self.relocate(&t.id, &target.space_id, false);
+                self.relocate(&t.id, &target_space_id, false);
             }
             if let Some(w) = self.windows.get_mut(target_id) {
                 w.active_tab_ids.retain(|space, _| *space == w.space_id);
@@ -372,7 +389,7 @@ impl Browser {
     }
 
     fn relocate(&mut self, tab_id: &str, space_id: &str, keep_favorite: bool) -> bool {
-        let Some(tab) = self.tabs.get(tab_id).cloned() else {
+        let Some(tab) = self.tabs.get(tab_id) else {
             return false;
         };
         if is_incognito_space(&tab.space_id)
@@ -381,43 +398,46 @@ impl Browser {
         {
             return false;
         }
-        let from = self.tab_list_key(&tab);
+        let old_space_id = tab.space_id.clone();
+        let from = self.tab_list_key(tab);
         let to = self.space_list_key(space_id);
-        let same_engine = keep_favorite || self.shares_profile(&tab.space_id, space_id);
+        let same_engine = keep_favorite || self.shares_profile(&old_space_id, space_id);
+        let needs_new_window = self
+            .windows
+            .get(&tab.window_id)
+            .is_some_and(|w| !self.window_takes(w, space_id));
         let gone = HashSet::from([tab_id.to_owned()]);
         let successors: Vec<(String, Successors)> = self
             .windows
             .values()
-            .filter(|w| w.active_tab_ids.get(&tab.space_id).map(String::as_str) == Some(tab_id))
+            .filter(|w| w.active_tab_ids.get(&old_space_id).map(String::as_str) == Some(tab_id))
             .map(|w| (w.id.clone(), self.successors_of(w, &gone)))
             .collect();
+        let now = JsNumber(self.now());
+        let replacement_window =
+            needs_new_window.then(|| self.main_window_for(Some(space_id)).unwrap_or_default());
         // It leaves its folder (the other space's). A tab moved to another profile reopens from its address: its live
         // page belongs to the other profile.
-        let mut moved = tab.clone();
+        let moved = &mut self.tabs[tab_id];
         moved.folder_id = None;
         moved.space_id = space_id.to_owned();
-        moved.last_active_at = JsNumber(self.now());
+        moved.last_active_at = now;
         if !same_engine {
-            let loaded = tab.is_loaded();
+            let loaded = moved.is_loaded();
             moved.adopt_id = None;
             moved.wake_adopt_id = None;
-            moved.navigation = loaded.then(|| self.navigation_to(&tab.url, false));
+            moved.navigation = loaded.then(|| self.env.navigation_to(&moved.url, false));
             self.live.insert(tab_id.to_owned(), TabLive::default());
         }
         // Its window can't show the space it joins: its page goes to one that can, or waits for one.
-        if self
-            .windows
-            .get(&moved.window_id)
-            .is_some_and(|w| !self.window_takes(w, space_id))
-        {
-            moved.window_id = self.main_window_for(Some(space_id)).unwrap_or_default();
+        if let Some(window_id) = replacement_window {
+            moved.window_id = window_id;
             if moved.window_id.is_empty() {
                 moved.adopt_id = None;
                 moved.navigation = None;
                 moved.unloaded = Some(true);
             }
         }
-        self.tabs.insert(tab_id.to_owned(), moved);
         self.follow_peek_parent(tab_id);
         for (w, picks) in successors {
             self.set_window_successors(&w, picks);
@@ -430,13 +450,18 @@ impl Browser {
             .filter(|id| *id != tab_id)
             .cloned()
             .collect();
-        self.set_list(TabList {
-            key: from.clone(),
-            tab_ids: from_list.clone(),
-        });
         let to_list = if from == to {
-            from_list
+            let list = from_list.clone();
+            self.set_list(TabList {
+                key: from,
+                tab_ids: from_list,
+            });
+            list
         } else {
+            self.set_list(TabList {
+                key: from,
+                tab_ids: from_list,
+            });
             self.list_ids(&to).to_vec()
         };
         let ordered: Vec<String> = std::iter::once(tab_id.to_owned()).chain(to_list).collect();
@@ -473,9 +498,7 @@ impl Browser {
             .map(|t| t.id.clone())
             .collect();
         for id in ids {
-            let mut t = self.tabs[&id].clone();
-            page_to(self, &mut t, &target);
-            self.tabs.insert(id, t);
+            page_to(&self.env, &mut self.tabs[&id], &target);
         }
         self.without_windows(&others);
     }
