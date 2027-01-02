@@ -22,7 +22,8 @@ buttons, wheel ticks and pointer moves, at most once a refresh. What a key or cl
 refreshes, and the window goes back to the display link once it has been quiet for a quarter of a second, or at once for
 a large motion (`Window::request_steady_animation_frame`). `ARDIA_GPUI_GESTURE_PRESENT=scroll` leaves drawing on input
 to trackpad scrolls and `=0` turns it off. `ARDIA_GPUI_LATENCY_LOG=<file>` logs how long each input took to reach the
-screen.
+screen. On a display with one refresh rate, fast input no longer keeps presenting frames that haven't changed; macOS is
+the only platform that reports it.
 
 Fixes to upstream's own code, each its own commit with a test, that upstream could take: a foreground journal records
 again once it's enabled again, Tab reaches past a handle that is in the tab order twice, a key held down is one keyboard

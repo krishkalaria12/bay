@@ -2582,6 +2582,16 @@ impl PlatformWindow for MacWindow {
         }
     }
 
+    fn has_fixed_refresh_rate(&self) -> bool {
+        let screen: *mut AnyObject = unsafe { msg_send![self.0.lock().native_window, screen] };
+        if screen.is_null() {
+            return false;
+        }
+        let shortest: f64 = unsafe { msg_send![screen, minimumRefreshInterval] };
+        let longest: f64 = unsafe { msg_send![screen, maximumRefreshInterval] };
+        shortest > 0.0 && longest - shortest < 1e-5
+    }
+
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         let metal_frames = self.2.as_ref().map(Rc::downgrade);
         let window_state = Rc::downgrade(&self.0);

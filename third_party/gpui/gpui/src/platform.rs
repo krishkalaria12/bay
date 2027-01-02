@@ -1496,6 +1496,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// A large motion runs for the next moment: keep its frames evenly spaced
     /// over showing them, or what an input changes, as soon as possible.
     fn prefer_steady_frames(&self) {}
+    /// Whether the window's display refreshes at one rate only, so presenting
+    /// an unchanged scene can't keep it from slowing down.
+    fn has_fixed_refresh_rate(&self) -> bool {
+        false
+    }
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
     fn is_subpixel_rendering_supported(&self) -> bool;
 
