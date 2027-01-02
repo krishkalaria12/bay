@@ -37,7 +37,7 @@ pub struct PluginSheet {
     secret_status: BTreeMap<String, &'static str>,
     _blurs: Vec<Subscription>,
     // Dropping the sheet cancels the diagnostics refresh task.
-    _refresh: gpui::Task<()>,
+    _refresh: Option<gpui::Task<()>>,
 }
 
 pub(super) fn open_sheet(
@@ -66,21 +66,46 @@ pub(super) fn open_sheet(
             _ => {}
         }
     }
+    let is_mod = entry.manifest.is_mod();
+    let refresh_id = id.clone();
+    let _refresh = (!is_mod).then(|| {
+        let mut last_diagnostics = recovery::diagnostics(&refresh_id);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let keep_going = this.update_in(cx, |view, window, cx| {
+                    let showing = view.nav.pane == "plugins"
+                        && view
+                            .slot_ref::<PluginsPane>()
+                            .and_then(|pane| pane.sheet.as_ref())
+                            .is_some_and(|sheet| sheet.id == refresh_id);
+                    if !showing {
+                        return false;
+                    }
+                    if !window.is_window_active() {
+                        return true;
+                    }
+                    let next = recovery::diagnostics(&refresh_id);
+                    if next != last_diagnostics {
+                        last_diagnostics = next;
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+    });
     view.slot::<PluginsPane>().sheet = Some(PluginSheet {
         id,
         fields,
         secret_status: Default::default(),
         _blurs: blurs,
-        _refresh: cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(1))
-                    .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        }),
+        _refresh,
     });
     cx.notify();
 }

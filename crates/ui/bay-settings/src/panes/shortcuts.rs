@@ -9,7 +9,8 @@ use crate::controls::{
     Choice, centered, group, search_field, section_header, set_setting, text_in,
 };
 use bay_runtime::shortcuts::{
-    self as keys, Combo, Filter, MenuShortcut, Overrides, effective, format_shortcut, pins,
+    self as keys, Combo, ConflictIndex, Filter, MenuShortcut, Overrides, effective,
+    format_shortcut, pins,
 };
 use bay_theme::design::{Roles, TextRole, corner, space};
 use bay_widgets::Icon;
@@ -142,7 +143,7 @@ pub(super) fn start_recording(
 /// for keys AppKit owns.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn shortcut_field(
-    view: &SettingsWindow,
+    _view: &SettingsWindow,
     field_id: &str,
     label: &str,
     combo: &Combo,
@@ -175,9 +176,9 @@ pub(super) fn shortcut_field(
             }))
             .into_any_element();
     }
-    let hovered = view.pane_state.hovered_field.as_deref() == Some(field_id);
-    let owned_id = field_id.to_owned();
+    const GROUP: &str = "shortcut-field";
     let accent = ink(roles.accent);
+    let hover_bg = ink(roles.control_hover);
     let radius = corner::SMALL;
     let clears = !recording && !combo.key.is_empty();
     let empty = !recording && combo.key.is_empty();
@@ -185,6 +186,7 @@ pub(super) fn shortcut_field(
     let clear_key = clear.clone();
     div()
         .id(SharedString::from(format!("keys-{field_id}")))
+        .group(GROUP)
         .relative()
         .child(crate::controls::probe(format!("shortcut-{field_id}")))
         .min_w(px(FIELD_WIDTH))
@@ -201,13 +203,12 @@ pub(super) fn shortcut_field(
         .justify_center()
         .bg(if recording {
             Rgba { a: 0.2, ..accent }
-        } else if hovered {
-            ink(roles.control_hover)
         } else if empty {
             gpui::transparent_black().into()
         } else {
             ink(roles.control)
         })
+        .when(!recording, |d| d.hover(move |d| d.bg(hover_bg)))
         .border(px(1.))
         .border_color(if recording {
             accent
@@ -226,15 +227,6 @@ pub(super) fn shortcut_field(
         .tab_stop(true)
         .keyboard_click_on_key_down()
         .on_focus_visible_paint(focus_ring(Ring::Around(radius), roles))
-        .on_hover(cx.listener(move |this, on: &bool, _, cx| {
-            let now = on.then(|| owned_id.clone());
-            if this.pane_state.hovered_field != now
-                && (*on || this.pane_state.hovered_field.as_ref() == Some(&owned_id))
-            {
-                this.pane_state.hovered_field = now;
-                cx.notify();
-            }
-        }))
         .on_click(cx.listener(move |this, _, _, cx| record(this, cx)))
         .when(clears, |d| {
             d.on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
@@ -270,7 +262,7 @@ pub(super) fn shortcut_field(
                 text
             })),
         )
-        .when(hovered && clears, |d| {
+        .when(clears, |d| {
             d.child(
                 centered()
                     .id(SharedString::from(format!("clear-{field_id}")))
@@ -279,6 +271,8 @@ pub(super) fn shortcut_field(
                     .bottom_0()
                     .right(px(space::HAIR))
                     .w(px(CLEAR))
+                    .invisible()
+                    .group_hover(GROUP, |d| d.visible())
                     .role(gpui::Role::Button)
                     .aria_label("Remove Shortcut")
                     .tooltip(bay_widgets::tooltip("Remove Shortcut"))
@@ -299,6 +293,7 @@ pub(super) fn shortcut_field(
 fn action_row(
     view: &SettingsWindow,
     items: &[MenuShortcut],
+    conflicts: &ConflictIndex,
     overrides: &Overrides,
     item: &MenuShortcut,
     roles: &Roles,
@@ -307,7 +302,7 @@ fn action_row(
     let host = view.host.clone();
     let (text, clash) = match &view.pane_state.shortcut_error {
         Some((id, problem)) if id == &item.id => (Some(problem.clone()), true),
-        _ => keys::row_description(items, overrides, item),
+        _ => conflicts.row_description(items, item),
     };
     let mut controls = Vec::new();
     if overrides.contains_key(&item.id) {
@@ -394,9 +389,10 @@ pub(super) fn pane(
         items.insert(0, first);
     }
     let overrides = overrides(&host, cx);
+    let conflicts = ConflictIndex::new(&items, &overrides);
     let filter = view.pane_state.shortcut_filter;
     let typed = query.read(cx).text().to_owned();
-    let shown = keys::shown(&items, &overrides, &typed, filter);
+    let shown = conflicts.shown(&items, &overrides, &typed, filter);
     let menus = keys::menus(&shown);
     let this = cx.entity().downgrade();
     let filter_pop_up = kit::pop_up_control(
@@ -457,7 +453,7 @@ pub(super) fn pane(
         let rows = shown
             .iter()
             .filter(|i| i.path.first().map(String::as_str).unwrap_or_default() == menu)
-            .map(|item| action_row(view, &items, &overrides, item, roles, cx))
+            .map(|item| action_row(view, &items, &conflicts, &overrides, item, roles, cx))
             .collect();
         out.push(group(roles, rows));
     }

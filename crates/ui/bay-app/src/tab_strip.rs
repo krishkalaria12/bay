@@ -30,6 +30,7 @@ use crate::sidebar::rows::{
 use crate::sidebar::tab_title;
 use crate::window::{BrowserWindow, layout};
 use bay_widgets::tokens::group_color;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -85,7 +86,7 @@ struct Paint<'a> {
     theme: &'a Theme,
     roles: Roles,
     /// The selected tab's fill, the page's own color where it has one, and what reads on it.
-    card: Theme,
+    card: Cow<'a, Theme>,
     card_roles: Roles,
     /// The window's active space id, cached once per frame for drag row keys.
     space_id: String,
@@ -95,42 +96,61 @@ struct Paint<'a> {
     picked: Vec<String>,
 }
 
-/// `theme` with its card in the color the tab `active` gives it, which its toolbar and its tab in the strip share: a
-/// Bay page's own, or a site's where Settings lets it into the tab bar. A split's panes keep the window's.
-pub(crate) fn card_theme(b: &bay_state::Browser, theme: &Theme, active: &str) -> Theme {
+fn card_theme_cow<'a>(b: &bay_state::Browser, theme: &'a Theme, active: &str) -> Cow<'a, Theme> {
     let alone = b
         .tabs
         .get(active)
         .filter(|tab| !tab.url.is_empty() && b.split_of(active).is_none());
     let Some(tab) = alone else {
-        return theme.clone();
+        return Cow::Borrowed(theme);
     };
     if own_page(&tab.url).is_some() {
+        if theme.card == theme.page_color() {
+            return Cow::Borrowed(theme);
+        }
         let mut card = theme.clone();
         theme.page_color().clone_into(&mut card.card);
-        return card;
+        return Cow::Owned(card);
     }
     let extends = b
         .settings
         .value("extendWebsiteColor")
         .and_then(|v| v.as_bool())
         != Some(false);
-    let live = b.live.get(active).filter(|_| extends);
-    crate::site::palette::toolbar_theme(theme, live.and_then(|live| live.theme_color.as_deref()))
+    let website = extends
+        .then(|| b.live.get(active))
+        .flatten()
+        .and_then(|live| live.theme_color.as_deref())
+        .and_then(|s| s.get(..7))
+        .filter(|s| {
+            s.strip_prefix('#')
+                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+    match website {
+        Some(website) => Cow::Owned(crate::site::palette::toolbar_theme(theme, Some(website))),
+        None => Cow::Borrowed(theme),
+    }
+}
+
+/// `theme` with its card in the color the tab `active` gives it, which its toolbar and its tab in the strip share: a
+/// Bay page's own, or a site's where Settings lets it into the tab bar. A split's panes keep the window's.
+pub(crate) fn card_theme(b: &bay_state::Browser, theme: &Theme, active: &str) -> Theme {
+    card_theme_cow(b, theme, active).into_owned()
 }
 
 impl<'a> Paint<'a> {
     fn new(view: &BrowserWindow, theme: &'a Theme, active: &str, cx: &App) -> Self {
         let b = &view.shell.read(cx).store;
         let card = if FLOATING.get() {
-            theme.clone()
+            Cow::Borrowed(theme)
         } else {
-            card_theme(b, theme, active)
+            card_theme_cow(b, theme, active)
         };
+        let card_roles = card.roles(Ground::Color(&card.card));
         Self {
             theme,
             roles: theme.roles(Ground::Window),
-            card_roles: card.roles(Ground::Color(&card.card)),
+            card_roles,
             card,
             space_id: b
                 .windows
@@ -145,7 +165,7 @@ impl<'a> Paint<'a> {
     /// What to draw a tab with.
     fn on(&self, selected: bool) -> (&Theme, &Roles) {
         if selected {
-            (&self.card, &self.card_roles)
+            (self.card.as_ref(), &self.card_roles)
         } else {
             (self.theme, &self.roles)
         }

@@ -47,6 +47,10 @@ impl TabSwitcher {
 pub(super) struct Panel {
     /// Which opening it is: each has its own glass.
     opening: u64,
+    /// Store revision when `rows` were built.
+    rev: u64,
+    /// Appearance when `rows` were built (affects bundled icons).
+    dark: bool,
     rows: Vec<RecentRow>,
     chosen: String,
     scroll: ScrollHandle,
@@ -275,20 +279,34 @@ impl BrowserWindow {
         });
     }
 
-    /// Takes what the panel shows from the switcher and the store.
+    /// Takes what the panel shows from the switcher and the store, rebuilding rows only when
+    /// the opening, store revision, or appearance changed.
     fn fill_switcher(&mut self, dark: bool, cx: &mut Context<Self>) {
         let Some(switcher) = &self.switcher else {
             return;
         };
+        let rev = self.shell.read(cx).revision();
+        let opening = self.switcher_generation;
+        let chosen = switcher.tabs.chosen();
+        let index = switcher.tabs.index();
+        if let Some(panel) = self.switcher_panel.as_mut()
+            && panel.opening == opening
+            && panel.rev == rev
+            && panel.dark == dark
+        {
+            if panel.chosen != chosen {
+                chosen.clone_into(&mut panel.chosen);
+                panel.scroll.scroll_to_item(index);
+            }
+            return;
+        }
+        let chosen = chosen.to_owned();
         let rows = switcher
             .tabs
             .ids()
             .iter()
             .filter_map(|id| RecentRow::new(&self.shell, id, dark, cx))
             .collect();
-        let chosen = switcher.tabs.chosen().to_owned();
-        let index = switcher.tabs.index();
-        let opening = self.switcher_generation;
         let last = self
             .switcher_panel
             .take()
@@ -302,6 +320,8 @@ impl BrowserWindow {
         }
         self.switcher_panel = Some(Panel {
             opening,
+            rev,
+            dark,
             rows,
             chosen,
             scroll,

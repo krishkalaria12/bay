@@ -226,7 +226,7 @@ impl Render for Editor {
             ),
             ..Default::default()
         };
-        let theme = bay_theme::theme_for(&bay_theme::theme_key(
+        let theme = bay_theme::theme_for_rc(&bay_theme::theme_key(
             bay_host::host(cx).store(cx),
             None,
             None,

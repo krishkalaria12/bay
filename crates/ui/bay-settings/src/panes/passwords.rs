@@ -5,7 +5,7 @@ use super::data::{self, Sheet, ask, now_ms};
 use super::kit::{self, Kind};
 use super::site_icon;
 use crate::controls::{
-    empty_row, field_box, group, icon_row, loading_row, long_group, pop_up_row, row, search_field,
+    centered, empty_row, field_box, group, loading_row, long_group, pop_up_row, row, search_field,
     section_header, status_row, text_in,
 };
 use crate::{Host, SettingsWindow};
@@ -25,8 +25,12 @@ use bay_widgets::ui::{Button, LongRows, Notice, Row};
 use gpui::{AnyElement, App, AsyncApp, Context, Entity, SharedString, div, prelude::*, px};
 use serde_json::Value;
 use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use zeroize::Zeroizing;
+
+/// Height of a single-line [`Row`] inside [`bay_widgets::ui::long_group`], matching `Row::HEIGHT`.
+const ONE_LINE_ROW: f32 = 40.;
 
 /// Chrome's preference for saving and filling logins.
 const MANAGER_PREF: &str = "credentials_enable_service";
@@ -35,6 +39,7 @@ const MANAGER_PREF: &str = "credentials_enable_service";
 pub struct Saved {
     logins: Vec<Login>,
     never: Vec<String>,
+    never_rows: Rc<LongRows>,
     found: RefCell<Option<Rc<Found>>>,
 }
 
@@ -179,9 +184,19 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
                 };
                 let exceptions = PasswordsExceptions {};
                 ask(this, &key.clone(), exceptions, cx, move |this, never, _| {
+                    let never = never.map(|never| never.origins).unwrap_or_default();
+                    let never_keys: Vec<u64> = never
+                        .iter()
+                        .map(|origin| {
+                            let mut h = std::collections::hash_map::DefaultHasher::new();
+                            ("never", origin).hash(&mut h);
+                            h.finish()
+                        })
+                        .collect();
                     let saved = Saved {
                         logins: list.passwords,
-                        never: never.map(|never| never.origins).unwrap_or_default(),
+                        never,
+                        never_rows: Rc::new(LongRows::new(never_keys)),
                         found: RefCell::default(),
                     };
                     this.data.logins.answer(&key, Some(Rc::new(saved)));
@@ -574,8 +589,7 @@ pub(super) fn pane(
         );
     }
     out.push(list);
-    let never = loaded.map_or(&[][..], |saved| &saved.never);
-    if !never.is_empty() {
+    if loaded.is_some_and(|saved| !saved.never.is_empty()) {
         out.push(section_header(
             roles,
             "Never saved",
@@ -585,30 +599,58 @@ pub(super) fn pane(
                     .unwrap_or("Sites where you chose “Never on This Site”."),
             ),
         ));
-        out.push(group(
-            roles,
-            never
-                .iter()
-                .map(|origin| {
-                    let (o, p) = (origin.clone(), profile.clone());
-                    let remove = kit::remove_button(
-                        format!("never-{origin}"),
-                        &format!("Remove {}", host_label(origin)),
-                        roles,
-                        cx.listener(move |this, _, _, cx| allow(this, &p, &o, cx)),
-                    );
-                    icon_row(
-                        roles,
-                        site_icon(&view.host, origin, roles, cx),
-                        host_label(origin),
-                        None,
-                        Some(remove),
-                    )
-                })
-                .collect(),
-        ));
+        let saved = view
+            .data
+            .logins
+            .value
+            .as_ref()
+            .and_then(|s| s.as_ref())
+            .expect("loaded is Some")
+            .clone();
+        out.push(never_saved(view, roles, &profile, saved, cx));
     }
     out
+}
+
+/// The sites where the person chose "Never on This Site", virtualized for large lists.
+fn never_saved(
+    view: &SettingsWindow,
+    roles: &Roles,
+    profile: &str,
+    saved: Rc<Saved>,
+    cx: &Context<SettingsWindow>,
+) -> AnyElement {
+    let (this, host, r, profile) = (
+        cx.entity().downgrade(),
+        view.host.clone(),
+        *roles,
+        Rc::<str>::from(profile),
+    );
+    let rows = saved.never_rows.clone();
+    bay_widgets::ui::long_group(roles, rows, ONE_LINE_ROW, move |at, _, cx: &mut App| {
+        let Some(origin) = saved.never.get(at) else {
+            return div().into_any_element();
+        };
+        let (this, p, o) = (this.clone(), profile.clone(), origin.clone());
+        let remove = kit::remove_button(
+            format!("never-{origin}"),
+            &format!("Remove {}", host_label(origin)),
+            &r,
+            move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| allow(this, &p, &o, cx));
+            },
+        );
+        let icon = centered()
+            .flex_none()
+            .min_w(px(16.))
+            .child(site_icon(&host, origin, &r, cx));
+        Row::new(host_label(origin), &r)
+            .icon(icon)
+            .control(remove)
+            .truncate()
+            .into_any_element()
+    })
+    .into_any_element()
 }
 
 /// The logins a search found, each a row that opens its sheet.

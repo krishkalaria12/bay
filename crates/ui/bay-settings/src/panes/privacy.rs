@@ -5,8 +5,8 @@ use super::data::{self, Sheet, ask, blocker, fetch};
 use super::kit::{self, Kind};
 use super::site_icon;
 use crate::controls::{
-    count_on, empty_row, group, icon_row, loading_row, page_row, row, row_with, section_header,
-    switch_row,
+    centered, count_on, empty_row, group, icon_row, loading_row, page_row, row, row_with,
+    section_header, switch_row,
 };
 use crate::{Host, SettingsWindow};
 use bay_engine_api::calls::{
@@ -21,10 +21,40 @@ use bay_runtime::settings_panes::without_scheme;
 use bay_theme::design::{Roles, space};
 use bay_widgets::MenuItem;
 use bay_widgets::text_input::{TextInput, TextSubmitted};
-use bay_widgets::ui::{ButtonSize, Row, Select};
-use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
+use bay_widgets::ui::{ButtonSize, LongRows, Row, Select, long_group};
+use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+
+/// Height of a single-line [`Row`] inside [`long_group`], matching `Row::HEIGHT`.
+const ONE_LINE_ROW: f32 = 40.;
+
+/// Keeps `LongRows` across frames for Privacy's virtualized lists so keyboard focus stays intact.
+#[derive(Default)]
+struct PrivacyLongLists {
+    lists: HashMap<&'static str, Rc<LongRows>>,
+}
+
+impl PrivacyLongLists {
+    fn rows(&mut self, id: &'static str, keys: Vec<u64>) -> Rc<LongRows> {
+        if let Some(existing) = self.lists.get(id)
+            && existing.keys() == keys.as_slice()
+        {
+            return existing.clone();
+        }
+        let rows = Rc::new(LongRows::new(keys));
+        self.lists.insert(id, rows.clone());
+        rows
+    }
+}
+
+fn list_key(parts: impl Hash) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    parts.hash(&mut h);
+    h.finish()
+}
 
 /// A site's permissions (SiteSheet): its settings once read, and what Clear Site Data did.
 pub struct SiteSheet {
@@ -536,7 +566,7 @@ fn own_filters(
 
 /// Sites the blocker leaves alone, each with Block Again.
 fn host_section(
-    view: &SettingsWindow,
+    view: &mut SettingsWindow,
     roles: &Roles,
     title: &str,
     description: &str,
@@ -547,34 +577,55 @@ fn host_section(
     if hosts.is_empty() {
         return Vec::new();
     }
-    let rows = hosts
-        .iter()
-        .map(|host| {
-            let h = host.clone();
-            let again = kit::action(
-                SharedString::from(format!("{command}-{host}")),
-                "Block Again",
-                Kind::Normal,
-                true,
-                roles,
-                cx.listener(move |_, _, _, cx| {
+    let keys: Vec<u64> = hosts.iter().map(|host| list_key((command, host))).collect();
+    let rows = view.slot::<PrivacyLongLists>().rows(command, keys);
+    let (this, host_svc, r) = (cx.entity().downgrade(), view.host.clone(), *roles);
+    let list = long_group(roles, rows, ONE_LINE_ROW, move |at, _, cx: &mut App| {
+        let Some(host) = this
+            .read_with(cx, |view, _| {
+                let b = view.data.blocker.value.as_ref()?.as_ref()?;
+                let list = if command == "setAllowed" {
+                    &b.allowed_hosts
+                } else {
+                    &b.allowed_pages
+                };
+                list.get(at).cloned()
+            })
+            .ok()
+            .flatten()
+        else {
+            return div().into_any_element();
+        };
+        let h = host.clone();
+        let this = this.clone();
+        let again = kit::action(
+            SharedString::from(format!("{command}-{host}")),
+            "Block Again",
+            Kind::Normal,
+            true,
+            &r,
+            move |_, _, cx| {
+                let h = h.clone();
+                let _ = this.update(cx, |_, cx| {
                     let args = json!({ "host": h, "allowed": false, "remember": false });
                     blocker_steps(vec![(command, args)], cx)
-                }),
-            );
-            icon_row(
-                roles,
-                site_icon(&view.host, &format!("https://{host}"), roles, cx),
-                host,
-                None,
-                Some(again),
-            )
-        })
-        .collect();
-    vec![
-        section_header(roles, title, Some(description)),
-        group(roles, rows),
-    ]
+                });
+            },
+        );
+        let icon = centered().flex_none().min_w(px(16.)).child(site_icon(
+            &host_svc,
+            &format!("https://{host}"),
+            &r,
+            cx,
+        ));
+        Row::new(host, &r)
+            .icon(icon)
+            .control(again)
+            .truncate()
+            .into_any_element()
+    })
+    .into_any_element();
+    vec![section_header(roles, title, Some(description)), list]
 }
 
 fn apply_dns(view: &SettingsWindow, mode: &str, templates: &str, cx: &mut Context<SettingsWindow>) {
@@ -666,26 +717,54 @@ pub(super) fn sites(
     load_sites(view, cx);
     let picker = kit::space_picker(view, "privacy.sites", roles, cx);
     let profile = data::profile_of(view, &kit::shown_space(view, "privacy.sites", cx), cx);
-    let rows: Vec<AnyElement> = match view.data.origins.value.clone() {
-        None => vec![loading_row(roles)],
-        Some(list) if list.is_empty() => vec![empty_row(
+    let list_el = match view.data.origins.value.as_deref() {
+        None => group(roles, vec![loading_row(roles)]),
+        Some([]) => group(
             roles,
-            "No sites yet",
-            Some("A site is listed here once you allow or block something for it."),
-        )],
-        Some(list) => list
-            .iter()
-            .map(|origin| {
-                let (o, p) = (origin.clone(), profile.clone());
-                let icon = site_icon(&view.host, origin, roles, cx);
-                row_with(roles, without_scheme(origin), |row| {
-                    row.icon(icon).opens().on_click(
+            vec![empty_row(
+                roles,
+                "No sites yet",
+                Some("A site is listed here once you allow or block something for it."),
+            )],
+        ),
+        Some(list) => {
+            let keys: Vec<u64> = list
+                .iter()
+                .map(|origin| list_key(("site", origin)))
+                .collect();
+            let rows = view.slot::<PrivacyLongLists>().rows("privacy.sites", keys);
+            let (this, host_svc, r, profile) = (
+                cx.entity().downgrade(),
+                view.host.clone(),
+                *roles,
+                Rc::<str>::from(profile),
+            );
+            long_group(roles, rows, ONE_LINE_ROW, move |at, _, cx: &mut App| {
+                let Some(origin) = this
+                    .read_with(cx, |view, _| {
+                        view.data.origins.value.as_ref()?.get(at).cloned()
+                    })
+                    .ok()
+                    .flatten()
+                else {
+                    return div().into_any_element();
+                };
+                let (this, p, o) = (this.clone(), profile.clone(), origin.clone());
+                let icon = site_icon(&host_svc, &origin, &r, cx);
+                Row::new(without_scheme(&origin).to_owned(), &r)
+                    .icon(icon)
+                    .truncate()
+                    .opens()
+                    .on_click(
                         SharedString::from(format!("site-{origin}")),
-                        cx.listener(move |this, _, _, cx| open_site(this, &p, &o, cx)),
+                        move |_, _, cx| {
+                            let _ = this.update(cx, |this, cx| open_site(this, &p, &o, cx));
+                        },
                     )
-                })
+                    .into_any_element()
             })
-            .collect(),
+            .into_any_element()
+        }
     };
     let mut out = vec![
         kit::header(
@@ -694,7 +773,7 @@ pub(super) fn sites(
             Some("Pop-ups, camera, location and other permissions."),
             picker,
         ),
-        group(roles, rows),
+        list_el,
     ];
     out.extend(zoom_levels(view, roles, cx));
     out
@@ -751,45 +830,84 @@ pub(super) fn app_links(
     load_apps(view, cx);
     let picker = kit::space_picker(view, "privacy.apps", roles, cx);
     let profile = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
-    let rows: Vec<AnyElement> = match view.data.apps.value.clone() {
-        None => vec![loading_row(roles)],
-        Some(list) if list.is_empty() => vec![empty_row(
+    let list_el = match view.data.apps.value.as_deref() {
+        None => group(roles, vec![loading_row(roles)]),
+        Some([]) => group(
             roles,
-            "No apps yet",
-            Some("Check “Always allow” when a site opens an app, and it’s listed here."),
-        )],
-        Some(list) => list
-            .iter()
-            .map(|a| {
+            vec![empty_row(
+                roles,
+                "No apps yet",
+                Some("Check “Always allow” when a site opens an app, and it’s listed here."),
+            )],
+        ),
+        Some(list) => {
+            let keys: Vec<u64> = list
+                .iter()
+                .map(|a| list_key(("app", &a.origin, &a.scheme)))
+                .collect();
+            let rows = view.slot::<PrivacyLongLists>().rows("privacy.apps", keys);
+            let (this, host_svc, r, profile) = (
+                cx.entity().downgrade(),
+                view.host.clone(),
+                *roles,
+                Rc::<str>::from(profile),
+            );
+            long_group(roles, rows, Row::TWO_LINES, move |at, _, cx: &mut App| {
+                let Some(a) = this
+                    .read_with(cx, |view, _| {
+                        view.data.apps.value.as_ref()?.get(at).cloned()
+                    })
+                    .ok()
+                    .flatten()
+                else {
+                    return div().into_any_element();
+                };
                 let icon = a
                     .icon
                     .as_deref()
-                    .and_then(|i| kit::data_image(&mut view.data.images, i))
+                    .and_then(|i| {
+                        if let Ok(Some(cached)) =
+                            this.read_with(cx, |view, _| view.data.images.get(i).cloned())
+                        {
+                            return cached;
+                        }
+                        this.update(cx, |view, _| kit::data_image(&mut view.data.images, i))
+                            .ok()
+                            .flatten()
+                    })
                     .map(|img| gpui::img(img).size(px(20.)).into_any_element())
-                    .unwrap_or_else(|| site_icon(&view.host, &a.origin, roles, cx));
-                let (p, origin, scheme) = (profile.clone(), a.origin.clone(), a.scheme.clone());
+                    .unwrap_or_else(|| site_icon(&host_svc, &a.origin, &r, cx));
+                let (this, p, origin, scheme) = (
+                    this.clone(),
+                    profile.clone(),
+                    a.origin.clone(),
+                    a.scheme.clone(),
+                );
                 let remove = kit::remove_button(
                     format!("app-{}|{}", a.origin, a.scheme),
-                    &format!("Remove {}", model::app_title(a)),
-                    roles,
-                    cx.listener(move |this, _, _, cx| {
+                    &format!("Remove {}", model::app_title(&a)),
+                    &r,
+                    move |_, _, cx| {
                         let remove = ExternalAppsRemove {
                             origin: origin.clone(),
                             scheme: scheme.clone(),
                         };
-                        ask(this, &p, remove, cx, |this, _, _| this.data.apps.reset());
-                    }),
+                        let p = p.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            ask(this, &p, remove, cx, |this, _, _| this.data.apps.reset());
+                        });
+                    },
                 );
-                let description = model::app_description(a);
-                icon_row(
-                    roles,
-                    icon,
-                    model::app_title(a),
-                    Some(&description),
-                    Some(remove),
-                )
+                let icon = centered().flex_none().min_w(px(16.)).child(icon);
+                Row::new(model::app_title(&a).to_owned(), &r)
+                    .icon(icon)
+                    .detail(model::app_description(&a))
+                    .control(remove)
+                    .truncate()
+                    .into_any_element()
             })
-            .collect(),
+            .into_any_element()
+        }
     };
     vec![
         kit::header(
@@ -798,7 +916,7 @@ pub(super) fn app_links(
             Some("These sites open another app without asking first."),
             picker,
         ),
-        group(roles, rows),
+        list_el,
     ]
 }
 
@@ -810,45 +928,76 @@ fn zoom_levels(
 ) -> Vec<AnyElement> {
     let picker = kit::space_picker(view, "privacy.zoom", roles, cx);
     let profile = data::profile_of(view, &kit::shown_space(view, "privacy.zoom", cx), cx);
-    let rows: Vec<AnyElement> = match view.data.zoom.value.clone() {
-        None => vec![loading_row(roles)],
-        Some(levels) if levels.is_empty() => vec![empty_row(
+    let list_el = match view.data.zoom.value.as_deref() {
+        None => group(roles, vec![loading_row(roles)]),
+        Some([]) => group(
             roles,
-            "No zoom levels yet",
-            Some("Zoom in or out on a site, and it’s listed here."),
-        )],
-        Some(levels) => levels
-            .iter()
-            .map(|(host, percent)| {
-                let (p, h) = (profile.clone(), host.clone());
+            vec![empty_row(
+                roles,
+                "No zoom levels yet",
+                Some("Zoom in or out on a site, and it’s listed here."),
+            )],
+        ),
+        Some(levels) => {
+            let keys: Vec<u64> = levels
+                .iter()
+                .map(|(host, _)| list_key(("zoom", host)))
+                .collect();
+            let rows = view.slot::<PrivacyLongLists>().rows("privacy.zoom", keys);
+            let (this, host_svc, r, profile) = (
+                cx.entity().downgrade(),
+                view.host.clone(),
+                *roles,
+                Rc::<str>::from(profile),
+            );
+            long_group(roles, rows, Row::TWO_LINES, move |at, _, cx: &mut App| {
+                let Some((host, percent)) = this
+                    .read_with(cx, |view, _| {
+                        view.data.zoom.value.as_ref()?.get(at).cloned()
+                    })
+                    .ok()
+                    .flatten()
+                else {
+                    return div().into_any_element();
+                };
+                let (this, p, h) = (this.clone(), profile.clone(), host.clone());
                 let reset = kit::action(
                     SharedString::from(format!("zoom-{host}")),
                     "Reset",
                     Kind::Normal,
                     true,
-                    roles,
-                    cx.listener(move |this, _, _, cx| {
+                    &r,
+                    move |_, _, cx| {
                         let reset = ZoomSet {
                             host: h.to_lowercase(),
                             level: 0.,
                             tab: None,
                         };
-                        ask(this, &p, reset, cx, |this, _, _| this.data.zoom.reset());
-                    }),
+                        let p = p.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            ask(this, &p, reset, cx, |this, _, _| this.data.zoom.reset());
+                        });
+                    },
                 );
-                icon_row(
-                    roles,
-                    site_icon(&view.host, &format!("https://{host}"), roles, cx),
-                    host,
-                    Some(percent),
-                    Some(reset),
-                )
+                let icon = centered().flex_none().min_w(px(16.)).child(site_icon(
+                    &host_svc,
+                    &format!("https://{host}"),
+                    &r,
+                    cx,
+                ));
+                Row::new(host, &r)
+                    .icon(icon)
+                    .detail(percent)
+                    .control(reset)
+                    .truncate()
+                    .into_any_element()
             })
-            .collect(),
+            .into_any_element()
+        }
     };
     vec![
         kit::header(roles, Setting::ZoomLevels, None, picker),
-        group(roles, rows),
+        list_el,
     ]
 }
 

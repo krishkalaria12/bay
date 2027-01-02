@@ -131,6 +131,14 @@ fn state(cx: &mut App) -> &mut SiteState {
     cx.default_global::<SiteState>()
 }
 
+fn refresh_tab(tab_id: &str, cx: &mut App) {
+    if let Some(shell) = cx.try_global::<SiteState>().and_then(|s| s.shell.clone()) {
+        crate::host::refresh_tab_window(&shell, tab_id, cx);
+    } else {
+        cx.refresh_windows();
+    }
+}
+
 /// The tab's site chrome as it is now.
 pub fn tab(tab_id: &str, cx: &App) -> bay_runtime::site::TabSite {
     cx.try_global::<SiteState>()
@@ -200,7 +208,7 @@ pub fn toggle(shell: &Entity<Shell>, tab_id: &str, popover: Popover, cx: &mut Ap
         crate::library::start(cx);
         load(shell, tab_id, cx);
     }
-    cx.refresh_windows();
+    crate::host::refresh_tab_window(shell, tab_id, cx);
 }
 
 /// Opens Site Controls for the tab (its menu's item).
@@ -212,7 +220,7 @@ pub fn open_controls(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
 
 pub fn close(tab_id: &str, cx: &mut App) {
     if state(cx).tabs.close(tab_id) {
-        cx.refresh_windows();
+        refresh_tab(tab_id, cx);
     }
 }
 
@@ -266,7 +274,7 @@ fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
         live.page().security_info(move |json| {
             let _ = tx.send(json);
         });
-        let id = tab_id.to_owned();
+        let (shell, id) = (shell.clone(), tab_id.to_owned());
         when_answered(rx, cx, move |json, cx| {
             let info = json
                 .flatten()
@@ -274,7 +282,7 @@ fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
                 .and_then(|v| SecurityInfo::parse(&v));
             if info.is_some() {
                 state(cx).tabs.tab(&id).security = info;
-                cx.refresh_windows();
+                crate::host::refresh_tab_window(&shell, &id, cx);
             }
         });
     }
@@ -286,13 +294,13 @@ fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     }
     read_settings(shell, tab_id, &profile, &origin, cx);
     let host = model::host_of(Some(&origin));
-    let id = tab_id.to_owned();
+    let (shell, id) = (shell.clone(), tab_id.to_owned());
     blocker("state", json!({}), cx, move |st, cx| {
         let enabled = st.get("enabled").and_then(Value::as_bool).unwrap_or(false);
         blocker("isAllowed", json!({ "host": host }), cx, move |a, cx| {
             let allowed = a.get("allowed").and_then(Value::as_bool).unwrap_or(false);
             state(cx).tabs.tab(&id).blocker = Some(Blocker { enabled, allowed });
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(&shell, &id, cx);
         });
     });
 }
@@ -303,7 +311,7 @@ fn read_settings(shell: &Entity<Shell>, tab_id: &str, profile: &str, origin: &st
         let settings = crate::platform::webkit::site_settings(profile, origin);
         if let Ok(settings) = serde_json::from_value(settings) {
             state(cx).tabs.tab(&id).settings = Some((o, SiteSettings { settings }));
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(shell, &id, cx);
         }
         return;
     }
@@ -311,10 +319,11 @@ fn read_settings(shell: &Entity<Shell>, tab_id: &str, profile: &str, origin: &st
         origin: origin.to_owned(),
         kind: None,
     };
+    let shell_for_refresh = shell.clone();
     ask(shell, profile, service, cx, move |a, cx| {
         if let Ok(settings) = a {
             state(cx).tabs.tab(&id).settings = Some((o, settings));
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(&shell_for_refresh, &id, cx);
         }
     });
 }
@@ -389,7 +398,7 @@ pub fn set_blocking(shell: &Entity<Shell>, tab_id: &str, on: bool, cx: &mut App)
                     } else {
                         shell.read(cx).tab_command(&id, "reload");
                     }
-                    cx.refresh_windows();
+                    crate::host::refresh_tab_window(&shell, &id, cx);
                 },
             );
         },
@@ -430,7 +439,7 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
             let cleared = Cleared::parse(&a.unwrap_or(Value::Null));
             state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(cleared));
             shell2.read(cx).tab_command(&id, "reload");
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(&shell2, &id, cx);
         });
         return;
     }
@@ -446,7 +455,7 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
             let cleared = a.map(Cleared::from).unwrap_or_default();
             state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(cleared));
             shell2.read(cx).tab_command(&id, "reload");
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(&shell2, &id, cx);
         },
     );
 }
@@ -540,8 +549,8 @@ fn cache_cleared(
 }
 
 /// Redraws after `ms`, promoting what has waited (a selection) on the way.
-fn redraw_after(shell: &Entity<Shell>, ms: f64, cx: &mut App) {
-    let shell = shell.clone();
+fn redraw_after(shell: &Entity<Shell>, tab_id: &str, ms: f64, cx: &mut App) {
+    let (shell, tab_id) = (shell.clone(), tab_id.to_owned());
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(Duration::from_millis(ms.max(0.) as u64 + 5))
@@ -549,7 +558,7 @@ fn redraw_after(shell: &Entity<Shell>, ms: f64, cx: &mut App) {
         cx.update(|cx| {
             let now = shell.read(cx).store.now();
             state(cx).tabs.tick(now);
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(&shell, &tab_id, cx);
         });
     })
     .detach();
@@ -565,7 +574,12 @@ pub fn page_event(
     cx: &mut Context<Shell>,
 ) {
     if name == "pageMessage" && payload.get("kind").and_then(Value::as_str) == Some("scroll") {
-        toolbar::scroll(tab_id, payload.get("data").unwrap_or(&Value::Null), cx);
+        toolbar::scroll(
+            shell,
+            tab_id,
+            payload.get("data").unwrap_or(&Value::Null),
+            cx,
+        );
         crate::translate::wake(tab_id);
         return;
     }
@@ -613,13 +627,13 @@ pub fn page_event(
     let now = shell.store.now();
     match state(cx).tabs.page_event(tab_id, name, payload, now) {
         Reaction::None => {}
-        Reaction::Redraw => cx.refresh_windows(),
+        Reaction::Redraw => crate::host::refresh_shell_tab(shell, tab_id, cx),
         Reaction::RedrawAfter(ms) => {
-            cx.refresh_windows();
-            redraw_after(&cx.entity(), ms, cx);
+            crate::host::refresh_shell_tab(shell, tab_id, cx);
+            redraw_after(&cx.entity(), tab_id, ms, cx);
         }
         Reaction::FetchPreview { url, generation } => {
-            cx.refresh_windows();
+            crate::host::refresh_shell_tab(shell, tab_id, cx);
             preview::fetch(tab_id, &url, generation, cx);
         }
     }
@@ -653,17 +667,17 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
         "details" => {
             let t = state(cx).tabs.tab(&tab_id);
             t.details_open = !t.details_open;
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(shell, &tab_id, cx);
         }
         "repair" => {
             let t = state(cx).tabs.tab(&tab_id);
             t.repair_open = !t.repair_open;
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(shell, &tab_id, cx);
         }
         "certificate" => {
             let t = state(cx).tabs.tab(&tab_id);
             t.certificate_open = !t.certificate_open;
-            cx.refresh_windows();
+            crate::host::refresh_tab_window(shell, &tab_id, cx);
         }
         "permission" => set_permission(shell, &tab_id, text("kind"), text("value"), cx),
         "blocking" => {

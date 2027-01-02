@@ -165,7 +165,7 @@ impl ImportWindow {
         }
     }
 
-    fn theme(&self, window: &Window, cx: &App) -> Theme {
+    fn theme(&self, window: &Window, cx: &App) -> Rc<Theme> {
         let look = bay_theme::LookInputs {
             contrast: bay_platform::a11y::increase_contrast(),
             app_dark: matches!(
@@ -174,7 +174,7 @@ impl ImportWindow {
             ),
             ..Default::default()
         };
-        bay_theme::theme_for(&bay_theme::theme_key(
+        bay_theme::theme_for_rc(&bay_theme::theme_key(
             self.flow.read(cx).host.store(cx),
             None,
             None,

@@ -483,25 +483,32 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
     )
 }
 
-/// A tab as a row that shows it.
-pub fn tab_row(
+struct TabFields<'a> {
+    id: &'a str,
+    space_id: &'a str,
+    url: &'a str,
+    title: String,
+    icon: Option<&'a str>,
+}
+
+/// A tab as a row that shows it, given its display fields without cloning `Tab`.
+fn tab_row_fields(
     host: &Host,
     window_id: &str,
-    tab: &bay_state::model::Tab,
+    tab: TabFields<'_>,
     roles: &Roles,
     cx: &mut App,
 ) -> ListRow {
-    let (w, t) = (window_id.to_owned(), tab.id.clone());
+    let (w, t) = (window_id.to_owned(), tab.id.to_owned());
     let menu: Action = {
         let (host, w, t) = (host.clone(), w.clone(), t.clone());
         Rc::new(move |cx| super::tab_menu(&host, &w, &t, cx))
     };
-    let icon = tab.favicon.as_deref();
-    let icon = favicon(host, &tab.space_id, &tab.url, icon, roles, cx);
+    let icon = favicon(host, tab.space_id, tab.url, tab.icon, roles, cx);
     let host = host.clone();
     ListRow::new(
         SharedString::from(format!("library-tab-{}", tab.id)),
-        tab_title(tab),
+        tab.title,
         roles,
     )
     .lead(icon)
@@ -516,68 +523,200 @@ pub fn tab_row(
     })
 }
 
-/// The page's Spaces: each space with its tabs under it.
+/// A tab as a row that shows it.
+pub fn tab_row(
+    host: &Host,
+    window_id: &str,
+    tab: &bay_state::model::Tab,
+    roles: &Roles,
+    cx: &mut App,
+) -> ListRow {
+    tab_row_fields(
+        host,
+        window_id,
+        TabFields {
+            id: &tab.id,
+            space_id: &tab.space_id,
+            url: &tab.url,
+            title: tab_title(tab),
+            icon: tab.favicon.as_deref(),
+        },
+        roles,
+        cx,
+    )
+}
+
+/// A space card's header height (Section title + Support detail + vertical padding + border).
+const SPACE_HEAD: f32 =
+    2. * space::SMALL + TextRole::Section.line() + space::HAIR + TextRole::Support.line() + 2.;
+/// A space card's tab row height (`ListRow::HEIGHT` + top/bottom `space::TIGHT`).
+const SPACE_TAB: f32 = ListRow::HEIGHT + 2. * space::TIGHT;
+
+enum SpaceItem {
+    Spacer,
+    Header {
+        space_id: String,
+        name: String,
+        tab_count: usize,
+        empty: bool,
+    },
+    Tab {
+        tab_id: String,
+        last: bool,
+    },
+}
+
+/// The page's Spaces: each space with its tabs under it, virtualized row by row.
 fn spaces(b: &Body, width: f32, cx: &mut App) -> AnyElement {
-    let r = &b.roles;
     let entries = space_entries(b.host.store(cx), &b.query);
     if entries.is_empty() {
         return b.nothing("square.stack", "No spaces", "Your spaces appear here.");
     }
-    let cards: Vec<AnyElement> = entries
+    let total_rows = entries
         .iter()
-        .map(|entry| {
-            let store = b.host.store(cx);
-            let icon = store
-                .spaces
-                .get(&entry.space_id)
-                .and_then(|s| s.icon.clone());
-            let tabs: Vec<bay_state::model::Tab> = entry
-                .tab_ids
-                .iter()
-                .filter_map(|id| store.tabs.get(id).cloned())
-                .collect();
-            let (host, w, space) = (b.host.clone(), b.window_id.clone(), entry.space_id.clone());
-            let open = Button::new(
-                SharedString::from(format!("open-space-{}", entry.space_id)),
-                "Open Space",
-                r,
-            )
-            .size(ButtonSize::Small)
-            .on_click(move |_, _, cx| host.edit(cx, |s| s.switch_space(&w, &space)));
-            // As big as its tabs' icons, so the names under one another line up.
-            let glyph = div()
-                .flex_none()
-                .size(px(space::BLOCK))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(bay_widgets::space_glyph(
-                    icon.as_deref(),
-                    &entry.name,
-                    space::BLOCK,
-                    &b.theme,
-                ));
-            let head = Row::new(entry.name.clone(), r)
-                .content(text(TextRole::Section, r.text, entry.name.clone()).truncate())
-                .icon(glyph)
-                .detail(tab_count(entry.tab_count))
-                .control(open)
-                .into_any_element();
-            let tabs = tabs.iter().map(|tab| {
-                let site = site_beside(&tab_title(tab), &tab.url);
-                let row =
-                    tab_row(&b.host, &b.window_id, tab, r, cx).when_some(site, ListRow::beside);
-                div().p(px(space::TIGHT)).child(row).into_any_element()
+        .map(|entry| 2 + entry.tab_ids.len())
+        .sum::<usize>()
+        + 2;
+    let mut items = Vec::with_capacity(total_rows);
+    let mut rows = Vec::with_capacity(total_rows);
+    items.push(bay_widgets::ListItem::new("top", space::TIGHT));
+    rows.push(SpaceItem::Spacer);
+    for (i, entry) in entries.into_iter().enumerate() {
+        if i > 0 {
+            items.push(bay_widgets::ListItem::new(
+                format!("gap-{}", entry.space_id),
+                space::BLOCK,
+            ));
+            rows.push(SpaceItem::Spacer);
+        }
+        let empty = entry.tab_ids.is_empty();
+        items.push(bay_widgets::ListItem::new(
+            format!("space-{}", entry.space_id),
+            SPACE_HEAD,
+        ));
+        rows.push(SpaceItem::Header {
+            space_id: entry.space_id,
+            name: entry.name,
+            tab_count: entry.tab_count,
+            empty,
+        });
+        let last_idx = entry.tab_ids.len().saturating_sub(1);
+        for (t_idx, tab_id) in entry.tab_ids.into_iter().enumerate() {
+            items.push(bay_widgets::ListItem::new(
+                format!("tab-{tab_id}"),
+                SPACE_TAB,
+            ));
+            rows.push(SpaceItem::Tab {
+                tab_id,
+                last: t_idx == last_idx,
             });
-            let rows: Vec<AnyElement> = std::iter::once(head).chain(tabs).collect();
-            group(r, rows).into_any_element()
-        })
-        .collect();
-    let keys = entries.iter().map(|entry| &entry.space_id).enumerate();
-    b.list("library-spaces", width, keys)
-        .gap(px(space::BLOCK))
-        .children(cards)
-        .into_any_element()
+        }
+    }
+    items.push(bay_widgets::ListItem::new("bottom", space::PAGE));
+    rows.push(SpaceItem::Spacer);
+    let margin = b.margin(width);
+    let position = &b.scroll;
+    let b = b.clone();
+    rows::list("library-spaces", position, &items, move |index, _, cx| {
+        let Some(item) = rows.get(index) else {
+            return div().into_any_element();
+        };
+        let r = &b.roles;
+        let place = div().size_full().px(px(margin));
+        match item {
+            SpaceItem::Spacer => div().into_any_element(),
+            SpaceItem::Header {
+                space_id,
+                name,
+                tab_count: count,
+                empty,
+            } => {
+                let icon = b
+                    .host
+                    .store(cx)
+                    .spaces
+                    .get(space_id)
+                    .and_then(|s| s.icon.clone());
+                let (host, w, space) = (b.host.clone(), b.window_id.clone(), space_id.clone());
+                let open = Button::new(
+                    SharedString::from(format!("open-space-{space_id}")),
+                    "Open Space",
+                    r,
+                )
+                .size(ButtonSize::Small)
+                .on_click(move |_, _, cx| host.edit(cx, |s| s.switch_space(&w, &space)));
+                // As big as its tabs' icons, so the names under one another line up.
+                let glyph = div()
+                    .flex_none()
+                    .size(px(space::BLOCK))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(bay_widgets::space_glyph(
+                        icon.as_deref(),
+                        name,
+                        space::BLOCK,
+                        &b.theme,
+                    ));
+                let head = Row::new(name.clone(), r)
+                    .content(text(TextRole::Section, r.text, name.clone()).truncate())
+                    .icon(glyph)
+                    .detail(tab_count(*count))
+                    .control(open)
+                    .truncate();
+                place
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .bg(ink(r.group))
+                            .border_l(px(1.))
+                            .border_r(px(1.))
+                            .border_t(px(1.))
+                            .rounded_t(px(corner::CARD))
+                            .when(*empty, |d| d.border_b(px(1.)).rounded_b(px(corner::CARD)))
+                            .border_color(ink(r.group_edge))
+                            .child(head),
+                    )
+                    .into_any_element()
+            }
+            SpaceItem::Tab { tab_id, last } => {
+                let Some((space_id, url, title, icon)) =
+                    b.host.store(cx).tabs.get(tab_id).map(|tab| {
+                        (
+                            tab.space_id.clone(),
+                            tab.url.clone(),
+                            tab_title(tab),
+                            tab.favicon.clone(),
+                        )
+                    })
+                else {
+                    return div().into_any_element();
+                };
+                let site = site_beside(&title, &url);
+                let row = tab_row_fields(
+                    &b.host,
+                    &b.window_id,
+                    TabFields {
+                        id: tab_id,
+                        space_id: &space_id,
+                        url: &url,
+                        title,
+                        icon: icon.as_deref(),
+                    },
+                    r,
+                    cx,
+                )
+                .when_some(site, ListRow::beside);
+                place
+                    .child(group_slice(r, false, *last, row))
+                    .into_any_element()
+            }
+        }
+    })
 }
 
 /// Every site's Boosts, each switched on or off here, opened on its site or deleted.

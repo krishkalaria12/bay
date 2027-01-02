@@ -185,14 +185,14 @@ fn bar_button(
 }
 
 impl CaptureLayer {
-    fn theme(&self, window: &Window, cx: &App) -> Theme {
+    fn theme(&self, window: &Window, cx: &App) -> Rc<Theme> {
         let dark = matches!(
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
         );
         let b = self.host.store(cx);
         let tab = b.tabs.get(&self.tab_id);
-        bay_theme::theme_for(&bay_theme::theme_key(
+        bay_theme::theme_for_rc(&bay_theme::theme_key(
             b,
             tab.map(|t| t.window_id.as_str()),
             None,
@@ -438,7 +438,7 @@ impl Render for CaptureLayer {
                     editor
                 }
             };
-            editor.update(cx, |e, cx| e.set_pane(self.pane, theme.clone(), cx));
+            editor.update(cx, |e, cx| e.set_pane(self.pane, (*theme).clone(), cx));
             return div().absolute().inset_0().child(editor).into_any_element();
         }
         if self.editor.take().is_some() {
