@@ -323,6 +323,8 @@ pub struct MetalFrames {
     source: RefCell<Option<MetalFrameSource>>,
     /// Whether GPUI asked for a frame since the current update began.
     woken: Cell<bool>,
+    /// Whether GPUI asked for a frame since the current input was dispatched.
+    input_woke: Cell<bool>,
     latency_log: RefCell<Option<InputLatencyLog>>,
     gesture: Option<GestureFrames>,
 }
@@ -415,6 +417,7 @@ impl MetalFrames {
     /// Require the first event to dirty the window. During a gesture, keep
     /// any frame still owed from a previous event.
     pub fn begin_gesture_dispatch(&self) {
+        self.input_woke.set(false);
         if let Some(gesture) = &self.gesture
             && !self.is_in_gesture_mode()
         {
@@ -616,6 +619,22 @@ impl MetalFrames {
         *log = InputLatencyLog::with_sink(log.take(), sink);
     }
 
+    /// Records an input that isn't a scroll or pinch for the latency log file,
+    /// once its dispatch has asked for a frame. Nothing else counts these, so
+    /// they never take a scroll's place in what a window observes.
+    pub fn record_logged_input(&self, kind: InputKind, timestamp: f64, received: f64) {
+        if let Some(log) = &*self.latency_log.borrow()
+            && log.writes_file()
+            && self.input_woke.get()
+        {
+            log.record_input(PendingInput {
+                kind,
+                timestamp,
+                received,
+            });
+        }
+    }
+
     /// Records an input for the latency log, if one is open.
     pub fn record_input(&self, kind: InputKind, timestamp: f64) {
         if let Some(log) = &*self.latency_log.borrow() {
@@ -637,6 +656,7 @@ impl MetalFrames {
 
     pub fn wake(&self) {
         self.woken.set(true);
+        self.input_woke.set(true);
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(true);
         }
@@ -704,7 +724,7 @@ impl MetalFrames {
     }
 }
 
-fn host_time_seconds() -> f64 {
+pub fn host_time_seconds() -> f64 {
     objc2_foundation::NSProcessInfo::processInfo().systemUptime()
 }
 

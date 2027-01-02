@@ -236,7 +236,8 @@ pub fn observe_frames(window: &gpui::Window, cx: &gpui::App, browser: bool) {
     window
         .on_input_latency(cx, |sample, _, _| {
             STATE.with_borrow_mut(|s| {
-                if sample.kind != gpui::InputLatencyKind::Magnify
+                use gpui::InputLatencyKind::{Momentum, Scroll};
+                if matches!(sample.kind, Scroll | Momentum)
                     && s.since.is_some_and(|since| sample.event_time >= since)
                 {
                     s.performance.scroll(sample.latency().as_millis() as u64);

@@ -4,7 +4,9 @@
 //! stay on the display link, as do all events with ARDIA_GPUI_GESTURE_PRESENT=0.
 
 use super::{FrameSource, MacWindowState, frame_drawable, native_views};
-use crate::{GesturePhase, GestureTransition, MetalFrames};
+use crate::{
+    GesturePhase, GestureTransition, InputKind, MetalFrames, display_link::host_time_seconds,
+};
 use gpui::{FrameRequestSource, PlatformFrameSignal, RequestFrameOptions};
 use objc2::{
     Message, msg_send,
@@ -16,17 +18,69 @@ use objc2_app_kit::{NSEventPhase, NSEventType};
 use parking_lot::Mutex;
 use std::rc::Rc;
 
-pub(super) fn gesture_phase(native_event: *mut AnyObject) -> Option<GesturePhase> {
+fn gesture_phase(native_event: *mut AnyObject) -> Option<GesturePhase> {
     let event_type: NSEventType = unsafe { msg_send![native_event, type] };
-    let momentum = match event_type {
-        NSEventType::ScrollWheel => {
-            let momentum: NSEventPhase = unsafe { msg_send![native_event, momentumPhase] };
-            momentum
-        }
-        _ => return None,
-    };
+    if event_type != NSEventType::ScrollWheel {
+        return None;
+    }
+    let momentum: NSEventPhase = unsafe { msg_send![native_event, momentumPhase] };
     let phase: NSEventPhase = unsafe { msg_send![native_event, phase] };
     Some(GesturePhase::from_bits(phase.0 as u64, momentum.0 as u64))
+}
+
+/// An event around its dispatch.
+pub(super) struct Dispatch {
+    phase: Option<GesturePhase>,
+    /// What the latency log calls it, when it happened and when it arrived.
+    logged: Option<(InputKind, f64, f64)>,
+}
+
+impl Dispatch {
+    pub(super) fn begin(state: &MacWindowState, native_event: *mut AnyObject) -> Self {
+        let kind = logged_kind(native_event);
+        let phase = gesture_phase(native_event);
+        let logged = kind.map(|kind| {
+            let timestamp: f64 = unsafe { msg_send![native_event, timestamp] };
+            (kind, timestamp, host_time_seconds())
+        });
+        if (phase.is_some() || logged.is_some())
+            && let Some(metal_frames) = metal_frames(state)
+        {
+            metal_frames.begin_gesture_dispatch();
+        }
+        Self { phase, logged }
+    }
+
+    /// Draws what the event changed, unless the display link will.
+    pub(super) fn finish(self, window_state: &Rc<Mutex<MacWindowState>>) {
+        if let Some((kind, timestamp, received)) = self.logged
+            && let Some(metal_frames) = metal_frames(&window_state.lock())
+        {
+            metal_frames.record_logged_input(kind, timestamp, received);
+        }
+        if let Some(phase) = self.phase {
+            after_dispatch(window_state, phase);
+        }
+    }
+}
+
+/// The kind of an event that `record_latency_input` leaves out.
+fn logged_kind(native_event: *mut AnyObject) -> Option<InputKind> {
+    let event_type: NSEventType = unsafe { msg_send![native_event, type] };
+    match event_type {
+        NSEventType::KeyDown => Some(InputKind::Key),
+        NSEventType::LeftMouseDown
+        | NSEventType::LeftMouseUp
+        | NSEventType::RightMouseDown
+        | NSEventType::RightMouseUp
+        | NSEventType::OtherMouseDown
+        | NSEventType::OtherMouseUp => Some(InputKind::Click),
+        NSEventType::MouseMoved
+        | NSEventType::LeftMouseDragged
+        | NSEventType::RightMouseDragged
+        | NSEventType::OtherMouseDragged => Some(InputKind::Hover),
+        _ => None,
+    }
 }
 
 fn metal_frames(state: &MacWindowState) -> Option<Rc<MetalFrames>> {
@@ -36,13 +90,7 @@ fn metal_frames(state: &MacWindowState) -> Option<Rc<MetalFrames>> {
     }
 }
 
-pub(super) fn before_dispatch(state: &MacWindowState) {
-    if let Some(metal_frames) = metal_frames(state) {
-        metal_frames.begin_gesture_dispatch();
-    }
-}
-
-pub(super) fn after_dispatch(window_state: &Rc<Mutex<MacWindowState>>, phase: GesturePhase) {
+fn after_dispatch(window_state: &Rc<Mutex<MacWindowState>>, phase: GesturePhase) {
     let Some(metal_frames) = metal_frames(&window_state.lock()) else {
         return;
     };

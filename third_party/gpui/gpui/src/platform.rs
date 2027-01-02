@@ -1094,6 +1094,12 @@ pub enum InputLatencyKind {
     Momentum,
     /// A trackpad pinch.
     Magnify,
+    /// A key pressed down.
+    Key,
+    /// A mouse button pressed or released.
+    Click,
+    /// The pointer moving, with a button held or not.
+    Hover,
 }
 
 /// How long one input took to reach the display: from the input event to the

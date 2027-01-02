@@ -27,6 +27,9 @@ fn label(kind: InputKind) -> &'static str {
         InputKind::Scroll => "scroll",
         InputKind::Momentum => "momentum",
         InputKind::Magnify => "magnify",
+        InputKind::Key => "key",
+        InputKind::Click => "click",
+        InputKind::Hover => "hover",
     }
 }
 

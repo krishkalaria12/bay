@@ -3320,6 +3320,18 @@ extern "C" fn handle_key_event(
     key_equivalent: bool,
 ) -> Bool {
     let window_state = unsafe { get_window_state(this) };
+    let dispatch = gesture_present::Dispatch::begin(&window_state.lock(), native_event);
+    let handled = dispatch_key_event(this, &window_state, native_event, key_equivalent);
+    dispatch.finish(&window_state);
+    handled
+}
+
+fn dispatch_key_event(
+    this: &AnyObject,
+    window_state: &Rc<Mutex<MacWindowState>>,
+    native_event: *mut AnyObject,
+    key_equivalent: bool,
+) -> Bool {
     let mut lock = window_state.as_ref().lock();
 
     let view_frame = lock.view_frame();
@@ -3640,10 +3652,7 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
             _ => {}
         }
 
-        let gesture_phase = gesture_present::gesture_phase(native_event);
-        if gesture_phase.is_some() {
-            gesture_present::before_dispatch(&lock);
-        }
+        let dispatch = gesture_present::Dispatch::begin(&lock, native_event);
         if let Some(mut callback) = lock.event_callback.take() {
             drop(lock);
             callback(event);
@@ -3652,9 +3661,7 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
             // A scroll inside another event's callback: what follows takes the lock itself.
             drop(lock);
         }
-        if let Some(gesture_phase) = gesture_phase {
-            gesture_present::after_dispatch(&window_state, gesture_phase);
-        }
+        dispatch.finish(&window_state);
     }
 }
 
