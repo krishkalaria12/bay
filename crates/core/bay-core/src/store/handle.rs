@@ -352,21 +352,26 @@ pub(super) fn serialize_document(
 }
 
 /// Saves the newest state when it changed since the last save. `saving` is held throughout, so a slower save of an
-/// older state never lands over a newer one.
+/// older state never lands over a newer one, while `state` is released before JSON serialization and disk I/O.
 fn save_if_changed(
     state: &Mutex<State>,
     saving: &Mutex<()>,
     file: &Path,
 ) -> Result<(), StoreError> {
     let _saving = lock(saving);
-    let (bytes, revision) = {
+    let (snapshot, revision, capacity_hint) = {
         let state = lock(state);
         if state.revisions.store == state.saved_revision {
             return Ok(());
         }
-        let bytes = serialize_document(&state.data, state.last_saved_bytes)?;
-        (bytes, state.revisions.store)
+        (
+            state.data.clone(),
+            state.revisions.store,
+            state.last_saved_bytes,
+        )
     };
+    let bytes = serialize_document(&snapshot, capacity_hint)?;
+    drop(snapshot);
     crate::disk::replace_file(file, &bytes).map_err(|error| StoreError::Save {
         reason: error.to_string(),
     })?;
@@ -378,23 +383,76 @@ fn save_if_changed(
 
 impl BrowserStore {
     /// Publish the copy only after its complete document has replaced the old
-    /// one. Acquire locks in the same order as the debounced writer and flush.
+    /// one. Acquire locks in the same order as the debounced writer and flush,
+    /// releasing `state` across JSON serialization and disk `replace_file`.
     pub(super) fn write_copy<T>(
         &self,
-        apply: impl FnOnce(&mut BrowserData) -> Option<T>,
+        mut apply: impl FnMut(&mut BrowserData) -> Option<T>,
     ) -> Option<T> {
         let (result, revision) = {
             let _saving = lock(&self.saving);
-            let mut state = lock(&self.state);
-            let mut next = state.data.clone();
-            let result = apply(&mut next)?;
-            let bytes = serialize_document(&next, state.last_saved_bytes).ok()?;
-            crate::disk::replace_file(&self.file, &bytes).ok()?;
-            state.data = next;
-            state.did_change(Parts::ALL);
-            state.saved_revision = state.revisions.store;
-            state.last_saved_bytes = bytes.len();
-            (result, state.revisions.store)
+            let mut wrote_disk = false;
+            let resync_abandoned = |state_mutex: &Mutex<State>| {
+                let (current, rev, cap) = {
+                    let state = lock(state_mutex);
+                    (
+                        state.data.clone(),
+                        state.revisions.store,
+                        state.last_saved_bytes,
+                    )
+                };
+                if let Ok(bytes) = serialize_document(&current, cap)
+                    && crate::disk::replace_file(&self.file, &bytes).is_ok()
+                {
+                    let mut state = lock(state_mutex);
+                    state.saved_revision = state.saved_revision.max(rev);
+                    state.last_saved_bytes = bytes.len();
+                } else {
+                    lock(state_mutex).saved_revision = 0;
+                }
+            };
+            loop {
+                let (mut next, base_revision, capacity_hint) = {
+                    let state = lock(&self.state);
+                    (
+                        state.data.clone(),
+                        state.revisions.store,
+                        state.last_saved_bytes,
+                    )
+                };
+                let Some(result) = apply(&mut next) else {
+                    if wrote_disk {
+                        resync_abandoned(&self.state);
+                    }
+                    return None;
+                };
+                let Ok(bytes) = serialize_document(&next, capacity_hint) else {
+                    if wrote_disk {
+                        resync_abandoned(&self.state);
+                    }
+                    return None;
+                };
+                if lock(&self.state).revisions.store != base_revision {
+                    continue;
+                }
+                if crate::disk::replace_file(&self.file, &bytes).is_err() {
+                    if wrote_disk {
+                        lock(&self.state).saved_revision = 0;
+                    }
+                    return None;
+                }
+                wrote_disk = true;
+                let mut state = lock(&self.state);
+                if state.revisions.store != base_revision {
+                    drop(state);
+                    continue;
+                }
+                state.data = next;
+                state.did_change(Parts::ALL);
+                state.saved_revision = state.revisions.store;
+                state.last_saved_bytes = bytes.len();
+                break (result, state.revisions.store);
+            }
         };
         self.changed(revision);
         Some(result)
@@ -490,7 +548,7 @@ impl BrowserStore {
         }
     }
 
-    pub(super) fn read<T>(&self, of: impl FnOnce(&BrowserData) -> T) -> T {
+    pub(crate) fn read<T>(&self, of: impl FnOnce(&BrowserData) -> T) -> T {
         of(&lock(&self.state).data)
     }
 

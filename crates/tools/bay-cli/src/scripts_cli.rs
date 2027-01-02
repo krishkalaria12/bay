@@ -4,6 +4,7 @@
 //! store under Bay's data folder; Bay loads the generated extension and reports each profile's result.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 
@@ -100,8 +101,10 @@ pub fn new(name: Option<String>, patterns: Vec<String>) -> i32 {
         return fail(1, "bay scripts new: give the script a name").status;
     }
 
-    let stem_pattern = regex::Regex::new(r"^[a-zA-Z0-9_.-]+$").expect("the stem pattern compiles");
-    let stem = if stem_pattern.is_match(&name) {
+    static STEM_PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^[a-zA-Z0-9_.-]+$").expect("the stem pattern compiles")
+    });
+    let stem = if STEM_PATTERN.is_match(&name) {
         name.clone()
     } else {
         slug(&name)

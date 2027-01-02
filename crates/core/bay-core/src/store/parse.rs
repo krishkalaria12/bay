@@ -8,8 +8,9 @@ use serde_json::{Map, Value};
 use super::bookmarks::{BOOKMARKS_ROOT, empty_bookmarks, parse_bookmarks};
 use super::model::{
     ARCHIVE_LIMIT, DOWNLOAD_LIMIT, FAVICON_LIMIT, INTERRUPTED_DOWNLOAD, PERSONAL_SPACE_ID,
-    SPACE_ICON_LENGTH, START_PAGE_HOURS, SiteSettingInput, TEXT_SIZE_MAX, TEXT_SIZE_MIN,
-    TEXT_SIZE_STEP, cap_history, personal_space, unique_by, with_space_emoji,
+    PreferencesUpdate, ReaderSettingsInput, SPACE_ICON_LENGTH, START_PAGE_HOURS, SiteSettingInput,
+    StartPageAfter, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TEXT_SIZE_STEP, cap_history, personal_space,
+    unique_by, with_space_emoji,
 };
 use super::types::*;
 use crate::js;
@@ -72,6 +73,22 @@ pub fn parse_reader_settings(value: &Value, fallback: ReaderSettings) -> ReaderS
     }
 }
 
+/// Reader settings from a typed control update: clamps finite size to 14–28, keeping fallback on non-finite input.
+pub fn parse_reader_settings_input(
+    input: ReaderSettingsInput,
+    fallback: ReaderSettings,
+) -> ReaderSettings {
+    ReaderSettings {
+        theme: input.theme,
+        font: input.font,
+        size: if input.size.is_finite() {
+            js::round(input.size).clamp(14.0, 28.0) as i64
+        } else {
+            fallback.size
+        },
+    }
+}
+
 /// Element selectors as saved: trimmed, without empty or repeated ones.
 pub fn parse_selectors(value: &Value) -> Vec<String> {
     let Some(selectors) = value.as_array() else {
@@ -86,6 +103,19 @@ pub fn parse_selectors(value: &Value) -> Vec<String> {
             .collect(),
         Clone::clone,
     )
+}
+
+/// Element selectors from a typed action: trimmed, without empty or repeated ones.
+pub fn normalize_selectors(selectors: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for selector in selectors {
+        let trimmed = js::trim(selector);
+        if !trimmed.is_empty() && seen.insert(trimmed) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    out
 }
 
 fn snap_text_size(size: f64) -> i64 {
@@ -120,7 +150,143 @@ pub fn parse_site_setting(value: &Value) -> SiteSetting {
 }
 
 pub fn parse_site_setting_input(input: &SiteSettingInput) -> SiteSetting {
-    parse_site_setting(&serde_json::to_value(input).unwrap_or_default())
+    SiteSetting {
+        text_size: input
+            .text_size
+            .filter(|size| size.is_finite())
+            .map(|size| snap_text_size(size).clamp(TEXT_SIZE_MIN, TEXT_SIZE_MAX)),
+        reader: input.reader,
+        desktop_mode: input.desktop_mode,
+        block_off: SITE_BLOCK_GROUPS
+            .into_iter()
+            .filter(|group| input.block_off.contains(group))
+            .collect(),
+        swipe: input.swipe,
+        font: input.font,
+        fullscreen: input.fullscreen,
+        force_dark: input.force_dark,
+        mini_player: input.mini_player,
+        hide_unread: input.hide_unread,
+    }
+}
+
+/// Applies a typed [`PreferencesUpdate`] directly in place with the same normalization and
+/// validation rules as [`parse_preferences`]. Returns whether any field changed.
+pub fn apply_preferences_update(
+    prefs: &mut BrowserPreferences,
+    update: &PreferencesUpdate,
+) -> bool {
+    let PreferencesUpdate {
+        theme,
+        text_size,
+        search_suggestions,
+        skip_amp,
+        pull_to_refresh,
+        start_page_after_hours,
+        youtube,
+        welcomed,
+        open_search_on_launch,
+        swipe_to_navigate,
+        app_links,
+        site_font,
+        start_page,
+    } = *update;
+
+    let mut changed = false;
+
+    if let Some(next) = theme
+        && prefs.theme != next
+    {
+        prefs.theme = next;
+        changed = true;
+    }
+    if let Some(size) = text_size {
+        let next =
+            if size.is_finite() && (TEXT_SIZE_MIN as f64..=TEXT_SIZE_MAX as f64).contains(&size) {
+                snap_text_size(size)
+            } else {
+                BrowserPreferences::default().text_size
+            };
+        if prefs.text_size != next {
+            prefs.text_size = next;
+            changed = true;
+        }
+    }
+    if let Some(next) = search_suggestions
+        && prefs.search_suggestions != next
+    {
+        prefs.search_suggestions = next;
+        changed = true;
+    }
+    if let Some(next) = skip_amp
+        && prefs.skip_amp != next
+    {
+        prefs.skip_amp = next;
+        changed = true;
+    }
+    if let Some(next) = pull_to_refresh
+        && prefs.pull_to_refresh != next
+    {
+        prefs.pull_to_refresh = next;
+        changed = true;
+    }
+    if let Some(after) = start_page_after_hours {
+        let next = match after {
+            StartPageAfter::Never => None,
+            StartPageAfter::Hours { hours } => START_PAGE_HOURS
+                .into_iter()
+                .flatten()
+                .find(|&choice| choice == hours),
+        };
+        if prefs.start_page_after_hours != next {
+            prefs.start_page_after_hours = next;
+            changed = true;
+        }
+    }
+    if let Some(next) = youtube
+        && prefs.youtube != next
+    {
+        prefs.youtube = next;
+        changed = true;
+    }
+    if let Some(next) = welcomed
+        && prefs.welcomed != next
+    {
+        prefs.welcomed = next;
+        changed = true;
+    }
+    if let Some(next) = open_search_on_launch
+        && prefs.open_search_on_launch != next
+    {
+        prefs.open_search_on_launch = next;
+        changed = true;
+    }
+    if let Some(next) = swipe_to_navigate
+        && prefs.swipe_to_navigate != next
+    {
+        prefs.swipe_to_navigate = next;
+        changed = true;
+    }
+    if let Some(next) = app_links
+        && prefs.app_links != next
+    {
+        prefs.app_links = next;
+        changed = true;
+    }
+    if let Some(next) = site_font
+        && prefs.site_font != next
+    {
+        prefs.site_font = next;
+        changed = true;
+    }
+    if let Some(next) = start_page
+        && prefs.start_page != next
+    {
+        prefs.start_page = next;
+        changed = true;
+    }
+
+    changed
 }
 
 /// The preferences as the JSON object they're saved as.

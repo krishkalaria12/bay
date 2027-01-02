@@ -12,8 +12,8 @@ use super::bookmarks::{
     rename_bookmark_in_place, save_bookmark_in_place,
 };
 use super::parse::{
-    parse_preferences, parse_reader_settings, parse_selectors, parse_site_setting_input,
-    preferences_json, wallpaper_color,
+    apply_preferences_update, normalize_selectors, parse_reader_settings_input,
+    parse_site_setting_input, wallpaper_color,
 };
 use super::private;
 use super::types::*;
@@ -1984,41 +1984,13 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
         Action::Left { now } => data.left_at = Some(*now),
 
         Action::Preferences { update } => {
-            // Only the updated keys come from the parse, so untouched preferences stay as they are.
-            let mut merged = preferences_json(&data.preferences);
-            let serde_json::Value::Object(changes) =
-                serde_json::to_value(update).unwrap_or_default()
-            else {
-                return false;
-            };
-            merged.extend(changes.clone());
-            let parsed = preferences_json(&parse_preferences(&merged));
-            let current = preferences_json(&data.preferences);
-            if changes
-                .keys()
-                .all(|key| parsed.get(key) == current.get(key))
-            {
+            if !apply_preferences_update(&mut data.preferences, update) {
                 return false;
             }
-            let mut updated = current;
-            for key in changes.keys() {
-                match parsed.get(key) {
-                    Some(value) => updated.insert(key.clone(), value.clone()),
-                    // Left out of the document at its default.
-                    None => updated.remove(key),
-                };
-            }
-            let Ok(next_prefs) = serde_json::from_value(serde_json::Value::Object(updated)) else {
-                return false;
-            };
-            data.preferences = next_prefs;
         }
 
         Action::ReaderSettingsChange { settings } => {
-            let reader = parse_reader_settings(
-                &serde_json::to_value(settings).unwrap_or_default(),
-                data.preferences.reader,
-            );
+            let reader = parse_reader_settings_input(*settings, data.preferences.reader);
             if reader == data.preferences.reader {
                 return false;
             }
@@ -2029,7 +2001,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             let Some(host) = js::normalize_host(host) else {
                 return false;
             };
-            let selectors = parse_selectors(&serde_json::to_value(selectors).unwrap_or_default());
+            let selectors = normalize_selectors(selectors);
             let unchanged = match data.preferences.hidden_elements.get(&host) {
                 Some(previous) => *previous == selectors,
                 None => selectors.is_empty(),

@@ -170,9 +170,52 @@ pub fn serialize_space(b: &Browser, s: &Space) -> Value {
     })
 }
 
+struct TabMembershipIndex<'a> {
+    groups: HashMap<&'a str, &'a TabGroup>,
+    splits: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> TabMembershipIndex<'a> {
+    fn new(b: &'a Browser) -> Self {
+        let mut groups = HashMap::new();
+        for g in b.groups.values() {
+            for id in &g.tab_ids {
+                groups.entry(id.as_str()).or_insert(g);
+            }
+        }
+        let mut splits = HashMap::new();
+        for s in b.splits.values() {
+            for id in &s.tab_ids {
+                splits.entry(id.as_str()).or_insert(s.id.as_str());
+            }
+        }
+        Self { groups, splits }
+    }
+
+    fn groups_only(b: &'a Browser) -> HashMap<&'a str, &'a TabGroup> {
+        let mut groups = HashMap::new();
+        for g in b.groups.values() {
+            for id in &g.tab_ids {
+                groups.entry(id.as_str()).or_insert(g);
+            }
+        }
+        groups
+    }
+}
+
 pub fn serialize_tab(b: &Browser, t: &Tab, facts: Option<&TabRuntimeFacts>) -> Value {
-    let group_id = b.group_of(&t.id).map(|g| g.id.clone());
-    let split_id = b.split_of(&t.id).map(|s| s.id.clone());
+    let group_id = b.group_of(&t.id).map(|g| g.id.as_str());
+    let split_id = b.split_of(&t.id).map(|s| s.id.as_str());
+    serialize_tab_with_membership(b, t, group_id, split_id, facts)
+}
+
+fn serialize_tab_with_membership(
+    b: &Browser,
+    t: &Tab,
+    group_id: Option<&str>,
+    split_id: Option<&str>,
+    facts: Option<&TabRuntimeFacts>,
+) -> Value {
     let live = b.live.get(&t.id);
     let active_in_window = !t.window_id.is_empty()
         && is_public_window(b, &t.window_id)
@@ -292,61 +335,49 @@ pub fn serialize_split(s: &SplitView) -> Value {
     })
 }
 
+fn windows_values(b: &Browser) -> Vec<Value> {
+    b.window_order
+        .iter()
+        .filter_map(|id| b.windows.get(id))
+        .filter(|w| !w.incognito)
+        .map(|w| serialize_window(b, w))
+        .collect()
+}
+
 pub fn windows_list(b: &Browser) -> Value {
     let focused =
         b.ui.focused_window_id
             .as_deref()
             .filter(|id| is_public_window(b, id));
-    let windows: Vec<Value> = b
-        .window_order
-        .iter()
-        .filter_map(|id| b.windows.get(id))
-        .filter(|w| !w.incognito)
-        .map(|w| serialize_window(b, w))
-        .collect();
     json!({
         "focusedWindowId": focused,
-        "windows": windows,
+        "windows": windows_values(b),
     })
 }
 
-pub fn spaces_list(b: &Browser) -> Value {
-    let spaces: Vec<Value> = b
-        .space_order
+fn spaces_values(b: &Browser) -> Vec<Value> {
+    b.space_order
         .iter()
         .filter_map(|id| b.spaces.get(id))
         .filter(|s| !is_private_space_id(&s.id))
         .map(|s| serialize_space(b, s))
-        .collect();
+        .collect()
+}
+
+pub fn spaces_list(b: &Browser) -> Value {
     json!({
         "defaultSpaceId": b.settings.default_space_id(),
-        "spaces": spaces,
+        "spaces": spaces_values(b),
     })
 }
 
-pub fn tabs_list(
+fn tabs_values(
     b: &Browser,
     window_id: Option<&str>,
     space_id: Option<&str>,
     pinned_only: Option<bool>,
     facts: &HashMap<String, TabRuntimeFacts>,
-    usage: Option<&UsageSnapshot>,
-) -> Result<Value, ControlError> {
-    if let Some(wid) = window_id
-        && !is_public_window(b, wid)
-    {
-        return Err(ControlError::bad_request(format!(
-            "No non-private window '{wid}' is open."
-        )));
-    }
-    if let Some(sid) = space_id
-        && (is_private_space_id(sid) || !b.spaces.contains_key(sid))
-    {
-        return Err(ControlError::bad_request(format!(
-            "No space '{sid}' exists."
-        )));
-    }
-
+) -> Vec<Value> {
     let mut ordered_ids: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     if let Some(wid) = window_id {
@@ -387,15 +418,49 @@ pub fn tabs_list(
         }
     }
 
-    let tabs: Vec<Value> = ordered_ids
+    let index = TabMembershipIndex::new(b);
+    ordered_ids
         .iter()
         .filter_map(|id| b.tabs.get(id))
         .filter(|t| is_public_tab(b, t))
         .filter(|t| space_id.is_none_or(|sid| t.space_id == sid))
         .filter(|t| pinned_only.is_none_or(|want| t.pinned_page() == want))
-        .map(|t| serialize_tab(b, t, facts.get(&t.id)))
-        .collect();
+        .map(|t| {
+            serialize_tab_with_membership(
+                b,
+                t,
+                index.groups.get(t.id.as_str()).map(|g| g.id.as_str()),
+                index.splits.get(t.id.as_str()).copied(),
+                facts.get(&t.id),
+            )
+        })
+        .collect()
+}
 
+pub fn tabs_list(
+    b: &Browser,
+    window_id: Option<&str>,
+    space_id: Option<&str>,
+    pinned_only: Option<bool>,
+    facts: &HashMap<String, TabRuntimeFacts>,
+    usage: Option<&UsageSnapshot>,
+) -> Result<Value, ControlError> {
+    if let Some(wid) = window_id
+        && !is_public_window(b, wid)
+    {
+        return Err(ControlError::bad_request(format!(
+            "No non-private window '{wid}' is open."
+        )));
+    }
+    if let Some(sid) = space_id
+        && (is_private_space_id(sid) || !b.spaces.contains_key(sid))
+    {
+        return Err(ControlError::bad_request(format!(
+            "No space '{sid}' exists."
+        )));
+    }
+
+    let tabs = tabs_values(b, window_id, space_id, pinned_only, facts);
     let mut out = json!({ "tabs": tabs });
     if let Some(u) = usage {
         out["usage"] = u.to_json();
@@ -411,6 +476,7 @@ pub fn pinned_list(b: &Browser, space_id: Option<&str>) -> Result<Value, Control
             "No space '{sid}' exists."
         )));
     }
+    let groups = TabMembershipIndex::groups_only(b);
     let mut rows: Vec<Value> = Vec::new();
     let spaces: Vec<&String> = match space_id {
         Some(sid) => b.space_order.iter().filter(|s| s.as_str() == sid).collect(),
@@ -433,7 +499,7 @@ pub fn pinned_list(b: &Browser, space_id: Option<&str>) -> Result<Value, Control
             if !is_public_tab(b, tab) {
                 continue;
             }
-            let group = b.group_of(&tab.id).filter(|g| g.pinned);
+            let group = groups.get(tab.id.as_str()).copied().filter(|g| g.pinned);
             if !tab.pinned && !tab.is_row() && group.is_none() {
                 continue;
             }
@@ -477,6 +543,15 @@ pub fn pinned_list(b: &Browser, space_id: Option<&str>) -> Result<Value, Control
     Ok(json!({ "pinned": rows }))
 }
 
+fn groups_values(b: &Browser, space_id: Option<&str>) -> Vec<Value> {
+    b.groups
+        .values()
+        .filter(|g| !is_private_space_id(&g.space_id))
+        .filter(|g| space_id.is_none_or(|sid| g.space_id == sid))
+        .map(serialize_group)
+        .collect()
+}
+
 pub fn groups_list(b: &Browser, space_id: Option<&str>) -> Result<Value, ControlError> {
     if let Some(sid) = space_id
         && (is_private_space_id(sid) || !b.spaces.contains_key(sid))
@@ -485,14 +560,16 @@ pub fn groups_list(b: &Browser, space_id: Option<&str>) -> Result<Value, Control
             "No space '{sid}' exists."
         )));
     }
-    let groups: Vec<Value> = b
-        .groups
+    Ok(json!({ "groups": groups_values(b, space_id) }))
+}
+
+fn folders_values(b: &Browser, space_id: Option<&str>) -> Vec<Value> {
+    b.pinned_folders
         .values()
-        .filter(|g| !is_private_space_id(&g.space_id))
-        .filter(|g| space_id.is_none_or(|sid| g.space_id == sid))
-        .map(serialize_group)
-        .collect();
-    Ok(json!({ "groups": groups }))
+        .filter(|f| !is_private_space_id(&f.space_id))
+        .filter(|f| space_id.is_none_or(|sid| f.space_id == sid))
+        .map(|f| serialize_folder(b, f))
+        .collect()
 }
 
 pub fn folders_list(b: &Browser, space_id: Option<&str>) -> Result<Value, ControlError> {
@@ -503,14 +580,7 @@ pub fn folders_list(b: &Browser, space_id: Option<&str>) -> Result<Value, Contro
             "No space '{sid}' exists."
         )));
     }
-    let folders: Vec<Value> = b
-        .pinned_folders
-        .values()
-        .filter(|f| !is_private_space_id(&f.space_id))
-        .filter(|f| space_id.is_none_or(|sid| f.space_id == sid))
-        .map(|f| serialize_folder(b, f))
-        .collect();
-    Ok(json!({ "folders": folders }))
+    Ok(json!({ "folders": folders_values(b, space_id) }))
 }
 
 pub fn local_files_list(b: &Browser, space_id: Option<&str>) -> Result<Value, ControlError> {
@@ -538,16 +608,8 @@ pub fn local_files_list(b: &Browser, space_id: Option<&str>) -> Result<Value, Co
     Ok(json!({ "localFiles": pins }))
 }
 
-pub fn splits_list(b: &Browser, space_id: Option<&str>) -> Result<Value, ControlError> {
-    if let Some(sid) = space_id
-        && (is_private_space_id(sid) || !b.spaces.contains_key(sid))
-    {
-        return Err(ControlError::bad_request(format!(
-            "No space '{sid}' exists."
-        )));
-    }
-    let splits: Vec<Value> = b
-        .splits
+fn splits_values(b: &Browser, space_id: Option<&str>) -> Vec<Value> {
+    b.splits
         .values()
         .filter(|s| {
             let Some(first) = s.tab_ids.first().and_then(|id| b.tabs.get(id)) else {
@@ -556,13 +618,22 @@ pub fn splits_list(b: &Browser, space_id: Option<&str>) -> Result<Value, Control
             is_public_tab(b, first) && space_id.is_none_or(|sid| first.space_id == sid)
         })
         .map(serialize_split)
-        .collect();
-    Ok(json!({ "splits": splits }))
+        .collect()
 }
 
-pub fn peeks_list(b: &Browser) -> Value {
-    let peeks: Vec<Value> = b
-        .peeks
+pub fn splits_list(b: &Browser, space_id: Option<&str>) -> Result<Value, ControlError> {
+    if let Some(sid) = space_id
+        && (is_private_space_id(sid) || !b.spaces.contains_key(sid))
+    {
+        return Err(ControlError::bad_request(format!(
+            "No space '{sid}' exists."
+        )));
+    }
+    Ok(json!({ "splits": splits_values(b, space_id) }))
+}
+
+fn peeks_values(b: &Browser) -> Vec<Value> {
+    b.peeks
         .iter()
         .filter(|(wid, _)| is_public_window(b, wid))
         .map(|(wid, peek)| {
@@ -584,8 +655,11 @@ pub fn peeks_list(b: &Browser) -> Value {
                 "title": title,
             })
         })
-        .collect();
-    json!({ "peeks": peeks })
+        .collect()
+}
+
+pub fn peeks_list(b: &Browser) -> Value {
+    json!({ "peeks": peeks_values(b) })
 }
 
 pub fn workspace_snapshot(
@@ -597,31 +671,16 @@ pub fn workspace_snapshot(
         b.ui.focused_window_id
             .as_deref()
             .filter(|id| is_public_window(b, id));
-    let windows = windows_list(b)["windows"].clone();
-    let spaces = spaces_list(b)["spaces"].clone();
-    let tabs = tabs_list(b, None, None, None, facts, None)
-        .map(|v| v["tabs"].clone())
-        .unwrap_or_else(|_| json!([]));
-    let groups = groups_list(b, None)
-        .map(|v| v["groups"].clone())
-        .unwrap_or_else(|_| json!([]));
-    let folders = folders_list(b, None)
-        .map(|v| v["folders"].clone())
-        .unwrap_or_else(|_| json!([]));
-    let splits = splits_list(b, None)
-        .map(|v| v["splits"].clone())
-        .unwrap_or_else(|_| json!([]));
-    let peeks = peeks_list(b)["peeks"].clone();
     let mut out = json!({
         "focusedWindowId": focused,
         "defaultSpaceId": b.settings.default_space_id(),
-        "windows": windows,
-        "spaces": spaces,
-        "tabs": tabs,
-        "groups": groups,
-        "folders": folders,
-        "splits": splits,
-        "peeks": peeks,
+        "windows": windows_values(b),
+        "spaces": spaces_values(b),
+        "tabs": tabs_values(b, None, None, None, facts),
+        "groups": groups_values(b, None),
+        "folders": folders_values(b, None),
+        "splits": splits_values(b, None),
+        "peeks": peeks_values(b),
     });
     if let Some(u) = usage {
         out["usage"] = u.to_json();

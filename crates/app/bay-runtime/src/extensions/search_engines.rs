@@ -2,14 +2,18 @@
 //! extensionEnginesFromChrome): a profile's list from the engine replaces that profile's in the settings
 //! (extensionSearchEngines), and leaves the other profiles' alone.
 
+use std::sync::LazyLock;
+
 use regex::Regex;
 use serde_json::{Map, Value, json};
+
+static PLACEHOLDERS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{[^{}%]*\}").expect("a valid pattern"));
 
 /// The engines a profile's extensions registered, as the settings keep them, from the engine's list (`{engines:
 /// […]}`): one per extension, with a `%s` address, not the omnibox's.
 pub fn extension_engines_from_chrome(profile: &str, list: &Value) -> Vec<Value> {
-    let placeholders = Regex::new(r"\{[^{}%]*\}").expect("a valid pattern");
-    let without = |url: &str| placeholders.replace_all(url, "").into_owned();
+    let without = |url: &str| PLACEHOLDERS.replace_all(url, "").into_owned();
     let mut out: Vec<Value> = Vec::new();
     let Some(groups) = list.as_object() else {
         return out;

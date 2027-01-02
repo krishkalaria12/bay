@@ -166,6 +166,32 @@ struct JournalEntry {
 
 type JournalMap = IndexMap<String, Vec<JournalEntry>>;
 
+#[derive(Serialize)]
+struct JournalEnvelope<'a> {
+    journal: &'a JournalMap,
+}
+
+struct HashWriter(std::hash::DefaultHasher);
+
+impl std::io::Write for HashWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use std::hash::Hasher;
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_fingerprint<T: Serialize>(value: &T) -> Option<u64> {
+    use std::hash::Hasher;
+    let mut writer = HashWriter(std::hash::DefaultHasher::new());
+    serde_json::to_writer(&mut writer, value).ok()?;
+    Some(writer.0.finish())
+}
+
 /// The mirror's files seen on both sides, as a cycle changes them.
 type Mirror = Arc<Mutex<MirrorIndex>>;
 
@@ -239,10 +265,10 @@ pub(crate) struct Engine {
     state_loaded: bool,
     metadata_error: Option<String>,
     saved_json: String,
-    saved_durable_json: String,
+    saved_durable_doc: Option<SyncDoc>,
     scopes_dirty: bool,
     local: LocalState,
-    failed_scopes: HashMap<String, String>,
+    failed_scopes: HashMap<String, u64>,
     quit_paused: bool,
     started: bool,
     ui: Arc<Mutex<SyncUi>>,
@@ -273,7 +299,7 @@ impl Engine {
             state_loaded: true,
             metadata_error: None,
             saved_json: String::new(),
-            saved_durable_json: String::new(),
+            saved_durable_doc: None,
             scopes_dirty: false,
             local: LocalState::default(),
             failed_scopes: HashMap::new(),
@@ -357,7 +383,7 @@ impl Engine {
                 self.doc = doc;
                 self.metadata_error = None;
                 self.saved_json = json.unwrap_or_default();
-                self.saved_durable_json = self.durable_metadata_json();
+                self.saved_durable_doc = Some(self.durable_metadata());
             }
             Err(error) => {
                 self.metadata_error = Some(METADATA.into());
@@ -482,14 +508,14 @@ impl Engine {
         result: &Result<CycleResult, String>,
     ) {
         // A failed cycle can have made partial progress. Compare that scope alone with the
-        // cached serialization before resealing every scope on each unchanged offline retry.
+        // cached fingerprint before resealing every scope on each unchanged offline retry.
         if existed
             && result.is_err()
-            && let Ok(json) = serde_json::to_string(&state)
+            && let Some(fingerprint) = json_fingerprint(&state)
         {
-            if self.failed_scopes.get(scope) != Some(&json) {
+            if self.failed_scopes.get(scope) != Some(&fingerprint) {
                 self.scopes_dirty = true;
-                self.failed_scopes.insert(scope.into(), json);
+                self.failed_scopes.insert(scope.into(), fingerprint);
             }
         } else if !existed || result.as_ref().map_or(true, |cycle| cycle.mutated) {
             self.mark_scope_dirty(scope);
@@ -534,7 +560,7 @@ impl Engine {
                 if journal.status() == JournalStatus::Saved {
                     return Ok(());
                 }
-                serde_json::to_string(&serde_json::json!({ "journal": &*entries }))
+                serde_json::to_string(&JournalEnvelope { journal: &entries })
                     .map_err(|e| e.to_string())?
             };
             // On disk before the batches are written: after a crash it's how this device knows the seqs it used.
@@ -583,17 +609,13 @@ impl Engine {
         doc
     }
 
-    fn metadata_json(&self) -> String {
-        self.metadata().to_json()
-    }
-
-    /// Metadata JSON with `last_synced_at` normalized to a boolean presence marker so idle cycles
+    /// Metadata with `last_synced_at` normalized to a boolean presence marker so idle cycles
     /// that only advance `last_synced_at` (with no durable seq/clock/profile/scope changes) don't
     /// fsync `sync.json` every 15 seconds. `prepare_quit()` always flushes the latest timestamp.
-    fn durable_metadata_json(&self) -> String {
+    fn durable_metadata(&self) -> SyncDoc {
         let mut doc = self.metadata();
         doc.last_synced_at = doc.last_synced_at.map(|_| 0);
-        doc.to_json()
+        doc
     }
 
     /// Saves sync.json and, once the state's loaded, the sealed state; the journal entries it covers go.
@@ -601,19 +623,23 @@ impl Engine {
         if self.quit_paused || self.metadata_error.is_some() || !self.started {
             return;
         }
-        let durable_json = self.durable_metadata_json();
-        if durable_json != self.saved_durable_json {
-            let json = self.metadata_json();
+        let mut doc = self.metadata();
+        let last_synced_at = doc.last_synced_at;
+        doc.last_synced_at = last_synced_at.map(|_| 0);
+        if self.saved_durable_doc.as_ref() != Some(&doc) {
+            doc.last_synced_at = last_synced_at;
+            let json = doc.to_json();
+            doc.last_synced_at = last_synced_at.map(|_| 0);
             if json != self.saved_json {
                 match self.setup.dir.write(SYNC_DOC, &json) {
                     Ok(()) => {
                         self.saved_json = json;
-                        self.saved_durable_json = durable_json;
+                        self.saved_durable_doc = Some(doc);
                     }
                     Err(error) => eprintln!("[sync] couldn't save sync.json: {error}"),
                 }
             } else {
-                self.saved_durable_json = durable_json;
+                self.saved_durable_doc = Some(doc);
             }
         }
         // Until the state's loaded, the sealed file is the only copy of it: never replace it with nothing.
@@ -661,7 +687,8 @@ impl Engine {
         {
             return Ok(());
         }
-        let metadata = self.metadata_json();
+        let mut doc = self.metadata();
+        let metadata = doc.to_json();
         let loaded = self.doc.enabled && self.state_loaded;
         let remaining: JournalMap = if loaded {
             self.journal
@@ -688,8 +715,10 @@ impl Engine {
                 .as_deref()
                 .ok_or("Couldn’t encrypt the sync state before quitting")?;
             if !remaining.is_empty() {
-                let text = serde_json::to_string(&serde_json::json!({ "journal": &remaining }))
-                    .map_err(|e| e.to_string())?;
+                let text = serde_json::to_string(&JournalEnvelope {
+                    journal: &remaining,
+                })
+                .map_err(|e| e.to_string())?;
                 sealed_journal = seal_local(keys, &text);
             }
             Some((keys, &self.scopes))
@@ -709,7 +738,8 @@ impl Engine {
         write(JOURNAL_FILE, &sealed_journal)?;
         write(SYNC_DOC, &metadata)?;
         self.saved_json = metadata;
-        self.saved_durable_json = self.durable_metadata_json();
+        doc.last_synced_at = doc.last_synced_at.map(|_| 0);
+        self.saved_durable_doc = Some(doc);
         if self.state_loaded {
             self.scopes_dirty = false;
             let journal = if self.doc.enabled {

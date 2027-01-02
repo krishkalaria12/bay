@@ -404,6 +404,18 @@ struct Env {
     resolve: ResolveInput,
 }
 
+impl Env {
+    pub(super) fn navigation_to(&self, url: &str, user_initiated: bool) -> Navigation {
+        let seq = self.navigations.get() + 1;
+        self.navigations.set(seq);
+        Navigation {
+            url: url.to_owned(),
+            seq,
+            user_initiated,
+        }
+    }
+}
+
 /// A number of regular tabs, windows and spaces, for usage counts: never private ones or peeks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
@@ -597,13 +609,7 @@ impl Browser {
     }
 
     pub(crate) fn navigation_to(&self, url: &str, user_initiated: bool) -> Navigation {
-        let seq = self.env.navigations.get() + 1;
-        self.env.navigations.set(seq);
-        Navigation {
-            url: url.to_owned(),
-            seq,
-            user_initiated,
-        }
+        self.env.navigation_to(url, user_initiated)
     }
 
     /// What the store asked of the engine since the last call.
@@ -653,6 +659,281 @@ impl Browser {
         }
         if !was_split {
             self.split_mixed_windows();
+        }
+    }
+
+    /// Streams the session JSON into `writer` with the provided previous `(title, favicon)`
+    /// labels substituted on open saved tabs, returning `Ok(false)` when no saved tab label
+    /// changed or the saved tab count no longer matches.
+    pub fn write_session_with_previous_labels<W: std::io::Write>(
+        &self,
+        labels: &[(String, Option<String>)],
+        writer: W,
+    ) -> Result<bool, crate::DocumentError> {
+        let mut count = 0usize;
+        let mut any_changed = false;
+        for tab in self.saved_tabs_iter() {
+            if let Some((title, icon)) = labels.get(count)
+                && (tab.title != *title || tab.favicon != *icon)
+            {
+                any_changed = true;
+            }
+            count += 1;
+        }
+        if count != labels.len() || !any_changed {
+            return Ok(false);
+        }
+
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SessionView<'a> {
+            version: u32,
+            spaces: &'a IndexMap<String, Space>,
+            space_order: &'a [String],
+            orphaned_profile_data: &'a [String],
+            settings: &'a Map<String, Value>,
+            windows: Vec<&'a BrowserWindow>,
+            window_order: Vec<&'a str>,
+            focused_window_id: Option<&'a str>,
+            tabs: Vec<std::borrow::Cow<'a, Tab>>,
+            tab_lists: IndexMap<&'a str, Vec<&'a str>>,
+            groups: Vec<&'a TabGroup>,
+            pinned_folders: Vec<&'a PinnedFolder>,
+            local_files: Vec<LocalFilePin>,
+            splits: Vec<&'a SplitView>,
+            closed_tabs: Vec<&'a ClosedTab>,
+            closed_windows: Vec<&'a ClosedWindow>,
+            closed_groups: Vec<&'a ClosedGroup>,
+            deleted_groups: Vec<&'a ClosedGroup>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            archive_slot: Option<ArchiveSlot>,
+            #[serde(flatten)]
+            extra: &'a Extra,
+        }
+
+        let windows: Vec<&BrowserWindow> = self
+            .windows
+            .values()
+            .filter(|w| !w.incognito && !w.is_small())
+            .collect();
+        let kept: HashSet<&str> = windows.iter().map(|w| w.id.as_str()).collect();
+        let tabs: Vec<std::borrow::Cow<'_, Tab>> = self
+            .saved_tabs_iter()
+            .zip(labels)
+            .map(|(t, (title, icon))| {
+                let drop_window = !kept.contains(t.window_id.as_str());
+                let label_changed = t.title != *title || t.favicon != *icon;
+                if !drop_window && !label_changed {
+                    std::borrow::Cow::Borrowed(t)
+                } else {
+                    let mut owned = t.clone();
+                    if drop_window {
+                        owned.window_id = String::new();
+                    }
+                    if label_changed {
+                        owned.title.clone_from(title);
+                        owned.favicon.clone_from(icon);
+                    }
+                    std::borrow::Cow::Owned(owned)
+                }
+            })
+            .collect();
+        let saved: HashSet<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
+        let public = |space: &str| !is_incognito_space(space);
+        let local_files: Vec<LocalFilePin> = if self.local_files.is_empty() {
+            Vec::new()
+        } else {
+            normalize_local_files(self.local_files.values(), Some(&self.spaces))
+                .into_values()
+                .collect()
+        };
+        let view = SessionView {
+            version: crate::session::SESSION_VERSION,
+            spaces: &self.spaces,
+            space_order: &self.space_order,
+            orphaned_profile_data: &self.orphaned_profile_data,
+            settings: &self.settings.0,
+            window_order: self
+                .window_order
+                .iter()
+                .filter(|id| kept.contains(id.as_str()))
+                .map(String::as_str)
+                .collect(),
+            focused_window_id: self
+                .ui
+                .focus_order
+                .iter()
+                .find(|id| kept.contains(id.as_str()))
+                .map(String::as_str),
+            tab_lists: self
+                .tab_lists
+                .iter()
+                .filter_map(|(key, ids)| {
+                    let filtered: Vec<&str> = ids
+                        .iter()
+                        .filter(|id| saved.contains(id.as_str()))
+                        .map(String::as_str)
+                        .collect();
+                    (!filtered.is_empty()).then_some((key.as_str(), filtered))
+                })
+                .collect(),
+            groups: self
+                .groups
+                .values()
+                .filter(|g| public(&g.space_id))
+                .collect(),
+            pinned_folders: self
+                .pinned_folders
+                .values()
+                .filter(|f| public(&f.space_id))
+                .collect(),
+            local_files,
+            splits: self
+                .splits
+                .values()
+                .filter(|v| v.tab_ids.iter().all(|id| saved.contains(id.as_str())))
+                .collect(),
+            closed_tabs: self
+                .closed_tabs
+                .iter()
+                .filter(|c| public(&c.tab.space_id))
+                .collect(),
+            closed_windows: self
+                .closed_windows
+                .iter()
+                .filter(|c| c.tabs.iter().all(|t| public(&t.tab.space_id)))
+                .collect(),
+            closed_groups: self
+                .closed_groups
+                .iter()
+                .filter(|c| c.tabs.iter().all(|t| public(&t.space_id)))
+                .collect(),
+            deleted_groups: self
+                .deleted_groups
+                .iter()
+                .filter(|c| c.tabs.iter().all(|t| public(&t.space_id)))
+                .collect(),
+            archive_slot: self.cleaned_tabs.next_slot(),
+            windows,
+            tabs,
+            extra: &self.extra,
+        };
+        serde_json::to_writer(writer, &view)
+            .map_err(|source| crate::DocumentError::unreadable(crate::session::SESSION, source))?;
+        Ok(true)
+    }
+
+    fn saved_tabs_iter(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs.values().filter(|t| {
+            !is_incognito_space(&t.space_id)
+                && !self
+                    .windows
+                    .get(&t.window_id)
+                    .is_some_and(BrowserWindow::is_small)
+                && t.peek_of.is_none()
+        })
+    }
+
+    /// Creates a staged copy for atomic control-socket `apply` batches without deep-cloning
+    /// unmutated heavy collections (`history`, `downloads`, undo stacks, and optionally
+    /// `bookmarks`). Dropping the returned guard without calling `commit` restores `self` untouched.
+    pub fn stage_apply(&mut self, include_bookmarks: bool) -> StagedApply<'_> {
+        let parked = ParkedApplyState {
+            history: std::mem::take(&mut self.history),
+            downloads: std::mem::take(&mut self.downloads),
+            unlisted_downloads: std::mem::take(&mut self.unlisted_downloads),
+            removed_downloads: std::mem::take(&mut self.removed_downloads),
+            sidebar_undo: std::mem::take(&mut self.sidebar_undo),
+            bookmark_undo: std::mem::take(&mut self.bookmark_undo),
+            folder_move_undo: std::mem::take(&mut self.folder_move_undo),
+            bookmarks: (!include_bookmarks).then(|| std::mem::take(&mut self.bookmarks)),
+        };
+        let staged = self.clone();
+        StagedApply {
+            target: self,
+            staged: Some(staged),
+            parked: Some(parked),
+        }
+    }
+}
+
+struct ParkedApplyState {
+    history: HashMap<String, history::ProfileHistory>,
+    downloads: Vec<Download>,
+    unlisted_downloads: Vec<Download>,
+    removed_downloads: Vec<RemovedDownload>,
+    sidebar_undo: HashMap<String, Vec<SidebarEdit>>,
+    bookmark_undo: Vec<BookmarkUndo>,
+    folder_move_undo: Vec<FolderMove>,
+    bookmarks: Option<Bookmarks>,
+}
+
+/// RAII staging guard for atomic `apply` execution on [`Browser`].
+pub struct StagedApply<'a> {
+    target: &'a mut Browser,
+    staged: Option<Browser>,
+    parked: Option<ParkedApplyState>,
+}
+
+impl std::ops::Deref for StagedApply<'_> {
+    type Target = Browser;
+
+    fn deref(&self) -> &Self::Target {
+        self.staged.as_ref().expect("staged browser present")
+    }
+}
+
+impl std::ops::DerefMut for StagedApply<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.staged.as_mut().expect("staged browser present")
+    }
+}
+
+impl StagedApply<'_> {
+    /// Commits staged workspace mutations back onto the target [`Browser`], reattaching the
+    /// parked heavy collections and merging any undo entries recorded during the batch.
+    pub fn commit(mut self) {
+        const MAX_BOOKMARK_UNDO: usize = 10;
+        if let (Some(mut staged), Some(mut parked)) = (self.staged.take(), self.parked.take()) {
+            staged.history = parked.history;
+            staged.downloads = parked.downloads;
+            staged.unlisted_downloads = parked.unlisted_downloads;
+            staged.removed_downloads = parked.removed_downloads;
+            parked
+                .sidebar_undo
+                .retain(|wid, _| staged.windows.contains_key(wid));
+            staged.sidebar_undo = parked.sidebar_undo;
+            if !staged.bookmark_undo.is_empty() {
+                parked.bookmark_undo.append(&mut staged.bookmark_undo);
+                keep_last(&mut parked.bookmark_undo, MAX_BOOKMARK_UNDO);
+            }
+            staged.bookmark_undo = parked.bookmark_undo;
+            if !staged.folder_move_undo.is_empty() {
+                parked.folder_move_undo.append(&mut staged.folder_move_undo);
+                keep_last(&mut parked.folder_move_undo, folders::MAX_FOLDER_UNDO);
+            }
+            staged.folder_move_undo = parked.folder_move_undo;
+            if let Some(bookmarks) = parked.bookmarks {
+                staged.bookmarks = bookmarks;
+            }
+            *self.target = staged;
+        }
+    }
+}
+
+impl Drop for StagedApply<'_> {
+    fn drop(&mut self) {
+        if let Some(parked) = self.parked.take() {
+            self.target.history = parked.history;
+            self.target.downloads = parked.downloads;
+            self.target.unlisted_downloads = parked.unlisted_downloads;
+            self.target.removed_downloads = parked.removed_downloads;
+            self.target.sidebar_undo = parked.sidebar_undo;
+            self.target.bookmark_undo = parked.bookmark_undo;
+            self.target.folder_move_undo = parked.folder_move_undo;
+            if let Some(bookmarks) = parked.bookmarks {
+                self.target.bookmarks = bookmarks;
+            }
         }
     }
 }

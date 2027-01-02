@@ -1019,6 +1019,28 @@ impl Browser {
 /// Private windows' site mutes, by window and host.
 pub type PrivateSiteMutes = HashMap<String, HashMap<String, bool>>;
 
+struct CountingWriter(usize);
+
+impl std::io::Write for CountingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_byte_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+    let mut counter = CountingWriter(0);
+    if serde_json::to_writer(&mut counter, value).is_ok() {
+        counter.0
+    } else {
+        usize::MAX
+    }
+}
+
 /// Prefer whole recent batches. Each Space's newest batch is mandatory, even
 /// when it alone exceeds the normal 100-entry history. Reject a new archive
 /// if those guarantees cannot fit inside the session's recovery budget.
@@ -1044,7 +1066,7 @@ fn retain_batches(archive: &mut Vec<ClosedTab>, entries: Vec<ClosedTab>) -> bool
                 start -= 1;
             }
         }
-        let size = serde_json::to_vec(&archive[start..end]).map_or(usize::MAX, |v| v.len());
+        let size = json_byte_len(&archive[start..end]);
         if entry.batch.is_some() && seen.insert(&entry.tab.space_id) {
             if size > remaining {
                 archive.truncate(old_len);

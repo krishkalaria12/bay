@@ -7,9 +7,10 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 use base64::Engine;
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
@@ -899,6 +900,38 @@ const UNSUPPORTED_APIS: &[&str] = &[
     "tabs.onSelectionChanged",
 ];
 
+static UNSUPPORTED_API_SET: LazyLock<RegexSet> = LazyLock::new(|| {
+    let patterns = UNSUPPORTED_APIS.iter().map(|api| {
+        let segments: Vec<String> = api.split('.').map(regex::escape).collect();
+        format!(
+            r"\b(?:browser|chrome)\s*\.\s*{}\b",
+            segments.join(r"\s*\.\s*")
+        )
+    });
+    RegexSet::new(patterns).expect("valid patterns")
+});
+
+static GENERATED_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:browser|chrome)\s*\[|\b(?:eval\s*\(|new\s+Function\s*\()")
+        .expect("a valid pattern")
+});
+
+static PAGE_APIS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:window|document|localStorage|sessionStorage|XMLHttpRequest|DOMParser|alert|confirm|prompt)\b",
+    )
+    .expect("a valid pattern")
+});
+
+static HEAD_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<head(?:\s[^>]*)?>").expect("a valid pattern"));
+
+static IMPORT_SCRIPTS_CALLS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bimportScripts\s*\(([^)]*)\)").expect("a valid pattern"));
+
+static IMPORT_SCRIPTS_LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\s*["']([^"'\\]+)["']\s*$"#).expect("a valid pattern"));
+
 /// Firefox-to-Chromium equivalents. A missing API is never replaced with a no-op.
 const SHIM_SOURCE: &str = r#"// Firefox-to-Chromium equivalents. Missing APIs are not replaced with no-op implementations.
 (() => {
@@ -1095,24 +1128,10 @@ fn convert(
             part.remove("browser_style");
         }
     }
-    let input = files.clone();
-    if input.contains_key(SHIM) || input.contains_key(WORKER) {
+    if files.contains_key(SHIM) || files.contains_key(WORKER) {
         reasons.insert("The add-on uses reserved compatibility script names.".into());
     }
-    let generated = Regex::new(r"\b(?:browser|chrome)\s*\[|\b(?:eval\s*\(|new\s+Function\s*\()")
-        .expect("a valid pattern");
-    let apis: Vec<(&str, Regex)> = UNSUPPORTED_APIS
-        .iter()
-        .map(|api| {
-            let segments: Vec<String> = api.split('.').map(regex::escape).collect();
-            let pattern = format!(
-                r"\b(?:browser|chrome)\s*\.\s*{}\b",
-                segments.join(r"\s*\.\s*")
-            );
-            (*api, Regex::new(&pattern).expect("a valid pattern"))
-        })
-        .collect();
-    for (path, contents) in &input {
+    for (path, contents) in &files {
         if !matches!(extension_of(path).as_str(), "js" | "mjs" | "html" | "htm") {
             continue;
         }
@@ -1120,14 +1139,13 @@ fn convert(
             reasons.insert(format!("Add-on script {path} is not UTF-8."));
             continue;
         };
-        for (api, pattern) in &apis {
-            if pattern.is_match(script) {
-                reasons.insert(format!(
-                    "Firefox API {api} in {path} is unsupported or differs from Chromium."
-                ));
-            }
+        for matched in UNSUPPORTED_API_SET.matches(script) {
+            let api = UNSUPPORTED_APIS[matched];
+            reasons.insert(format!(
+                "Firefox API {api} in {path} is unsupported or differs from Chromium."
+            ));
         }
-        if generated.is_match(script) {
+        if GENERATED_CODE.is_match(script) {
             reasons.insert(format!(
                 "Dynamic API access or generated code in {path} can’t be checked by the compatibility adapter."
             ));
@@ -1146,7 +1164,7 @@ fn convert(
             ));
         }
     }
-    files.insert(SHIM.into(), SHIM_SOURCE.as_bytes().to_vec());
+    let mut deferred_background: Option<(String, Vec<u8>)> = None;
     if let Some(Value::Object(background)) = manifest.get("background").cloned() {
         let persistent = background.get("persistent").and_then(Value::as_bool);
         if background.contains_key("page") || (version == 2 && persistent != Some(false)) {
@@ -1172,12 +1190,8 @@ fn convert(
             .map(|(dir, _)| dir.to_owned())
             .unwrap_or_default();
         let roots: Vec<String> = scripts.iter().cloned().chain(worker.clone()).collect();
-        let page_apis = Regex::new(
-            r"\b(?:window|document|localStorage|sessionStorage|XMLHttpRequest|DOMParser|alert|confirm|prompt)\b",
-        )
-        .expect("a valid pattern");
-        for script in background_dependencies(&roots, &base, &input, &mut reasons) {
-            let code = input
+        for script in background_dependencies(&roots, &base, &files, &mut reasons) {
+            let code = files
                 .get(&script)
                 .filter(|_| safe_path(&script))
                 .and_then(|data| std::str::from_utf8(data).ok());
@@ -1187,7 +1201,7 @@ fn convert(
                         "Firefox background script {script} is missing or unsafe."
                     ));
                 }
-                Some(code) if page_apis.is_match(code) => {
+                Some(code) if PAGE_APIS.is_match(code) => {
                     reasons.insert(format!(
                         "Firefox background script {script} uses DOM or persistent page APIs unavailable in service workers."
                     ));
@@ -1201,11 +1215,12 @@ fn convert(
         }
         if let Some(worker) = worker {
             // Prefixed in place, so URLs relative to the worker's folder still resolve.
-            if let Some(data) = input.get(&worker) {
-                let mut prefixed =
-                    format!("importScripts({});\n", quoted(&relative_shim(&worker))).into_bytes();
+            if let Some(data) = files.get(&worker) {
+                let prefix = format!("importScripts({});\n", quoted(&relative_shim(&worker)));
+                let mut prefixed = Vec::with_capacity(prefix.len() + data.len());
+                prefixed.extend_from_slice(prefix.as_bytes());
                 prefixed.extend_from_slice(data);
-                files.insert(worker.clone(), prefixed);
+                deferred_background = Some((worker.clone(), prefixed));
             }
             manifest.insert("background".into(), json!({"service_worker": worker}));
         } else {
@@ -1213,10 +1228,10 @@ fn convert(
                 .chain(scripts)
                 .map(|s| quoted(&s))
                 .collect();
-            files.insert(
+            deferred_background = Some((
                 WORKER.into(),
                 format!("importScripts({});\n", imports.join(",")).into_bytes(),
-            );
+            ));
             manifest.insert("background".into(), json!({"service_worker": WORKER}));
         }
     }
@@ -1255,20 +1270,22 @@ fn convert(
     {
         entry_pages.insert(page.to_owned());
     }
-    let head = Regex::new(r"(?i)<head(?:\s[^>]*)?>").expect("a valid pattern");
-    for (path, data) in &input {
+    for (path, data) in &mut files {
         if !matches!(extension_of(path).as_str(), "html" | "htm") {
             continue;
         }
         let Ok(html) = std::str::from_utf8(data) else {
             continue;
         };
-        let mut html = html.to_owned();
-        match head.find(&html).map(|m| m.end()) {
-            Some(at) => html.insert_str(
-                at,
-                &format!("<script src=\"{}\"></script>", relative_shim(path)),
-            ),
+        match HEAD_TAG.find(html).map(|m| m.end()) {
+            Some(at) => {
+                let inject = format!("<script src=\"{}\"></script>", relative_shim(path));
+                let mut updated = String::with_capacity(html.len() + inject.len());
+                updated.push_str(&html[..at]);
+                updated.push_str(&inject);
+                updated.push_str(&html[at..]);
+                *data = updated.into_bytes();
+            }
             None if entry_pages.contains(path) => {
                 reasons.insert(format!(
                     "Extension page {path} has no head element for safe compatibility script injection."
@@ -1276,10 +1293,13 @@ fn convert(
             }
             None => {}
         }
-        files.insert(path.clone(), html.into_bytes());
     }
     if !reasons.is_empty() {
         return Err(Refusal::Unsupported(reasons.into_iter().collect()));
+    }
+    files.insert(SHIM.into(), SHIM_SOURCE.as_bytes().to_vec());
+    if let Some((name, contents)) = deferred_background {
+        files.insert(name, contents);
     }
     manifest.insert("manifest_version".into(), json!(3));
     manifest.insert(
@@ -1308,8 +1328,6 @@ fn background_dependencies(
     files: &BTreeMap<String, Vec<u8>>,
     reasons: &mut BTreeSet<String>,
 ) -> BTreeSet<String> {
-    let calls = Regex::new(r"\bimportScripts\s*\(([^)]*)\)").expect("a valid pattern");
-    let literal = Regex::new(r#"^\s*["']([^"'\\]+)["']\s*$"#).expect("a valid pattern");
     let mut pending: Vec<String> = roots.to_vec();
     let mut checked = BTreeSet::new();
     while let Some(path) = pending.pop() {
@@ -1319,9 +1337,12 @@ fn background_dependencies(
         let Some(script) = files.get(&path).and_then(|d| std::str::from_utf8(d).ok()) else {
             continue;
         };
-        for call in calls.captures_iter(script) {
+        for call in IMPORT_SCRIPTS_CALLS.captures_iter(script) {
             for argument in call[1].split(',') {
-                let Some(imported) = literal.captures(argument).map(|c| c[1].to_owned()) else {
+                let Some(imported) = IMPORT_SCRIPTS_LITERAL
+                    .captures(argument)
+                    .map(|c| c[1].to_owned())
+                else {
                     reasons.insert(format!(
                         "Dynamic background script imports in {path} can’t be checked."
                     ));

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -257,14 +258,15 @@ fn recover_swaps(directory: &Path) -> Result<(), StoreError> {
 
     let entries =
         std::fs::read_dir(directory).map_err(|error| StoreError::new(error.to_string()))?;
-    let journal_name =
-        regex::Regex::new(r"^\.swap-[a-f0-9]{12}\.json$").expect("the journal pattern compiles");
+    static JOURNAL_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^\.swap-[a-f0-9]{12}\.json$").expect("the journal pattern compiles")
+    });
 
     for entry in entries {
         let entry = entry.map_err(|error| StoreError::new(error.to_string()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
 
-        if !journal_name.is_match(&name) {
+        if !JOURNAL_NAME.is_match(&name) {
             continue;
         }
 
