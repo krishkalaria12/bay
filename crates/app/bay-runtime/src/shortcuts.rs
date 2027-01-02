@@ -4,7 +4,7 @@
 
 pub mod pins;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
@@ -332,6 +332,103 @@ pub fn format_shortcut_for(combo: &Combo, macos: bool) -> String {
     }
 }
 
+/// Precomputed mapping from normalized shortcut combo id to the indices of actions using it,
+/// so conflict filtering and row descriptions run in O(N) instead of O(N²).
+#[derive(Debug, Default)]
+pub struct ConflictIndex {
+    by_combo: HashMap<String, Vec<usize>>,
+    item_combos: HashMap<String, String>,
+}
+
+impl ConflictIndex {
+    pub fn new(items: &[MenuShortcut], overrides: &Overrides) -> Self {
+        Self::new_for(items, overrides, cfg!(target_os = "macos"))
+    }
+
+    pub fn new_for(items: &[MenuShortcut], overrides: &Overrides, macos: bool) -> Self {
+        let mut by_combo: HashMap<String, Vec<usize>> = HashMap::with_capacity(items.len());
+        let mut item_combos: HashMap<String, String> = HashMap::with_capacity(items.len());
+        for (idx, item) in items.iter().enumerate() {
+            let cid = combo_id(&effective_for(item, overrides, macos));
+            if !cid.is_empty() {
+                by_combo.entry(cid.clone()).or_default().push(idx);
+                item_combos.insert(item.id.clone(), cid);
+            }
+        }
+        Self {
+            by_combo,
+            item_combos,
+        }
+    }
+
+    /// The other actions in `items` with the same effective keys as `item`.
+    pub fn conflicts_of<'a>(
+        &self,
+        items: &'a [MenuShortcut],
+        item: &MenuShortcut,
+    ) -> Vec<&'a MenuShortcut> {
+        let Some(cid) = self.item_combos.get(&item.id) else {
+            return Vec::new();
+        };
+        let Some(indices) = self.by_combo.get(cid) else {
+            return Vec::new();
+        };
+        indices
+            .iter()
+            .filter_map(|&idx| items.get(idx))
+            .filter(|other| other.id != item.id)
+            .collect()
+    }
+
+    /// Whether `item` shares its effective keys with any other action in `items`.
+    pub fn has_conflict(&self, items: &[MenuShortcut], item: &MenuShortcut) -> bool {
+        let Some(cid) = self.item_combos.get(&item.id) else {
+            return false;
+        };
+        self.by_combo.get(cid).is_some_and(|indices| {
+            indices
+                .iter()
+                .filter_map(|&idx| items.get(idx))
+                .any(|other| other.id != item.id)
+        })
+    }
+
+    /// The actions the search and filter leave, in the bar's order.
+    pub fn shown<'a>(
+        &self,
+        items: &'a [MenuShortcut],
+        overrides: &Overrides,
+        query: &str,
+        filter: Filter,
+    ) -> Vec<&'a MenuShortcut> {
+        items
+            .iter()
+            .filter(|item| {
+                let keys = format_shortcut(&effective(item, overrides));
+                let path = item.path.join(" ");
+                if !crate::history_page::matches_query(query, &[&item.title, &path, &keys]) {
+                    return false;
+                }
+                match filter {
+                    Filter::All => true,
+                    Filter::Customized => overrides.contains_key(&item.id),
+                    Filter::Conflicts => self.has_conflict(items, item),
+                }
+            })
+            .collect()
+    }
+
+    /// What a row says under its title: the actions it clashes with, else the submenus it's in.
+    pub fn row_description(
+        &self,
+        items: &[MenuShortcut],
+        item: &MenuShortcut,
+    ) -> (Option<String>, bool) {
+        let others = self.conflicts_of(items, item);
+        format_row_description(&others, item)
+    }
+}
+
 /// The other actions with the same keys as `item`.
 pub fn conflicts_of<'a>(
     items: &'a [MenuShortcut],
@@ -388,6 +485,9 @@ pub fn shown<'a>(
     query: &str,
     filter: Filter,
 ) -> Vec<&'a MenuShortcut> {
+    if filter == Filter::Conflicts {
+        return ConflictIndex::new(items, overrides).shown(items, overrides, query, filter);
+    }
     items
         .iter()
         .filter(|item| {
@@ -399,7 +499,7 @@ pub fn shown<'a>(
             match filter {
                 Filter::All => true,
                 Filter::Customized => overrides.contains_key(&item.id),
-                Filter::Conflicts => !conflicts_of(items, overrides, item).is_empty(),
+                Filter::Conflicts => unreachable!(),
             }
         })
         .collect()
@@ -417,13 +517,7 @@ pub fn menus(shown: &[&MenuShortcut]) -> Vec<String> {
     out
 }
 
-/// What a row says under its title: the actions it clashes with, else the submenus it's in.
-pub fn row_description(
-    items: &[MenuShortcut],
-    overrides: &Overrides,
-    item: &MenuShortcut,
-) -> (Option<String>, bool) {
-    let others = conflicts_of(items, overrides, item);
+fn format_row_description(others: &[&MenuShortcut], item: &MenuShortcut) -> (Option<String>, bool) {
     if !others.is_empty() {
         let lead = if others.len() == 1 {
             "This shortcut conflicts with another shortcut:"
@@ -437,6 +531,16 @@ pub fn row_description(
         (item.path.len() > 1).then(|| item.path[1..].join(" › ")),
         false,
     )
+}
+
+/// What a row says under its title: the actions it clashes with, else the submenus it's in.
+pub fn row_description(
+    items: &[MenuShortcut],
+    overrides: &Overrides,
+    item: &MenuShortcut,
+) -> (Option<String>, bool) {
+    let others = conflicts_of(items, overrides, item);
+    format_row_description(&others, item)
 }
 
 /// The overrides with `id`'s set to `combo`, or back to its own (None).
@@ -645,4 +749,55 @@ fn plugin_recovery_cannot_become_a_menu_accelerator() {
         crate::desktop_shortcuts::native_combo(&saved["quit"]),
         Combo::default()
     );
+}
+
+#[test]
+fn conflict_index_matches_linear_conflicts_and_descriptions() {
+    let make = |id: &str, title: &str, path: &[&str], key: &str, mods: &[&str]| MenuShortcut {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        path: path.iter().map(|p| (*p).to_owned()).collect(),
+        default_key: key.to_owned(),
+        default_modifiers: mods.iter().map(|m| (*m).to_owned()).collect(),
+        remappable: true,
+    };
+    let items = vec![
+        make("a", "Alpha", &["File"], "t", &["command"]),
+        make("b", "Beta", &["File", "Tabs"], "w", &["command"]),
+        make("c", "Gamma", &["Edit"], "t", &["command"]),
+        make("d", "Delta", &["View"], "", &[]),
+        make("e", "Epsilon", &["View"], "k", &["shift", "command"]),
+    ];
+    let mut overrides = Overrides::new();
+    overrides = with_shortcut(&overrides, "e", Some(&Combo::new("T", &["command"])));
+    overrides = with_shortcut(&overrides, "d", Some(&Combo::default()));
+
+    let index = ConflictIndex::new(&items, &overrides);
+    for item in &items {
+        assert_eq!(
+            index.conflicts_of(&items, item),
+            conflicts_of(&items, &overrides, item)
+        );
+        assert_eq!(
+            index.has_conflict(&items, item),
+            !conflicts_of(&items, &overrides, item).is_empty()
+        );
+        assert_eq!(
+            index.row_description(&items, item),
+            row_description(&items, &overrides, item)
+        );
+    }
+    assert_eq!(
+        index.shown(&items, &overrides, "", Filter::Conflicts),
+        vec![&items[0], &items[2], &items[4]]
+    );
+    assert_eq!(
+        shown(&items, &overrides, "", Filter::Conflicts),
+        vec![&items[0], &items[2], &items[4]]
+    );
+    assert_eq!(
+        index.row_description(&items, &items[1]),
+        (Some("Tabs".to_owned()), false)
+    );
+    assert!(!index.has_conflict(&items, &items[3]));
 }

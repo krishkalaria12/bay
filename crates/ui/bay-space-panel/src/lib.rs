@@ -998,8 +998,12 @@ impl Render for SpacePanel {
                 app_dark: dark,
                 preview: self.preview(),
             };
-            let theme =
-                bay_theme::theme_for(&bay_theme::theme_key(b, Some(&self.window_id), None, &look));
+            let theme = bay_theme::theme_for_rc(&bay_theme::theme_key(
+                b,
+                Some(&self.window_id),
+                None,
+                &look,
+            ));
             let width = b
                 .settings
                 .value("sidebarWidth")

@@ -1054,7 +1054,7 @@ impl Render for BrowserWindow {
             (fonts, crate::plugins::mods::look(b, &self.id).text)
         };
         bay_widgets::fonts::follow(&fonts, window, cx);
-        let library_host = crate::library_host::host(&self.shell);
+        let library_host: bay_library::Host = self.host.clone();
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
         crate::telemetry::glass_supported(window.liquid_glass_available());
         let see_through = bay_widgets::ui::see_through(&theme, window);

@@ -43,13 +43,13 @@ const BACK: f32 = 14.;
 const DROP_LINE: f32 = 2.;
 
 /// What every row needs, read once per frame.
-pub struct RowContext {
+pub struct RowContext<'a> {
     view: WeakEntity<BrowserWindow>,
     shell: Entity<Shell>,
     pub(super) window_id: String,
     /// Another space than the window's (a neighbour the pager shows).
     space_id: Option<String>,
-    theme: Theme,
+    theme: &'a Theme,
     pub(super) roles: Roles,
     card: SelectedRow,
     /// What the mods that are on ask of this window (worked out when they change).
@@ -76,10 +76,10 @@ pub struct RowContext {
     drag: bay_runtime::sidebar_drag::Motion,
 }
 
-impl RowContext {
+impl<'a> RowContext<'a> {
     pub fn new(
         view: &BrowserWindow,
-        theme: &Theme,
+        theme: &'a Theme,
         layout: &bay_runtime::sidebar::SidebarLayout,
         cx: &mut Context<BrowserWindow>,
     ) -> Self {
@@ -127,7 +127,7 @@ impl RowContext {
             shell: view.shell.clone(),
             window_id: view.id.clone(),
             space_id: None,
-            theme: theme.clone(),
+            theme,
             card: SelectedRow::new(theme, &roles).striped(look.stripe, &roles),
             look,
             roles,
@@ -409,7 +409,7 @@ impl RowContext {
             &tab.url,
             self.metrics.icon as f32,
             false,
-            &self.theme,
+            self.theme,
         );
         self.row_frame(&format!("closing:{}", tab.id), active)
             .pointer_events_none()
@@ -453,7 +453,7 @@ impl RowContext {
             }),
             host: crate::live::host(cx),
             window_id: self.window_id.clone(),
-            theme: self.theme.clone(),
+            theme: (*self.theme).clone(),
             roles: self.roles,
             selected: self.card,
             row_y: r.y as f32,
@@ -478,7 +478,7 @@ impl RowContext {
         gray: bool,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
-        inked_favicon(&self.shell, &self.theme, tab_id, size, true, gray, cx)
+        inked_favicon(&self.shell, self.theme, tab_id, size, true, gray, cx)
     }
 
     /// The handlers every tab row and tile shares: a click (⌘ and ⇧ select), a middle click closes, a right click opens
@@ -572,7 +572,7 @@ impl RowContext {
     /// A pinned tab's tile. The shown one is in a ring; the others rest on a faint fill and an edge. A glass window's
     /// are painted too, since the frame under them is the glass: clearer, with light along their top.
     fn tile(&self, id: &str, tile_width: f64, cx: &mut Context<BrowserWindow>) -> AnyElement {
-        let (theme, r) = (&self.theme, &self.roles);
+        let (theme, r) = (self.theme, &self.roles);
         let key = format!("t:{id}");
         let height = self.metrics.tile as f32;
         let selected = self.active.as_deref() == Some(id);
@@ -816,7 +816,7 @@ impl RowContext {
         } else {
             super::tiles::ICON
         };
-        super::tiles::selected(emoji, image, width, height, icon, &self.theme)
+        super::tiles::selected(emoji, image, width, height, icon, self.theme)
     }
 
     fn space_title(&self, cx: &mut Context<BrowserWindow>) -> AnyElement {
@@ -875,7 +875,7 @@ impl RowContext {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(space_glyph(icon.as_deref(), &name, size - 2., &self.theme)),
+                    .child(space_glyph(icon.as_deref(), &name, size - 2., self.theme)),
             )
             .child(self.named_chevron(
                 &name,
@@ -911,7 +911,7 @@ impl RowContext {
     /// The ring of a tab a command or agent works in.
     fn driven_ring(&self, tab_id: &str, radius: f32, cx: &App) -> Option<AnyElement> {
         let chrome_tab = self.shell.read(cx).page_facts(tab_id).chrome_tab;
-        crate::cli::driven_ring(chrome_tab, radius, &self.theme, cx)
+        crate::cli::driven_ring(chrome_tab, radius, self.theme, cx)
     }
 
     /// A row's surface (TabRow.tsx TabRowBody's Surface), its fill by state.
@@ -1283,7 +1283,7 @@ impl RowContext {
         collapsed: bool,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
-        let (theme, roles) = (&self.theme, &self.roles);
+        let (theme, roles) = (self.theme, &self.roles);
         let (name, hex, first, icon) = {
             let b = &self.shell.read(cx).store;
             let Some(g) = b.groups.get(group_id) else {
@@ -1339,7 +1339,7 @@ impl RowContext {
         empty: bool,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
-        let theme = &self.theme;
+        let theme = self.theme;
         let name_ink = ink(self.roles.text_second);
         let (name, icon) = {
             let b = &self.shell.read(cx).store;

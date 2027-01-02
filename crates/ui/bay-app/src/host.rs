@@ -4,7 +4,7 @@ use bay_engine::api::{Call, Reply};
 use bay_host::{AppHost, Confirmation, PromptReply, Toast};
 use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 use bay_state::{Browser, DataDir};
-use gpui::{App, Entity, Image, Subscription};
+use gpui::{App, AppContext, Entity, Image, Subscription};
 use serde_json::Value;
 use std::{rc::Rc, sync::Arc};
 
@@ -12,6 +12,46 @@ pub struct ShellHost(pub Entity<Shell>);
 
 pub fn host(shell: &Entity<Shell>) -> Rc<dyn AppHost> {
     Rc::new(ShellHost(shell.clone()))
+}
+
+/// Refreshes a single window handle, deferring if that window is currently on the update stack.
+pub(crate) fn refresh_handle(handle: gpui::AnyWindowHandle, cx: &mut App) {
+    if cx
+        .update_window(handle, |_, window, _| window.refresh())
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = cx.update_window(handle, |_, window, _| window.refresh());
+        });
+    }
+}
+
+/// Refreshes the single browser window `window_id` from an already-borrowed `Shell`.
+pub(crate) fn refresh_shell_window(shell: &Shell, window_id: &str, cx: &mut App) {
+    if let Some(handle) = shell.window_handle(window_id) {
+        refresh_handle(handle, cx);
+    }
+}
+
+/// Refreshes the single browser window owning `tab_id` from an already-borrowed `Shell`.
+pub(crate) fn refresh_shell_tab(shell: &Shell, tab_id: &str, cx: &mut App) {
+    if let Some(window_id) = shell.store.tabs.get(tab_id).map(|t| t.window_id.as_str()) {
+        refresh_shell_window(shell, window_id, cx);
+    }
+}
+
+/// Refreshes the single browser window owning `tab_id`.
+pub(crate) fn refresh_tab_window(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
+    let handle = {
+        let s = shell.read(cx);
+        s.store
+            .tabs
+            .get(tab_id)
+            .and_then(|t| s.window_handle(&t.window_id))
+    };
+    if let Some(handle) = handle {
+        refresh_handle(handle, cx);
+    }
 }
 
 impl AppHost for ShellHost {
@@ -41,6 +81,14 @@ impl AppHost for ShellHost {
     }
     fn refresh(&self, cx: &mut App) {
         self.0.update(cx, |_, cx| cx.notify())
+    }
+    fn store_revision(&self, cx: &App) -> u64 {
+        self.0.read(cx).revision()
+    }
+    fn refresh_window(&self, window_id: &str, cx: &mut App) {
+        if let Some(handle) = self.0.read(cx).window_handle(window_id) {
+            refresh_handle(handle, cx);
+        }
     }
     fn kick_tick(&self) {
         crate::app::kick_tick();

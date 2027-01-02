@@ -731,7 +731,7 @@ impl SettingsWindow {
         ))
     }
 
-    pub(crate) fn theme(&self, window: &Window, cx: &App) -> Theme {
+    pub(crate) fn theme(&self, window: &Window, cx: &App) -> std::rc::Rc<Theme> {
         let look = bay_theme::LookInputs {
             contrast: bay_platform::a11y::increase_contrast(),
             app_dark: matches!(
@@ -740,7 +740,7 @@ impl SettingsWindow {
             ),
             ..Default::default()
         };
-        bay_theme::theme_for(&bay_theme::theme_key(
+        bay_theme::theme_for_rc(&bay_theme::theme_key(
             self.host.store(cx),
             None,
             None,
@@ -1171,8 +1171,9 @@ impl Render for SettingsWindow {
                             .min_h_0()
                             .overflow_y_scroll()
                             .on_scroll(cx.listener(|this, _, _, cx| {
-                                this.scroll_animation = None;
-                                cx.notify();
+                                if this.scroll_animation.take().is_some() {
+                                    cx.notify();
+                                }
                             }))
                             .flex()
                             .flex_col()

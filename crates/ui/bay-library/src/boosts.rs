@@ -132,14 +132,83 @@ pub fn overlay(window: &str, tab_id: &str, cx: &App) -> Option<AnyElement> {
     })
 }
 
+struct FollowCache {
+    _library: Subscription,
+    boosts_rev: u64,
+    boosts_hash: Option<(u64, u64)>,
+    applied: HashMap<u64, u64>,
+}
+impl Global for FollowCache {}
+
+fn hash_palette(theme: &Theme, colors: &[String], h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    theme.panel.hash(h);
+    theme.card.hash(h);
+    theme.text_primary.hash(h);
+    theme.text_secondary.hash(h);
+    theme.text_tertiary.hash(h);
+    theme.accent.hash(h);
+    theme.row_hover.hash(h);
+    colors.hash(h);
+}
+
+fn hash_json_value(value: &Value, h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    match value {
+        Value::Null => 0u8.hash(h),
+        Value::Bool(b) => {
+            1u8.hash(h);
+            b.hash(h);
+        }
+        Value::Number(n) => {
+            2u8.hash(h);
+            if let Some(i) = n.as_i64() {
+                0u8.hash(h);
+                i.hash(h);
+            } else if let Some(u) = n.as_u64() {
+                1u8.hash(h);
+                u.hash(h);
+            } else if let Some(f) = n.as_f64() {
+                2u8.hash(h);
+                f.to_bits().hash(h);
+            }
+        }
+        Value::String(s) => {
+            3u8.hash(h);
+            s.hash(h);
+        }
+        Value::Array(arr) => {
+            4u8.hash(h);
+            arr.len().hash(h);
+            for item in arr {
+                hash_json_value(item, h);
+            }
+        }
+        Value::Object(map) => {
+            5u8.hash(h);
+            map.len().hash(h);
+            for (k, v) in map {
+                k.hash(h);
+                hash_json_value(v, h);
+            }
+        }
+    }
+}
+
+fn hash_boosts(map: &serde_json::Map<String, Value>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    map.len().hash(&mut h);
+    for (k, v) in map {
+        k.hash(&mut h);
+        hash_json_value(v, &mut h);
+    }
+    h.finish()
+}
+
 /// Keeps each shown page's palette and winning color transform with its space, including newly remounted pages.
 pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
-    use std::cell::RefCell;
     use std::hash::{Hash, Hasher};
-
-    thread_local! {
-        static APPLIED: RefCell<HashMap<u64, u64>> = RefCell::new(HashMap::new());
-    }
 
     let stale = cx
         .try_global::<Editors>()
@@ -149,63 +218,100 @@ pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
         close(window, cx);
     }
 
-    let Some(library) = crate::library::state(cx) else {
-        return;
-    };
-    let host = host.boost_pages(cx);
-    let shown = host.shown_tabs(window);
-    if shown.is_empty() {
+    if crate::library::state(cx).is_none() {
         return;
     }
-    let space_colors = host
-        .browser()
-        .windows
-        .get(window)
-        .and_then(|w| host.browser().spaces.get(&w.space_id))
-        .and_then(|s| s.theme.as_ref().and_then(Option::as_ref))
-        .map(|t| t.colors.as_slice());
-    let palette = model::Palette {
-        background: theme.panel.clone(),
-        background_extra: theme.card.clone(),
-        foreground: theme.text_primary.clone(),
-        foreground_secondary: theme.text_secondary.clone(),
-        foreground_tertiary: theme.text_tertiary.clone(),
-        accent: theme.accent.clone(),
-        hover: theme.row_hover.clone(),
-        colors: space_colors.unwrap_or(&theme.window_tint).to_vec(),
-    };
-    let fingerprint = {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        palette.hash(&mut h);
-        library.boosts.0.len().hash(&mut h);
-        for (k, v) in &library.boosts.0 {
-            k.hash(&mut h);
-            v.to_string().hash(&mut h);
-        }
-        h.finish()
-    };
-    let applied = |tab: &String| {
-        host.page_token(tab)
-            .is_none_or(|token| APPLIED.with_borrow(|m| m.get(&token) == Some(&fingerprint)))
-    };
-    if shown.iter().all(applied) {
-        return;
+
+    if !cx.has_global::<FollowCache>() {
+        let _library = cx.observe_global::<crate::library::LibraryState>(|cx| {
+            if cx.has_global::<FollowCache>() {
+                let cache = cx.global_mut::<FollowCache>();
+                cache.boosts_rev = cache.boosts_rev.wrapping_add(1);
+            }
+        });
+        cx.set_global(FollowCache {
+            _library,
+            boosts_rev: 0,
+            boosts_hash: None,
+            applied: HashMap::new(),
+        });
     }
-    let style = model::tab_style(&palette, &library.boosts.0).to_string();
-    APPLIED.with_borrow_mut(|m| {
-        if m.len() > 256 {
-            m.clear();
-        }
-        for tab in &shown {
-            if let Some(token) = host.page_token(tab)
-                && m.get(&token) != Some(&fingerprint)
-            {
-                host.apply_style(tab, &style);
-                elements::apply(host, tab, host.browser().shown_address(tab), cx);
-                m.insert(token, fingerprint);
+
+    let boosts_hash = {
+        let cache = cx.global::<FollowCache>();
+        match cache.boosts_hash {
+            Some((rev, hash)) if rev == cache.boosts_rev => hash,
+            _ => {
+                let rev = cache.boosts_rev;
+                let hash =
+                    crate::library::state(cx).map_or(0, |library| hash_boosts(&library.boosts.0));
+                cx.global_mut::<FollowCache>().boosts_hash = Some((rev, hash));
+                hash
             }
         }
-    });
+    };
+
+    let (fingerprint, applied_tokens) = {
+        let Some(library) = crate::library::state(cx) else {
+            return;
+        };
+        let pages = host.boost_pages(cx);
+        let shown = pages.shown_tabs(window);
+        if shown.is_empty() {
+            return;
+        }
+        let space_colors = pages
+            .browser()
+            .windows
+            .get(window)
+            .and_then(|w| pages.browser().spaces.get(&w.space_id))
+            .and_then(|s| s.theme.as_ref().and_then(Option::as_ref))
+            .map(|t| t.colors.as_slice());
+        let colors = space_colors.unwrap_or(&theme.window_tint);
+        let fingerprint = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            hash_palette(theme, colors, &mut h);
+            boosts_hash.hash(&mut h);
+            h.finish()
+        };
+        let cache = cx.global::<FollowCache>();
+        let pending: Vec<(&String, u64)> = shown
+            .iter()
+            .filter_map(|tab| {
+                let token = pages.page_token(tab)?;
+                (cache.applied.get(&token) != Some(&fingerprint)).then_some((tab, token))
+            })
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let palette = model::Palette {
+            background: theme.panel.clone(),
+            background_extra: theme.card.clone(),
+            foreground: theme.text_primary.clone(),
+            foreground_secondary: theme.text_secondary.clone(),
+            foreground_tertiary: theme.text_tertiary.clone(),
+            accent: theme.accent.clone(),
+            hover: theme.row_hover.clone(),
+            colors: colors.to_vec(),
+        };
+        let style = model::tab_style(&palette, &library.boosts.0).to_string();
+        let mut applied_tokens = Vec::with_capacity(pending.len());
+        for (tab, token) in pending {
+            pages.apply_style(tab, &style);
+            elements::apply(pages, tab, pages.browser().shown_address(tab), cx);
+            applied_tokens.push(token);
+        }
+        (fingerprint, applied_tokens)
+    };
+
+    let applied = &mut cx.global_mut::<FollowCache>().applied;
+    if applied.len() > 256 {
+        applied.clear();
+    }
+    for token in applied_tokens {
+        applied.insert(token, fingerprint);
+    }
 }
 
 pub fn forget_closed(b: &bay_state::Browser, cx: &mut App) {

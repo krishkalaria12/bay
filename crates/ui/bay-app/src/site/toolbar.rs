@@ -25,13 +25,23 @@ struct State {
     shown: HashMap<String, String>,
     frames: HashMap<String, Frame>,
     hover_generation: HashMap<String, u64>,
+    shell: Option<Entity<Shell>>,
 }
 impl Global for State {}
 fn state(cx: &mut App) -> &mut State {
     cx.default_global::<State>()
 }
 
+fn refresh_tab(tab: &str, cx: &mut App) {
+    if let Some(shell) = cx.try_global::<State>().and_then(|s| s.shell.clone()) {
+        crate::host::refresh_tab_window(&shell, tab, cx);
+    } else {
+        cx.refresh_windows();
+    }
+}
+
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
+    state(cx).shell = Some(shell.clone());
     cx.observe(shell, |shell, cx| {
         cx.update_default_global(|state: &mut State, cx| {
             let b = &shell.read(cx).store;
@@ -54,7 +64,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     .detach();
 }
 
-pub fn scroll(tab: &str, value: &Value, cx: &mut App) {
+pub fn scroll(shell: &Shell, tab: &str, value: &Value, cx: &mut App) {
     let Some(direction) = value.get("state").and_then(Value::as_str) else {
         return;
     };
@@ -64,7 +74,7 @@ pub fn scroll(tab: &str, value: &Value, cx: &mut App) {
         .or_default()
         .scroll(direction)
     {
-        cx.refresh_windows();
+        crate::host::refresh_shell_tab(shell, tab, cx);
     }
 }
 
@@ -100,12 +110,12 @@ pub fn describe(tab: &str, cx: &App) -> Value {
 
 pub fn reveal(tab: &str, cx: &mut App) {
     state(cx).tabs.entry(tab.to_owned()).or_default().reveal();
-    cx.refresh_windows();
+    refresh_tab(tab, cx);
 }
 
 pub fn peek(tab: &str, on: bool, cx: &mut App) {
     state(cx).tabs.entry(tab.to_owned()).or_default().peek(on);
-    cx.refresh_windows();
+    refresh_tab(tab, cx);
 }
 
 fn hover(tab: &str, on: bool, cx: &mut App) {

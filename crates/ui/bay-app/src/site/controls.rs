@@ -224,11 +224,11 @@ fn panel(
         let security = MenuRow::new("site-security", badge_text, r)
             .symbol(badge_icon, if warn { r.problem } else { r.icon })
             .role(gpui::Role::Button)
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 let t = state(cx).tabs.tab(&badge_tab);
                 t.certificate_open = !t.certificate_open;
-                cx.refresh_windows();
+                window.refresh();
             });
         div()
             .flex_none()
@@ -505,13 +505,13 @@ fn this_site(
         .child(
             MenuRow::new("site-repair", "Repair This Site", r)
                 .icon("wrench.and.screwdriver")
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let site = state(cx).tabs.tab(&repair_tab);
                     site.repair_open = true;
                     site.certificate_open = false;
                     site.cleared = None;
-                    cx.refresh_windows();
+                    window.refresh();
                 }),
         )
         .child(blocker)
@@ -691,10 +691,10 @@ fn connection_row(r: &Roles, tab_id: &str, site: &TabSite) -> AnyElement {
             .size(TextRole::Badge.size())
             .color(ink(r.icon)),
     )
-    .on_click(move |_, _, cx| {
+    .on_click(move |_, window, cx| {
         cx.stop_propagation();
         state(cx).tabs.tab(&tab).certificate_open = false;
-        cx.refresh_windows();
+        window.refresh();
     })
     .into_any_element()
 }
@@ -745,10 +745,10 @@ fn details(
         let t = tab_id.to_owned();
         MenuRow::new("site-back", "Site Controls", r)
             .icon("chevron.left")
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 state(cx).tabs.tab(&t).details_open = false;
-                cx.refresh_windows();
+                window.refresh();
             })
     };
     let name = if host.is_empty() {
@@ -974,7 +974,7 @@ pub fn run_media(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         }
         _ => {}
     }
-    cx.refresh_windows();
+    crate::host::refresh_tab_window(shell, tab_id, cx);
 }
 
 /// A tile pressed: "share", "copy" (Copy Clean Link), "capture", "bookmark" or "details".
@@ -987,7 +987,7 @@ pub fn run_tile(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
             copy_text(&bay_core::input::clean::clean_url(&tab.url), cx);
             let now = shell.read(cx).store.now();
             state(cx).tabs.tab(tab_id).copied_until = now + 1400.;
-            super::redraw_after(shell, 1400., cx);
+            super::redraw_after(shell, tab_id, 1400., cx);
         }
         "share" => {
             super::close(tab_id, cx);
@@ -1015,7 +1015,7 @@ pub fn run_tile(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         }
         _ => {}
     }
-    cx.refresh_windows();
+    crate::host::refresh_tab_window(shell, tab_id, cx);
 }
 
 /// The More menu, as a native menu.
@@ -1154,5 +1154,5 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         }
         _ => {}
     }
-    cx.refresh_windows();
+    crate::host::refresh_tab_window(shell, tab_id, cx);
 }

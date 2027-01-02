@@ -66,6 +66,22 @@ pub trait AppHost {
     fn tab_command(&self, tab: &str, command: &str, cx: &App);
     fn sharing(&self) -> bool;
     fn refresh(&self, cx: &mut App);
+    /// Monotonic revision of the browser store, advancing on each mutation.
+    fn store_revision(&self, cx: &App) -> u64 {
+        let _ = cx;
+        0
+    }
+    /// Refresh only the browser window with `window_id`, instead of every window in the app.
+    fn refresh_window(&self, window_id: &str, cx: &mut App) {
+        let _ = window_id;
+        self.refresh(cx);
+    }
+    /// Refresh only the browser window owning `tab_id`.
+    fn refresh_tab_window(&self, tab_id: &str, cx: &mut App) {
+        if let Some(window_id) = self.store(cx).tabs.get(tab_id).map(|t| t.window_id.clone()) {
+            self.refresh_window(&window_id, cx);
+        }
+    }
     /// Wake the scheduler after a feature advances its next deadline.
     fn kick_tick(&self);
     fn profile_icon(

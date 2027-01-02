@@ -232,7 +232,7 @@ fn first_icon(rows: &[Row], at: (usize, usize)) -> (usize, usize) {
 
 /// What the grid's cells are drawn with.
 struct Look {
-    theme: Theme,
+    theme: Rc<Theme>,
     roles: Roles,
     size: f32,
     bold: bool,
@@ -436,7 +436,7 @@ fn window_theme(
     window_id: Option<&str>,
     window: &Window,
     cx: &App,
-) -> Theme {
+) -> Rc<Theme> {
     let look = bay_theme::LookInputs {
         contrast: crate::platform::a11y::increase_contrast(),
         app_dark: matches!(
@@ -445,7 +445,7 @@ fn window_theme(
         ),
         ..Default::default()
     };
-    bay_theme::theme_for(&bay_theme::theme_key(
+    bay_theme::theme_for_rc(&bay_theme::theme_key(
         &shell.read(cx).store,
         window_id,
         None,

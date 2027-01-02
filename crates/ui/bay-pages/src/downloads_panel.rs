@@ -1,6 +1,9 @@
 //! The quick Downloads panel: the window's downloads as a palette over the page, searched as typed and filtered by kind,
 //! ↩ for the selected file and ⌘K for everything else. Its rows and actions are the Library's.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use bay_engine_api::calls::PrefsGet;
 use bay_host::HostExt;
 use bay_runtime::downloads::{
@@ -10,17 +13,18 @@ use bay_runtime::palette_menu;
 use bay_state::model::Download;
 use bay_theme::design::{Roles, TextRole, space};
 use bay_theme::surface::SurfaceRole;
-use bay_widgets::Icon;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::tokens::hint;
 use bay_widgets::ui::{
     Button, ButtonKind, ListRow, Notice, Select, Surface, ink, style_field, surface_look,
     surface_presence,
 };
+use bay_widgets::{Icon, ListLayout, virtual_list_shared};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, actions, deferred, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, Window, actions, deferred, div, point,
+    prelude::FluentBuilder, px,
 };
 
 mod menu;
@@ -101,6 +105,16 @@ fn panel_height(count: usize, window: f32) -> f32 {
     wanted.min(most).max(*HEIGHT.start())
 }
 
+/// Filtered rows cached across frames for `(store_rev, query, filter)`.
+struct CachedRows {
+    rev: u64,
+    query: String,
+    filter: Filter,
+    total_count: usize,
+    rows: Rc<Vec<Download>>,
+    layout: Rc<ListLayout>,
+}
+
 pub struct DownloadsPanel {
     host: Host,
     window_id: String,
@@ -120,6 +134,7 @@ pub struct DownloadsPanel {
     menu: Option<menu::PaletteMenu>,
     /// How many times it has opened: each opening has its own glass.
     opened: usize,
+    cached_rows: RefCell<Option<CachedRows>>,
 }
 
 impl DownloadsPanel {
@@ -127,7 +142,7 @@ impl DownloadsPanel {
         let field = cx.new(|cx| TextInput::new("Search downloads", cx));
         cx.subscribe_in(&field, window, |this, _, _: &TextChanged, _, cx| {
             this.selected = 0;
-            this.scroll.scroll_to_item(0);
+            this.scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         })
         .detach();
@@ -147,7 +162,28 @@ impl DownloadsPanel {
             ask_where: None,
             scroll: ScrollHandle::new(),
             menu: None,
+            cached_rows: RefCell::new(None),
         }
+    }
+
+    fn scroll_to_selected(&self) {
+        let top = space::LABEL + self.selected as f32 * ListRow::TALL;
+        let bottom = top + ListRow::TALL + space::LABEL;
+        let viewport = f32::from(self.scroll.bounds().size.height);
+        if viewport <= 0. {
+            self.scroll
+                .set_offset(point(px(0.), px(-(top - space::LABEL).max(0.))));
+            return;
+        }
+        let current = -f32::from(self.scroll.offset().y);
+        let next = if top < current {
+            (top - space::LABEL).max(0.)
+        } else if bottom > current + viewport {
+            (bottom - viewport).max(0.)
+        } else {
+            return;
+        };
+        self.scroll.set_offset(point(px(0.), px(-next)));
     }
 
     fn is_open(&self, cx: &App) -> bool {
@@ -177,11 +213,11 @@ impl DownloadsPanel {
             self.selected = 0;
             self.field.update(cx, |f, cx| f.set_text("", cx));
             if let Some(id) = destination
-                && let Some(index) = self.rows(cx).iter().position(|d| d.id == id)
+                && let Some(index) = self.cached(cx).1.iter().position(|d| d.id == id)
             {
                 self.selected = index;
             }
-            self.scroll.scroll_to_item(self.selected);
+            self.scroll_to_selected();
             window.focus(&self.field.focus_handle(cx), cx);
             self.read_ask_where(cx);
         }
@@ -218,17 +254,51 @@ impl DownloadsPanel {
         .detach();
     }
 
-    fn rows(&self, cx: &App) -> Vec<Download> {
+    fn cached(&self, cx: &App) -> (usize, Rc<Vec<Download>>, Rc<ListLayout>) {
+        let rev = self.host.store_revision(cx);
+        let query = self.field.read(cx).text();
+        let mut slot = self.cached_rows.borrow_mut();
+        if let Some(cached) = slot.as_ref()
+            && cached.rev == rev
+            && cached.filter == self.filter
+            && cached.query == query
+        {
+            return (
+                cached.total_count,
+                Rc::clone(&cached.rows),
+                Rc::clone(&cached.layout),
+            );
+        }
         let b = self.host.store(cx);
         let all = b.downloads_in(&self.window_id);
-        shown_in(&all, self.field.read(cx).text(), self.filter)
+        let total_count = all.len();
+        let rows: Vec<Download> = shown_in(&all, query, self.filter)
             .into_iter()
             .cloned()
-            .collect()
+            .collect();
+        let layout = Rc::new(ListLayout::from_heights(
+            std::iter::once(space::LABEL)
+                .chain(std::iter::repeat_n(ListRow::TALL, rows.len()))
+                .chain(std::iter::once(space::LABEL)),
+        ));
+        let rows = Rc::new(rows);
+        let entry = slot.insert(CachedRows {
+            rev,
+            query: query.to_owned(),
+            filter: self.filter,
+            total_count,
+            rows,
+            layout,
+        });
+        (
+            entry.total_count,
+            Rc::clone(&entry.rows),
+            Rc::clone(&entry.layout),
+        )
     }
 
     fn current(&self, cx: &App) -> Option<Download> {
-        let rows = self.rows(cx);
+        let (_, rows, _) = self.cached(cx);
         let at = self.selected.min(rows.len().saturating_sub(1));
         rows.get(at).cloned()
     }
@@ -284,13 +354,13 @@ impl DownloadsPanel {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let count = self.rows(cx).len();
+        let count = self.cached(cx).1.len();
         if count == 0 {
             return;
         }
         let at = self.selected.min(count - 1) as isize;
         self.selected = (at + delta).rem_euclid(count as isize) as usize;
-        self.scroll.scroll_to_item(self.selected);
+        self.scroll_to_selected();
         cx.notify();
     }
 
@@ -372,13 +442,12 @@ impl Render for DownloadsPanel {
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
         let width = (vw - 2. * space::BLOCK).min(WIDTH);
-        let count = self.host.store(cx).downloads_in(&self.window_id).len();
+        let (count, rows, layout) = self.cached(cx);
         self.most = self.most.max(count);
         // Once the last one's gone, there's room for the words that say so.
         let height = panel_height(self.most, vh).max(panel_height(count, vh));
         let top = ((vh - height) / 2.).max(space::BLOCK) + RISE * (1. - shown);
 
-        let rows = self.rows(cx);
         let selected = self.selected.min(rows.len().saturating_sub(1));
         let current = rows.get(selected);
         let primary = primary_of(
@@ -392,7 +461,7 @@ impl Render for DownloadsPanel {
             .child(self.head(&r, cx))
             .child(match rows.is_empty() {
                 true => self.nothing(&r, count > 0, cx),
-                false => self.list(&r, &rows, selected, cx),
+                false => self.list(&r, rows, layout, selected, cx),
             })
             .child(foot(&r, primary, cx));
         let id = SharedString::from(format!("downloads-surface:{}", self.opened));
@@ -498,39 +567,64 @@ impl DownloadsPanel {
     fn list(
         &self,
         r: &Roles,
-        rows: &[Download],
+        rows: Rc<Vec<Download>>,
+        layout: Rc<ListLayout>,
         selected: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows = rows.iter().enumerate().map(|(index, d)| {
-            let picked = index == selected;
-            let row = download_row(&self.host, &self.window_id, d, r, Place::Panel, cx)
-                .role(gpui::Role::ListBoxOption)
-                .selected(picked)
-                .keep_controls(picked)
-                .current(false);
-            div()
-                .id(SharedString::from(format!("downloads-row-{}", d.id)))
-                .h(px(ListRow::TALL))
-                .flex_none()
-                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered && this.selected != index {
-                        this.selected = index;
-                        cx.notify();
-                    }
-                }))
-                .child(row)
-        });
+        let (host, window_id, r, this) = (
+            self.host.clone(),
+            self.window_id.clone(),
+            *r,
+            cx.entity().downgrade(),
+        );
         div()
-            .id("downloads-rows")
+            .id("downloads-listbox")
             .role(gpui::Role::ListBox)
             .aria_label("Downloads")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .p(px(space::LABEL))
-            .children(rows)
+            .child(virtual_list_shared(
+                "downloads-rows",
+                layout,
+                &self.scroll,
+                move |range, _, cx| {
+                    range
+                        .map(|item| {
+                            let Some(index) = item.checked_sub(1) else {
+                                return div().into_any_element();
+                            };
+                            let Some(d) = rows.get(index) else {
+                                return div().into_any_element();
+                            };
+                            let picked = index == selected;
+                            let row = download_row(&host, &window_id, d, &r, Place::Panel, cx)
+                                .role(gpui::Role::ListBoxOption)
+                                .selected(picked)
+                                .keep_controls(picked)
+                                .current(false);
+                            let view = this.clone();
+                            div()
+                                .id(SharedString::from(format!("downloads-row-{}", d.id)))
+                                .px(px(space::LABEL))
+                                .h(px(ListRow::TALL))
+                                .flex_none()
+                                .on_hover(move |hovered: &bool, _, cx| {
+                                    if *hovered {
+                                        let _ = view.update(cx, |this, cx| {
+                                            if this.selected != index {
+                                                this.selected = index;
+                                                cx.notify();
+                                            }
+                                        });
+                                    }
+                                })
+                                .child(row)
+                                .into_any_element()
+                        })
+                        .collect()
+                },
+            ))
             .into_any_element()
     }
 }
