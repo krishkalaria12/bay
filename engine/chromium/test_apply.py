@@ -57,7 +57,8 @@ class ChromiumLayerTests(unittest.TestCase):
             command = [sys.executable, str(here / "apply.py")]
             subprocess.run(command, env=environment, check=True, capture_output=True)
             embedded = root / "chrome/browser/bay/desktop/page_script.g.h"
-            self.assertIn(page_script.read_text(encoding="utf-8"), embedded.read_text(encoding="utf-8"))
+            expected_script = apply.compact_page_script(page_script.read_text(encoding="utf-8"))
+            self.assertIn(expected_script, embedded.read_text(encoding="utf-8"))
             header = root / "chrome/browser/bay/desktop/bay_import.h"
             self.assertEqual(header.read_bytes(), (imports / "bay_import.h").read_bytes())
             self.assertFalse((root / "chrome/browser/bay/data").exists())
@@ -148,6 +149,36 @@ class ChromiumLayerTests(unittest.TestCase):
                 self.assertNotEqual(before, engine.source_digest())
             finally:
                 engine.REPO = original
+
+    def test_compact_page_script_strips_comments_and_preserves_inline_literals(self):
+        sample = (
+            "// leading comment\n"
+            "\n"
+            "  \t // indented comment\n"
+            "  const re = /^https?:\\/\\//i;  \n"
+            '\tconst url = "http://www.w3.org/1999/xhtml";\t\n'
+            "  const tpl = `Track ${i + 1} // keep`;\n"
+            "   \n"
+        )
+        self.assertEqual(
+            apply.compact_page_script(sample),
+            'const re = /^https?:\\/\\//i;\nconst url = "http://www.w3.org/1999/xhtml";\nconst tpl = `Track ${i + 1} // keep`;',
+        )
+        raw = (REPO / "packages/chromium/macos/page_script.js").read_text(encoding="utf-8")
+        compacted = apply.compact_page_script(raw)
+        self.assertLess(len(compacted), len(raw))
+        self.assertIn("http://www.w3.org/1999/xhtml", compacted)
+        self.assertIn("/^https?:\\/\\//i", compacted)
+        self.assertIn("`Track ${i + 1}`", compacted)
+        self.assertFalse(any(line.startswith("//") or not line for line in compacted.splitlines()))
+        node = shutil.which("node")
+        if node:
+            check = subprocess.run(
+                [node, "-e", f"new Function({json.dumps('return ' + compacted)})"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(check.returncode, 0, check.stderr)
 
 
 

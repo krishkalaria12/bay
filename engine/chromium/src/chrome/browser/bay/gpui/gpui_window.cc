@@ -81,6 +81,53 @@ double PrimaryHeight() {
   return screen ? screen->GetPrimaryDisplay().bounds().height() : 0;
 }
 
+bool StateEquals(const nncore_gpui_window_state& a,
+                 const nncore_gpui_window_state& b) {
+  return a.flags == b.flags && a.frame.x == b.frame.x &&
+         a.frame.y == b.frame.y && a.frame.width == b.frame.width &&
+         a.frame.height == b.frame.height &&
+         a.frame.has_origin == b.frame.has_origin &&
+         a.content_width == b.content_width &&
+         a.content_height == b.content_height &&
+         a.scale_factor == b.scale_factor && a.mouse_x == b.mouse_x &&
+         a.mouse_y == b.mouse_y && a.modifiers == b.modifiers &&
+         a.content_origin_x == b.content_origin_x &&
+         a.content_origin_y == b.content_origin_y;
+}
+
+#if BUILDFLAG(IS_WIN)
+struct WinWheelSettings {
+  UINT lines = 3;
+  UINT chars = 3;
+  base::TimeTicks updated_at;
+};
+
+WinWheelSettings& CachedWinWheelSettings() {
+  static WinWheelSettings settings;
+  return settings;
+}
+
+void InvalidateWinWheelSettings() {
+  CachedWinWheelSettings().updated_at = base::TimeTicks();
+}
+
+const WinWheelSettings& GetWinWheelSettings() {
+  auto& settings = CachedWinWheelSettings();
+  const base::TimeTicks now = base::TimeTicks::Now();
+  if (settings.updated_at.is_null() ||
+      now - settings.updated_at >= base::Seconds(5)) {
+    UINT lines = 3;
+    UINT chars = 3;
+    ::SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    ::SystemParametersInfo(SPI_GETWHEELSCROLLCHARS, 0, &chars, 0);
+    settings.lines = lines;
+    settings.chars = chars;
+    settings.updated_at = now;
+  }
+  return settings;
+}
+#endif
+
 ui::mojom::CursorType CursorTypeFor(uint32_t cursor) {
   using ui::mojom::CursorType;
   switch (cursor) {
@@ -274,6 +321,7 @@ class InputView final : public views::Textfield {
         owner_->weak_factory_.GetWeakPtr(), std::move(files));
   }
   bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
+    owner_->MarkStateDirty();
     nncore_gpui_wheel_event value{};
     value.struct_size = sizeof(value);
     value.modifiers = ModifiersFromEventFlags(event.flags());
@@ -282,13 +330,12 @@ class InputView final : public views::Textfield {
     // The distance a page scrolls for the same event, so Bay's own lists keep
     // the system's scroll speed.
 #if BUILDFLAG(IS_WIN)
-    UINT lines = 3;
-    UINT chars = 3;
-    ::SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-    ::SystemParametersInfo(SPI_GETWHEELSCROLLCHARS, 0, &chars, 0);
+    const auto& wheel = GetWinWheelSettings();
     const float kNotch = ui::MouseWheelEvent::kWheelDelta;
-    value.delta_x = WheelDistance(event.x_offset() / kNotch, chars, width());
-    value.delta_y = WheelDistance(event.y_offset() / kNotch, lines, height());
+    value.delta_x =
+        WheelDistance(event.x_offset() / kNotch, wheel.chars, width());
+    value.delta_y =
+        WheelDistance(event.y_offset() / kNotch, wheel.lines, height());
 #else
     value.delta_x = event.x_offset();
     value.delta_y = event.y_offset();
@@ -298,6 +345,7 @@ class InputView final : public views::Textfield {
     return true;
   }
   void OnScrollEvent(ui::ScrollEvent* event) override {
+    owner_->MarkStateDirty();
     nncore_gpui_wheel_event value{};
     value.struct_size = sizeof(value);
     value.modifiers = ModifiersFromEventFlags(event->flags());
@@ -567,6 +615,7 @@ class InputView final : public views::Textfield {
   void Pointer(const ui::MouseEvent& event, uint32_t kind) {
     if (kind != NNCORE_GPUI_POINTER_EXIT)
       pointer_inside_ = true;
+    owner_->MarkStateDirty();
     nncore_gpui_pointer_event value{};
     value.struct_size = sizeof(value);
     value.kind = kind;
@@ -720,6 +769,11 @@ void HostWindow::Detach() {
   detached_ = true;
   weak_factory_.InvalidateWeakPtrs();
   StopFrameObservation();
+  pending_page_move_.reset();
+  pending_page_move_scheduled_ = false;
+  ++pending_page_move_token_;
+  last_state_.reset();
+  state_dirty_ = true;
   focus_observation_.Reset();
   if (widget_) {
     widget_->GetNativeWindow()->RemovePreTargetHandler(this);
@@ -1410,10 +1464,37 @@ void HostWindow::StopFrameObservation() {
     observing_compositor_->RemoveAnimationObserver(this);
   observing_compositor_ = nullptr;
 }
+bool HostWindow::NeedsStateSync() const {
+  if (state_dirty_ || !last_state_)
+    return true;
+  if (!widget_)
+    return false;
+  if (widget_->GetCompositor()->device_scale_factor() !=
+      last_state_->scale_factor)
+    return true;
+  const bool fullscreen = widget_->IsFullscreen();
+  if (fullscreen != fullscreen_ || modifiers_ != last_state_->modifiers)
+    return true;
+  constexpr uint32_t kCheapFlagsMask =
+      NNCORE_GPUI_WINDOW_ACTIVE | NNCORE_GPUI_WINDOW_VISIBLE |
+      NNCORE_GPUI_WINDOW_MAXIMIZED | NNCORE_GPUI_WINDOW_MINIMIZED |
+      NNCORE_GPUI_WINDOW_FULLSCREEN | NNCORE_GPUI_WINDOW_ON_TOP;
+  const uint32_t cheap_flags =
+      (widget_->IsActive() ? NNCORE_GPUI_WINDOW_ACTIVE : 0) |
+      (widget_->IsVisible() ? NNCORE_GPUI_WINDOW_VISIBLE : 0) |
+      (widget_->IsMaximized() ? NNCORE_GPUI_WINDOW_MAXIMIZED : 0) |
+      (widget_->IsMinimized() ? NNCORE_GPUI_WINDOW_MINIMIZED : 0) |
+      (fullscreen ? NNCORE_GPUI_WINDOW_FULLSCREEN : 0) |
+      (widget_->GetZOrderLevel() != ui::ZOrderLevel::kNormal
+           ? NNCORE_GPUI_WINDOW_ON_TOP
+           : 0);
+  return (last_state_->flags & kCheapFlagsMask) != cheap_flags;
+}
 void HostWindow::OnAnimationStep(base::TimeTicks) {
   StopFrameObservation();
   if (!detached_ && pacer_.Step()) {
-    Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
+    if (NeedsStateSync())
+      Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
     delegate_.frame(delegate_.context);
   }
 }
@@ -1424,6 +1505,7 @@ void HostWindow::OnCompositingShuttingDown(ui::Compositor*) {
 void HostWindow::Notify(uint32_t events) {
   if (detached_)
     return;
+  state_dirty_ = false;
   auto state = State();
   const bool fullscreen = state.flags & NNCORE_GPUI_WINDOW_FULLSCREEN;
   if (fullscreen != fullscreen_) {
@@ -1436,6 +1518,10 @@ void HostWindow::Notify(uint32_t events) {
       state = State();
     }
   }
+  if (events == NNCORE_GPUI_WINDOW_EVENT_STATE && last_state_ &&
+      StateEquals(*last_state_, state))
+    return;
+  last_state_ = state;
   delegate_.state(delegate_.context, events, &state);
 }
 void HostWindow::OnWidgetDestroying(views::Widget*) {
@@ -1450,6 +1536,10 @@ void HostWindow::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
 }
 void HostWindow::OnWidgetActivationChanged(views::Widget*, bool active) {
   key_focus_.Invalidate();
+#if BUILDFLAG(IS_WIN)
+  if (active)
+    InvalidateWinWheelSettings();
+#endif
   if (!active) {
     CancelSystemMenu();
     if (menu_bar_)
@@ -1595,7 +1685,11 @@ bool HostWindow::Cancel(uint64_t token) {
 void HostWindow::DispatchKey(const ui::KeyEvent& event,
                              bool before_page,
                              uint64_t token) {
-  modifiers_ = ModifiersFromEventFlags(event.flags());
+  const uint32_t next_modifiers = ModifiersFromEventFlags(event.flags());
+  if (next_modifiers != modifiers_) {
+    modifiers_ = next_modifiers;
+    MarkStateDirty();
+  }
   const auto key = KeyName(event.key_code());
   nncore_gpui_key_event value{};
   value.struct_size = sizeof(value);
@@ -1654,12 +1748,31 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
       keys_.Offer({std::make_unique<ui::KeyEvent>(key), continuation,
                    key_focus_.epoch(), native_ime});
   if (native_ime) {
-    modifiers_ = modifiers;
+    if (modifiers_ != modifiers) {
+      modifiers_ = modifiers;
+      MarkStateDirty();
+    }
     ReplyKey(token, false);
   } else {
     DispatchKey(key, page_focused, token);
   }
   return DiscardEvent(continuation);
+}
+void HostWindow::DeliverPagePointer(const PendingPagePointer& event) {
+  if (detached_ || !session_ || !event.page)
+    return;
+  const auto current = pages_.find(event.view);
+  if (current == pages_.end() || current->second != event.lease ||
+      session_->PageForLease(event.lease) != event.page.get())
+    return;
+  delegate_.page_pointer(delegate_.context, &event.value, event.generation);
+}
+void HostWindow::FlushPendingPageMove(uint64_t token) {
+  if (detached_ || token != pending_page_move_token_)
+    return;
+  pending_page_move_scheduled_ = false;
+  if (auto move = std::exchange(pending_page_move_, std::nullopt))
+    DeliverPagePointer(*move);
 }
 void HostWindow::OnMouseEvent(ui::MouseEvent* event) {
   if (detached_ || !widget_ || !root_ || !session_ || !event->target())
@@ -1682,6 +1795,7 @@ void HostWindow::OnMouseEvent(ui::MouseEvent* event) {
     default:
       return;
   }
+  MarkStateDirty();
   auto* target = static_cast<aura::Window*>(event->target());
   for (const auto& [view, lease] : pages_) {
     auto* page = session_->PageForLease(lease);
@@ -1702,26 +1816,42 @@ void HostWindow::OnMouseEvent(ui::MouseEvent* event) {
     value.modifiers = ModifiersFromEventFlags(event->flags());
     value.x = point.x();
     value.y = point.y();
-    const auto generation = composition_->generation();
+    PendingPagePointer pending{view, lease, page->GetWeakPtr(), value,
+                               composition_->generation()};
     // Observation only. Chrome receives this event unchanged. Defer app work
     // until native dispatch unwinds and discard observations of moved pages.
+    if (event->type() == ui::EventType::kMouseMoved) {
+      // Coalesce high-poll mouse moves into a single pending slot instead of
+      // allocating and posting a task for every move.
+      pending_page_move_ = std::move(pending);
+      if (!pending_page_move_scheduled_) {
+        pending_page_move_scheduled_ = true;
+        const uint64_t token = ++pending_page_move_token_;
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(&HostWindow::FlushPendingPageMove,
+                                      weak_factory_.GetWeakPtr(), token));
+      }
+      return;
+    }
+    // Preserve strict ordering: fold any queued move ahead of this discrete
+    // pointer event and invalidate the older flush task.
+    auto prior_move = std::exchange(pending_page_move_, std::nullopt);
+    pending_page_move_scheduled_ = false;
+    ++pending_page_move_token_;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(
-            [](base::WeakPtr<HostWindow> self, uint64_t view, uint64_t lease,
-               base::WeakPtr<content::WebContents> page,
-               nncore_gpui_pointer_event value, uint64_t generation) {
-              if (!self || self->detached_ || !self->session_ || !page)
+            [](base::WeakPtr<HostWindow> self,
+               std::optional<PendingPagePointer> prior,
+               PendingPagePointer current) {
+              if (!self || self->detached_)
                 return;
-              const auto current = self->pages_.find(view);
-              if (current == self->pages_.end() || current->second != lease ||
-                  self->session_->PageForLease(lease) != page.get())
-                return;
-              self->delegate_.page_pointer(self->delegate_.context, &value,
-                                           generation);
+              if (prior)
+                self->DeliverPagePointer(*prior);
+              self->DeliverPagePointer(current);
             },
-            weak_factory_.GetWeakPtr(), view, lease, page->GetWeakPtr(), value,
-            generation));
+            weak_factory_.GetWeakPtr(), std::move(prior_move),
+            std::move(pending)));
     return;
   }
 }

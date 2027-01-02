@@ -106,6 +106,17 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   friend class InputView;
   ~HostWindow() override;
   void Notify(uint32_t events);
+  void MarkStateDirty() { state_dirty_ = true; }
+  bool NeedsStateSync() const;
+  struct PendingPagePointer {
+    uint64_t view = 0;
+    uint64_t lease = 0;
+    base::WeakPtr<content::WebContents> page;
+    nncore_gpui_pointer_event value{};
+    uint64_t generation = 0;
+  };
+  void DeliverPagePointer(const PendingPagePointer& event);
+  void FlushPendingPageMove(uint64_t token);
   content::WebContents* Page(uint64_t view) const;
   std::optional<uint64_t> HitTest(float x, float y) const;
   void OnKeyEvent(ui::KeyEvent* event) override;
@@ -182,6 +193,11 @@ class HostWindow final : public base::RefCounted<HostWindow>,
       focus_observation_{this};
   uint64_t text_focus_token_ = 0;
   FramePacer pacer_;
+  std::optional<nncore_gpui_window_state> last_state_;
+  bool state_dirty_ = true;
+  std::optional<PendingPagePointer> pending_page_move_;
+  bool pending_page_move_scheduled_ = false;
+  uint64_t pending_page_move_token_ = 0;
   uint32_t modifiers_ = 0;
   bool closing_ = false;
   bool fullscreen_ = false;
