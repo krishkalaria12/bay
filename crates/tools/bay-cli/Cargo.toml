@@ -19,8 +19,8 @@ bay-script-engine.workspace = true
 bay-plugins.workspace = true
 bay-plugin-network.workspace = true
 percent-encoding = "2"
-base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+base64.workspace = true
+chrono.workspace = true
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink", "async-await-macro"] }
 httparse = "1"

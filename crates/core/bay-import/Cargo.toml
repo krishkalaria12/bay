@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 hex.workspace = true
 memchr = "2"
-base64 = "0.22"
+base64.workspace = true
 percent-encoding = "2"
 plist = "1"
 aes = "0.9"

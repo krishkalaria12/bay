@@ -13,7 +13,7 @@ doctest = false
 
 [dependencies]
 anyhow = "1"
-base64 = "0.22"
+base64.workspace = true
 bay-core.workspace = true
 bay-engine.workspace = true
 bay-engine-api.workspace = true

@@ -9,7 +9,7 @@ description = "Live folders: the sources and what their answers mean, the accoun
 [dependencies]
 base64.workspace = true
 bay-url.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono.workspace = true
 futures = "0.3"
 getrandom = "0.4"
 roxmltree = "0.21"

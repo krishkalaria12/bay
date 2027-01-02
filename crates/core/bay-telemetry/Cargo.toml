@@ -7,7 +7,7 @@ license.workspace = true
 description = "Consent, local diagnostics and bounded OTLP delivery for Bay"
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

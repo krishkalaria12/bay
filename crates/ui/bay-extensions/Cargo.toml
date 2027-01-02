@@ -12,7 +12,7 @@ test = false
 doctest = false
 
 [dependencies]
-base64 = "0.22"
+base64.workspace = true
 bay-host.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
