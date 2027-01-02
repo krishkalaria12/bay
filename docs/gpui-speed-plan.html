@@ -355,49 +355,60 @@
       <p>Step 5 only goes ahead if slow frames show up on a weaker machine, or hovering uses noticeable battery.</p>
 
       <h2>Results</h2>
-      <p>Time from Bay receiving an input to the frame being shown: the median, then the time 95% beat. A fixed 60 Hz screen and 12 tabs.</p>
+      <p>
+        Time from Bay receiving an input to the first new picture, read from the window server’s own frames: the median, then the time 90% beat. A fixed 60 Hz
+        screen, 4 tabs, 40 inputs each. <code>scripts/gpui/bench-frames.mjs --both</code> repeats it.
+      </p>
       <div class="scroll">
         <table>
           <thead>
             <tr>
               <th>Action</th>
               <th>Before</th>
-              <th>After, like for like</th>
-              <th>After, as shipped</th>
+              <th>After</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <th>Click tabs</th>
-              <td class="n">63.8 / 66.5 ms</td>
-              <td class="n">33.2 ms</td>
-              <td class="n">20.6 / 40.2 ms</td>
+              <th>Hover a row</th>
+              <td class="n">60.4 / 70.4 ms</td>
+              <td class="n">23.5 / 29.8 ms</td>
             </tr>
             <tr>
               <th>Arrow keys in the command bar</th>
-              <td class="n">65.9 / 66.5 ms</td>
-              <td class="n">33.2 ms</td>
-              <td class="n">20.1 / 34.9 ms</td>
-            </tr>
-            <tr>
-              <th>Hover rows</th>
-              <td class="n">62.2 / 63.7 ms</td>
-              <td class="n">38.0 ms</td>
-              <td class="n">20.0 / 36.4 ms</td>
-            </tr>
-            <tr>
-              <th>First key after 3.4 s idle (3 samples)</th>
-              <td class="n">66.0 ms</td>
-              <td class="n">23.6 ms</td>
-              <td class="n">24.8 ms</td>
+              <td class="n">50.6 / 57.8 ms</td>
+              <td class="n">20.2 / 24.9 ms</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p>
-        Trust the middle column for how much sooner a frame appears: about two refreshes. It was measured on the first version of step 1, with Metal’s display
-        sync left on. Bay ships with sync off while it draws on input, and macOS then reports a frame as shown a little before it really is.
-      </p>
+      <p>How pages move with the window around them. Before this work, the page ran one frame ahead for the whole of a sidebar slide.</p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Motion</th>
+              <th>Steps</th>
+              <th>Late</th>
+              <th>Page and window apart</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>20 sidebar slides, each 40 ms after a pointer move</th>
+              <td class="n">139</td>
+              <td class="n">0</td>
+              <td class="n">0</td>
+            </tr>
+            <tr>
+              <th>Dragging a split’s divider</th>
+              <td class="n">111</td>
+              <td class="n">0</td>
+              <td class="n">1</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <ul>
         <li><strong>CPU is unchanged</strong>: about 0.9 s for 4.4 s of fast hovering either way, and the same when idle.</li>
         <li><strong>Unchanged frames are gone</strong>: after fast hovering, 53 of 146 frames used to repeat the last one. Now none do.</li>
@@ -406,7 +417,7 @@
         </li>
         <li>
           <strong>Sleeping tabs</strong> ask for their page about 25 ms after the press, while the button is still down, and load once. Closing one never loads
-          it. Checked in the sidebar and the tab strip.
+          it, and neither does a press with a modifier key held. Checked in the sidebar and the tab strip.
         </li>
       </ul>
       <h3>How long drawing takes</h3>
@@ -442,24 +453,31 @@
           </tbody>
         </table>
       </div>
+      <h3>What made the slides uneven</h3>
+      <ul>
+        <li>
+          <strong>Skipping Metal’s display sync.</strong> Frames shown without waiting for a refresh leave the display uneven for about 150 ms, which a slide
+          started by a click falls into. Inputs now keep the sync. Trackpad scrolling still skips it.
+        </li>
+        <li><strong>Handing back to the frame timer.</strong> Its first frames came late, so a motion that an input starts now ends without one.</li>
+        <li>
+          <strong>Two frame buffers.</strong> Each frame waited about 8 ms for the display to let go of one. A third, kept only while Bay draws on input, took
+          that away and made up for the sync. It costs 16 MB, which is free again a few seconds later.
+        </li>
+        <li>
+          <strong>Pages moving ahead of the window.</strong> Page moves reach the screen one refresh before a frame-timer frame, so they now wait for it. A
+          frame drawn on input is shown together with its page moves.
+        </li>
+      </ul>
       <h2>Known gaps</h2>
       <ul>
         <li>
-          <strong>Sidebar slides lose about one refresh as they start</strong> when they follow another input closely, because the window hands back to the
-          frame timer. After that they step as evenly as before.
-        </li>
-        <li><strong>The page leads the sidebar by one frame while it slides.</strong> This was there before and hasn’t been fixed.</li>
-        <li>
-          <strong>Not tested:</strong> a 120 Hz screen, full screen, split resizing, Peek, two screens, and a press with a modifier key held (it shouldn’t wake
-          the tab).
+          <strong>Not tested:</strong> a 120 Hz screen, two screens and full screen. The code takes its pace from whichever screen the window is on, and inputs
+          follow the same display sync in full screen as in a window, so no difference is expected.
         </li>
         <li>
           <strong>Not measured:</strong> GPU time, Windows, Linux and the 4 GB Windows PC that decides step 5. Opening the command bar for the first time took
           8.8 ms in a single sample.
-        </li>
-        <li>
-          <strong>The measuring script wasn’t kept.</strong> <code>BAY_GPUI_LATENCY_LOG</code> is in the app; a script for <code>scripts/gpui</code> still has
-          to be written.
         </li>
       </ul>
 
@@ -482,8 +500,8 @@
           </li>
           <li>Run it with the display awake, at 60 Hz and 120 Hz if a 120 Hz screen is available, and on the 4 GB Windows PC.</li>
           <li>
-            Repeat with <code>BAY_GPUI_FRAME_LATENCY=1</code>, which aims frames one refresh ahead. Bay’s frames are short enough that this may work with no
-            new code.
+            Repeat with <code>BAY_GPUI_FRAME_LATENCY=1</code>, which aims frames one refresh ahead. Bay’s frames are short enough that this may work with no new
+            code.
           </li>
           <li>Open the command bar cold several times to find out whether the 8.8 ms is real.</li>
         </ol>
@@ -524,8 +542,8 @@
             sidebar slides. Go back to the frame timer once the window has been quiet for a quarter of a second.
           </li>
           <li>
-            Give motions that move the page (sidebar, Library, Peek) straight back to the frame timer. They need even frames more than early ones. The call is
-            <code>request_steady_animation_frame</code>.
+            Start each frame of a motion that moves the page (sidebar, Library, a split’s divider) right after a refresh. They need even frames more than early
+            ones. The call is <code>request_steady_animation_frame</code>.
           </li>
           <li>Add hover last, since it sends the most events and gains the least.</li>
           <li>Extend the tests in <code>gesture_mode.rs</code>: one key, a held key, fast typing, a click during a scroll, and a key during an animation.</li>
@@ -533,8 +551,8 @@
         <h3>Risks</h3>
         <ul>
           <li>
-            <strong>Running out of frame buffers.</strong> Bay keeps two to save memory. If a buffer is late, the current code falls back to the frame timer
-            after 40 ms. Check that this stays rare before considering a third.
+            <strong>Running out of frame buffers.</strong> Bay keeps two to save memory, and a third only while it draws on input. If a buffer is late, the code
+            falls back to the frame timer after 40 ms.
           </li>
           <li>
             <strong>Page and window drifting apart.</strong> Web pages are native views moved together with GPUI’s frame. Check the sidebar slide, split
