@@ -107,8 +107,14 @@ fn after_dispatch(window_state: &Rc<Mutex<MacWindowState>>, phase: GesturePhase)
     if metal_frames.gesture_after_event(phase) == GestureTransition::Enter {
         let mut lock = window_state.lock();
         let refresh_interval = refresh_interval(&lock);
+        metal_frames.enter_gesture_mode(&mut lock.renderer, refresh_interval);
+    }
+    if phase == GesturePhase::Moving && metal_frames.is_in_gesture_mode() {
+        let lock = window_state.lock();
         let windowed = !lock.is_fullscreen() && lock.simple_fullscreen_state.is_none();
-        metal_frames.enter_gesture_mode(&mut lock.renderer, refresh_interval, windowed);
+        if windowed && let Some(layer) = lock.renderer.layer() {
+            metal_frames.skip_display_sync(layer);
+        }
     }
     if phase == GesturePhase::Input && metal_frames.is_in_gesture_mode() {
         let lock = window_state.lock();

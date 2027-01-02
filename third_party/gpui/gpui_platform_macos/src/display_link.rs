@@ -76,7 +76,7 @@ use objc2::{
     msg_send,
     runtime::{AnyObject, ProtocolObject},
 };
-use objc2_quartz_core::{CAMetalDisplayLinkUpdate, CAMetalDrawable};
+use objc2_quartz_core::{CAMetalDisplayLinkUpdate, CAMetalDrawable, CAMetalLayer};
 use gpui_scheduler::Instant;
 use std::{
     cell::{Cell, RefCell},
@@ -347,6 +347,7 @@ struct GestureFrames {
     acquiring: Cell<Option<f64>>,
     old_timeout: Cell<Option<bool>>,
     old_display_sync: Cell<Option<bool>>,
+    old_drawable_count: Cell<Option<usize>>,
     refresh_interval: Cell<f64>,
     /// Reports the display's refreshes while a single input's frames follow them.
     refresh_clock: RefCell<Option<WindowFrameSource>>,
@@ -456,7 +457,6 @@ impl MetalFrames {
         &self,
         renderer: &mut crate::renderer::Renderer,
         refresh_interval: f64,
-        windowed: bool,
     ) {
         self.replace(None);
         // The gesture supplies drawables too. Keep normal asynchronous
@@ -468,12 +468,13 @@ impl MetalFrames {
                     .old_timeout
                     .set(Some(layer.allowsNextDrawableTimeout()));
                 layer.setAllowsNextDrawableTimeout(true);
-                // The presenter already paces windowed gestures. Waiting for
-                // another vsync in Metal queues input behind older frames.
-                // Keep sync for fullscreen layers that may scan out directly.
-                if windowed {
-                    gesture.old_display_sync.set(Some(layer.displaySyncEnabled()));
-                    layer.setDisplaySyncEnabled(false);
+                // With two, a frame waits for the display to let go of one and
+                // starts half a refresh late.
+                if self.is_for_single_input() {
+                    gesture
+                        .old_drawable_count
+                        .set(Some(layer.maximumDrawableCount()));
+                    layer.setMaximumDrawableCount(3);
                 }
             }
             let interval = if refresh_interval.is_finite() && refresh_interval > 0.0 {
@@ -509,7 +510,7 @@ impl MetalFrames {
         }
     }
 
-    /// Leaves single inputs to the display link while a large motion runs.
+    /// Keeps the frames of a large motion evenly spaced while it runs.
     pub fn prefer_steady_frames(&self) {
         if let Some(gesture) = &self.gesture {
             gesture
@@ -517,6 +518,37 @@ impl MetalFrames {
                 .borrow_mut()
                 .prefer_steady_frames(host_time_seconds());
         }
+    }
+
+    /// Whether gesture mode draws for a single input rather than a gesture.
+    pub fn is_for_single_input(&self) -> bool {
+        self.gesture
+            .as_ref()
+            .is_some_and(|gesture| gesture.presenter.borrow().is_for_single_input())
+    }
+
+    /// Shows a windowed gesture's frames without waiting for a refresh. The
+    /// presenter already paces them, and another wait in Metal queues input
+    /// behind older frames. Full screen keeps the wait, as its layer may scan
+    /// out directly. So do single inputs: the display stays uneven for a while
+    /// after frames like these, which shows in what a click or a key animates.
+    pub fn skip_display_sync(&self, layer: &CAMetalLayer) {
+        if let Some(gesture) = &self.gesture
+            && gesture.old_display_sync.get().is_none()
+        {
+            gesture.old_display_sync.set(Some(layer.displaySyncEnabled()));
+            layer.setDisplaySyncEnabled(false);
+        }
+    }
+
+    /// Whether a large motion runs.
+    pub fn prefers_steady_frames(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|gesture| {
+            gesture
+                .presenter
+                .borrow()
+                .prefers_steady_frames(host_time_seconds())
+        })
     }
 
     /// Records that the display refreshed.
@@ -538,6 +570,9 @@ impl MetalFrames {
             }
             if let (Some(layer), Some(timeout)) = (renderer.layer(), gesture.old_timeout.take()) {
                 layer.setAllowsNextDrawableTimeout(timeout);
+                if let Some(count) = gesture.old_drawable_count.take() {
+                    layer.setMaximumDrawableCount(count);
+                }
                 if let Some(sync) = gesture.old_display_sync.take() {
                     layer.setDisplaySyncEnabled(sync);
                 }

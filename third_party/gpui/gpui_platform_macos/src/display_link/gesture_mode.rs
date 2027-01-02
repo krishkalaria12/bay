@@ -15,6 +15,8 @@ const INPUT_QUIET: f64 = 0.25;
 const INPUT_SETTLE_LIMIT: f64 = 1.0;
 /// How long one request for steady frames lasts; a motion asks again every frame.
 const STEADY_HOLD: f64 = 0.1;
+/// How far into a refresh, as a part of it, a steady frame may still start.
+const STEADY_START: f64 = 0.25;
 const REFRESH_SLACK: f64 = 0.001;
 
 /// Where a trackpad gesture is, from an `NSEvent`'s `phase` and `momentumPhase`.
@@ -96,7 +98,7 @@ impl GesturePresenter {
         dirtied: bool,
     ) -> GestureTransition {
         match phase {
-            GesturePhase::Input if !self.active && self.is_steady(now) => GestureTransition::Stay,
+            GesturePhase::Input if !self.active && self.prefers_steady_frames(now) => GestureTransition::Stay,
             GesturePhase::Moving | GesturePhase::Input => {
                 self.finished_at = None;
                 self.single_input = phase == GesturePhase::Input;
@@ -131,7 +133,9 @@ impl GesturePresenter {
             return false;
         }
         if let Some(refreshed) = self.refresh_clock(now, refresh_interval) {
-            return self.last_present.is_none_or(|last| last < refreshed);
+            let in_time = !self.prefers_steady_frames(now)
+                || now - refreshed < refresh_interval * STEADY_START;
+            return in_time && self.last_present.is_none_or(|last| last < refreshed);
         }
         let shown = |at| self.clock.display_time(at, refresh_interval);
         match self.last_commit.map(shown) {
@@ -159,13 +163,19 @@ impl GesturePresenter {
     }
 
     /// A large motion runs at `now`. Its frames are better evenly spaced than
-    /// early: the display link queues a few, which covers for a late one.
+    /// early, so each needs time to spare before the refresh that shows it.
     pub fn prefer_steady_frames(&mut self, now: f64) {
         self.steady_until = Some(now + STEADY_HOLD);
     }
 
-    fn is_steady(&self, now: f64) -> bool {
+    /// Whether a large motion runs at `now`.
+    pub fn prefers_steady_frames(&self, now: f64) -> bool {
         self.steady_until.is_some_and(|until| now < until)
+    }
+
+    /// Whether gesture mode draws for a single input rather than a gesture.
+    pub fn is_for_single_input(&self) -> bool {
+        self.active && self.single_input
     }
 
     /// Records that the display refreshed, just before `now`.
@@ -198,9 +208,9 @@ impl GesturePresenter {
         if !self.active {
             return GestureTransition::Stay;
         }
-        if self.single_input && self.is_steady(now) {
-            self.active = false;
-            return GestureTransition::Exit;
+        // A new display link would show a motion's next frames late.
+        if self.single_input && self.prefers_steady_frames(now) {
+            return GestureTransition::Stay;
         }
         // Starting a new display link costs several refreshes. Let the last
         // animation settle first, bounded in case unrelated animation continues.
@@ -305,8 +315,11 @@ fn a_click_during_a_scroll_hands_the_ending_over_and_back() {
     presenter.after_event(0.1, GesturePhase::Finished, false);
     presenter.after_event(0.12, GesturePhase::Input, true);
     assert_eq!(presenter.tick(0.3, false), GestureTransition::Stay);
+    assert!(presenter.is_for_single_input());
     presenter.after_event(0.31, GesturePhase::Moving, true);
+    assert!(!presenter.is_for_single_input());
     assert_eq!(presenter.tick(0.42, true), GestureTransition::Exit);
+    assert!(!presenter.is_for_single_input());
 }
 
 #[test]
@@ -338,13 +351,37 @@ fn what_an_input_animates_draws_once_after_each_refresh() {
 }
 
 #[test]
-fn a_large_motion_goes_to_the_display_link_and_inputs_leave_it_there() {
+fn a_steady_frame_starts_right_after_a_refresh() {
     let mut presenter = GesturePresenter::default();
     presenter.after_event(0., GesturePhase::Input, true);
-    presenter.prefer_steady_frames(0.001);
-    assert_eq!(presenter.tick(0.002, true), GestureTransition::Exit);
+    presenter.presented(0., 0.001);
+    presenter.refreshed(0.016);
+    assert!(presenter.may_present(0.026, 0.016));
+    presenter.prefer_steady_frames(0.016);
+    assert!(presenter.may_present(0.017, 0.016));
+    assert!(
+        !presenter.may_present(0.026, 0.016),
+        "the GPU could miss the refresh that moves the page"
+    );
+    presenter.refreshed(0.032);
+    assert!(presenter.may_present(0.032, 0.016));
+}
+
+#[test]
+fn a_large_motion_ends_where_it_started() {
+    let mut presenter = GesturePresenter::default();
+    presenter.after_event(0., GesturePhase::Input, true);
+    presenter.prefer_steady_frames(1.);
+    assert_eq!(presenter.tick(1.05, true), GestureTransition::Stay);
+    assert_eq!(presenter.tick(1.11, true), GestureTransition::Exit);
+
+    let mut presenter = GesturePresenter::default();
+    presenter.prefer_steady_frames(0.);
     presenter.after_event(0.05, GesturePhase::Input, true);
-    assert!(!presenter.is_active());
+    assert!(
+        !presenter.is_active(),
+        "an input leaves a motion on the display link"
+    );
     assert_eq!(
         presenter.after_event(0.06, GesturePhase::Moving, true),
         GestureTransition::Enter,
