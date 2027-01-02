@@ -75,9 +75,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)captureScreenshot:(void (^)(NSString *_Nullable png))completion;
 - (void)captureImage:(NSDictionary<NSString *, id> *)options completion:(void (^)(NSDictionary<NSString *, id> *_Nullable image))completion;
 - (void)navigationEntries:(void (^)(NSArray<NSDictionary<NSString *, id> *> *entries))completion;
-- (void)downloadFavicon:(NSString *)url name:(nullable NSString *)name
-             completion:(void (^)(NSDictionary<NSString *, id> *_Nullable result))completion
-    NS_SWIFT_NAME(downloadFavicon(_:name:completion:));
 - (void)downloadImage:(NSString *)url
             maxPixels:(NSInteger)maxPixels
            completion:(void (^)(NSDictionary<NSString *, id> *_Nullable result))completion
@@ -95,7 +92,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)resolvePasswordPrompt:(NSString *)action username:(nullable NSString *)username password:(nullable NSString *)password
     NS_SWIFT_NAME(resolvePasswordPrompt(_:username:password:));
 - (void)resolveAutofillPrompt:(NSInteger)promptId action:(NSString *)action NS_SWIFT_NAME(resolveAutofillPrompt(_:action:));
-- (void)setTabStripIndex:(NSInteger)index pinned:(BOOL)pinned NS_SWIFT_NAME(setTabStrip(index:pinned:));
 - (nullable NSString *)executeExtensionAction:(NSString *)extensionId NS_SWIFT_NAME(executeExtensionAction(_:));
 
 - (void)resolveDisplayMedia:(NSString *)requestId sourceId:(nullable NSString *)sourceId

@@ -6,7 +6,7 @@
 #   scripts/agent/locked <name> --release WHO                                   give back a --take
 #   scripts/agent/locked -h | --help                                            this text
 #
-# <name> is xcodebuild, pod, chromium or cargo.
+# <name> is xcodebuild, pod, chromium, cargo or perflab (any timing measurement: benches, profiles; one at a time).
 #   - cargo coordinates heavy Rust commands across worktrees for the same user. It defaults to four build jobs
 #     per command. Set CARGO_BUILD_JOBS to override it. Use it for a build or check, never a running app.
 #   - xcodebuild is one lock per derived data: builds with different -derivedDataPath run in parallel (the Podfile and
@@ -48,7 +48,7 @@ usage() {
 }
 
 name="${1:-}"
-case "$name" in -h | --help) help ;; xcodebuild | pod | chromium | cargo) ;; *) usage ;; esac
+case "$name" in -h | --help) help ;; xcodebuild | pod | chromium | cargo | perflab) ;; *) usage ;; esac
 shift
 wait=500 as="" take="" release="" ttl=60
 while [[ $# -gt 0 && "$1" != "--" ]]; do

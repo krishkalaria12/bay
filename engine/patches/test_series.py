@@ -434,10 +434,20 @@ class WindowsLineEndingTests(unittest.TestCase):
 
 class HookCheckTests(unittest.TestCase):
     def test_the_check_covers_every_file_the_hooks_edit(self):
-        script = (HERE.parent / "nncore" / "apply.sh").read_text()
-        check, hooks = script.split('mkdir -p "$src/bay/core"')
-        files = re.compile(r'"\$src/([\w./-]+\.\w+)"')
-        self.assertEqual(set(files.findall(hooks)) - set(files.findall(check)), set())
+        nncore = HERE.parent / "nncore"
+        spec = importlib.util.spec_from_file_location("bay_nncore_hooks", nncore / "hooks.py")
+        hooks = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hooks)
+        entries = list(hooks.layer_hooks())
+        self.assertTrue(entries)
+        for path, markers, edits, _ in entries:
+            self.assertTrue(path)
+            self.assertTrue(markers, f"{path} has no --check markers")
+            self.assertTrue(edits, f"{path} has no edits")
+            for marker in markers:
+                self.assertTrue(marker, f"{path} has an empty --check marker")
+        apply_sh = (nncore / "apply.sh").read_text()
+        self.assertIn("apply.py", apply_sh)
 
 
 if __name__ == "__main__":

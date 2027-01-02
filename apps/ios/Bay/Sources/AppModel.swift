@@ -42,8 +42,6 @@ final class AppModel: ObservableObject {
     dispatch(.wallpaper(id: .photo, photo: WallpaperPhoto.file.absoluteString))
   }
   @Published private(set) var syncView: SyncView
-  /// Where the link check's link ended, while the stand-in screens prove the HTTP client.
-  @Published private(set) var resolved: String?
   /// Downloads, newest first.
   @Published private(set) var downloads: [DownloadItem] = []
   /// The space's pinned pages: Essentials and rows.
@@ -217,11 +215,6 @@ final class AppModel: ObservableObject {
     let count = store.undoClose(close: close)
     guard count > 0 else { return }
     refresh()
-  }
-
-  /// Follows a link's redirects without opening it, as the link menu will.
-  func resolve(_ url: String) {
-    Task { resolved = await resolveLink(http: http, url: url) ?? "no answer" }
   }
 
   /// Saves at once: as the app leaves the foreground.

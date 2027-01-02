@@ -1103,13 +1103,13 @@ const ESTIMATE_MS = { link: 25_000, restore: 25_000, session: 5 * 60_000 + 4 * +
 
 const lockOwner = `xbench-${process.pid}`;
 function takeLock() {
-  const r = spawnSync(join(here, "../agent/locked"), ["perflab", "--take", lockOwner, "--ttl", "30", "--wait", "120"], { encoding: "utf8" });
+  const r = spawnSync(join(repoRoot, "scripts/agent/locked"), ["perflab", "--take", lockOwner, "--ttl", "30", "--wait", "120"], { encoding: "utf8" });
   lockHeld = r.status === 0;
   return lockHeld;
 }
 const releaseLock = () => {
   lockHeld = false;
-  return spawnSync(join(here, "../agent/locked"), ["perflab", "--release", lockOwner], { encoding: "utf8" });
+  return spawnSync(join(repoRoot, "scripts/agent/locked"), ["perflab", "--release", lockOwner], { encoding: "utf8" });
 };
 
 async function run(names) {

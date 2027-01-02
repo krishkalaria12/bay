@@ -138,7 +138,7 @@ jobs:
           targets: x86_64-unknown-linux-gnu
       - name: Verify state archive support
         if: env.DONE != 'true' && matrix.stage == 1
-        run: python -m unittest scripts/windows/test_engine_state.py -v
+        run: python -m unittest scripts/lib/test_engine_state.py -v
       - name: Download saved state
         if: env.DONE != 'true' && steps.state.outputs.run != ''
         uses: actions/download-artifact@v8
@@ -155,7 +155,7 @@ jobs:
           # The download can stop short without failing. A restore refuses an archive that doesn't match its recorded
           # size, or that ends early, and leaves the tree empty, so fetch it again rather than compile from scratch.
           for attempt in 1 2 3; do
-            if python scripts/windows/engine-state.py restore --root "$ENGINE_ROOT" --archive "$STATE_DIR/state.tar.zst"; then
+            if python scripts/lib/engine-state.py restore --root "$ENGINE_ROOT" --archive "$STATE_DIR/state.tar.zst"; then
               rm -rf "$STATE_DIR"
               exit 0
             fi
@@ -176,7 +176,7 @@ jobs:
         run: python scripts/engine.py --platform linux prepare --root "$ENGINE_ROOT"
       - name: Check saved state survives on the real tree
         if: env.DONE != 'true' && steps.state.outputs.run == ''
-        run: python scripts/windows/engine-state.py check --root "$ENGINE_ROOT" --archive "$STATE_DIR/check/state.tar.zst"
+        run: python scripts/lib/engine-state.py check --root "$ENGINE_ROOT" --archive "$STATE_DIR/check/state.tar.zst"
       - name: Compile
         id: compile
         if: env.DONE != 'true'
@@ -223,17 +223,17 @@ jobs:
       - name: Compress state
         if: ${{ !cancelled() && steps.compile.outputs.code != '' }}
         run: |
-          python scripts/windows/engine-state.py create --root "$ENGINE_ROOT" --archive "$STATE_DIR/state.tar.zst"
+          python scripts/lib/engine-state.py create --root "$ENGINE_ROOT" --archive "$STATE_DIR/state.tar.zst"
           ls -lh "$STATE_DIR/state.tar.zst"
       - name: Upload state
         if: ${{ !cancelled() && steps.compile.outputs.code != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.STATE_ARTIFACT }}
-          # The size record lets the next stage refuse a download that stopped short.
+          # The checksum lets the next stage refuse a download that stopped short or corrupted.
           path: |
             ${{ env.STATE_DIR }}/state.tar.zst
-            ${{ env.STATE_DIR }}/state.tar.zst.size
+            ${{ env.STATE_DIR }}/state.tar.zst.sha256
           if-no-files-found: error
           compression-level: 0
           overwrite: true
