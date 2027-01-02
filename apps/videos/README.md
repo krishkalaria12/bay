@@ -10,6 +10,10 @@ npx remotion render src/index.ts bay-1-5-4 out/bay-1-5-4-music-1440p60.mp4 \
   --codec=h264 --crf=12 --x264-preset=slow --image-format=png --audio-codec=aac --audio-bitrate=320k
 ```
 
+## Bay 1.10 for Mac
+
+The [42-second film](src/bay-1.10/README.md) shows the new looks and their preview in Settings, the interface font and scale, the tab archive, Search Tabs across Spaces and the translated menus. Run `pnpm run render:1.10` for the 1440p60 master, or open `bay-1-10` in Studio.
+
 ## Bay 1.9 for Mac
 
 The [48-second film](src/bay-1.9/README.md) shows an aurora moving behind the glass sidebar and Command Bar, followed by four-pane Split View, Easels, Library and All Spaces. Run `pnpm run render:1.9` for the 1440p60 master, or open `bay-1-9` in Studio.

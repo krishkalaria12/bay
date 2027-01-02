@@ -8,6 +8,7 @@
     "score:center-cut": "node scripts/music/center-cut.ts",
     "render:center-cut": "node scripts/music/center-cut.ts && remotion render src/index.ts bay-center-cut out/bay-center-cut.mp4 --concurrency=3 --codec=h264 --crf=15 --image-format=png --audio-codec=aac --audio-bitrate=320k --color-space=bt709",
     "render:horizon": "remotion render src/index.ts bay-horizon out/bay-horizon.mp4 --gl=angle --codec=h264 --crf=15 --x264-preset=slow --image-format=png --audio-codec=aac --audio-bitrate=320k --color-space=bt709",
+    "render:1.10": "remotion render src/index.ts bay-1-10 out/bay-1.10-1440p60.mp4 --concurrency=3 --gl=angle --image-format=png --codec=h264 --crf=15 --x264-preset=medium --audio-codec=aac --audio-bitrate=320k --color-space=bt709",
     "render:1.9": "remotion render src/index.ts bay-1-9 out/bay-1.9-1440p60.mp4 --concurrency=3 --gl=angle --image-format=png --codec=h264 --crf=15 --x264-preset=medium --audio-codec=aac --audio-bitrate=320k --color-space=bt709"
   },
   "dependencies": {

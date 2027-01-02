@@ -53,7 +53,7 @@ const cells = [
   [228, 451],
   [786, 451],
 ] as const;
-export function pane(p: Photos, id: number, x: number, y: number, w: number, h: number, zoom = 1) {
+export function pane(p: Pick<Photos, "hero">, id: number, x: number, y: number, w: number, h: number, zoom = 1) {
   const [left, top] = required(cells[id]);
   const k = Math.max(w / 550, h / 346) * zoom;
   scoped(() => {
@@ -63,7 +63,7 @@ export function pane(p: Photos, id: number, x: number, y: number, w: number, h: 
     c.drawImage(p.hero, 2 * left, 2 * top, 1100, 692, x + (w - 550 * k) / 2, y + (h - 346 * k) / 2, 550 * k, 346 * k);
   });
 }
-function rings(t: number, tone: Color, a: number) {
+export function rings(t: number, tone: Color, a: number) {
   scoped(() => {
     c.translate(X, Y);
     c.rotate(-0.26 + t * 0.14);
