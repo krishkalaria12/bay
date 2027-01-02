@@ -634,19 +634,8 @@ fn parse_attributes<'a>(kind: TagKind, body: &'a str) -> RawTagAttrs<'a> {
             break;
         }
         let (val, next_i) = match bytes[val_start] {
-            b'"' => {
-                if let Some(rel) = body[val_start + 1..].find('"') {
-                    (
-                        &body[val_start + 1..val_start + 1 + rel],
-                        val_start + 1 + rel + 1,
-                    )
-                } else {
-                    let end = scan_unquoted_value(body, val_start);
-                    (&body[val_start..end], end)
-                }
-            }
-            b'\'' => {
-                if let Some(rel) = body[val_start + 1..].find('\'') {
+            quote @ (b'"' | b'\'') => {
+                if let Some(rel) = body[val_start + 1..].find(char::from(quote)) {
                     (
                         &body[val_start + 1..val_start + 1 + rel],
                         val_start + 1 + rel + 1,
@@ -681,49 +670,32 @@ fn find_tag_end(
     mut i: usize,
     comment_start: usize,
     limits: &mut QuoteLimits,
-    mut saw_any_quote: bool,
 ) -> std::result::Result<usize, TagScan> {
     let bytes = html.as_bytes();
+    let mut saw_any_quote = false;
     while i < comment_start {
         match bytes[i] {
             b'>' => return Ok(i),
-            b'"' => {
-                if i >= limits.no_dquote_after {
+            quote @ (b'"' | b'\'') => {
+                let limit = if quote == b'"' {
+                    &mut limits.no_dquote_after
+                } else {
+                    &mut limits.no_squote_after
+                };
+                if i >= *limit {
                     return Err(if saw_any_quote {
                         TagScan::NotATag
                     } else {
                         TagScan::SkipTo(i + 1)
                     });
                 }
-                if let Some(rel) = html[i + 1..comment_start].find('"') {
+                if let Some(rel) = html[i + 1..comment_start].find(char::from(quote)) {
                     saw_any_quote = true;
                     i = i + 1 + rel + 1;
                 } else if comment_start < html.len() {
                     return Err(TagScan::HitComment);
                 } else {
-                    limits.no_dquote_after = limits.no_dquote_after.min(i);
-                    return Err(if saw_any_quote {
-                        TagScan::NotATag
-                    } else {
-                        TagScan::SkipTo(i + 1)
-                    });
-                }
-            }
-            b'\'' => {
-                if i >= limits.no_squote_after {
-                    return Err(if saw_any_quote {
-                        TagScan::NotATag
-                    } else {
-                        TagScan::SkipTo(i + 1)
-                    });
-                }
-                if let Some(rel) = html[i + 1..comment_start].find('\'') {
-                    saw_any_quote = true;
-                    i = i + 1 + rel + 1;
-                } else if comment_start < html.len() {
-                    return Err(TagScan::HitComment);
-                } else {
-                    limits.no_squote_after = limits.no_squote_after.min(i);
+                    *limit = (*limit).min(i);
                     return Err(if saw_any_quote {
                         TagScan::NotATag
                     } else {
@@ -741,7 +713,7 @@ fn find_tag_end(
     }
 }
 
-/// Fast single-pass tag scanner when no comment lies inside the tag.
+/// Fast tag scanner when no comment lies inside the tag.
 fn scan_tag_fast(
     html: &str,
     lt_pos: usize,
@@ -798,162 +770,18 @@ fn scan_tag_fast(
         });
     }
 
-    // For tags whose attributes we don't inspect, just jump to the closing `>`.
-    if close || !matches!(kind, TagKind::A | TagKind::H3) {
-        return match find_tag_end(html, body_start, comment_start, limits, false) {
-            Ok(gt) => TagScan::Tag(ParsedTag {
-                kind,
-                close,
-                end: gt + 1,
-                active: None,
-            }),
-            Err(scan) => scan,
-        };
-    }
-
-    // Single-pass scan for `<A ...>` and `<H3 ...>`: finds `>` while extracting only the needed
-    // attributes and jumping straight over multi-KB `ICON="..."` blobs via `str::find`.
-    let mut attrs = RawTagAttrs::default();
-    let mut saw_any_quote = false;
-    while i < comment_start {
-        let b = bytes[i];
-        if b == b'>' {
-            return TagScan::Tag(ParsedTag {
-                kind,
-                close: false,
-                end: i + 1,
-                active: attrs.into_active(kind),
-            });
-        }
-        if is_html_ascii_whitespace(b) || b == b'/' {
-            i += 1;
-            continue;
-        }
-        if b.is_ascii_alphabetic() || b == b'_' {
-            let attr_start = i;
-            i += 1;
-            while i < comment_start
-                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b':' | b'-'))
-            {
-                i += 1;
-            }
-            if i == comment_start && comment_start < html.len() {
-                return TagScan::HitComment;
-            }
-            let attr_end = i;
-            let after_name = skip_whitespace_until(html, i, comment_start);
-            if after_name >= comment_start {
-                return if comment_start < html.len() {
-                    TagScan::HitComment
-                } else {
-                    TagScan::NoMoreTags
-                };
-            }
-            if bytes[after_name] != b'=' {
-                i = after_name;
-                continue;
-            }
-            let val_start = skip_whitespace_until(html, after_name + 1, comment_start);
-            if val_start >= comment_start {
-                return if comment_start < html.len() {
-                    TagScan::HitComment
-                } else {
-                    TagScan::NoMoreTags
-                };
-            }
-            match bytes[val_start] {
-                quote @ (b'"' | b'\'') => {
-                    let limit = if quote == b'"' {
-                        &mut limits.no_dquote_after
-                    } else {
-                        &mut limits.no_squote_after
-                    };
-                    if val_start >= *limit {
-                        return if saw_any_quote {
-                            TagScan::NotATag
-                        } else {
-                            TagScan::SkipTo(val_start + 1)
-                        };
-                    }
-                    if let Some(rel) = html[val_start + 1..comment_start].find(char::from(quote)) {
-                        saw_any_quote = true;
-                        let val = &html[val_start + 1..val_start + 1 + rel];
-                        attrs.record(kind, &html[attr_start..attr_end], val);
-                        i = val_start + 1 + rel + 1;
-                        continue;
-                    }
-                    if comment_start < html.len() {
-                        return TagScan::HitComment;
-                    }
-                    *limit = val_start;
-                    return if saw_any_quote {
-                        TagScan::NotATag
-                    } else {
-                        TagScan::SkipTo(val_start + 1)
-                    };
-                }
-                b'>' => {
-                    return TagScan::Tag(ParsedTag {
-                        kind,
-                        close: false,
-                        end: val_start + 1,
-                        active: attrs.into_active(kind),
-                    });
-                }
-                _ => {
-                    // Unquoted value: fast path if it contains no embedded quotes before ws/`>`.
-                    let mut v = val_start;
-                    let mut embedded_quote = false;
-                    while v < comment_start {
-                        let vb = bytes[v];
-                        if vb < 0x80 {
-                            if is_html_ascii_whitespace(vb) || vb == b'>' {
-                                break;
-                            }
-                            if vb == b'"' || vb == b'\'' {
-                                embedded_quote = true;
-                                break;
-                            }
-                            v += 1;
-                        } else {
-                            let ch = html[v..].chars().next().expect("valid utf-8");
-                            if ch.is_whitespace() {
-                                break;
-                            }
-                            v += ch.len_utf8();
-                        }
-                    }
-                    if !embedded_quote && v < comment_start {
-                        attrs.record(kind, &html[attr_start..attr_end], &html[val_start..v]);
-                        i = v;
-                        continue;
-                    }
-                    if !embedded_quote && comment_start < html.len() {
-                        return TagScan::HitComment;
-                    }
-                    // Embedded quote or EOF: fall back to balanced-quote scan + exact attribute parser.
-                }
-            }
-        }
-        // Fallback for unusual syntax (standalone quotes, digits before attr, embedded quotes).
-        return match find_tag_end(html, i, comment_start, limits, saw_any_quote) {
-            Ok(gt) => {
-                let parsed = parse_attributes(kind, &html[body_start..gt]);
-                TagScan::Tag(ParsedTag {
-                    kind,
-                    close: false,
-                    end: gt + 1,
-                    active: parsed.into_active(kind),
-                })
-            }
-            Err(scan) => scan,
-        };
-    }
-
-    if comment_start < html.len() {
-        TagScan::HitComment
-    } else {
-        TagScan::NoMoreTags
+    match find_tag_end(html, body_start, comment_start, limits) {
+        Ok(gt) => TagScan::Tag(ParsedTag {
+            kind,
+            close,
+            end: gt + 1,
+            active: if !close && matches!(kind, TagKind::A | TagKind::H3) {
+                parse_attributes(kind, &html[body_start..gt]).into_active(kind)
+            } else {
+                None
+            },
+        }),
+        Err(scan) => scan,
     }
 }
 

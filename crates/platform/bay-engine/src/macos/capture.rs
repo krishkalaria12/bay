@@ -3,32 +3,30 @@
 //! cards. Pictures come back as `{path, width, height}` JSON, written to the temporary folder's Bay Captures. Main
 //! thread only.
 
-use std::ffi::{CStr, c_char, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ffi::{c_char, c_void};
 
-use super::c;
 use super::shell::PageView;
+use super::{StringDone as Answer, c, into_string_callback};
 
-type Answer = unsafe extern "C" fn(*mut c_void, *const c_char);
-
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
+ffi_stubs! {
     fn bay_capture_page_image(
         page: *mut c_void,
         options: *const c_char,
         context: *mut c_void,
         done: Answer,
-    );
-    fn bay_capture_page_screenshot(page: *mut c_void, context: *mut c_void, done: Answer);
-    fn bay_capture_backing_scale(page: *mut c_void) -> f64;
-    fn bay_capture_copy_image(path: *const c_char) -> bool;
-    fn bay_capture_copy_png(base64: *const c_char) -> bool;
-    fn bay_capture_portrait(path: *const c_char, colors: *const c_char, dark: bool) -> *mut c_char;
+    ) => unsafe { done(context, std::ptr::null()) };
+    fn bay_capture_page_screenshot(page: *mut c_void, context: *mut c_void, done: Answer)
+        => unsafe { done(context, std::ptr::null()) };
+    fn bay_capture_backing_scale(page: *mut c_void) -> f64 => 2.;
+    fn bay_capture_copy_image(path: *const c_char) -> bool => false;
+    fn bay_capture_copy_png(base64: *const c_char) -> bool => false;
+    fn bay_capture_portrait(path: *const c_char, colors: *const c_char, dark: bool) -> *mut c_char
+        => std::ptr::null_mut();
     fn bay_capture_markup(
         path: *const c_char,
         marks: *const c_char,
         pixels_per_point: f64,
-    ) -> *mut c_char;
+    ) -> *mut c_char => std::ptr::null_mut();
     fn bay_capture_preview_from_baseline(
         source: *const u8,
         length: usize,
@@ -38,7 +36,7 @@ unsafe extern "C" {
         height: u32,
         profile: *const u8,
         profile_length: usize,
-    ) -> *mut c_void;
+    ) -> *mut c_void => std::ptr::null_mut();
     fn bay_capture_preview_prepare(
         source: *const u8,
         length: usize,
@@ -48,14 +46,14 @@ unsafe extern "C" {
         height: u32,
         out: *mut u8,
         out_length: usize,
-    ) -> bool;
+    ) -> bool => false;
     fn bay_capture_preview_draw(
         preview: *mut c_void,
         marks: *const c_char,
         pixels_per_point: f64,
         out: *mut u8,
         length: usize,
-    ) -> bool;
+    ) -> bool => false;
     fn bay_capture_preview_drop(preview: *mut c_void);
     fn bay_capture_quote_card(
         text: *const c_char,
@@ -63,126 +61,8 @@ unsafe extern "C" {
         url: *const c_char,
         colors: *const c_char,
         dark: bool,
-    ) -> *mut c_char;
-    fn bay_capture_copy_quote(path: *const c_char, url: *const c_char) -> bool;
-}
-
-#[cfg(bay_engine_stub)]
-use stub::*;
-
-/// Without the engine framework nothing is captured.
-#[cfg(bay_engine_stub)]
-mod stub {
-    use std::ffi::{c_char, c_void};
-    use std::ptr;
-
-    #[expect(clippy::too_many_arguments, reason = "matches the native capture FFI")]
-    pub(super) unsafe fn bay_capture_preview_from_baseline(
-        _: *const u8,
-        _: usize,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: *const u8,
-        _: usize,
-    ) -> *mut c_void {
-        ptr::null_mut()
-    }
-    #[expect(clippy::too_many_arguments, reason = "matches the native capture FFI")]
-    pub(super) unsafe fn bay_capture_preview_prepare(
-        _: *const u8,
-        _: usize,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: u32,
-        _: *mut u8,
-        _: usize,
-    ) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_capture_preview_draw(
-        _: *mut c_void,
-        _: *const c_char,
-        _: f64,
-        _: *mut u8,
-        _: usize,
-    ) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_capture_preview_drop(_: *mut c_void) {}
-
-    pub(super) unsafe fn bay_capture_page_image(
-        _: *mut c_void,
-        _: *const c_char,
-        context: *mut c_void,
-        done: super::Answer,
-    ) {
-        // SAFETY: the context is the reply the caller boxed; answering takes it back.
-        unsafe { done(context, ptr::null()) }
-    }
-    pub(super) unsafe fn bay_capture_page_screenshot(
-        _: *mut c_void,
-        context: *mut c_void,
-        done: super::Answer,
-    ) {
-        // SAFETY: as above.
-        unsafe { done(context, ptr::null()) }
-    }
-    pub(super) unsafe fn bay_capture_backing_scale(_: *mut c_void) -> f64 {
-        2.
-    }
-    pub(super) unsafe fn bay_capture_copy_image(_: *const c_char) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_capture_copy_png(_: *const c_char) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_capture_portrait(
-        _: *const c_char,
-        _: *const c_char,
-        _: bool,
-    ) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_capture_markup(
-        _: *const c_char,
-        _: *const c_char,
-        _: f64,
-    ) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_capture_quote_card(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: bool,
-    ) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_capture_copy_quote(_: *const c_char, _: *const c_char) -> bool {
-        false
-    }
-}
-
-type Reply = Box<dyn FnOnce(Option<String>)>;
-
-unsafe extern "C" fn answered(context: *mut c_void, text: *const c_char) {
-    // SAFETY: the context `boxed` made, given back once.
-    let done = unsafe { Box::from_raw(context as *mut Reply) };
-    let answer = (!text.is_null()).then(|| {
-        // SAFETY: a NUL-terminated string the glue keeps alive through the call.
-        unsafe { CStr::from_ptr(text) }
-            .to_string_lossy()
-            .into_owned()
-    });
-    let _ = catch_unwind(AssertUnwindSafe(move || done(answer)));
-}
-
-fn boxed(done: impl FnOnce(Option<String>) + 'static) -> *mut c_void {
-    Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void
+    ) -> *mut c_char => std::ptr::null_mut();
+    fn bay_capture_copy_quote(path: *const c_char, url: *const c_char) -> bool => false;
 }
 
 fn owned(raw: *mut c_char) -> Option<String> {
@@ -202,15 +82,17 @@ pub fn page_image(
     done: impl FnOnce(Option<serde_json::Value>) + 'static,
 ) {
     let options = c(&options.to_string());
-    let context = boxed(move |text| done(text.and_then(|t| serde_json::from_str(&t).ok())));
+    let (context, answered) =
+        into_string_callback(move |text| done(text.and_then(|t| serde_json::from_str(&t).ok())));
     // SAFETY: a live view, main thread; `answered` takes the context back once.
     unsafe { bay_capture_page_image(page.view().as_ptr(), options.as_ptr(), context, answered) }
 }
 
 /// The page as it's shown, a PNG at the screen's scale, as base64 (captureScreenshot); None after 3 s.
 pub fn page_screenshot(page: &PageView, done: impl FnOnce(Option<String>) + 'static) {
+    let (context, answered) = into_string_callback(done);
     // SAFETY: as page_image.
-    unsafe { bay_capture_page_screenshot(page.view().as_ptr(), boxed(done), answered) }
+    unsafe { bay_capture_page_screenshot(page.view().as_ptr(), context, answered) }
 }
 
 /// The page's pixels per point: its screen's scale.

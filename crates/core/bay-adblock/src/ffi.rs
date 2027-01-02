@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::ptr::{null, null_mut};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 
 use crate::guard::guard;
@@ -23,7 +24,37 @@ unsafe fn read(text: *const c_char) -> Option<String> {
 }
 
 fn give(text: String) -> *mut c_char {
-    CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw)
+    CString::new(text).map_or(null_mut(), CString::into_raw)
+}
+
+fn give_opt(text: Option<String>) -> *mut c_char {
+    text.map_or(null_mut(), give)
+}
+
+fn give_nonempty(text: String) -> *mut c_char {
+    if text.is_empty() {
+        null_mut()
+    } else {
+        give(text)
+    }
+}
+
+/// Writes an owned byte buffer into a C out-length + raw pointer pair, returning null (and `*out_length = 0`) on
+/// `None` or a null `out_length`.
+///
+/// # Safety
+/// `out_length` must be null or writable.
+unsafe fn write_bytes(out_length: *mut usize, make: impl FnOnce() -> Option<Vec<u8>>) -> *mut u8 {
+    if out_length.is_null() {
+        return null_mut();
+    }
+    unsafe { *out_length = 0 };
+    let Some(bytes) = make() else {
+        return null_mut();
+    };
+    let bytes = bytes.into_boxed_slice();
+    unsafe { *out_length = bytes.len() };
+    Box::into_raw(bytes).cast()
 }
 
 /// What `ask` answers about the blocker, or `fallback` for a null one or a panic.
@@ -59,16 +90,34 @@ unsafe fn with_hop<T>(
     }
 }
 
+/// Runs `ask` with an ad-hoc [`BayFilterRequest`] built from `[url, source_url, kind, method]`.
+///
+/// # Safety
+/// Every string must be null or NUL-terminated.
+unsafe fn with_request<T>(
+    fallback: T,
+    [url, source_url, kind, method]: [*const c_char; 4],
+    ask: impl FnOnce(&BayFilterRequest) -> T,
+) -> T {
+    guard(fallback, || unsafe {
+        let hop = BayFilterRequest::new(
+            borrow(url),
+            borrow(source_url),
+            borrow(kind),
+            borrow(method),
+        );
+        ask(&hop)
+    })
+}
+
 /// WebKit content-blocking rules (a JSON array) for filter list text.
 ///
 /// # Safety
 /// `lists` must be a valid NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_content_blocking_rules(lists: *const c_char) -> *mut c_char {
-    guard(std::ptr::null_mut(), || {
-        unsafe { read(lists) }.map_or(std::ptr::null_mut(), |lists| {
-            give(content_blocking_rules(&lists))
-        })
+    guard(null_mut(), || {
+        give_opt(unsafe { read(lists) }.map(|lists| content_blocking_rules(&lists)))
     })
 }
 
@@ -89,10 +138,8 @@ pub unsafe extern "C" fn bay_tracking_set(json: *const c_char) -> bool {
 /// `url` must be a valid NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_tracking_clean(url: *const c_char) -> *mut c_char {
-    guard(std::ptr::null_mut(), || {
-        unsafe { read(url) }
-            .and_then(|url| clean_url(&url))
-            .map_or(std::ptr::null_mut(), give)
+    guard(null_mut(), || {
+        give_opt(unsafe { read(url) }.and_then(|url| clean_url(&url)))
     })
 }
 
@@ -137,7 +184,7 @@ unsafe fn borrow<'a>(text: *const c_char) -> &'a str {
 }
 
 fn give_json(value: &impl serde::Serialize) -> *mut c_char {
-    serde_json::to_string(value).map_or(std::ptr::null_mut(), give)
+    serde_json::to_string(value).map_or(null_mut(), give)
 }
 
 /// A blocker built from `count` filter lists. `lists[i]` is a list's text; `hosts[i]` is true for a hosts file (null:
@@ -152,7 +199,7 @@ pub unsafe extern "C" fn bay_blocker_new(
     hosts: *const bool,
     count: usize,
 ) -> *mut Blocker {
-    unsafe { bay_blocker_new_with_permissions(lists, hosts, std::ptr::null(), count) }
+    unsafe { bay_blocker_new_with_permissions(lists, hosts, null(), count) }
 }
 
 /// Builds lists with explicit scriptlet permissions. A null permissions array grants none.
@@ -167,9 +214,9 @@ pub unsafe extern "C" fn bay_blocker_new_with_permissions(
     count: usize,
 ) -> *mut Blocker {
     if lists.is_null() && count > 0 {
-        return std::ptr::null_mut();
+        return null_mut();
     }
-    guard(std::ptr::null_mut(), || unsafe {
+    guard(null_mut(), || unsafe {
         // Lossy, so a list with a stray byte that isn't UTF-8 still gives its rules (a strict read would give none).
         let texts: Vec<String> = (0..count)
             .map(|i| read(*lists.add(i)).unwrap_or_default())
@@ -229,11 +276,11 @@ pub unsafe extern "C" fn bay_blocker_deserialize(
     release: Option<extern "C" fn(*mut c_void)>,
 ) -> *mut Blocker {
     let Some(release) = release else {
-        return std::ptr::null_mut();
+        return null_mut();
     };
     if data.is_null() {
         release(owner);
-        return std::ptr::null_mut();
+        return null_mut();
     }
     let bytes = CallerBytes {
         data,
@@ -241,10 +288,9 @@ pub unsafe extern "C" fn bay_blocker_deserialize(
         owner,
         release,
     };
-    guard(std::ptr::null_mut(), move || {
-        Blocker::deserialize(Arc::new(bytes)).map_or(std::ptr::null_mut(), |blocker| {
-            Box::into_raw(Box::new(blocker))
-        })
+    guard(null_mut(), move || {
+        Blocker::deserialize(Arc::new(bytes))
+            .map_or(null_mut(), |blocker| Box::into_raw(Box::new(blocker)))
     })
 }
 
@@ -259,14 +305,8 @@ pub unsafe extern "C" fn bay_blocker_serialize(
     length: *mut usize,
 ) -> *mut u8 {
     unsafe {
-        if length.is_null() {
-            return std::ptr::null_mut();
-        }
-        *length = 0;
-        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
-            let bytes = blocker.serialize().into_boxed_slice();
-            *length = bytes.len();
-            Box::into_raw(bytes).cast()
+        write_bytes(length, || {
+            with_blocker(blocker, None, |b| Some(b.serialize()))
         })
     }
 }
@@ -336,8 +376,8 @@ impl BayBlockerMatch {
     /// The request loads as it is.
     const ALLOWED: Self = Self {
         blocked: false,
-        redirect: std::ptr::null_mut(),
-        rewrite: std::ptr::null_mut(),
+        redirect: null_mut(),
+        rewrite: null_mut(),
         rewrite_any_origin: false,
     };
 }
@@ -404,8 +444,8 @@ pub unsafe extern "C" fn bay_filter_security_blocked(
 fn match_answer(result: crate::RequestMatch) -> BayBlockerMatch {
     BayBlockerMatch {
         blocked: result.blocked,
-        redirect: result.redirect.map_or(std::ptr::null_mut(), give),
-        rewrite: result.rewrite.map_or(std::ptr::null_mut(), give),
+        redirect: give_opt(result.redirect),
+        rewrite: give_opt(result.rewrite),
         rewrite_any_origin: result.rewrite_any_origin,
     }
 }
@@ -480,8 +520,8 @@ pub unsafe extern "C" fn bay_filter_csp(
     hop: *const BayFilterRequest,
 ) -> *mut c_char {
     unsafe {
-        with_hop(blocker, hop, std::ptr::null_mut(), |blocker, hop| {
-            blocker.csp_prepared(hop).map_or(std::ptr::null_mut(), give)
+        with_hop(blocker, hop, null_mut(), |b, hop| {
+            give_opt(b.csp_prepared(hop))
         })
     }
 }
@@ -553,14 +593,10 @@ pub unsafe extern "C" fn bay_blocker_response(
     headers_json: *const c_char,
 ) -> *mut c_char {
     unsafe {
-        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
-            let hop = BayFilterRequest::new(
-                borrow(url),
-                borrow(source_url),
-                borrow(kind),
-                borrow(method),
-            );
-            response(blocker, &hop, ip, || borrow(headers_json))
+        with_request(null_mut(), [url, source_url, kind, method], |hop| {
+            with_blocker(blocker, null_mut(), |b| {
+                response(b, hop, ip, || borrow(headers_json))
+            })
         })
     }
 }
@@ -577,11 +613,11 @@ pub unsafe extern "C" fn bay_filter_response(
     headers: Option<unsafe extern "C" fn(*mut c_void) -> *const c_char>,
 ) -> *mut c_char {
     let Some(headers) = headers else {
-        return std::ptr::null_mut();
+        return null_mut();
     };
     unsafe {
-        with_hop(blocker, hop, std::ptr::null_mut(), |blocker, hop| {
-            response(blocker, hop, ip, || borrow(headers(context)))
+        with_hop(blocker, hop, null_mut(), |b, hop| {
+            response(b, hop, ip, || borrow(headers(context)))
         })
     }
 }
@@ -598,7 +634,7 @@ unsafe fn response<'a>(
             std::borrow::Cow::Owned(serde_json::from_str(headers()).unwrap_or_default())
         });
         if !result.blocked && result.headers.is_empty() && result.removed_headers.is_empty() {
-            return std::ptr::null_mut();
+            return null_mut();
         }
         give_json(&ResponseAnswer {
             blocked: result.blocked,
@@ -622,10 +658,8 @@ pub unsafe extern "C" fn bay_blocker_content_security_policy(
     kind: *const c_char,
 ) -> *mut c_char {
     unsafe {
-        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
-            blocker
-                .content_security_policy(borrow(url), borrow(source_url), borrow(kind))
-                .map_or(std::ptr::null_mut(), give)
+        with_blocker(blocker, null_mut(), |b| {
+            give_opt(b.content_security_policy(borrow(url), borrow(source_url), borrow(kind)))
         })
     }
 }
@@ -662,15 +696,11 @@ pub unsafe extern "C" fn bay_blocker_scriptlets(
     url: *const c_char,
 ) -> *mut c_char {
     unsafe {
-        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
+        with_blocker(blocker, null_mut(), |blocker| {
             let ticket = crate::metrics::period();
             let script = blocker.scriptlets(borrow(url));
             crate::metrics::scriptlet_lookup(ticket);
-            if script.is_empty() {
-                std::ptr::null_mut()
-            } else {
-                give(script)
-            }
+            give_nonempty(script)
         })
     }
 }
@@ -683,14 +713,6 @@ pub struct BayFrameCosmetics {
     pub css: *mut c_char,
     pub procedural: *mut c_char,
     pub generic: bool,
-}
-
-fn give_style(css: String) -> *mut c_char {
-    if css.is_empty() {
-        std::ptr::null_mut()
-    } else {
-        give(css)
-    }
 }
 
 /// Initial desktop styles and procedural rules. Ask separately for scriptlets when needed.
@@ -710,10 +732,10 @@ pub unsafe extern "C" fn bay_blocker_frame_cosmetics(
         with_blocker(blocker, BayFrameCosmetics::default(), |blocker| {
             let frame = blocker.frame_style(borrow(url));
             BayFrameCosmetics {
-                shared_css: frame.shared.map_or(std::ptr::null(), CStr::as_ptr),
-                css: give_style(frame.css),
+                shared_css: frame.shared.map_or(null(), CStr::as_ptr),
+                css: give_nonempty(frame.css),
                 procedural: if frame.procedural.is_empty() {
-                    std::ptr::null_mut()
+                    null_mut()
                 } else {
                     give_json(&frame.procedural)
                 },
@@ -734,14 +756,14 @@ pub unsafe extern "C" fn bay_blocker_generic_style(
     query: *const c_char,
 ) -> *mut c_char {
     if url.is_null() || query.is_null() {
-        return std::ptr::null_mut();
+        return null_mut();
     }
     unsafe {
-        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
+        with_blocker(blocker, null_mut(), |blocker| {
             let Ok(names) = serde_json::from_str::<SelectorQuery>(borrow(query)) else {
-                return std::ptr::null_mut();
+                return null_mut();
             };
-            give_style(blocker.generic_style(borrow(url), &names.classes, &names.ids))
+            give_nonempty(blocker.generic_style(borrow(url), &names.classes, &names.ids))
         })
     }
 }
@@ -757,10 +779,10 @@ pub unsafe extern "C" fn bay_blocker_cosmetic(
     url: *const c_char,
 ) -> *mut c_char {
     if url.is_null() {
-        return std::ptr::null_mut();
+        return null_mut();
     }
     unsafe {
-        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
+        with_blocker(blocker, null_mut(), |blocker| {
             give_json(&blocker.page_resources(borrow(url)))
         })
     }
@@ -794,14 +816,14 @@ pub unsafe extern "C" fn bay_blocker_cosmetic_css(
     query: *const c_char,
 ) -> *mut c_char {
     if blockers.is_null() || count == 0 || url.is_null() || query.is_null() {
-        return std::ptr::null_mut();
+        return null_mut();
     }
-    guard(std::ptr::null_mut(), || unsafe {
+    guard(null_mut(), || unsafe {
         let Ok(names) = serde_json::from_str::<CosmeticQuery>(borrow(query)) else {
-            return std::ptr::null_mut();
+            return null_mut();
         };
         let blockers = std::slice::from_raw_parts(blockers, count);
-        give_style(Blocker::cosmetic_css(
+        give_nonempty(Blocker::cosmetic_css(
             blockers.iter().filter_map(|p| p.as_ref()),
             borrow(url),
             &names.classes,
@@ -822,10 +844,10 @@ pub unsafe extern "C" fn bay_blocker_hidden_selectors(
     query: *const c_char,
 ) -> *mut c_char {
     if query.is_null() {
-        return std::ptr::null_mut();
+        return null_mut();
     }
     unsafe {
-        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
+        with_blocker(blocker, null_mut(), |blocker| {
             let query: SelectorQuery = serde_json::from_str(borrow(query)).unwrap_or_default();
             give_json(&blocker.hidden_selectors(&query.classes, &query.ids, &query.exceptions))
         })
@@ -838,11 +860,7 @@ pub unsafe extern "C" fn bay_blocker_hidden_selectors(
 /// `blocker` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_blocker_list_counts(blocker: *const Blocker) -> *mut c_char {
-    unsafe {
-        with_blocker(blocker, std::ptr::null_mut(), |blocker| {
-            give_json(&blocker.list_counts())
-        })
-    }
+    unsafe { with_blocker(blocker, null_mut(), |b| give_json(&b.list_counts())) }
 }
 
 /// Gives the blocker redirect and scriptlet resources (adblock-rust's `Resource` JSON array). False when unreadable.
@@ -854,11 +872,7 @@ pub unsafe extern "C" fn bay_blocker_use_resources(
     blocker: *const Blocker,
     json: *const c_char,
 ) -> bool {
-    unsafe {
-        with_blocker(blocker, false, |blocker| {
-            blocker.use_resources(borrow(json))
-        })
-    }
+    unsafe { with_blocker(blocker, false, |b| b.use_resources(borrow(json))) }
 }
 
 /// The engine cached at `cache` for `version`, or one built from the `count` list files (then cached), with the
@@ -877,13 +891,13 @@ pub unsafe extern "C" fn bay_blocker_load(
     platform: u8,
 ) -> *mut Blocker {
     if files.is_null() && count > 0 {
-        return std::ptr::null_mut();
+        return null_mut();
     }
-    guard(std::ptr::null_mut(), || unsafe {
+    guard(null_mut(), || unsafe {
         let paths: Vec<String> = (0..count).filter_map(|i| read(*files.add(i))).collect();
         let platform = crate::Platform::from_ffi(platform);
         let (Some(cache), Some(version)) = (read(cache), read(version)) else {
-            return std::ptr::null_mut();
+            return null_mut();
         };
         let resources = read(resources).map(std::path::PathBuf::from);
         crate::load_cached(
@@ -893,9 +907,7 @@ pub unsafe extern "C" fn bay_blocker_load(
             platform,
             resources.as_deref(),
         )
-        .map_or(std::ptr::null_mut(), |blocker| {
-            Box::into_raw(Box::new(blocker))
-        })
+        .map_or(null_mut(), |blocker| Box::into_raw(Box::new(blocker)))
     })
 }
 
@@ -925,15 +937,11 @@ pub unsafe extern "C" fn bay_blocker_body_filter_applies(
     content_type: *const c_char,
     content_disposition: *const c_char,
 ) -> bool {
-    guard(false, || unsafe {
-        let hop = BayFilterRequest::new(
-            borrow(url),
-            borrow(source_url),
-            borrow(kind),
-            borrow(method),
-        );
-        bay_filter_wants_body(blocker, &hop, status, content_type, content_disposition)
-    })
+    unsafe {
+        with_request(false, [url, source_url, kind, method], |hop| {
+            bay_filter_wants_body(blocker, hop, status, content_type, content_disposition)
+        })
+    }
 }
 
 /// # Safety
@@ -948,8 +956,8 @@ pub unsafe extern "C" fn bay_filter_wants_body(
     content_disposition: *const c_char,
 ) -> bool {
     unsafe {
-        with_hop(blocker, hop, false, |blocker, hop| {
-            blocker.modifiers.body_filter_applies(
+        with_hop(blocker, hop, false, |b, hop| {
+            b.modifiers.body_filter_applies(
                 hop,
                 status,
                 borrow(content_type),
@@ -979,18 +987,14 @@ pub unsafe extern "C" fn bay_blocker_body_filter(
     out_length: *mut usize,
 ) -> *mut u8 {
     if out_length.is_null() {
-        return std::ptr::null_mut();
+        return null_mut();
     }
-    unsafe { *out_length = 0 };
-    guard(std::ptr::null_mut(), || unsafe {
-        let hop = BayFilterRequest::new(
-            borrow(url),
-            borrow(source_url),
-            borrow(kind),
-            borrow(method),
-        );
-        bay_filter_body(blocker, &hop, content_type, body, length, out_length)
-    })
+    unsafe {
+        *out_length = 0;
+        with_request(null_mut(), [url, source_url, kind, method], |hop| {
+            bay_filter_body(blocker, hop, content_type, body, length, out_length)
+        })
+    }
 }
 
 /// # Safety
@@ -1006,25 +1010,16 @@ pub unsafe extern "C" fn bay_filter_body(
     out_length: *mut usize,
 ) -> *mut u8 {
     unsafe {
-        if out_length.is_null() {
-            return std::ptr::null_mut();
-        }
-        *out_length = 0;
         let body = if body.is_null() || length == 0 {
             &[][..]
         } else {
             std::slice::from_raw_parts(body, length)
         };
-        let filtered = with_hop(blocker, hop, None, |blocker, hop| {
-            blocker
-                .modifiers
-                .filter_body(hop, borrow(content_type), body)
-        });
-        let Some(filtered) = filtered else {
-            return std::ptr::null_mut();
-        };
-        *out_length = filtered.len();
-        Box::into_raw(filtered.into_boxed_slice()).cast()
+        write_bytes(out_length, || {
+            with_hop(blocker, hop, None, |b, hop| {
+                b.modifiers.filter_body(hop, borrow(content_type), body)
+            })
+        })
     }
 }
 
@@ -1050,15 +1045,11 @@ pub unsafe extern "C" fn bay_blocker_request_header_names(
     kind: *const c_char,
     method: *const c_char,
 ) -> *mut c_char {
-    guard(std::ptr::null_mut(), || unsafe {
-        let hop = BayFilterRequest::new(
-            borrow(url),
-            borrow(source_url),
-            borrow(kind),
-            borrow(method),
-        );
-        bay_filter_request_header_names(blocker, &hop)
-    })
+    unsafe {
+        with_request(null_mut(), [url, source_url, kind, method], |hop| {
+            bay_filter_request_header_names(blocker, hop)
+        })
+    }
 }
 
 /// # Safety
@@ -1070,12 +1061,13 @@ pub unsafe extern "C" fn bay_filter_request_header_names(
     hop: *const BayFilterRequest,
 ) -> *mut c_char {
     unsafe {
-        with_hop(blocker, hop, std::ptr::null_mut(), |blocker, hop| {
-            let names = blocker.modifiers.request_header_names(hop);
+        with_hop(blocker, hop, null_mut(), |b, hop| {
+            let names = b.modifiers.request_header_names(hop);
             if names.is_empty() {
-                return std::ptr::null_mut();
+                null_mut()
+            } else {
+                give_json(&names)
             }
-            give_json(&names)
         })
     }
 }
@@ -1093,15 +1085,11 @@ pub unsafe extern "C" fn bay_blocker_request_headers_blocked(
     method: *const c_char,
     headers_json: *const c_char,
 ) -> bool {
-    guard(false, || unsafe {
-        let hop = BayFilterRequest::new(
-            borrow(url),
-            borrow(source_url),
-            borrow(kind),
-            borrow(method),
-        );
-        bay_filter_request_headers_blocked(blocker, &hop, headers_json)
-    })
+    unsafe {
+        with_request(false, [url, source_url, kind, method], |hop| {
+            bay_filter_request_headers_blocked(blocker, hop, headers_json)
+        })
+    }
 }
 
 /// # Safety
@@ -1114,10 +1102,10 @@ pub unsafe extern "C" fn bay_filter_request_headers_blocked(
     headers_json: *const c_char,
 ) -> bool {
     unsafe {
-        with_hop(blocker, hop, false, |blocker, hop| {
+        with_hop(blocker, hop, false, |b, hop| {
             let headers: Vec<(String, String)> =
                 serde_json::from_str(borrow(headers_json)).unwrap_or_default();
-            blocker.modifiers.request_headers_blocked(hop, &headers)
+            b.modifiers.request_headers_blocked(hop, &headers)
         })
     }
 }
@@ -1135,15 +1123,11 @@ pub unsafe extern "C" fn bay_blocker_cname_blocked(
     kind: *const c_char,
     method: *const c_char,
 ) -> bool {
-    guard(false, || unsafe {
-        let hop = BayFilterRequest::new(
-            borrow(url),
-            borrow(source_url),
-            borrow(kind),
-            borrow(method),
-        );
-        bay_filter_cname_blocked(blocker, &hop, alias)
-    })
+    unsafe {
+        with_request(false, [url, source_url, kind, method], |hop| {
+            bay_filter_cname_blocked(blocker, hop, alias)
+        })
+    }
 }
 
 /// # Safety
@@ -1156,8 +1140,8 @@ pub unsafe extern "C" fn bay_filter_cname_blocked(
     alias: *const c_char,
 ) -> bool {
     unsafe {
-        with_hop(blocker, hop, false, |blocker, hop| {
-            blocker.cname_prepared(hop, borrow(alias))
+        with_hop(blocker, hop, false, |b, hop| {
+            b.cname_prepared(hop, borrow(alias))
         })
     }
 }

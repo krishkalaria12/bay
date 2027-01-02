@@ -6,17 +6,17 @@ use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::shell::PageView;
-use super::{c, text};
+use super::{
+    BoolDone as Done, StringDone as Answer, c, into_bool_callback, into_string_callback, text,
+};
 
 type EventHandler = unsafe extern "C" fn(*const c_char, *const c_char);
-type Answer = unsafe extern "C" fn(*mut c_void, *const c_char);
-type Done = unsafe extern "C" fn(*mut c_void, bool);
 
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
+ffi_stubs! {
     fn bay_media_set_chrome_ui_handler(handler: EventHandler);
     fn bay_media_page_command(page: *mut c_void, action: *const c_char, seconds: f64);
-    fn bay_media_page_request_pip(page: *mut c_void, context: *mut c_void, done: Done);
+    fn bay_media_page_request_pip(page: *mut c_void, context: *mut c_void, done: Done)
+        => unsafe { done(context, false) };
     fn bay_media_page_exit_pip(page: *mut c_void);
     fn bay_media_page_run_script(page: *mut c_void, code: *const c_char);
     fn bay_media_page_set_auto_pip(page: *mut c_void, on: bool);
@@ -25,93 +25,26 @@ unsafe extern "C" {
         request_id: *const c_char,
         source_id: *const c_char,
     );
-    fn bay_media_page_capture_source_id(page: *mut c_void) -> *mut c_char;
+    fn bay_media_page_capture_source_id(page: *mut c_void) -> *mut c_char => std::ptr::null_mut();
     fn bay_media_page_download_image(
         page: *mut c_void,
         url: *const c_char,
         max_pixels: i32,
         context: *mut c_void,
         done: Answer,
-    );
+    ) => unsafe { done(context, std::ptr::null()) };
     fn bay_media_set_display_media_picker(enabled: bool);
     fn bay_media_set_auto_pip_enabled(enabled: bool);
-    fn bay_media_display_sources() -> *mut c_char;
-    fn bay_media_cast_show(browser_id: i32) -> bool;
+    fn bay_media_display_sources() -> *mut c_char => std::ptr::null_mut();
+    fn bay_media_cast_show(browser_id: i32) -> bool => false;
     fn bay_media_cast_start(dialog_id: i32, sink: *const c_char, mode: i32);
     fn bay_media_cast_stop(dialog_id: i32, route: *const c_char);
     fn bay_media_cast_close(dialog_id: i32);
     fn bay_media_cast_watch_routes(profile: *const c_char);
     fn bay_media_cast_terminate_route(route: *const c_char);
-    fn bay_media_app_path(pid: i32) -> *mut c_char;
-    fn bay_media_share_tab_instead(capturer: i32, target: i32) -> bool;
-    fn bay_media_stop_capture(browser_id: i32) -> bool;
-    fn free(pointer: *mut c_void);
-}
-
-#[cfg(bay_engine_stub)]
-use stub::*;
-
-/// Without the engine framework there is no media.
-#[cfg(bay_engine_stub)]
-mod stub {
-    use std::ffi::{c_char, c_void};
-    use std::ptr;
-
-    pub(super) unsafe fn bay_media_set_chrome_ui_handler(_: super::EventHandler) {}
-    pub(super) unsafe fn bay_media_page_command(_: *mut c_void, _: *const c_char, _: f64) {}
-    pub(super) unsafe fn bay_media_page_request_pip(
-        _: *mut c_void,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: the context the caller boxed; answering takes it back.
-        unsafe { done(context, false) }
-    }
-    pub(super) unsafe fn bay_media_page_exit_pip(_: *mut c_void) {}
-    pub(super) unsafe fn bay_media_page_run_script(_: *mut c_void, _: *const c_char) {}
-    pub(super) unsafe fn bay_media_page_set_auto_pip(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_media_page_resolve_display_media(
-        _: *mut c_void,
-        _: *const c_char,
-        _: *const c_char,
-    ) {
-    }
-    pub(super) unsafe fn bay_media_page_capture_source_id(_: *mut c_void) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_media_page_download_image(
-        _: *mut c_void,
-        _: *const c_char,
-        _: i32,
-        context: *mut c_void,
-        done: super::Answer,
-    ) {
-        // SAFETY: as above.
-        unsafe { done(context, ptr::null()) }
-    }
-    pub(super) unsafe fn bay_media_set_display_media_picker(_: bool) {}
-    pub(super) unsafe fn bay_media_set_auto_pip_enabled(_: bool) {}
-    pub(super) unsafe fn bay_media_display_sources() -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_media_cast_show(_: i32) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_media_cast_start(_: i32, _: *const c_char, _: i32) {}
-    pub(super) unsafe fn bay_media_cast_stop(_: i32, _: *const c_char) {}
-    pub(super) unsafe fn bay_media_cast_close(_: i32) {}
-    pub(super) unsafe fn bay_media_cast_watch_routes(_: *const c_char) {}
-    pub(super) unsafe fn bay_media_cast_terminate_route(_: *const c_char) {}
-    pub(super) unsafe fn bay_media_app_path(_: i32) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_media_share_tab_instead(_: i32, _: i32) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_media_stop_capture(_: i32) -> bool {
-        false
-    }
-    pub(super) unsafe fn free(_: *mut c_void) {}
+    fn bay_media_app_path(pid: i32) -> *mut c_char => std::ptr::null_mut();
+    fn bay_media_share_tab_instead(capturer: i32, target: i32) -> bool => false;
+    fn bay_media_stop_capture(browser_id: i32) -> bool => false;
 }
 
 type EventSink = Box<dyn Fn(&str, &str)>;
@@ -121,13 +54,8 @@ thread_local! {
 }
 
 fn owned(raw: *mut c_char) -> Option<String> {
-    if raw.is_null() {
-        return None;
-    }
-    let value = text(raw);
     // SAFETY: a strdup'd string from media.mm, freed once here.
-    unsafe { free(raw.cast()) };
-    Some(value)
+    unsafe { super::owned(raw) }
 }
 
 fn id(value: i64) -> i32 {
@@ -159,17 +87,9 @@ pub fn command(page: &PageView, action: &str, seconds: f64) {
     unsafe { bay_media_page_command(page.view().as_ptr(), action.as_ptr(), seconds) }
 }
 
-type PipReply = Box<dyn FnOnce(bool)>;
-
-unsafe extern "C" fn pip_answered(context: *mut c_void, ok: bool) {
-    // SAFETY: the context request_pip boxed, given back once.
-    let done = unsafe { Box::from_raw(context as *mut PipReply) };
-    let _ = catch_unwind(AssertUnwindSafe(move || done(ok)));
-}
-
 /// Asks the page to put its main video in Picture in Picture; `done` hears whether it did.
 pub fn request_pip(page: &PageView, done: impl FnOnce(bool) + 'static) {
-    let context = Box::into_raw(Box::new(Box::new(done) as PipReply)) as *mut c_void;
+    let (context, pip_answered) = into_bool_callback(done);
     // SAFETY: a live view, main thread; `pip_answered` takes the context back once.
     unsafe { bay_media_page_request_pip(page.view().as_ptr(), context, pip_answered) }
 }
@@ -213,15 +133,6 @@ pub fn capture_source_id(page: &PageView) -> Option<String> {
     owned(unsafe { bay_media_page_capture_source_id(page.view().as_ptr()) })
 }
 
-type ImageReply = Box<dyn FnOnce(Option<String>)>;
-
-unsafe extern "C" fn image_answered(context: *mut c_void, json: *const c_char) {
-    // SAFETY: the context download_image boxed, given back once.
-    let done = unsafe { Box::from_raw(context as *mut ImageReply) };
-    let answer = (!json.is_null()).then(|| text(json));
-    let _ = catch_unwind(AssertUnwindSafe(move || done(answer)));
-}
-
 /// An artwork fetched by the page's profile (a private one's stays in memory): JSON `{uri, width, height}`.
 pub fn download_image(
     page: &PageView,
@@ -230,7 +141,7 @@ pub fn download_image(
     done: impl FnOnce(Option<String>) + 'static,
 ) {
     let url = c(url);
-    let context = Box::into_raw(Box::new(Box::new(done) as ImageReply)) as *mut c_void;
+    let (context, image_answered) = into_string_callback(done);
     // SAFETY: as command; `image_answered` takes the context back once.
     unsafe {
         bay_media_page_download_image(

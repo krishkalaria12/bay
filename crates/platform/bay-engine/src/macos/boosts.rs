@@ -6,16 +6,10 @@ use serde_json::Value;
 
 use super::shell::PageView;
 
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
+ffi_stubs! {
     fn bay_boosts_set_all(json: *const c_char);
     fn bay_boosts_set_style(page: *mut c_void, css: *const c_char);
 }
-
-#[cfg(bay_engine_stub)]
-unsafe fn bay_boosts_set_all(_: *const c_char) {}
-#[cfg(bay_engine_stub)]
-unsafe fn bay_boosts_set_style(_: *mut c_void, _: *const c_char) {}
 
 /// Sets all enabled Boost descriptors, as `NNCoreWebView.setBoosts` receives them.
 pub fn set_boosts(boosts: &Value) {

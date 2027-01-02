@@ -216,49 +216,37 @@ fn decode_entities_cow(text: &str) -> Cow<'_, str> {
         let after = &rest[at + 1..];
         let bytes = after.as_bytes();
         if bytes.first() == Some(&b'#') {
-            if matches!(bytes.get(1), Some(b'x' | b'X')) {
-                let mut end = 2;
-                while end < bytes.len() && bytes[end].is_ascii_hexdigit() {
-                    end += 1;
-                }
-                if end > 2 && bytes.get(end) == Some(&b';') {
-                    let digits = after[2..end].trim_start_matches('0');
-                    let code = if digits.is_empty() {
-                        Some(0)
-                    } else {
-                        u32::from_str_radix(digits, 16).ok()
-                    };
-                    match code.filter(|code| (1..=0x10ffff).contains(code)) {
-                        // A lone surrogate can't live in a Rust string: it reads as the replacement character.
-                        Some(code) => out.push(char::from_u32(code).unwrap_or('\u{fffd}')),
-                        None => out.push_str(&rest[at..at + 1 + end + 1]),
-                    }
-                    rest = &after[end + 1..];
-                } else {
-                    out.push_str(&rest[at..at + 1 + end]);
-                    rest = &after[end..];
-                }
+            let (start, radix) = if matches!(bytes.get(1), Some(b'x' | b'X')) {
+                (2, 16)
             } else {
-                let mut end = 1;
-                while end < bytes.len() && bytes[end].is_ascii_digit() {
-                    end += 1;
-                }
-                if end > 1 && bytes.get(end) == Some(&b';') {
-                    let digits = after[1..end].trim_start_matches('0');
-                    let code = if digits.is_empty() {
-                        Some(0)
-                    } else {
-                        digits.parse::<u32>().ok()
-                    };
-                    match code.filter(|code| (1..=0x10ffff).contains(code)) {
-                        Some(code) => out.push(char::from_u32(code).unwrap_or('\u{fffd}')),
-                        None => out.push_str(&rest[at..at + 1 + end + 1]),
-                    }
-                    rest = &after[end + 1..];
+                (1, 10)
+            };
+            let mut end = start;
+            while end < bytes.len()
+                && if radix == 16 {
+                    bytes[end].is_ascii_hexdigit()
                 } else {
-                    out.push_str(&rest[at..at + 1 + end]);
-                    rest = &after[end..];
+                    bytes[end].is_ascii_digit()
                 }
+            {
+                end += 1;
+            }
+            if end > start && bytes.get(end) == Some(&b';') {
+                let digits = after[start..end].trim_start_matches('0');
+                let code = if digits.is_empty() {
+                    Some(0)
+                } else {
+                    u32::from_str_radix(digits, radix).ok()
+                };
+                match code.filter(|code| (1..=0x10ffff).contains(code)) {
+                    // A lone surrogate can't live in a Rust string: it reads as the replacement character.
+                    Some(code) => out.push(char::from_u32(code).unwrap_or('\u{fffd}')),
+                    None => out.push_str(&rest[at..at + 1 + end + 1]),
+                }
+                rest = &after[end + 1..];
+            } else {
+                out.push_str(&rest[at..at + 1 + end]);
+                rest = &after[end..];
             }
         } else {
             let mut end = 0;
@@ -414,26 +402,19 @@ fn parse_tag_attrs<'a>(kind: TagKind, body: &'a str) -> RawAttrs<'a> {
             break;
         }
         let (val, next_i) = match bytes[val_start] {
-            b'"' => {
-                if !no_dquote && let Some(rel) = body[val_start + 1..].find('"') {
+            quote @ (b'"' | b'\'') => {
+                let no_quote = if quote == b'"' {
+                    &mut no_dquote
+                } else {
+                    &mut no_squote
+                };
+                if !*no_quote && let Some(rel) = body[val_start + 1..].find(char::from(quote)) {
                     (
                         &body[val_start + 1..val_start + 1 + rel],
                         val_start + 1 + rel + 1,
                     )
                 } else {
-                    no_dquote = true;
-                    let end = scan_unquoted_attr_value(body, val_start);
-                    (&body[val_start..end], end)
-                }
-            }
-            b'\'' => {
-                if !no_squote && let Some(rel) = body[val_start + 1..].find('\'') {
-                    (
-                        &body[val_start + 1..val_start + 1 + rel],
-                        val_start + 1 + rel + 1,
-                    )
-                } else {
-                    no_squote = true;
+                    *no_quote = true;
                     let end = scan_unquoted_attr_value(body, val_start);
                     (&body[val_start..end], end)
                 }

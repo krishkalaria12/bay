@@ -7,69 +7,67 @@ use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 
-use super::{c, text};
+use super::{StringDone as Done, c, into_string_callback as into_callback, libc_free, text};
 use crate::host::decode_window_event;
 pub use crate::host::{
     FileAction, LoginItem, PageEvent, WindowEvent, WindowEventKind, WindowFrame, WindowSize,
 };
 
-type Done = unsafe extern "C" fn(*mut c_void, *const c_char);
 type WindowHandler = unsafe extern "C" fn(*const c_char, *const c_char, f64, f64, f64, f64);
 type PageHandler = unsafe extern "C" fn(u64, *const c_char, *const c_char);
 
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
+ffi_stubs! {
     fn bay_shell_set_window_handler(handler: Option<WindowHandler>);
-    fn bay_shell_choose_files() -> *mut c_char;
-    fn bay_shell_choose_folder() -> *mut c_char;
-    fn bay_shell_engine_info() -> *mut c_char;
-    fn bay_shell_components(context: *mut c_void, done: Done);
-    fn bay_shell_is_default_browser() -> bool;
-    fn bay_shell_set_default_browser(context: *mut c_void, done: Done);
-    fn bay_shell_login_item_status() -> i32;
-    fn bay_shell_set_login_item(enabled: bool) -> bool;
+    fn bay_shell_choose_files() -> *mut c_char => ptr::null_mut();
+    fn bay_shell_choose_folder() -> *mut c_char => ptr::null_mut();
+    fn bay_shell_engine_info() -> *mut c_char => ptr::null_mut();
+    fn bay_shell_components(context: *mut c_void, done: Done) => unsafe { done(context, ptr::null()) };
+    fn bay_shell_is_default_browser() -> bool => false;
+    fn bay_shell_set_default_browser(context: *mut c_void, done: Done) => unsafe { done(context, ptr::null()) };
+    fn bay_shell_login_item_status() -> i32 => 3;
+    fn bay_shell_set_login_item(enabled: bool) -> bool => false;
     fn bay_shell_confirm_destructive(
         title: *const c_char,
         message: *const c_char,
         confirm: *const c_char,
-    ) -> bool;
+    ) -> bool => false;
     fn bay_shell_prompt(
         title: *const c_char,
         message: *const c_char,
         placeholder: *const c_char,
         confirm: *const c_char,
-    ) -> *mut c_char;
-    fn bay_shell_file_action(action: *const c_char, path: *const c_char) -> bool;
+    ) -> *mut c_char => ptr::null_mut();
+    fn bay_shell_file_action(action: *const c_char, path: *const c_char) -> bool => false;
     fn bay_shell_clear_browsing_data(
         profile: *const c_char,
         types: *const c_char,
         since_ms: f64,
         context: *mut c_void,
         done: Done,
-    );
-    fn bay_shell_ordinary_file(path: *const c_char) -> bool;
+    ) => unsafe { done(context, ptr::null()) };
+    fn bay_shell_ordinary_file(path: *const c_char) -> bool => false;
     fn bay_shell_file_icon(
         path: *const c_char,
         size: f64,
         by_type: bool,
         length: *mut usize,
-    ) -> *mut u8;
+    ) -> *mut u8 => ptr::null_mut();
     fn bay_shell_about_panel();
-    fn bay_shell_info_string(key: *const c_char) -> *mut c_char;
+    fn bay_shell_info_string(key: *const c_char) -> *mut c_char => ptr::null_mut();
     fn bay_shell_confirm(
         title: *const c_char,
         message: *const c_char,
         confirm: *const c_char,
         suppression: *const c_char,
         suppressed: *mut bool,
-    ) -> bool;
+    ) -> bool => true;
     fn bay_shell_window_make(
         id: *const c_char,
         profile: *const c_char,
         incognito: bool,
         small: bool,
-    ) -> *mut c_void;
-    fn bay_shell_window_root(window: *mut c_void) -> *mut c_void;
+    ) -> *mut c_void => ptr::null_mut();
+    fn bay_shell_window_root(window: *mut c_void) -> *mut c_void => ptr::null_mut();
     fn bay_shell_window_place(
         window: *mut c_void,
         has_frame: bool,
@@ -87,7 +85,7 @@ unsafe extern "C" {
         from: *const f64,
         bytes: *const u8,
         length: usize,
-    ) -> bool;
+    ) -> bool => false;
     fn bay_shell_window_focus(window: *mut c_void);
     fn bay_shell_window_set_title(window: *mut c_void, title: *const c_char);
     fn bay_shell_window_set_profile(
@@ -100,8 +98,8 @@ unsafe extern "C" {
     fn bay_shell_window_simulate_swipe(window: *mut c_void, x: f64, y: f64, steps: *const c_char);
     fn bay_shell_window_simulate_mouse(window: *mut c_void, steps: *const c_char);
     fn bay_shell_window_simulate_keys(window: *mut c_void, steps: *const c_char);
-    fn bay_shell_simulated_keys() -> *mut c_char;
-    fn bay_shell_menu_keys() -> *mut c_char;
+    fn bay_shell_simulated_keys() -> *mut c_char => ptr::null_mut();
+    fn bay_shell_menu_keys() -> *mut c_char => ptr::null_mut();
     fn bay_shell_window_set_alpha(window: *mut c_void, alpha: f64);
     fn bay_shell_window_frame(window: *mut c_void, out: *mut f64);
     fn bay_shell_window_set_lights_mode(
@@ -113,14 +111,16 @@ unsafe extern "C" {
         a: f64,
         opacity: f64,
     );
-    fn bay_shell_window_is_fullscreen(window: *mut c_void) -> bool;
+    fn bay_shell_window_is_fullscreen(window: *mut c_void) -> bool => false;
     fn bay_shell_window_toggle_fullscreen(window: *mut c_void);
     fn bay_shell_window_close(window: *mut c_void);
-    fn bay_shell_window_toggle_on_top(window: *mut c_void) -> bool;
-    fn bay_shell_window_on_top(window: *mut c_void) -> bool;
+    fn bay_shell_window_toggle_on_top(window: *mut c_void) -> bool => false;
+    fn bay_shell_window_on_top(window: *mut c_void) -> bool => false;
     fn bay_shell_set_appearance(mode: *const c_char);
     fn bay_shell_haptic(pattern: *const c_char);
+}
 
+ffi_stubs! {
     fn bay_shell_set_page_handler(handler: Option<PageHandler>);
     fn bay_shell_page_new(
         token: u64,
@@ -130,7 +130,7 @@ unsafe extern "C" {
         adopt_id: *const c_char,
         transfer_key: *const c_char,
         peek_links: bool,
-    ) -> *mut c_void;
+    ) -> *mut c_void => ptr::null_mut();
     fn bay_shell_page_set_swipe(page: *mut c_void, back: bool, forward: bool, vertical: bool);
     fn bay_shell_page_prepare_embed(page: *mut c_void);
     fn bay_shell_page_set_visible(page: *mut c_void, visible: bool);
@@ -149,26 +149,35 @@ unsafe extern "C" {
     fn bay_shell_page_resolve_unresponsive(page: *mut c_void, terminate: bool);
     fn bay_shell_page_set_frozen(page: *mut c_void, frozen: bool);
     fn bay_shell_page_discard(page: *mut c_void, unload: bool);
-    fn bay_shell_page_is_discarded(page: *mut c_void) -> bool;
+    fn bay_shell_page_is_discarded(page: *mut c_void) -> bool => false;
     fn bay_shell_page_evaluate(
         page: *mut c_void,
         code: *const c_char,
         context: *mut c_void,
         done: Done,
-    );
-    fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done);
-    fn bay_shell_page_security_info(page: *mut c_void, context: *mut c_void, done: Done);
-    fn bay_shell_page_clear_site_data(page: *mut c_void, context: *mut c_void, done: Done);
-    fn bay_shell_page_clear_site_cache(page: *mut c_void, context: *mut c_void, done: Done);
+    ) => unsafe { done(context, ptr::null()) };
+    fn bay_shell_page_history(page: *mut c_void, context: *mut c_void, done: Done)
+        => unsafe { done(context, ptr::null()) };
+    fn bay_shell_page_security_info(page: *mut c_void, context: *mut c_void, done: Done)
+        => unsafe { done(context, ptr::null()) };
+    fn bay_shell_page_clear_site_data(page: *mut c_void, context: *mut c_void, done: Done)
+        => unsafe { done(context, ptr::null()) };
+    fn bay_shell_page_clear_site_cache(page: *mut c_void, context: *mut c_void, done: Done)
+        => unsafe { done(context, ptr::null()) };
     fn bay_shell_page_capture_picture(
         page: *mut c_void,
         scale: f64,
         context: *mut c_void,
         done: Done,
-    );
-    fn bay_shell_fetch(url: *const c_char, context: *mut c_void, done: Done);
-    fn bay_shell_request(json: *const c_char, context: *mut c_void, done: Done);
-    fn bay_shell_request_cancellable(json: *const c_char, context: *mut c_void, done: Done) -> u64;
+    ) => unsafe { done(context, ptr::null()) };
+    fn bay_shell_fetch(url: *const c_char, context: *mut c_void, done: Done)
+        => unsafe { done(context, ptr::null()) };
+    fn bay_shell_request(json: *const c_char, context: *mut c_void, done: Done)
+        => unsafe { done(context, ptr::null()) };
+    fn bay_shell_request_cancellable(json: *const c_char, context: *mut c_void, done: Done) -> u64 => {
+        unsafe { done(context, ptr::null()) };
+        0
+    };
     fn bay_shell_cancel_request(token: u64);
     fn bay_shell_allow_blocked_page(
         host: *const c_char,
@@ -176,336 +185,23 @@ unsafe extern "C" {
         remember: bool,
         context: *mut c_void,
         done: Done,
-    );
+    ) => unsafe { done(context, ptr::null()) };
     fn bay_shell_content_blocker(
         command: *const c_char,
         args: *const c_char,
         context: *mut c_void,
         done: Done,
-    );
-    fn bay_shell_export_passwords(profile: *const c_char, context: *mut c_void, done: Done);
+    ) => unsafe { done(context, ptr::null()) };
+    fn bay_shell_export_passwords(profile: *const c_char, context: *mut c_void, done: Done)
+        => unsafe { done(context, ptr::null()) };
     fn bay_shell_page_prepare_transfer(key: *const c_char);
     fn bay_shell_page_release_transfer(key: *const c_char);
     fn bay_shell_release(object: *mut c_void);
 }
 
-#[cfg(bay_engine_stub)]
-use stub::*;
-
-/// Without the engine framework nothing opens (src/macos/mod.rs's stub says so at launch).
-#[cfg(bay_engine_stub)]
-#[allow(clippy::too_many_arguments)]
-mod stub {
-    use super::{PageHandler, WindowHandler};
-    use std::ffi::{c_char, c_void};
-    use std::ptr;
-
-    pub(super) unsafe fn bay_shell_set_window_handler(_: Option<WindowHandler>) {}
-    pub(super) unsafe fn bay_shell_about_panel() {}
-    pub(super) unsafe fn bay_shell_info_string(_: *const c_char) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_choose_files() -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_choose_folder() -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_engine_info() -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_components(context: *mut c_void, done: super::Done) {
-        // SAFETY: the context is the reply the caller boxed; answering takes it back.
-        unsafe { done(context, ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_is_default_browser() -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_set_default_browser(context: *mut c_void, done: super::Done) {
-        // SAFETY: the context is the reply the caller boxed; answering takes it back.
-        unsafe { done(context, ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_login_item_status() -> i32 {
-        3
-    }
-    pub(super) unsafe fn bay_shell_set_login_item(_: bool) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_confirm_destructive(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-    ) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_prompt(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-    ) -> *mut c_char {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_file_action(_: *const c_char, _: *const c_char) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_clear_browsing_data(
-        _: *const c_char,
-        _: *const c_char,
-        _: f64,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: the context is the reply the caller boxed; answering takes it back.
-        unsafe { done(context, ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_ordinary_file(_: *const c_char) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_file_icon(
-        _: *const c_char,
-        _: f64,
-        _: bool,
-        _: *mut usize,
-    ) -> *mut u8 {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_confirm(
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: *mut bool,
-    ) -> bool {
-        true
-    }
-    pub(super) unsafe fn bay_shell_window_make(
-        _: *const c_char,
-        _: *const c_char,
-        _: bool,
-        _: bool,
-    ) -> *mut c_void {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_window_root(_: *mut c_void) -> *mut c_void {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_window_place(
-        _: *mut c_void,
-        _: bool,
-        _: f64,
-        _: f64,
-        _: f64,
-        _: f64,
-        _: bool,
-        _: f64,
-        _: f64,
-    ) {
-    }
-    pub(super) unsafe fn bay_shell_window_show(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_window_grow_picture(
-        _: *mut c_void,
-        _: *const f64,
-        _: *const u8,
-        _: usize,
-    ) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_window_focus(_: *mut c_void) {}
-    pub(super) unsafe fn bay_shell_window_set_title(_: *mut c_void, _: *const c_char) {}
-    pub(super) unsafe fn bay_shell_window_set_profile(
-        _: *mut c_void,
-        _: *const c_char,
-        _: *const *const c_char,
-        _: i32,
-    ) {
-    }
-    pub(super) unsafe fn bay_shell_window_set_lights_center(
-        _: *mut c_void,
-        _: bool,
-        _: f64,
-        _: f64,
-    ) {
-    }
-    pub(super) unsafe fn bay_shell_window_simulate_swipe(
-        _: *mut c_void,
-        _: f64,
-        _: f64,
-        _: *const c_char,
-    ) {
-    }
-    pub(super) unsafe fn bay_shell_window_simulate_mouse(_: *mut c_void, _: *const c_char) {}
-    pub(super) unsafe fn bay_shell_window_simulate_keys(_: *mut c_void, _: *const c_char) {}
-    pub(super) unsafe fn bay_shell_simulated_keys() -> *mut c_char {
-        std::ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_menu_keys() -> *mut c_char {
-        std::ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_window_set_alpha(_: *mut c_void, _: f64) {}
-    pub(super) unsafe fn bay_shell_window_frame(_: *mut c_void, _: *mut f64) {}
-    pub(super) unsafe fn bay_shell_window_set_lights_mode(
-        _: *mut c_void,
-        _: i32,
-        _: f64,
-        _: f64,
-        _: f64,
-        _: f64,
-        _: f64,
-    ) {
-    }
-    pub(super) unsafe fn bay_shell_window_is_fullscreen(_: *mut c_void) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_window_toggle_fullscreen(_: *mut c_void) {}
-    pub(super) unsafe fn bay_shell_window_close(_: *mut c_void) {}
-    pub(super) unsafe fn bay_shell_window_toggle_on_top(_: *mut c_void) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_window_on_top(_: *mut c_void) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_set_appearance(_: *const c_char) {}
-    pub(super) unsafe fn bay_shell_haptic(_: *const c_char) {}
-    pub(super) unsafe fn bay_shell_set_page_handler(_: Option<PageHandler>) {}
-    pub(super) unsafe fn bay_shell_page_new(
-        _: u64,
-        _: bool,
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: *const c_char,
-        _: bool,
-    ) -> *mut c_void {
-        ptr::null_mut()
-    }
-    pub(super) unsafe fn bay_shell_page_set_swipe(_: *mut c_void, _: bool, _: bool, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_prepare_embed(_: *mut c_void) {}
-    pub(super) unsafe fn bay_shell_page_set_visible(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_set_warm(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_set_peek_links(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_set_muted(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_load(_: *mut c_void, _: *const c_char, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_command(_: *mut c_void, _: *const c_char) {}
-    pub(super) unsafe fn bay_shell_page_zoom(_: *mut c_void, _: i32) {}
-    pub(super) unsafe fn bay_shell_page_find(_: *mut c_void, _: *const c_char, _: bool, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_stop_finding(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_go_to_offset(_: *mut c_void, _: i32) {}
-    pub(super) unsafe fn bay_shell_page_run_command(_: *mut c_void, _: *const c_char) {}
-    pub(super) unsafe fn bay_shell_page_dev_tools(_: *mut c_void, _: *const c_char) {}
-    pub(super) unsafe fn bay_shell_page_set_zoom(_: *mut c_void, _: f64) {}
-    pub(super) unsafe fn bay_shell_page_resolve_unresponsive(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_set_frozen(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_discard(_: *mut c_void, _: bool) {}
-    pub(super) unsafe fn bay_shell_page_is_discarded(_: *mut c_void) -> bool {
-        false
-    }
-    pub(super) unsafe fn bay_shell_page_evaluate(
-        _: *mut c_void,
-        _: *const c_char,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: the context `done` takes back, answered as a failure.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_page_capture_picture(
-        _: *mut c_void,
-        _: f64,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_page_security_info(
-        _: *mut c_void,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_page_clear_site_data(
-        _: *mut c_void,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_page_clear_site_cache(
-        _: *mut c_void,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_page_history(
-        _: *mut c_void,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_fetch(
-        _: *const c_char,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_request(
-        _: *const c_char,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_request_cancellable(
-        _: *const c_char,
-        context: *mut c_void,
-        done: super::Done,
-    ) -> u64 {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) };
-        0
-    }
-    pub(super) unsafe fn bay_shell_cancel_request(_: u64) {}
-    pub(super) unsafe fn bay_shell_allow_blocked_page(
-        _: *const c_char,
-        _: bool,
-        _: bool,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_content_blocker(
-        _: *const c_char,
-        _: *const c_char,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_export_passwords(
-        _: *const c_char,
-        context: *mut c_void,
-        done: super::Done,
-    ) {
-        // SAFETY: as evaluate.
-        unsafe { done(context, std::ptr::null()) }
-    }
-    pub(super) unsafe fn bay_shell_page_prepare_transfer(_: *const c_char) {}
-    pub(super) unsafe fn bay_shell_page_release_transfer(_: *const c_char) {}
-    pub(super) unsafe fn bay_shell_release(_: *mut c_void) {}
+fn take_c_string(raw: *mut c_char) -> Option<String> {
+    // SAFETY: a strdup'd string from shell.mm, or NULL, freed once here.
+    unsafe { super::owned(raw) }
 }
 
 // MARK: Windows
@@ -581,59 +277,32 @@ pub fn about_panel() {
 pub fn info_string(key: &str) -> Option<String> {
     let key = c(key);
     // SAFETY: main thread; a strdup'd string or null comes back, freed here.
-    let raw = unsafe { bay_shell_info_string(key.as_ptr()) };
-    if raw.is_null() {
-        return None;
-    }
-    let value = text(raw);
-    // SAFETY: the string bay_shell_info_string allocated with strdup.
-    unsafe { libc_free(raw.cast()) };
-    Some(value)
+    take_c_string(unsafe { bay_shell_info_string(key.as_ptr()) })
 }
 
 /// Development: what took each key press the last `simulate_keys` sent, once they've all run (JSON; "null" before).
 pub fn simulated_keys() -> String {
     // SAFETY: main thread; a strdup'd string or null comes back, freed here.
-    let raw = unsafe { bay_shell_simulated_keys() };
-    if raw.is_null() {
-        return "null".to_owned();
-    }
-    let value = text(raw);
-    // SAFETY: the string bay_shell_simulated_keys allocated with strdup.
-    unsafe { libc_free(raw.cast()) };
-    value
+    take_c_string(unsafe { bay_shell_simulated_keys() }).unwrap_or_else(|| "null".to_owned())
 }
 
 /// Development: the main menu's items with key equivalents (JSON; "null" without the engine).
 pub fn menu_keys() -> String {
     // SAFETY: main thread; a strdup'd string or null comes back, freed here.
-    let raw = unsafe { bay_shell_menu_keys() };
-    if raw.is_null() {
-        return "null".to_owned();
-    }
-    let value = text(raw);
-    // SAFETY: the string bay_shell_menu_keys allocated with strdup.
-    unsafe { libc_free(raw.cast()) };
-    value
+    take_c_string(unsafe { bay_shell_menu_keys() }).unwrap_or_else(|| "null".to_owned())
 }
 
 /// The engine's facts (its Chromium version, …), as NNCoreHost reports them.
 pub fn engine_info() -> Option<serde_json::Value> {
     // SAFETY: main thread; a malloc'd string or null comes back, freed here.
-    let raw = unsafe { bay_shell_engine_info() };
-    if raw.is_null() {
-        return None;
-    }
-    let json = text(raw);
-    // SAFETY: the string bay_shell_engine_info allocated with strdup.
-    unsafe { libc_free(raw.cast()) };
-    serde_json::from_str(&json).ok()
+    take_c_string(unsafe { bay_shell_engine_info() })
+        .and_then(|json| serde_json::from_str(&json).ok())
 }
 
 /// The engine's components (Widevine, …), each `{id, name, version}`; `done` gets them, or None.
 pub fn components(done: impl FnOnce(Option<serde_json::Value>) + 'static) {
-    let done: Reply = Box::new(move |json| done(json.and_then(|j| serde_json::from_str(&j).ok())));
-    let context = Box::into_raw(Box::new(done)) as *mut c_void;
+    let (context, reply) =
+        into_callback(move |json| done(json.and_then(|j| serde_json::from_str(&j).ok())));
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_components(context, reply) }
 }
@@ -647,13 +316,12 @@ pub fn content_blocker(
     done: impl FnOnce(serde_json::Value) + 'static,
 ) {
     let (command, args) = (c(command), c(&args.to_string()));
-    let done: Reply = Box::new(move |json| {
+    let (context, reply) = into_callback(move |json| {
         done(
             json.and_then(|j| serde_json::from_str(&j).ok())
                 .unwrap_or_else(|| serde_json::json!({ "error": "no engine" })),
         )
     });
-    let context = Box::into_raw(Box::new(done)) as *mut c_void;
     // SAFETY: main thread; the strings live through the call; `reply` takes the context back once.
     unsafe { bay_shell_content_blocker(command.as_ptr(), args.as_ptr(), context, reply) }
 }
@@ -661,13 +329,12 @@ pub fn content_blocker(
 /// Export Passwords for a profile: a save panel, Touch ID, then Chrome's CSV; `done` gets `{status, path?}`.
 pub fn export_passwords(profile: &str, done: impl FnOnce(serde_json::Value) + 'static) {
     let profile = c(profile);
-    let done: Reply = Box::new(move |json| {
+    let (context, reply) = into_callback(move |json| {
         done(
             json.and_then(|j| serde_json::from_str(&j).ok())
                 .unwrap_or_else(|| serde_json::json!({ "status": "writeFailed" })),
         )
     });
-    let context = Box::into_raw(Box::new(done)) as *mut c_void;
     // SAFETY: main thread; the string lives through the call; `reply` takes the context back once.
     unsafe { bay_shell_export_passwords(profile.as_ptr(), context, reply) }
 }
@@ -680,8 +347,7 @@ pub fn is_default_browser() -> bool {
 
 /// Asks macOS to make this app the browser (macOS asks the person); `done` hears whether it is now.
 pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
-    let done: Reply = Box::new(move |answer| done(answer.as_deref() == Some("1")));
-    let context = Box::into_raw(Box::new(done)) as *mut c_void;
+    let (context, reply) = into_callback(move |answer| done(answer.as_deref() == Some("1")));
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_set_default_browser(context, reply) }
 }
@@ -713,46 +379,27 @@ pub fn confirm_destructive(title: &str, message: &str, confirm: &str) -> bool {
 pub fn prompt(title: &str, message: &str, placeholder: &str, confirm: &str) -> Option<String> {
     let (title, message, placeholder, confirm) = (c(title), c(message), c(placeholder), c(confirm));
     // SAFETY: main thread; a malloc'd string or null comes back, freed here.
-    let raw = unsafe {
+    take_c_string(unsafe {
         bay_shell_prompt(
             title.as_ptr(),
             message.as_ptr(),
             placeholder.as_ptr(),
             confirm.as_ptr(),
         )
-    };
-    if raw.is_null() {
-        return None;
-    }
-    let value = text(raw);
-    // SAFETY: the string bay_shell_prompt allocated with strdup.
-    unsafe { libc_free(raw.cast()) };
-    Some(value)
+    })
 }
 
 /// Keep in a Shared Folder…'s folder picker: the chosen folder's path, or None when cancelled.
 pub fn choose_folder() -> Option<String> {
     // SAFETY: main thread; a strdup'd string or null comes back, freed here.
-    let raw = unsafe { bay_shell_choose_folder() };
-    if raw.is_null() {
-        return None;
-    }
-    let path = text(raw);
-    // SAFETY: the string bay_shell_choose_folder allocated with strdup.
-    unsafe { libc_free(raw.cast()) };
-    Some(path)
+    take_c_string(unsafe { bay_shell_choose_folder() })
 }
 
 pub fn choose_files() -> Vec<String> {
     // SAFETY: main thread; a malloc'd string or null comes back, freed here.
-    let raw = unsafe { bay_shell_choose_files() };
-    if raw.is_null() {
-        return Vec::new();
-    }
-    let json = text(raw);
-    // SAFETY: the string bay_shell_choose_files allocated with strdup.
-    unsafe { libc_free(raw.cast()) };
-    serde_json::from_str(&json).unwrap_or_default()
+    take_c_string(unsafe { bay_shell_choose_files() })
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
 }
 
 /// Does it to the file at `path`; whether it was done (for `Exists`, whether the file is there).
@@ -787,11 +434,6 @@ pub fn finder_icon(path: &str, size: f64, by_type: bool) -> Option<Vec<u8>> {
         libc_free(raw.cast());
         Some(bytes)
     }
-}
-
-unsafe extern "C" {
-    #[link_name = "free"]
-    fn libc_free(pointer: *mut c_void);
 }
 
 /// Every window's events go to `handler` from now on.
@@ -1168,7 +810,7 @@ impl PageView {
     /// Runs `code` in the page; `done` gets its JSON result (None when it failed), once, on the main thread.
     pub fn evaluate(&self, code: &str, done: impl FnOnce(Option<String>) + 'static) {
         let code = c(code);
-        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        let (context, reply) = into_callback(done);
         // SAFETY: a live view; `reply` takes the context back exactly once.
         unsafe { bay_shell_page_evaluate(self.0.as_ptr(), code.as_ptr(), context, reply) }
     }
@@ -1176,47 +818,38 @@ impl PageView {
     /// The page as painted, a JPEG at `scale`: JSON `{data, frame}` (base64, and its rectangle in the window from the
     /// top-left), or None when it's hidden, unpainted or hung.
     pub fn capture_picture(&self, scale: f64, done: impl FnOnce(Option<String>) + 'static) {
-        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        let (context, reply) = into_callback(done);
         // SAFETY: as evaluate.
         unsafe { bay_shell_page_capture_picture(self.0.as_ptr(), scale, context, reply) }
     }
 
     /// The page's connection (securityInfo), as JSON: its level, certificate and protocol.
     pub fn security_info(&self, done: impl FnOnce(Option<String>) + 'static) {
-        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        let (context, reply) = into_callback(done);
         // SAFETY: as evaluate.
         unsafe { bay_shell_page_security_info(self.0.as_ptr(), context, reply) }
     }
 
     /// Clears the cookies and site data the page's engine holds for its site: JSON `{cookies, storage}`.
     pub fn clear_site_data(&self, done: impl FnOnce(Option<String>) + 'static) {
-        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        let (context, reply) = into_callback(done);
         // SAFETY: as evaluate.
         unsafe { bay_shell_page_clear_site_data(self.0.as_ptr(), context, reply) }
     }
 
     /// Clears site data and the actual page profile's cache, including in a private window.
     pub fn clear_site_data_and_cache(&self, done: impl FnOnce(Option<String>) + 'static) {
-        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        let (context, reply) = into_callback(done);
         // SAFETY: as evaluate.
         unsafe { bay_shell_page_clear_site_cache(self.0.as_ptr(), context, reply) }
     }
 
     /// The page's back and forward list, as JSON.
     pub fn history(&self, done: impl FnOnce(Option<String>) + 'static) {
-        let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+        let (context, reply) = into_callback(done);
         // SAFETY: as evaluate.
         unsafe { bay_shell_page_history(self.0.as_ptr(), context, reply) }
     }
-}
-
-type Reply = Box<dyn FnOnce(Option<String>)>;
-
-unsafe extern "C" fn reply(context: *mut c_void, json: *const c_char) {
-    // SAFETY: the context `evaluate` or `history` boxed, given back once.
-    let done = unsafe { Box::from_raw(context as *mut Reply) };
-    let answer = (!json.is_null()).then(|| text(json));
-    let _ = catch_unwind(AssertUnwindSafe(move || done(answer)));
 }
 
 impl Drop for PageView {
@@ -1230,7 +863,7 @@ impl Drop for PageView {
 /// thread in and out.
 pub fn fetch(url: &str, done: impl FnOnce(Option<String>) + 'static) {
     let url = c(url);
-    let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+    let (context, reply) = into_callback(done);
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_fetch(url.as_ptr(), context, reply) }
 }
@@ -1241,7 +874,7 @@ pub fn fetch(url: &str, done: impl FnOnce(Option<String>) + 'static) {
 /// `anonymous: true` also disables credential and cookie storage on its session.
 pub fn request(json: &str, done: impl FnOnce(Option<String>) + 'static) {
     let json = c(json);
-    let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+    let (context, reply) = into_callback(done);
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_request(json.as_ptr(), context, reply) }
 }
@@ -1256,7 +889,7 @@ pub fn request_cancellable(
     done: impl FnOnce(Option<String>) + 'static,
 ) -> RequestToken {
     let json = c(json);
-    let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+    let (context, reply) = into_callback(done);
     // SAFETY: main thread; `reply` takes the context back once, a cancelled request included.
     RequestToken(unsafe { bay_shell_request_cancellable(json.as_ptr(), context, reply) })
 }
@@ -1292,14 +925,13 @@ fn clear_chromium_data(
         c(profile),
         c(&serde_json::to_string(types).unwrap_or_default()),
     );
-    let done: Reply = Box::new(move |answer| {
+    let (context, reply) = into_callback(move |answer| {
         done(
             answer
                 .and_then(|failed| serde_json::from_str(&failed).ok())
                 .unwrap_or(all),
         )
     });
-    let context = Box::into_raw(Box::new(done)) as *mut c_void;
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe {
         bay_shell_clear_browsing_data(
@@ -1339,7 +971,7 @@ pub fn set_appearance(mode: &str) {
 /// Visit Anyway on a page the content blocker stopped on `host`: for this run, or kept. `done` gets an error, if any.
 pub fn allow_blocked_page(host: &str, remember: bool, done: impl FnOnce(Option<String>) + 'static) {
     let host = c(host);
-    let context = Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void;
+    let (context, reply) = into_callback(done);
     // SAFETY: main thread; `reply` takes the context back once.
     unsafe { bay_shell_allow_blocked_page(host.as_ptr(), true, remember, context, reply) }
 }

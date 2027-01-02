@@ -5,18 +5,13 @@ use std::ffi::{c_char, c_void};
 use super::c;
 use super::shell::PageView;
 
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
+ffi_stubs! {
     fn bay_mac_page_notification_action(
         page: *mut c_void,
         id: *const c_char,
         action: *const c_char,
     );
 }
-
-// Builds without the engine's framework have no pages to tell.
-#[cfg(bay_engine_stub)]
-unsafe fn bay_mac_page_notification_action(_: *mut c_void, _: *const c_char, _: *const c_char) {}
 
 /// The page hears that the user clicked ("click") or closed ("close") its notification `id`.
 pub fn notification_action(page: &PageView, id: &str, action: &str) {
