@@ -53,12 +53,28 @@ public enum PageScript: String, CaseIterable, Sendable {
 
 private enum ScriptError: Error { case missing(String), invalidArguments }
 
+private enum SharedScript: String {
+  case readability
+}
+
+private func preambles(for key: String) -> [SharedScript] {
+  switch key {
+  case PageScript.openReader.rawValue, PageScript.markdown.rawValue: return [.readability]
+  default: return []
+  }
+}
+
 private func scriptSource(_ key: String, _ args: [String: Any]?) throws -> String {
   guard let body = PageScript.sources[key], !body.isEmpty else { throw ScriptError.missing(key) }
-  guard let args else { return body }
+  let shared = try preambles(for: key).map { script -> String in
+    guard let text = PageScript.sources[script.rawValue], !text.isEmpty else { throw ScriptError.missing(script.rawValue) }
+    return text
+  }
+  let combined = shared.isEmpty ? body : (shared + [body]).joined(separator: "\n")
+  guard let args else { return combined }
   guard JSONSerialization.isValidJSONObject(args) else { throw ScriptError.invalidArguments }
   let data = try JSONSerialization.data(withJSONObject: args)
-  return "const args = \(String(decoding: data, as: UTF8.self));\n\(body)"
+  return "const args = \(String(decoding: data, as: UTF8.self));\n\(combined)"
 }
 
 private enum TypedScript: String {

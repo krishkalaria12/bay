@@ -1,3 +1,13 @@
+import { READABILITY } from "./vendor.generated.ts";
+
+/**
+ * Shared Readability constructor preamble for article scripts (`open-reader` and `markdown`).
+ * Bundled once in `pagescripts.json` as `"readability"` and prepended lazily by the mobile loaders.
+ */
+export const READABILITY_SCRIPT = `
+window[Symbol.for("bay.readability")] ??= ${READABILITY};
+`;
+
 // Readability extracts an article; it does not sanitize it. Recreate only reading markup from an inert document
 // before putting it in the live page. No event attributes, custom elements, embedded frames or inline styles survive.
 export const ARTICLE_HELPERS = String.raw`
