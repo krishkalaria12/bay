@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
@@ -6,14 +7,16 @@ import * as v from "valibot";
 
 import { withArgs } from "../src/args.ts";
 import { FORCE_DARK_SCRIPT, PAGE_FONT_SCRIPT } from "../src/fonts.ts";
-import { ARTICLE_HELPERS } from "../src/article.ts";
+import { ARTICLE_HELPERS, READABILITY_SCRIPT } from "../src/article.ts";
 import { MARKDOWN_SCRIPT } from "../src/markdown.ts";
 import { hideElementsScript, PICK_PARENT_SCRIPT, START_PICKER_SCRIPT, STOP_PICKER_SCRIPT } from "../src/picker.ts";
 import { WATCH_IMAGES_SCRIPT } from "../src/images.ts";
-import { CLOSE_READER_SCRIPT } from "../src/reader.ts";
+import { CLOSE_READER_SCRIPT, OPEN_READER_SCRIPT } from "../src/reader.ts";
 import { openReaderScript, updateReaderScript } from "./readerFixture.ts";
 import { PAGE_COLOR_SCRIPT, pageTweaksScript } from "../src/tweaks.ts";
 import { READABILITY, TURNDOWN } from "../src/vendor.generated.ts";
+
+const markdownScript = `${READABILITY_SCRIPT}\n${MARKDOWN_SCRIPT}`;
 
 function fixture(html = '<section id="card"><a id="link" href="/next">Next</a></section>') {
   const dom = new JSDOM(html, { url: "https://example.com/story", runScripts: "outside-only" });
@@ -193,7 +196,10 @@ test("embedded vendor constructors and every generated script parse as standalon
   assert.equal(v.is(v.function(), vm.runInNewContext(TURNDOWN, { window: {} })), true);
 
   for (const script of [
+    READABILITY_SCRIPT,
     MARKDOWN_SCRIPT,
+    markdownScript,
+    OPEN_READER_SCRIPT,
     openReaderScript(),
     updateReaderScript(),
     CLOSE_READER_SCRIPT,
@@ -216,12 +222,34 @@ test("real Readability and Turndown extract an article and produce Markdown with
   const article = f.run(openReaderScript());
   assert.equal(article.ok, true);
   assert.equal(article.title, "Harbour story");
-  const { markdown } = f.run(MARKDOWN_SCRIPT);
+  const { markdown } = f.run(markdownScript);
   assert.ok(markdown.startsWith("# Harbour story\n\n"));
   assert.match(markdown, /Paragraph 1\./);
   assert.match(markdown, /\[Read more\]\(https:\/\/example.com\/next\)/);
   assert.ok(markdown.endsWith("\n\nhttps://example.com/story\n"));
   assert.doesNotMatch(markdown, /bay-reader|--bay-/);
+  assert.equal(f.window.Readability, undefined);
+  assert.equal(f.window.module, undefined);
+  assert.equal(f.window.exports, undefined);
+  assert.equal(f.window[Symbol.for("bay.reader")].Readability, f.window[Symbol.for("bay.readability")]);
+  assert.equal(f.window[Symbol.for("bay.markdown")].Readability, f.window[Symbol.for("bay.readability")]);
+});
+
+test("pagescripts.json bundles Readability once and combines it cleanly for both Reader and Markdown", () => {
+  const bundle = JSON.parse(readFileSync(new URL("../resources/pagescripts.json", import.meta.url), "utf8")) as Record<string, string>;
+  assert.ok(bundle.readability?.includes("function Readability"));
+  assert.equal(bundle["open-reader"]?.includes("function Readability"), false);
+  assert.equal(bundle.markdown?.includes("function Readability"), false);
+
+  const f = fixture(`<title>Harbour story</title><article><h1>Harbour story</h1>${paragraphs}</article>`);
+  const { markdown } = f.run(`${bundle.readability}\n${bundle.markdown}`);
+  assert.ok(markdown.startsWith("# Harbour story\n\n"));
+  const sharedCtor = f.window[Symbol.for("bay.readability")];
+  assert.equal(typeof sharedCtor, "function");
+  const article = f.run(withArgs(`${bundle.readability}\n${bundle["open-reader"]}`, { variables: { "--bay-size": "19px" } }));
+  assert.equal(article.ok, true);
+  assert.equal(f.window[Symbol.for("bay.readability")], sharedCtor);
+  assert.equal(f.window[Symbol.for("bay.reader")].Readability, sharedCtor);
 });
 
 test("Markdown falls back to short page content when Readability finds no article", () => {
@@ -233,7 +261,7 @@ test("Markdown falls back to short page content when Readability finds no articl
       }
     },
   };
-  const { markdown } = f.run(MARKDOWN_SCRIPT);
+  const { markdown } = f.run(markdownScript);
   assert.match(markdown, /Hello \*\*world\*\*/);
   assert.match(markdown, /\[Next\]\(https:\/\/example.com\/next\)/);
 });

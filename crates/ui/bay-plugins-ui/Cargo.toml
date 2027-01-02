@@ -17,8 +17,8 @@ bay-live.workspace = true
 bay-platform.workspace = true
 bay-secrets.workspace = true
 futures = "0.3"
-base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png"] }
+base64.workspace = true
+image.workspace = true
 bay-host.workspace = true
 bay-runtime.workspace = true
 bay-plugins.workspace = true

@@ -13,7 +13,7 @@ serde_json.workspace = true
 bay-runtime.workspace = true
 bay-theme.workspace = true
 gpui.workspace = true
-image = { version = "0.25", default-features = false }
+image.workspace = true
 smallvec = "1.6"
 unicode-segmentation = "1"
 

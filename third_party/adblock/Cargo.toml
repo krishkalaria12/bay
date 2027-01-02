@@ -50,7 +50,7 @@ default-features = false
 version = "0.7"
 
 [dependencies.base64]
-version = "0.22"
+version = "0.23"
 
 [dependencies.bitflags]
 version = "2.10.0"
@@ -101,7 +101,7 @@ features = ["derive"]
 version = "1.0.149"
 
 [dependencies.thiserror]
-version = "1.0"
+version = "2"
 
 [lints.clippy]
 len_zero = "allow"

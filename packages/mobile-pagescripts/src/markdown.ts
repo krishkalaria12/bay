@@ -1,5 +1,5 @@
 import { ARTICLE_HELPERS } from "./article.ts";
-import { READABILITY, TURNDOWN } from "./vendor.generated.ts";
+import { TURNDOWN } from "./vendor.generated.ts";
 
 /**
  * Copy as Markdown: the page's article (Readability, falling back to the whole body) converted by Turndown, headed by
@@ -7,7 +7,7 @@ import { READABILITY, TURNDOWN } from "./vendor.generated.ts";
  */
 export const MARKDOWN_SCRIPT = `
 const state = (window[Symbol.for("bay.markdown")] ??= {});
-state.Readability ??= ${READABILITY};
+state.Readability ??= window[Symbol.for("bay.readability")];
 state.Turndown ??= ${TURNDOWN};
 ${ARTICLE_HELPERS}
 const source = clonePage();

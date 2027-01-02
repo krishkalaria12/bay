@@ -12,7 +12,7 @@ test = false
 doctest = false
 
 [dependencies]
-base64 = "0.22"
+base64.workspace = true
 bay-core.workspace = true
 bay-host.workspace = true
 bay-live.workspace = true
@@ -24,7 +24,7 @@ bay-theme.workspace = true
 bay-widgets.workspace = true
 futures = "0.3"
 gpui.workspace = true
-image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image.workspace = true
 serde_json.workspace = true
 
 [lints]

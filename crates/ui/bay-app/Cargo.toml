@@ -23,7 +23,7 @@ test = false
 bay-url.workspace = true
 anyhow = "1"
 async-trait = "0.1"
-base64 = "0.22"
+base64.workspace = true
 bay-adblock.workspace = true
 bay-calendar.workspace = true
 bay-capture.workspace = true
@@ -56,10 +56,10 @@ bay-sync.workspace = true
 bay-theme.workspace = true
 bay-translate.workspace = true
 bay-widgets.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
+chrono.workspace = true
 futures = "0.3"
 gpui.workspace = true
-image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+image.workspace = true
 serde_json.workspace = true
 url.workspace = true
 zeroize = "1"

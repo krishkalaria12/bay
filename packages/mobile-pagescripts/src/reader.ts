@@ -1,5 +1,4 @@
 import { ARTICLE_HELPERS } from "./article.ts";
-import { READABILITY } from "./vendor.generated.ts";
 
 // Reader: the page's article (Mozilla's Readability) typeset in a full-page layer of the page itself, in a closed
 // shadow root the page's CSS and scripts can't reach. Settings are CSS variables, so changing them doesn't rebuild it.
@@ -27,7 +26,7 @@ const STYLE = [
  */
 export const OPEN_READER_SCRIPT = `
 const state = (window[Symbol.for("bay.reader")] ??= {});
-state.Readability ??= ${READABILITY};
+state.Readability ??= window[Symbol.for("bay.readability")];
 const articleUrl = location.href.split("#")[0];
 if (state.articleUrl !== articleUrl) state.close?.();
 if (state.host && state.host.isConnected) {

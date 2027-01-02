@@ -58,12 +58,32 @@ enum class PageScript(val key: String) {
 /** Runs one of Bay's page scripts and answers with its result as JSON text (see `evaluate`). */
 suspend fun BayEngineView.runScript(script: PageScript, args: Map<String, Any?>? = null): String = evaluate(script.source(context, args))
 
+private enum class SharedScript(val key: String) {
+  READABILITY("readability");
+}
+
+private fun preambles(key: String): List<SharedScript> = when (key) {
+  PageScript.OPEN_READER.key, PageScript.MARKDOWN.key -> listOf(SharedScript.READABILITY)
+  else -> emptyList()
+}
+
 private fun scriptSource(context: Context, key: String, args: Map<String, Any?>?): String {
-  val body = PageScript.sources(context).get(key) as String
+  val sources = PageScript.sources(context)
+  val body = sources.getString(key)
   require(body.isNotEmpty()) { "Empty script: $key" }
-  if (args == null) return body
+  val deps = preambles(key)
+  val combined = if (deps.isEmpty()) body else buildString {
+    for (dep in deps) {
+      val shared = sources.getString(dep.key)
+      require(shared.isNotEmpty()) { "Empty script: ${dep.key}" }
+      append(shared)
+      append('\n')
+    }
+    append(body)
+  }
+  if (args == null) return combined
   val json = checkNotNull(JSONObject(args).toString())
-  return "const args = $json;\n$body"
+  return "const args = $json;\n$combined"
 }
 
 private enum class TypedScript(val key: String) {
