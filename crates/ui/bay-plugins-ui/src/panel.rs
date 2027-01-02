@@ -10,7 +10,9 @@ use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_widgets::ui::{IconButton, Notice, ink, picture_button, text};
 use bay_widgets::{Icon, color};
 use gpui::{AnyElement, App, Role, SharedString, div, prelude::*, px};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "harness")]
+use serde_json::json;
 
 use bay_host::HostExt;
 use bay_runtime::plugin_host::key;
@@ -47,6 +49,7 @@ pub fn stop(plugin: &str) {
     SHOWN.with_borrow_mut(|shown| shown.retain(|_, (owner, _)| owner != plugin));
 }
 
+#[cfg(feature = "harness")]
 pub fn describe() -> Value {
     SHOWN.with_borrow(|s| json!(s))
 }

@@ -3,27 +3,26 @@
 //! the import runs right here on the import window's flow, then the summary welcomes you in.
 
 use std::time::Duration;
+#[cfg(feature = "harness")]
 use std::{cell::Cell, rc::Rc};
 
 use bay_runtime::import_flow::{
-    self as logic, Leaving, Phase, Status, Step as FlowStep, cargo_of, chips_hint, handoff_colors,
-    kind_symbol, listed, short_name,
+    self as logic, Leaving, Phase, Step as FlowStep, cargo_of, chips_hint, handoff_colors,
+    short_name,
 };
 use bay_runtime::onboarding::Step;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
-use bay_theme::surface::SurfaceRole;
+use bay_widgets::color;
 use bay_widgets::ui::{
-    Button, ButtonKind, ButtonSize, Checkbox, Spinner, Surface, color_dot, ink, picture_button,
-    solid_look, text,
+    Button, ButtonKind, ButtonSize, Checkbox, Spinner, color_dot, ink, picture_button, text,
 };
-use bay_widgets::{Icon, color};
-use gpui::{AnimationExt, AppContext};
 use gpui::{
-    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, img, linear_color_stop,
-    linear_gradient, point, prelude::FluentBuilder, px,
+    AnyElement, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, img,
+    linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px,
 };
+#[cfg(feature = "harness")]
 use serde_json::Value;
 
 use super::OnboardingView;
@@ -78,7 +77,9 @@ pub struct Handoff {
     drop_version: usize,
     last_phase: Option<Phase>,
     phase_at: f64,
+    #[cfg(feature = "harness")]
     icon_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
+    #[cfg(feature = "harness")]
     trace: Option<(f64, Vec<Value>)>,
 }
 
@@ -118,7 +119,9 @@ impl Handoff {
             drop_version: 0,
             last_phase: None,
             phase_at: 0.,
+            #[cfg(feature = "harness")]
             icon_bounds: Rc::new(Cell::new(gpui::Bounds::default())),
+            #[cfg(feature = "harness")]
             trace: None,
         }
     }
@@ -296,6 +299,7 @@ impl Handoff {
         .detach();
     }
 
+    #[cfg(feature = "harness")]
     pub fn dev(&mut self, command: &Value, cx: &mut Cx) {
         if std::env::var_os("BAY_BACKGROUND").is_some() {
             if let Some(on) = command["motionTrace"].as_bool() {
@@ -341,6 +345,7 @@ impl Handoff {
         cx.notify();
     }
 
+    #[cfg(feature = "harness")]
     pub fn describe_motion(&self) -> Value {
         let b = self.icon_bounds.get();
         serde_json::json!({"frame":self.motion.frame(bay_widgets::clock::now()),"dropping":self.dropping.is_some(),
@@ -353,7 +358,18 @@ impl Handoff {
 pub fn primary(view: &mut OnboardingView, cx: &mut Cx) {
     match view.handoff.phase(cx) {
         Phase::Handoff => view.handoff.drop(false, cx),
-        Phase::Welcome => finish(view, cx),
+        Phase::Welcome => {
+            let name = view.handoff.name(cx);
+            let brought = !view.handoff.flow.read(cx).counts.summary().is_empty();
+            view.advance(
+                Some(if brought {
+                    vec![format!("Your things from {name}")]
+                } else {
+                    Vec::new()
+                }),
+                cx,
+            );
+        }
         Phase::Window => {
             let name = view.handoff.name(cx);
             view.advance(Some(vec![format!("Your things from {name}")]), cx);
@@ -368,74 +384,12 @@ pub fn keep_setting_up(view: &mut OnboardingView, cx: &mut Cx) {
     view.advance(None, cx);
 }
 
-fn finish(view: &mut OnboardingView, cx: &mut Cx) {
-    let name = view.handoff.name(cx);
-    let brought = !view.handoff.flow.read(cx).counts.summary().is_empty();
-    view.advance(
-        Some(if brought {
-            vec![format!("Your things from {name}")]
-        } else {
-            Vec::new()
-        }),
-        cx,
-    );
-}
-
 /// Below the card while the import runs behind the other steps, then what it brought (BackgroundImportStatus).
 pub fn background_status(view: &OnboardingView, theme: &Theme, cx: &mut Cx) -> Option<AnyElement> {
     if !view.handoff.background || view.state.step == Step::Import {
         return None;
     }
-    let flow = view.handoff.flow.read(cx);
-    let name = flow.source.as_ref().map_or_else(
-        || "your browser".to_owned(),
-        |s| short_name(&s.name).to_owned(),
-    );
-    let moving = flow.step == FlowStep::Progress;
-    let summary = flow.counts.summary();
-    let failed = !flow.failures.is_empty();
-    let words = if moving {
-        format!("Moving in from {name}…")
-    } else if failed {
-        format!("Some of your things from {name} didn’t make it.")
-    } else if !summary.is_empty() {
-        format!("{} came along.", listed(&summary))
-    } else {
-        format!("Moved in from {name}.")
-    };
-    let look = solid_look(SurfaceRole::Toast, theme);
-    let r = look.roles;
-    let mark = |symbol: &str, color| {
-        Icon::new(symbol)
-            .size(TextRole::Body.size())
-            .color(ink(color))
-            .into_any_element()
-    };
-    let mark = if moving {
-        Spinner::new(r.icon).into_any_element()
-    } else if failed {
-        mark("exclamationmark.triangle.fill", r.problem)
-    } else {
-        mark("checkmark", r.icon)
-    };
-    Some(
-        Surface::new("onboarding-import-status", &look)
-            .child(
-                div()
-                    .px(px(space::ROW))
-                    .py(px(space::LABEL))
-                    .flex()
-                    .items_center()
-                    .gap(px(space::SMALL))
-                    .child(mark)
-                    .child(
-                        text(TextRole::Label, r.text, words)
-                            .max_w(px(560.))
-                            .truncate(),
-                    ),
-            )
-            .into_any_element(),
-    )
+    Some(view.handoff.flow.read(cx).status_toast(theme))
 }
 
 /// The colors of what's on a half filled with `ground`: both halves are dark in either appearance.
@@ -448,30 +402,31 @@ fn half_roles(ground: &str) -> Roles {
     bay_theme::theme_for_rc(key).roles(Ground::Color(ground))
 }
 
+fn col() -> Div {
+    div().flex().flex_col().items_center()
+}
+
 fn headline(
     roles: &Roles,
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
-) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
+) -> Div {
+    col()
         .gap(px(space::ITEM))
         .text_center()
         .child(text(TextRole::Welcome, roles.text, title))
         .child(text(TextRole::Body, roles.text_second, subtitle).max_w(px(340.)))
 }
 
-/// Bay's half's button for the next step.
-fn main_button(
+fn large_btn(
     id: &'static str,
     title: &'static str,
+    kind: ButtonKind,
     roles: &Roles,
     click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     Button::new(id, title, roles)
-        .kind(ButtonKind::Main)
+        .kind(kind)
         .size(ButtonSize::Large)
         .on_click(click)
         .into_any_element()
@@ -487,16 +442,7 @@ fn actions(children: Vec<AnyElement>) -> AnyElement {
 }
 
 fn app_icon(id: &str, size: f32) -> AnyElement {
-    match bay_parts::import::browser_icon(id) {
-        Some(image) => img(image).size(px(size)).into_any_element(),
-        None => div()
-            .size(px(size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Icon::new("globe").size(size * 0.6).color(color(WHITE)))
-            .into_any_element(),
-    }
+    ImportFlow::browser_icon_view(id, size, color(WHITE))
 }
 
 pub fn render(
@@ -523,6 +469,7 @@ pub fn render(
     {
         window.request_animation_frame();
     }
+    #[cfg(feature = "harness")]
     if let Some((start, frames)) = &mut view.handoff.trace
         && frames.len() < 256
     {
@@ -530,16 +477,16 @@ pub fn render(
     }
     let h = &view.handoff;
     let frame = h.motion.frame(now);
-    let split = frame.split as f32;
-    let lift = frame.lift as f32;
-    let near = frame.near as f32;
+    let (split, lift, near) = (frame.split as f32, frame.lift as f32, frame.near as f32);
     let half = width / 2.;
     let icon_top = (height * 0.24).round();
-    let leaving = h.leaving(cx);
-    let offered = h.offered(cx);
-    let name = h.name(cx);
-    let ready = h.ready(cx);
-    let detail = h.detail(cx);
+    let (leaving, offered, name, ready, detail) = (
+        h.leaving(cx),
+        h.offered(cx),
+        h.name(cx),
+        h.ready(cx),
+        h.detail(cx),
+    );
     let open = phase == Phase::Handoff;
     let breathe = if phase == Phase::Moving && !cx.reduce_motion() {
         (1. - ((now - h.phase_at) * std::f64::consts::PI / 0.9).cos()) / 2.
@@ -622,13 +569,9 @@ pub fn render(
             flow.spaces.clone(),
             flow.source_profiles.clone(),
         );
-        let hint = if detail {
-            chips_hint(picked.0.as_ref())
-        } else {
-            chips_hint(None)
-        };
+        let hint = chips_hint(detail.then_some(picked.0.as_ref()).flatten());
         let title = format!("A farewell\nto {}", short_name(&l.name));
-        let chips: Vec<AnyElement> = if detail {
+        let chips = if detail {
             chips(&picked, &roles, cx)
         } else {
             Vec::new()
@@ -657,14 +600,11 @@ pub fn render(
                         .children(bay_widgets::grain(0.07, 1., window))
                         .child(glow(WHITE, ICON, 0.35, icon_top))
                         .child(
-                            div()
+                            col()
                                 .absolute()
                                 .top(px(icon_top + ICON + 26.))
                                 .left(px(28.))
                                 .right(px(28.))
-                                .flex()
-                                .flex_col()
-                                .items_center()
                                 .child(
                                     div()
                                         .relative()
@@ -708,6 +648,11 @@ pub fn render(
 
     // Bay's half.
     let content = bay_content(view, phase, &name, ready, &sky, cx);
+    let content_key = SharedString::from(format!(
+        "bay-{phase:?}-{}-{}",
+        h.queued.is_some(),
+        h.flow.read(cx).unlocking
+    ));
     let start_fresh = matches!(phase, Phase::Handoff | Phase::Empty);
     root = root.child(
         div()
@@ -734,66 +679,48 @@ pub fn render(
                     .flex()
                     .justify_center()
                     .child(
-                        div().child(
-                            div()
-                                .relative()
-                                .size(px(ICON))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .when(near > 0., |d| {
-                                    d.child(
-                                        div()
-                                            .absolute()
-                                            .top(px(-12.))
-                                            .left(px(-12.))
-                                            .size(px(ICON + 24.))
-                                            .rounded(px(ICON_CORNER + 12.))
-                                            .border(px(1.5))
-                                            .border_dashed()
-                                            .border_color(ink(sky.text_second))
-                                            .opacity(near)
-                                            .scale(0.9 + 0.1 * near),
-                                    )
-                                })
-                                .child(
-                                    img(bay_parts::import::app_icon())
-                                        .size(px(ICON))
-                                        .scale(bay_scale),
-                                ),
-                        ),
+                        div()
+                            .relative()
+                            .size(px(ICON))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(near > 0., |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-12.))
+                                        .left(px(-12.))
+                                        .size(px(ICON + 24.))
+                                        .rounded(px(ICON_CORNER + 12.))
+                                        .border(px(1.5))
+                                        .border_dashed()
+                                        .border_color(ink(sky.text_second))
+                                        .opacity(near)
+                                        .scale(0.9 + 0.1 * near),
+                                )
+                            })
+                            .child(
+                                img(bay_parts::import::app_icon())
+                                    .size(px(ICON))
+                                    .scale(bay_scale),
+                            ),
                     ),
             )
             .child(
-                div()
+                col()
                     .absolute()
                     .top(px(icon_top + ICON + 26.))
                     .left(px(32.))
                     .right(px(32.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(content)
-                    .with_animation(
-                        gpui::ElementId::Name(
-                            format!(
-                                "bay-{phase:?}-{}-{}",
-                                h.queued.is_some(),
-                                h.flow.read(cx).unlocking
-                            )
-                            .into(),
-                        ),
-                        gpui::Animation::new(Duration::from_millis(if open { 420 } else { 680 }))
-                            .with_easing(move |t| {
-                                let p = if open {
-                                    t
-                                } else {
-                                    ((t * 680. - 260.) / 420.).clamp(0., 1.)
-                                };
-                                1. - (1. - p).powi(3)
-                            }),
-                        |d, t| d.opacity(t).mt(px((1. - t) * 8.)),
-                    ),
+                    .child(ImportFlow::reveal_rise(
+                        content_key,
+                        if open { 0 } else { 260 },
+                        420,
+                        8.,
+                        true,
+                        content,
+                    )),
             )
             .when(start_fresh, |d| {
                 d.child(
@@ -802,18 +729,20 @@ pub fn render(
                         .right(px(22.))
                         .bottom(px(22.))
                         .flex()
-                        .child(
-                            Button::new("start-browsing", "Start browsing", &sky)
-                                .kind(ButtonKind::Main)
-                                .size(ButtonSize::Large)
-                                .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
-                        )
-                        .child(
-                            Button::new("start-fresh", "Continue setup", &sky)
-                                .kind(ButtonKind::Plain)
-                                .size(ButtonSize::Large)
-                                .on_click(cx.listener(|this, _, _, cx| this.advance(None, cx))),
-                        ),
+                        .child(large_btn(
+                            "start-browsing",
+                            "Start browsing",
+                            ButtonKind::Main,
+                            &sky,
+                            cx.listener(|this, _, _, cx| this.browse(cx)),
+                        ))
+                        .child(large_btn(
+                            "start-fresh",
+                            "Continue setup",
+                            ButtonKind::Plain,
+                            &sky,
+                            cx.listener(|this, _, _, cx| this.advance(None, cx)),
+                        )),
                 )
             }),
     );
@@ -856,8 +785,16 @@ pub fn render(
         // The way across: dots dipping from one icon to the other, a brighter run travelling toward Bay.
         let (from, to) = (half / 2. + ICON / 2. + 16., half * 1.5 - ICON / 2. - 16.);
         let y = icon_top + ICON / 2.;
+        let march = if cx.reduce_motion() {
+            0.
+        } else {
+            ((now - h.phase_at) / 1.8).fract() as f32
+        };
+        let path_alpha =
+            (1. - split / 0.12).clamp(0., 1.) * (1. - frame.absorb as f32) * (1. - lift * 0.5);
         root = root.children((0..DOTS).map(|i| {
             let t = i as f32 / (DOTS - 1) as f32;
+            let behind = (march - t + 1.).rem_euclid(1.);
             div()
                 .absolute()
                 .left(px(from + (to - from) * t - 1.5))
@@ -865,25 +802,13 @@ pub fn render(
                 .size(px(3.))
                 .rounded_full()
                 .bg(color(WHITE))
-                .opacity({
-                    let march = if cx.reduce_motion() {
-                        0.
-                    } else {
-                        ((now - h.phase_at) / 1.8).fract() as f32
-                    };
-                    let behind = (march - t + 1.).rem_euclid(1.);
-                    let path = (1. - split / 0.12).clamp(0., 1.)
-                        * (1. - frame.absorb as f32)
-                        * (1. - lift * 0.5);
-                    path * (0.3 + 0.6 * (1.0_f32 - behind * 4.).max(0.))
-                })
+                .opacity(path_alpha * (0.3 + 0.6 * (1.0_f32 - behind * 4.).max(0.)))
         }));
     }
 
     // The icon to drag.
     if let Some(l) = leaving.filter(|_| split < 0.3) {
         let left = half / 2. - ICON / 2.;
-        let bounds = h.icon_bounds.clone();
         let icon = div()
             .id("handoff-icon")
             .absolute()
@@ -898,12 +823,17 @@ pub fn render(
                     .id("handoff-source-icon")
                     .child(app_icon(&l.id, ICON))
                     .hover(|d| d.scale(1.04)),
-            )
-            .child(
+            );
+        #[cfg(feature = "harness")]
+        let icon = {
+            let bounds = h.icon_bounds.clone();
+            icon.child(
                 canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
                     .absolute()
                     .inset_0(),
             )
+        };
+        let icon = icon
             .scale((1. + lift * 0.08) * (1. - frame.absorb as f32 * 0.65) * (1. - near * 0.08))
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -955,76 +885,76 @@ fn chips(
     let Some(source) = source else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    if source.is_arc() && source.all_spaces().len() > 1 {
-        for (s, _) in source.all_spaces() {
-            let name = if s.name.is_empty() {
-                "Space".to_owned()
-            } else {
-                s.name.clone()
-            };
-            let title = s
-                .emoji
-                .as_ref()
-                .map_or(name.clone(), |e| format!("{e} {name}"));
-            let dot = s.emoji.is_none().then(|| s.color.clone()).flatten();
-            let on = spaces.contains(&s.id);
-            let id = s.id.clone();
-            out.push(chip(
-                Checkbox::new(format!("chip-{}", s.id), title, on, roles),
-                dot.as_deref(),
-                roles,
-                cx,
-                move |f, cx| f.toggle_space(&id, cx),
-            ));
-        }
+    let is_arc = source.is_arc() && source.all_spaces().len() > 1;
+    let items: Vec<(String, String, Option<String>, bool)> = if is_arc {
+        source
+            .all_spaces()
+            .into_iter()
+            .map(|(s, _)| {
+                let name = if s.name.is_empty() {
+                    "Space".to_owned()
+                } else {
+                    s.name
+                };
+                let title = s
+                    .emoji
+                    .as_ref()
+                    .map_or(name.clone(), |e| format!("{e} {name}"));
+                let dot = s.emoji.is_none().then_some(s.color).flatten();
+                let on = spaces.contains(&s.id);
+                (s.id, title, dot, on)
+            })
+            .collect()
     } else if !source.is_safari() && source.profiles.len() > 1 {
-        for p in &source.profiles {
-            let on = profiles.contains(&p.id);
-            let id = p.id.clone();
-            out.push(chip(
-                Checkbox::new(format!("chip-{}", p.id), p.name.clone(), on, roles),
-                p.color.as_deref(),
-                roles,
-                cx,
-                move |f, cx| f.toggle_profile(&id, cx),
-            ));
-        }
-    }
-    out
-}
-
-/// One of them, with its color before it.
-fn chip(
-    check: Checkbox,
-    dot: Option<&str>,
-    roles: &Roles,
-    cx: &mut Cx,
-    toggle: impl Fn(&mut ImportFlow, &mut Context<ImportFlow>) + 'static,
-) -> AnyElement {
-    div()
-        .max_w(px(150.))
-        .flex()
-        .items_center()
-        .gap(px(space::LABEL))
-        .children(dot.map(|c| color_dot(vec![color(c)], space::SMALL, roles)))
-        .child(check.on_click(cx.listener(move |this, _, _, cx| {
-            this.handoff.flow.update(cx, |f, cx| toggle(f, cx));
-        })))
-        .into_any_element()
+        source
+            .profiles
+            .iter()
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    p.name.clone(),
+                    p.color.clone(),
+                    profiles.contains(&p.id),
+                )
+            })
+            .collect()
+    } else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .map(|(id, title, dot, on)| {
+            let check = Checkbox::new(format!("chip-{id}"), title, on, roles).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.handoff.flow.update(cx, |f, cx| {
+                        if is_arc {
+                            f.toggle_space(&id, cx)
+                        } else {
+                            f.toggle_profile(&id, cx)
+                        }
+                    });
+                }),
+            );
+            div()
+                .max_w(px(150.))
+                .flex()
+                .items_center()
+                .gap(px(space::LABEL))
+                .children(dot.map(|c| color_dot(vec![color(&c)], space::SMALL, roles)))
+                .child(check)
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// The other browsers on this computer, small along the foot (Switcher).
 fn switcher(offered: &[Leaving], selected: &str, roles: &Roles, cx: &mut Cx) -> AnyElement {
     let r = *roles;
-    div()
+    col()
         .absolute()
         .left_0()
         .right_0()
         .bottom(px(22.))
-        .flex()
-        .flex_col()
-        .items_center()
         .gap(px(space::SMALL))
         .child(text(
             TextRole::Support,
@@ -1058,14 +988,26 @@ fn switcher(offered: &[Leaving], selected: &str, roles: &Roles, cx: &mut Cx) -> 
                         b.name.clone(),
                         corner::CONTROL,
                         &r,
-                        cx.listener(move |this, _, _, cx| {
-                            this.handoff.choose(id.clone(), cx);
-                        }),
+                        cx.listener(move |this, _, _, cx| this.handoff.choose(id.clone(), cx)),
                     )
                     .role(gpui::Role::RadioButton)
                     .aria_toggled(on.into())
                 })),
         )
+        .into_any_element()
+}
+
+fn stage(
+    sky: &Roles,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    extra: Option<AnyElement>,
+    buttons: Vec<AnyElement>,
+) -> AnyElement {
+    col()
+        .child(headline(sky, title, subtitle))
+        .children(extra)
+        .when(!buttons.is_empty(), |d| d.child(actions(buttons)))
         .into_any_element()
 }
 
@@ -1079,25 +1021,24 @@ fn bay_content(
 ) -> AnyElement {
     let h = &view.handoff;
     let flow = h.flow.read(cx);
-    let content = div().flex().flex_col().items_center();
+    let cont = |id: &'static str, cx: &mut Cx| {
+        large_btn(
+            id,
+            "Continue",
+            ButtonKind::Main,
+            sky,
+            cx.listener(|t, _, _, cx| primary(t, cx)),
+        )
+    };
     match phase {
-        Phase::Loading => {
-            return Spinner::new(sky.text)
-                .size(space::GROUP)
-                .into_any_element();
-        }
-        Phase::Empty => content
-            .child(headline(
-                sky,
-                "Welcome to Bay.",
-                "Nothing to bring over, so you’re starting fresh.",
-            ))
-            .child(actions(vec![main_button(
-                "empty-continue",
-                "Continue",
-                sky,
-                cx.listener(|this, _, _, cx| primary(this, cx)),
-            )])),
+        Phase::Loading => Spinner::new(sky.text).size(space::GROUP).into_any_element(),
+        Phase::Empty => stage(
+            sky,
+            "Welcome to Bay.",
+            "Nothing to bring over, so you’re starting fresh.",
+            None,
+            vec![cont("empty-continue", cx)],
+        ),
         Phase::Handoff => {
             let cargo = if h.detail(cx) {
                 flow.source.as_ref().map_or_else(
@@ -1114,170 +1055,103 @@ fn bay_content(
             } else {
                 "Choose at least one to bring along.".to_owned()
             };
-            let problem = flow.error.clone().or_else(|| h.notice.clone());
-            let skip = flow.error.is_some();
-            content
-                .child(headline(sky, "Bring it all\nto Bay.", subtitle))
-                .when_some(problem, |d, p| {
-                    d.child(
-                        text(TextRole::Support, sky.problem, p)
-                            .mt(px(space::ROW))
-                            .max_w(px(340.))
-                            .text_center(),
+            let extra = flow.error.clone().or_else(|| h.notice.clone()).map(|p| {
+                text(TextRole::Support, sky.problem, p)
+                    .mt(px(space::ROW))
+                    .max_w(px(340.))
+                    .text_center()
+                    .into_any_element()
+            });
+            let btns = flow
+                .error
+                .is_some()
+                .then(|| {
+                    large_btn(
+                        "skip-passwords",
+                        "Skip Passwords",
+                        ButtonKind::Normal,
+                        sky,
+                        cx.listener(|t, _, _, cx| {
+                            t.handoff.flow.update(cx, |f, cx| f.skip_encrypted(cx))
+                        }),
                     )
                 })
-                .when(skip, |d| {
-                    d.child(actions(vec![
-                        Button::new("skip-passwords", "Skip Passwords", sky)
-                            .size(ButtonSize::Large)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.handoff.flow.update(cx, |f, cx| f.skip_encrypted(cx))
-                            }))
-                            .into_any_element(),
-                    ]))
-                })
+                .into_iter()
+                .collect();
+            stage(sky, "Bring it all\nto Bay.", subtitle, extra, btns)
         }
-        Phase::Moving if h.queued.is_some() => content.child(headline(
+        Phase::Moving if h.queued.is_some() => stage(
             sky,
             "Getting ready…",
             format!("Looking through {name}’s profiles."),
-        )),
-        Phase::Moving => content
-            .child(headline(
-                sky,
-                "Moving in…",
-                format!("Bringing your things over from {name}. You needn’t wait for it."),
-            ))
-            .child(kind_pills(sky, &flow.status))
-            .child(actions(vec![main_button(
+            None,
+            Vec::new(),
+        ),
+        Phase::Moving => stage(
+            sky,
+            "Moving in…",
+            format!("Bringing your things over from {name}. You needn’t wait for it."),
+            Some(ImportFlow::kind_pills(sky, &flow.status)),
+            vec![large_btn(
                 "keep-setting-up",
                 "Keep Setting Up",
+                ButtonKind::Main,
                 sky,
-                cx.listener(|this, _, _, cx| keep_setting_up(this, cx)),
-            )])),
+                cx.listener(|t, _, _, cx| keep_setting_up(t, cx)),
+            )],
+        ),
         Phase::Welcome => {
-            let summary = flow.counts.summary();
             let failed = !flow.failures.is_empty();
-            let title = if !summary.is_empty() || !failed {
+            let title = if !flow.counts.summary().is_empty() || !failed {
                 "Welcome to Bay."
             } else {
                 "That didn’t work"
             };
-            let mut buttons = Vec::new();
+            let subtitle = logic::welcome_subtitle(&flow.counts, &flow.failures);
+            let extra = (!flow.notes.is_empty()).then(|| {
+                text(TextRole::Support, sky.text_faint, flow.notes.join(" "))
+                    .mt(px(space::ITEM))
+                    .max_w(px(420.))
+                    .text_center()
+                    .into_any_element()
+            });
+            let mut btns = Vec::new();
             if failed {
-                buttons.push(
-                    Button::new("try-again", "Try Again", sky)
-                        .size(ButtonSize::Large)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.handoff
-                                .flow
-                                .update(cx, |f, cx| f.set_step(FlowStep::Choose, cx))
-                        }))
-                        .into_any_element(),
-                );
+                btns.push(large_btn(
+                    "try-again",
+                    "Try Again",
+                    ButtonKind::Normal,
+                    sky,
+                    cx.listener(|t, _, _, cx| {
+                        t.handoff
+                            .flow
+                            .update(cx, |f, cx| f.set_step(FlowStep::Choose, cx))
+                    }),
+                ));
             }
-            buttons.push(main_button(
-                "welcome-continue",
-                "Continue",
-                sky,
-                cx.listener(|this, _, _, cx| primary(this, cx)),
-            ));
-            content
-                .child(headline(
-                    sky,
-                    title,
-                    logic::welcome_subtitle(&flow.counts, &flow.failures),
-                ))
-                .when(!flow.notes.is_empty(), |d| {
-                    d.child(
-                        text(TextRole::Support, sky.text_faint, flow.notes.join(" "))
-                            .mt(px(space::ITEM))
-                            .max_w(px(420.))
-                            .text_center(),
-                    )
-                })
-                .child(actions(buttons))
+            btns.push(cont("welcome-continue", cx));
+            stage(sky, title, subtitle, extra, btns)
         }
-        Phase::Window => content
-            .child(headline(
-                sky,
-                "Almost there",
-                format!(
-                    "{name} needs a little more from macOS. Finish up in the import window, then carry on here."
-                ),
-            ))
-            .child(actions(vec![
-                Button::new("window-back", "Back", sky)
-                    .kind(ButtonKind::Plain)
-                    .size(ButtonSize::Large)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.handoff.handed_off = false;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                main_button(
-                    "window-continue",
-                    "Continue",
+        Phase::Window => stage(
+            sky,
+            "Almost there",
+            format!(
+                "{name} needs a little more from macOS. Finish up in the import window, then carry on here."
+            ),
+            None,
+            vec![
+                large_btn(
+                    "window-back",
+                    "Back",
+                    ButtonKind::Plain,
                     sky,
-                    cx.listener(|this, _, _, cx| primary(this, cx)),
+                    cx.listener(|t, _, _, cx| {
+                        t.handoff.handed_off = false;
+                        cx.notify();
+                    }),
                 ),
-            ])),
+                cont("window-continue", cx),
+            ],
+        ),
     }
-    .into_any_element()
-}
-
-/// Each kind's progress as a pill (KindPills).
-fn kind_pills(roles: &Roles, status: &[(String, Status)]) -> AnyElement {
-    let r = *roles;
-    div()
-        .mt(px(space::BLOCK))
-        .max_w(px(440.))
-        .flex()
-        .flex_wrap()
-        .justify_center()
-        .gap(px(space::LABEL))
-        .children(logic::KINDS.iter().filter_map(move |(kind, title, _)| {
-            let status = status.iter().find(|(k, _)| k == kind)?.1;
-            let symbol = match status {
-                Status::Done => "checkmark",
-                Status::Failed => "exclamationmark.triangle.fill",
-                _ => kind_symbol(kind),
-            };
-            let words = if status == Status::Pending {
-                r.text_faint
-            } else {
-                r.text
-            };
-            Some(
-                div()
-                    .h(px(26.))
-                    .rounded_full()
-                    .px(px(space::ITEM))
-                    .flex()
-                    .items_center()
-                    .gap(px(space::LABEL))
-                    .bg(ink(if status == Status::Active {
-                        r.control_pressed
-                    } else {
-                        r.control
-                    }))
-                    .child(if status == Status::Active {
-                        Spinner::new(r.text)
-                            .size(TextRole::Support.size())
-                            .into_any_element()
-                    } else {
-                        Icon::new(symbol)
-                            .size(TextRole::Badge.size())
-                            .weight(600)
-                            .color(ink(if status == Status::Failed {
-                                r.problem
-                            } else {
-                                words
-                            }))
-                            .into_any_element()
-                    })
-                    .child(text(TextRole::Support, words, *title)),
-            )
-        }))
-        .into_any_element()
 }

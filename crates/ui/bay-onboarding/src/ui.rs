@@ -6,10 +6,7 @@ use bay_theme::Rgba;
 use bay_theme::design::{self, MARK_CONTRAST, Roles, TextRole, corner, space};
 use bay_widgets::motion;
 use bay_widgets::ui::{PictureInks, ink, text};
-use gpui::{
-    AnimationExt, AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Styled,
-    Window, div, px,
-};
+use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
 
 /// What setup's motions are kept under (bay_widgets::motion).
 pub const MOTION: &str = "onboarding";
@@ -123,22 +120,8 @@ pub fn step_title(roles: &Roles, title: &str, subtitle: &str) -> AnyElement {
 
 /// Fades in and rises 8 pt over 420 ms (easing out, cubic) after `delay` ms (Reveal).
 fn reveal(step: Step, part: &str, delay: u64, child: impl IntoElement) -> AnyElement {
-    let lead = delay as f32 / (delay + 420) as f32;
-    div()
-        .child(child)
-        .with_animation(
-            ElementId::Name(SharedString::from(format!(
-                "onboarding-reveal-{}-{part}",
-                step.name()
-            ))),
-            gpui::Animation::new(std::time::Duration::from_millis(delay + 420)),
-            move |d, t| {
-                let t = ((t - lead) / (1. - lead)).clamp(0., 1.);
-                let t = 1. - (1. - t).powi(3);
-                d.opacity(t).relative().top(px((1. - t) * 8.))
-            },
-        )
-        .into_any_element()
+    let id = SharedString::from(format!("onboarding-reveal-{}-{part}", step.name()));
+    bay_parts::import::ImportFlow::reveal_rise(id, delay, 420, 8., false, child)
 }
 
 /// What a step shows: its title, what there is to choose, its buttons, and a picture of the choices.

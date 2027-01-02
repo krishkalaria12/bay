@@ -77,6 +77,7 @@ pub fn cancel_sign_in(source: &str) {
 }
 
 /// How many requests are out, for the harness.
+#[cfg(feature = "harness")]
 pub fn running() -> usize {
     SENT.with_borrow(Vec::len)
 }

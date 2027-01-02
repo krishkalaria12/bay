@@ -9,8 +9,8 @@ use bay_runtime::extensions::middle_ellipsis;
 use bay_runtime::settings_nav::{Page, Setting};
 use bay_runtime::settings_panes::sync as model;
 use bay_settings::controls::{
-    centered, empty_row, group, icon_row, next_group, page_row, row_with, section_header,
-    switch_row,
+    SheetActions, action_row, centered, group, icon_box, icon_row, list_group, menu_in_view,
+    next_group, page_row, row_with, section_header, sheet_note, switch_row,
 };
 use bay_settings::kit::{self, Kind};
 use bay_sync_engine::ui::{phone_problem, status_line, word_count};
@@ -30,9 +30,7 @@ mod probe;
 #[cfg(not(feature = "harness"))]
 mod probe {
     use gpui::{AnyElement, IntoElement};
-
     pub(super) fn clear() {}
-
     pub(super) fn track(_id: &'static str, element: impl IntoElement) -> AnyElement {
         element.into_any_element()
     }
@@ -41,16 +39,22 @@ mod sheets;
 
 pub(super) use sheets::sync_sheet;
 
-/// What the row that turns sync on, or says how it's doing, is called.
 const TITLE: &str = "Sync between your devices";
-
 const INTRO: &str = "Keeps your spaces, history, passwords and settings the same on your devices, end-to-end encrypted, through a folder you choose.";
-
-/// The note under it while it's off.
 const NO_SERVER: &str = "No account, no server. Only your recovery phrase opens the folder.";
-
-/// The words of a recovery phrase.
 const WORDS: usize = 24;
+const SYNC_ICON: f32 = 28.;
+const PATH_LENGTH: usize = 52;
+const DEVICE: &str = if cfg!(target_os = "macos") {
+    "Mac"
+} else {
+    "device"
+};
+const DEVICE_TITLE: &str = if cfg!(target_os = "macos") {
+    "Mac"
+} else {
+    "Device"
+};
 
 /// What Sync keeps while Settings is open: its sheet, the last failure, and whether a step is running.
 #[derive(Default)]
@@ -61,35 +65,81 @@ pub struct SyncPane {
     pub folder_refreshed: bool,
 }
 
+#[derive(Default)]
+pub struct KitSheet {
+    pub preview: Option<Arc<Image>>,
+    pub saved: Option<String>,
+    /// The last save didn't go through.
+    pub failed: bool,
+}
+
+pub struct PhraseSheet {
+    pub input: Entity<TextInput>,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct ConnectSheet {
+    pub qr: Option<Arc<Image>>,
+    pub words: Option<Vec<String>>,
+}
+
+pub struct PhoneSheet {
+    pub input: Entity<TextInput>,
+    pub busy: bool,
+    pub error: Option<String>,
+    pub digits: Option<String>,
+    pub done: bool,
+}
+
+#[derive(Default)]
+pub struct DeleteSheet {
+    pub understood: bool,
+    pub busy: bool,
+}
+
 /// A sheet over the pane (SyncSheets.tsx).
 pub enum SyncSheet {
-    Kit {
-        preview: Option<Arc<Image>>,
-        saved: Option<String>,
-        /// The last save didn't go through.
-        failed: bool,
-    },
-    Phrase {
-        input: Entity<TextInput>,
-        busy: bool,
-        error: Option<String>,
-    },
-    Connect {
-        qr: Option<Arc<Image>>,
-        words: Option<Vec<String>>,
-    },
-    AddPhone {
-        input: Entity<TextInput>,
-        busy: bool,
-        error: Option<String>,
-        digits: Option<String>,
-        done: bool,
-    },
+    Kit(KitSheet),
+    Phrase(PhraseSheet),
+    Connect(ConnectSheet),
+    AddPhone(PhoneSheet),
     Stop,
-    Delete {
-        understood: bool,
-        busy: bool,
-    },
+    Delete(DeleteSheet),
+}
+
+impl SyncPane {
+    fn kit_mut(&mut self) -> Option<&mut KitSheet> {
+        match &mut self.sheet {
+            Some(SyncSheet::Kit(s)) => Some(s),
+            _ => None,
+        }
+    }
+    fn phrase_mut(&mut self) -> Option<&mut PhraseSheet> {
+        match &mut self.sheet {
+            Some(SyncSheet::Phrase(s)) => Some(s),
+            _ => None,
+        }
+    }
+    fn connect_mut(&mut self) -> Option<&mut ConnectSheet> {
+        match &mut self.sheet {
+            Some(SyncSheet::Connect(s)) => Some(s),
+            _ => None,
+        }
+    }
+    fn phone_mut(&mut self) -> Option<&mut PhoneSheet> {
+        match &mut self.sheet {
+            Some(SyncSheet::AddPhone(s)) => Some(s),
+            _ => None,
+        }
+    }
+    fn delete_mut(&mut self) -> Option<&mut DeleteSheet> {
+        match &mut self.sheet {
+            Some(SyncSheet::Delete(s)) => Some(s),
+            _ => None,
+        }
+    }
 }
 
 fn now_ms() -> f64 {
@@ -118,7 +168,6 @@ fn answered<T: Send + 'static>(
     .detach();
 }
 
-/// A step is running.
 fn busy(view: &SettingsWindow) -> bool {
     view.slot_ref::<SyncPane>().is_some_and(|pane| pane.busy)
 }
@@ -134,50 +183,43 @@ fn still_offered(view: &SettingsWindow, enabled: bool) -> bool {
 pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWindow>) {
     probe::clear();
     let sheet = match name {
-        "kit" => SyncSheet::Kit {
-            preview: None,
-            saved: None,
-            failed: false,
-        },
-        "phrase" => SyncSheet::Phrase {
-            input: {
-                let input = kit::text_field("Enter your 24-word recovery phrase", "", cx);
-                input.update(cx, |field, cx| field.set_multiline(4, cx));
-                input
-            },
-            busy: false,
-            error: None,
-        },
-        "connect" => SyncSheet::Connect {
-            qr: None,
-            words: None,
-        },
-        "addPhone" => SyncSheet::AddPhone {
+        "kit" => SyncSheet::Kit(KitSheet::default()),
+        "phrase" => {
+            let input = kit::text_field("Enter your 24-word recovery phrase", "", cx);
+            input.update(cx, |field, cx| field.set_multiline(4, cx));
+            SyncSheet::Phrase(PhraseSheet {
+                input,
+                busy: false,
+                error: None,
+            })
+        }
+        "connect" => SyncSheet::Connect(ConnectSheet::default()),
+        "addPhone" => SyncSheet::AddPhone(PhoneSheet {
             input: kit::text_field("ABCD-EFGH", "", cx),
             busy: false,
             error: None,
             digits: None,
             done: false,
-        },
+        }),
         "stop" => SyncSheet::Stop,
-        "delete" => SyncSheet::Delete {
-            understood: false,
-            busy: false,
-        },
+        "delete" => SyncSheet::Delete(DeleteSheet::default()),
         _ => return,
     };
-    let wants_key = matches!(sheet, SyncSheet::Kit { .. } | SyncSheet::Connect { .. });
-    if let SyncSheet::Phrase { input, .. } | SyncSheet::AddPhone { input, .. } = &sheet {
+    let wants_key = matches!(sheet, SyncSheet::Kit(_) | SyncSheet::Connect(_));
+    let input = match &sheet {
+        SyncSheet::Phrase(s) => Some((&s.input, false)),
+        SyncSheet::AddPhone(s) => Some((&s.input, true)),
+        _ => None,
+    };
+    if let Some((input, is_phone)) = input {
         cx.subscribe(
             input,
             |view, changed, _: &bay_widgets::text_input::TextChanged, cx| {
                 match view.slot::<SyncPane>().sheet.as_mut() {
-                    Some(SyncSheet::Phrase { input, error, .. }) if *input == changed => {
-                        *error = None
-                    }
-                    Some(SyncSheet::AddPhone { input, error, .. }) if *input == changed => {
-                        *error = None;
-                        input.update(cx, |field, cx| {
+                    Some(SyncSheet::Phrase(s)) if s.input == changed => s.error = None,
+                    Some(SyncSheet::AddPhone(s)) if s.input == changed => {
+                        s.error = None;
+                        s.input.update(cx, |field, cx| {
                             let code = bay_sync_engine::normalize_code(field.text());
                             if bay_sync_engine::is_code(&code) {
                                 let formatted = bay_sync_engine::format_code(&code);
@@ -194,25 +236,28 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
             },
         )
         .detach();
-    }
-    if let SyncSheet::AddPhone { input, .. } = &sheet {
-        cx.subscribe(input, |view, submitted, _: &bay_widgets::text_input::TextSubmitted, cx| {
-            if matches!(view.slot::<SyncPane>().sheet.as_ref(), Some(SyncSheet::AddPhone { input, .. }) if *input == submitted) {
-                sheets::find_phone(view, cx);
-            }
-        }).detach();
-    }
-    // The phrase and phone code fields take focus as the sheet opens (autoFocus).
-    let field = match &sheet {
-        SyncSheet::Phrase { input, .. } | SyncSheet::AddPhone { input, .. } => {
-            Some(gpui::Focusable::focus_handle(input.read(cx), cx))
+        if is_phone {
+            cx.subscribe(
+                input,
+                |view, submitted, _: &bay_widgets::text_input::TextSubmitted, cx| {
+                    if view
+                        .slot::<SyncPane>()
+                        .phone_mut()
+                        .is_some_and(|s| s.input == submitted)
+                    {
+                        sheets::find_phone(view, cx);
+                    }
+                },
+            )
+            .detach();
         }
-        _ => None,
-    };
-    if let (Some(field), Some(window)) = (field, crate::settings::window(cx)) {
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| field.focus(window, cx));
-        });
+        // The phrase and phone code fields take focus as the sheet opens (autoFocus).
+        let field = gpui::Focusable::focus_handle(input.read(cx), cx);
+        if let Some(window) = crate::settings::window(cx) {
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| field.focus(window, cx));
+            });
+        }
     }
     view.slot::<SyncPane>().sheet = Some(sheet);
     cx.notify();
@@ -232,12 +277,10 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
                 return;
             };
             match view.slot::<SyncPane>().sheet.as_mut() {
-                Some(SyncSheet::Kit { preview, .. }) => {
-                    *preview = crate::sync::kit::preview(&words, &entropy, 168.);
+                Some(SyncSheet::Kit(s)) => {
+                    s.preview = crate::sync::kit::preview(&words, &entropy, 168.)
                 }
-                Some(SyncSheet::Connect { qr, .. }) => {
-                    *qr = crate::sync::kit::qr_image(&entropy, 6);
-                }
+                Some(SyncSheet::Connect(s)) => s.qr = crate::sync::kit::qr_image(&entropy, 6),
                 _ => {}
             }
         });
@@ -254,25 +297,23 @@ pub(super) fn dismiss(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow
 }
 
 fn close(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    if let Some(SyncSheet::Delete { busy, .. }) = view.slot::<SyncPane>().sheet.as_ref() {
-        if !busy {
-            sheets::finish_stop(view, false, cx);
+    match view.slot::<SyncPane>().sheet.as_ref() {
+        Some(SyncSheet::Delete(s)) => {
+            if !s.busy {
+                sheets::finish_stop(view, false, cx);
+            }
+            return;
         }
-        return;
-    }
-    if matches!(
-        view.slot::<SyncPane>().sheet,
-        Some(SyncSheet::AddPhone { .. })
-    ) && let Some(handle) = crate::sync::handle()
-    {
-        handle.forget_phone();
+        Some(SyncSheet::AddPhone(_)) => {
+            if let Some(handle) = crate::sync::handle() {
+                handle.forget_phone();
+            }
+        }
+        _ => {}
     }
     view.slot::<SyncPane>().sheet = None;
     cx.notify();
 }
-
-/// How wide a row's icon stands here, so every title starts on one edge.
-const SYNC_ICON: f32 = 28.;
 
 /// Sync's round icon, filled with the accent when on (SyncIcon).
 fn sync_icon(on: bool, roles: &Roles) -> AnyElement {
@@ -294,12 +335,7 @@ fn sync_icon(on: bool, roles: &Roles) -> AnyElement {
 }
 
 fn symbol(name: &str, roles: &Roles) -> AnyElement {
-    centered()
-        .w(px(SYNC_ICON))
-        .h(px(20.))
-        .flex_none()
-        .child(Icon::new(name).size(15.).color(ink(roles.icon)))
-        .into_any_element()
+    icon_box(SYNC_ICON, 20., name, 15., roles.icon)
 }
 
 /// Spaces & Sync › Sync: turning it on, or its state and the pages it opens. Nothing in a build without it.
@@ -318,13 +354,12 @@ pub(super) fn section(
             handle.refresh_folder_info();
         }
     }
-    let info = &ui.folder_info;
     let mut out = vec![section_header(roles, "Sync", Some(INTRO))];
-    if ui.enabled {
-        out.extend(on(&ui, info, roles, cx));
+    out.extend(if ui.enabled {
+        on(&ui, &ui.folder_info, roles, cx)
     } else {
-        out.extend(off(view, &ui, info, roles, cx));
-    }
+        off(view, &ui, &ui.folder_info, roles, cx)
+    });
     out
 }
 
@@ -341,9 +376,6 @@ fn needs_sync(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
     ]
 }
 
-/// The most of the sync folder's path its row shows, on one line; its tooltip has the rest.
-const PATH_LENGTH: usize = 52;
-
 fn folder_row(info: &FolderInfo, roles: &Roles, control: Option<AnyElement>) -> AnyElement {
     let shown = model::folder_label(&info.path);
     let path = div()
@@ -356,7 +388,7 @@ fn folder_row(info: &FolderInfo, roles: &Roles, control: Option<AnyElement>) -> 
     row_with(roles, Setting::SyncFolder, |row| {
         row.icon(symbol("folder", roles))
             .detail(path)
-            .when_some(control, |row, control| row.control(control))
+            .when_some(control, |r, c| r.control(c))
     })
 }
 
@@ -389,8 +421,9 @@ fn turn_on(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(handle) = crate::sync::handle() else {
         return;
     };
-    view.slot::<SyncPane>().busy = true;
-    view.slot::<SyncPane>().failure = None;
+    let pane = view.slot::<SyncPane>();
+    pane.busy = true;
+    pane.failure = None;
     cx.notify();
     let folder = crate::sync::folder_info().path;
     let period = crate::telemetry::epoch();
@@ -404,7 +437,7 @@ fn turn_on(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
             match result {
                 Ok(()) => {
                     crate::feature_metrics::sync_changed(period, true);
-                    show(view, "kit", cx)
+                    show(view, "kit", cx);
                 }
                 Err(error) => view.slot::<SyncPane>().failure = Some(error),
             }
@@ -412,6 +445,25 @@ fn turn_on(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         });
     })
     .detach();
+}
+
+fn show_button(
+    id: &'static str,
+    title: &str,
+    kind: Kind,
+    enabled: bool,
+    sheet: &'static str,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    kit::action(
+        id,
+        title,
+        kind,
+        enabled,
+        roles,
+        cx.listener(move |v, _, _, cx| show(v, sheet, cx)),
+    )
 }
 
 // MARK: Off
@@ -432,71 +484,67 @@ fn off(
         _ if has_data => "This folder already has synced data. Enter the recovery phrase from one of your other devices.".into(),
         _ => "Off".into(),
     };
-    let phrase = |kind, enabled| {
-        kit::button(
-            "sync-phrase",
-            "Enter Recovery Phrase…",
-            kind,
-            enabled,
-            roles,
-        )
-        .on_click(cx.listener(|view, _, _, cx| show(view, "phrase", cx)))
-    };
     let buttons = if has_data {
-        div()
-            .flex()
-            .gap(px(space::SMALL))
-            .child(
-                kit::button("sync-other", "Other Options", Kind::Normal, true, roles).on_click(
-                    cx.listener(move |_, _, window, cx| {
-                        let items = [
-                            MenuItem::action("new", "Set Up Without Another Device")
-                                .enabled(!no_icloud),
-                            MenuItem::action("phrase", "Enter Recovery Phrase…"),
-                        ];
-                        let this = cx.weak_entity();
-                        crate::platform::menus::show(
-                            window,
-                            items.into(),
-                            cx,
-                            move |answer, cx| {
-                                let Ok(choice) = answer else { return };
-                                let _ = this.update(cx, |view, cx| {
-                                    // The menu waited; act only while Sync is still off with no sheet up.
-                                    if !still_offered(view, false) {
-                                        return;
-                                    }
-                                    match choice.as_deref() {
-                                        Some("new") => turn_on(view, cx),
-                                        Some("phrase") => show(view, "phrase", cx),
-                                        _ => {}
-                                    }
-                                });
-                            },
-                        );
-                    }),
-                ),
-            )
-            .child(phrase(Kind::Main, true))
+        action_row(vec![
+            kit::action(
+                "sync-other",
+                "Other Options",
+                Kind::Normal,
+                true,
+                roles,
+                cx.listener(move |_, _, window, cx| {
+                    let items = vec![
+                        MenuItem::action("new", "Set Up Without Another Device")
+                            .enabled(!no_icloud),
+                        MenuItem::action("phrase", "Enter Recovery Phrase…"),
+                    ];
+                    menu_in_view(window, items, cx, move |view, choice, cx| {
+                        // The menu waited; act only while Sync is still off with no sheet up.
+                        if !still_offered(view, false) {
+                            return;
+                        }
+                        match choice {
+                            "new" => turn_on(view, cx),
+                            "phrase" => show(view, "phrase", cx),
+                            _ => {}
+                        }
+                    });
+                }),
+            ),
+            show_button(
+                "sync-phrase",
+                "Enter Recovery Phrase…",
+                Kind::Main,
+                true,
+                "phrase",
+                roles,
+                cx,
+            ),
+        ])
     } else {
-        div()
-            .flex()
-            .gap(px(space::SMALL))
-            .child(phrase(Kind::Normal, !no_icloud))
-            .child(
-                kit::button(
-                    "sync-turn-on",
-                    if busy(view) {
-                        "Turning On…"
-                    } else {
-                        "Turn On Sync"
-                    },
-                    Kind::Main,
-                    !no_icloud && !busy(view),
-                    roles,
-                )
-                .on_click(cx.listener(|view, _, _, cx| turn_on(view, cx))),
-            )
+        action_row(vec![
+            show_button(
+                "sync-phrase",
+                "Enter Recovery Phrase…",
+                Kind::Normal,
+                !no_icloud,
+                "phrase",
+                roles,
+                cx,
+            ),
+            kit::action(
+                "sync-turn-on",
+                if busy(view) {
+                    "Turning On…"
+                } else {
+                    "Turn On Sync"
+                },
+                Kind::Main,
+                !no_icloud && !busy(view),
+                roles,
+                cx.listener(|view, _, _, cx| turn_on(view, cx)),
+            ),
+        ])
     };
     let mut rows = vec![
         icon_row(
@@ -504,7 +552,7 @@ fn off(
             sync_icon(false, roles),
             TITLE,
             Some(&description),
-            Some(buttons.into_any_element()),
+            Some(buttons),
         ),
         folder_row(
             info,
@@ -522,19 +570,19 @@ fn off(
     if no_icloud {
         rows.push(icon_row(
             roles,
-            centered().w(px(SYNC_ICON)).h(px(20.)).child(Icon::new("exclamationmark.icloud")
-                .size(14.)
-                .color(ink(roles.problem))).into_any_element(),
+            icon_box(SYNC_ICON, 20., "exclamationmark.icloud", 14., roles.problem),
             "iCloud Drive is off on this Mac",
             Some("Turn it on in System Settings, or choose another folder your Macs share, like one in Dropbox."),
-            Some(kit::action("sync-icloud-settings", "Open iCloud Settings", Kind::Normal, true, roles, |_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); })),
+            Some(kit::action("sync-icloud-settings", "Open iCloud Settings", Kind::Normal, true, roles, |_, _, _| {
+                crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ());
+            })),
         ));
     }
-    let failure = view
-        .slot_ref::<SyncPane>()
-        .and_then(|pane| pane.failure.clone());
     let mut out = vec![group(roles, rows)];
-    if let Some(failure) = failure {
+    if let Some(failure) = view
+        .slot_ref::<SyncPane>()
+        .and_then(|pane| pane.failure.clone())
+    {
         out.push(
             kit::note(&failure, roles.problem)
                 .mt(px(space::SMALL))
@@ -554,46 +602,41 @@ fn off(
 // MARK: On
 
 fn advanced(info_exists: bool, window: &Window, cx: &mut Context<SettingsWindow>) {
-    let items = [
+    let reveal_label = if cfg!(target_os = "macos") {
+        "Show Sync Folder in Finder"
+    } else if cfg!(target_os = "windows") {
+        "Show Sync Folder in File Explorer"
+    } else {
+        "Show Sync Folder in Files"
+    };
+    let items = vec![
         MenuItem::action("kit", "Save Recovery Kit…").symbol("arrow.down.doc"),
         MenuItem::action("copy", "Copy Recovery Code").symbol("doc.on.doc"),
         MenuItem::separator(),
         MenuItem::action("now", "Sync Now").symbol("arrow.triangle.2.circlepath"),
-        MenuItem::action(
-            "reveal",
-            if cfg!(target_os = "macos") {
-                "Show Sync Folder in Finder"
-            } else if cfg!(target_os = "windows") {
-                "Show Sync Folder in File Explorer"
-            } else {
-                "Show Sync Folder in Files"
-            },
-        )
-        .symbol("folder")
-        .enabled(info_exists),
+        MenuItem::action("reveal", reveal_label)
+            .symbol("folder")
+            .enabled(info_exists),
         MenuItem::separator(),
         MenuItem::action("stop", "Stop Syncing…").symbol("xmark.circle"),
     ];
-    let this = cx.weak_entity();
-    crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
-        let Ok(choice) = answer else { return };
-        let _ = this.update(cx, |view, cx| match choice.as_deref() {
-            // The menu waited; act only while Sync is still on with no sheet up.
-            _ if !still_offered(view, true) => {}
-            Some("kit") => show(view, "kit", cx),
-            Some("copy") => crate::sync::kit::copy_words(cx),
-            Some("now") => {
+    menu_in_view(window, items, cx, |view, choice, cx| {
+        // The menu waited; act only while Sync is still on with no sheet up.
+        if !still_offered(view, true) {
+            return;
+        }
+        match choice {
+            "kit" => show(view, "kit", cx),
+            "copy" => crate::sync::kit::copy_words(cx),
+            "now" => {
                 if let Some(handle) = crate::sync::handle() {
                     drop(handle.sync_now());
                 }
             }
-            Some("reveal") => {
-                let path = crate::sync::folder_info().path;
-                cx.reveal_path(std::path::Path::new(&path));
-            }
-            Some("stop") => show(view, "stop", cx),
+            "reveal" => cx.reveal_path(std::path::Path::new(&crate::sync::folder_info().path)),
+            "stop" => show(view, "stop", cx),
             _ => {}
-        });
+        }
     });
 }
 
@@ -607,49 +650,59 @@ fn on(
     let line = status_line(ui.status, ui.last_synced_at, ui.pending, ago);
     let exists = info.exists;
     let first = if locked {
-        kit::button(
+        show_button(
             "sync-phrase",
             "Enter Recovery Phrase…",
             Kind::Main,
             true,
+            "phrase",
             roles,
+            cx,
         )
-        .on_click(cx.listener(|view, _, _, cx| show(view, "phrase", cx)))
     } else {
-        kit::button(
+        show_button(
             "sync-connect",
             "Connect Another Device…",
             Kind::Normal,
             true,
+            "connect",
             roles,
+            cx,
         )
-        .on_click(cx.listener(|view, _, _, cx| show(view, "connect", cx)))
     };
-    let buttons = div().flex().gap(px(space::SMALL)).child(first).child(
-        kit::button("sync-advanced", "Advanced…", Kind::Normal, true, roles)
-            .on_click(cx.listener(move |_, _, window, cx| advanced(exists, window, cx))),
-    );
-    let state = group(
-        roles,
-        vec![
-            icon_row(
-                roles,
-                sync_icon(!locked, roles),
-                TITLE,
-                Some(&line),
-                Some(buttons.into_any_element()),
-            ),
-            folder_row(info, roles, None),
-        ],
-    );
-    let pages = next_group(
-        roles,
-        vec![
-            page_row(roles, "syncContents", None, page_value("syncContents"), cx),
-            page_row(roles, "syncDevices", None, page_value("syncDevices"), cx),
-        ],
-    );
-    let mut out = vec![state, pages];
+    let buttons = action_row(vec![
+        first,
+        kit::action(
+            "sync-advanced",
+            "Advanced…",
+            Kind::Normal,
+            true,
+            roles,
+            cx.listener(move |_, _, window, cx| advanced(exists, window, cx)),
+        ),
+    ]);
+    let mut out = vec![
+        group(
+            roles,
+            vec![
+                icon_row(
+                    roles,
+                    sync_icon(!locked, roles),
+                    TITLE,
+                    Some(&line),
+                    Some(buttons),
+                ),
+                folder_row(info, roles, None),
+            ],
+        ),
+        next_group(
+            roles,
+            vec![
+                page_row(roles, "syncContents", None, page_value("syncContents"), cx),
+                page_row(roles, "syncDevices", None, page_value("syncDevices"), cx),
+            ],
+        ),
+    ];
     if let Some(error) = ui
         .error
         .as_ref()
@@ -661,13 +714,13 @@ fn on(
                 .px(px(space::ROW))
                 .flex()
                 .gap(px(space::LABEL))
-                .child(
-                    centered().w(px(14.)).h(px(15.)).flex_none().child(
-                        Icon::new("exclamationmark.circle.fill")
-                            .size(11.)
-                            .color(ink(roles.problem)),
-                    ),
-                )
+                .child(icon_box(
+                    14.,
+                    15.,
+                    "exclamationmark.circle.fill",
+                    11.,
+                    roles.problem,
+                ))
                 .child(kit::note(error, roles.problem).flex_1())
                 .into_any_element(),
         );
@@ -707,16 +760,6 @@ pub(super) fn contents(
     if !ui.enabled {
         return needs_sync(roles, cx);
     }
-    let mut out = Vec::new();
-    out.push(section_header(
-        roles,
-        "Spaces",
-        Some(if cfg!(target_os = "macos") {
-            "The ones that sync on this Mac."
-        } else {
-            "The ones that sync on this device."
-        }),
-    ));
     let b = view.host.store(cx);
     let mut space_rows: Vec<AnyElement> = b
         .space_order
@@ -731,8 +774,20 @@ pub(super) fn contents(
                 .and_then(Option::as_ref)
                 .and_then(|t| t.colors.first());
             let link = ui.profiles.get(id);
-            let synced = link.is_some_and(|l| l.enabled);
-            let space = id.clone();
+            let (synced, space) = (link.is_some_and(|l| l.enabled), id.clone());
+            let switch = Switch::new(
+                SharedString::from(format!("sync-space-{id}")),
+                name.clone(),
+                synced,
+                roles,
+            )
+            .disabled(link.is_none())
+            .on_click(move |_, _, _| {
+                if let Some(handle) = crate::sync::handle() {
+                    handle.set_profile(&space, !synced);
+                }
+            })
+            .into_any_element();
             icon_row(
                 roles,
                 kit::space_badge(
@@ -744,24 +799,11 @@ pub(super) fn contents(
                 ),
                 name,
                 None,
-                Some(
-                    Switch::new(
-                        SharedString::from(format!("sync-space-{id}")),
-                        name.clone(),
-                        synced,
-                        roles,
-                    )
-                    .disabled(link.is_none())
-                    .on_click(move |_, _, _| {
-                        if let Some(handle) = crate::sync::handle() {
-                            handle.set_profile(&space, !synced);
-                        }
-                    })
-                    .into_any_element(),
-                ),
+                Some(switch),
             )
         })
         .collect();
+    let add_label = format!("Add to This {DEVICE_TITLE}");
     for p in &ui.remote_profiles {
         let sync_id = p.sync_id.clone();
         space_rows.push(icon_row(
@@ -771,11 +813,7 @@ pub(super) fn contents(
             Some("On your other devices"),
             Some(kit::action(
                 SharedString::from(format!("sync-add-{}", p.sync_id)),
-                if cfg!(target_os = "macos") {
-                    "Add to This Mac"
-                } else {
-                    "Add to This Device"
-                },
+                &add_label,
                 Kind::Normal,
                 true,
                 roles,
@@ -787,32 +825,35 @@ pub(super) fn contents(
             )),
         ));
     }
-    out.push(group(roles, space_rows));
-    out.push(section_header(roles, "In each space", None));
-    out.push(group(
-        roles,
-        model::DATA_TYPES
-            .iter()
-            .map(|(id, title, description)| {
-                let on = ui.types.get(id);
-                let kind = *id;
-                switch_row(
-                    roles,
-                    SharedString::from(format!("sync-type-{id}")),
-                    *title,
-                    Some(description),
-                    on,
-                    true,
-                    move |_, _, _| {
-                        if let Some(handle) = crate::sync::handle() {
-                            handle.set_type(kind, !on);
-                        }
-                    },
-                )
-            })
-            .collect(),
-    ));
-    out
+    let type_rows = model::DATA_TYPES
+        .iter()
+        .map(|(id, title, description)| {
+            let (on, kind) = (ui.types.get(id), *id);
+            switch_row(
+                roles,
+                SharedString::from(format!("sync-type-{id}")),
+                *title,
+                Some(description),
+                on,
+                true,
+                move |_, _, _| {
+                    if let Some(handle) = crate::sync::handle() {
+                        handle.set_type(kind, !on);
+                    }
+                },
+            )
+        })
+        .collect();
+    vec![
+        section_header(
+            roles,
+            "Spaces",
+            Some(&format!("The ones that sync on this {DEVICE}.")),
+        ),
+        group(roles, space_rows),
+        section_header(roles, "In each space", None),
+        group(roles, type_rows),
+    ]
 }
 
 /// Spaces & Sync › Devices: the ones that sync, and adding a phone.
@@ -821,125 +862,118 @@ pub(super) fn devices(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<An
     if !ui.enabled {
         return needs_sync(roles, cx);
     }
-    let device_rows: Vec<AnyElement> = if ui.devices.is_empty() {
-        vec![empty_row(
-            roles,
-            if cfg!(target_os = "macos") {
-                "Just this Mac so far"
-            } else {
-                "Just this device so far"
-            },
+    let empty_title = format!("Just this {DEVICE} so far");
+    let devices_group = list_group(
+        roles,
+        ui.devices.clone(),
+        (
+            &empty_title,
             Some("Other devices are listed here once they sync."),
-        )]
-    } else {
-        ui.devices
-            .iter()
-            .map(|d| {
-                let title = if d.current {
-                    if cfg!(target_os = "macos") {
-                        format!("{} (This Mac)", d.name)
-                    } else {
-                        format!("{} (This Device)", d.name)
-                    }
-                } else {
-                    d.name.clone()
-                };
-                let description = if d.current {
-                    status_line(ui.status, ui.last_synced_at, 0, ago)
-                } else {
-                    d.last_seen.map_or_else(
-                        || "Hasn’t synced yet".to_owned(),
-                        |at| format!("Last synced {}", ago(at)),
-                    )
-                };
-                icon_row(
-                    roles,
-                    symbol("laptopcomputer", roles),
-                    &title,
-                    Some(&description),
-                    None,
+        ),
+        |d| {
+            let title = if d.current {
+                format!("{} (This {DEVICE_TITLE})", d.name)
+            } else {
+                d.name
+            };
+            let description = if d.current {
+                status_line(ui.status, ui.last_synced_at, 0, ago)
+            } else {
+                d.last_seen.map_or_else(
+                    || "Hasn’t synced yet".to_owned(),
+                    |at| format!("Last synced {}", ago(at)),
                 )
-            })
-            .collect()
-    };
-    let mut out = vec![
-        section_header(roles, "Your devices", None),
-        group(roles, device_rows),
-    ];
-
-    out.push(section_header(
-        roles,
-        "Phones",
-        Some("Phones sync through Bay’s relay, which holds the same encrypted files and can’t read them."),
-    ));
-    let relay_off = ui.status == SyncStatus::Locked;
-    let relay_on = ui.relay;
-    out.push(group(
-        roles,
-        vec![
+            };
             icon_row(
                 roles,
-                symbol("iphone", roles),
-                "Add a phone",
-                Some("With the code your iPhone or Android phone shows."),
-                Some(
-                    kit::button(
+                symbol("laptopcomputer", roles),
+                &title,
+                Some(&description),
+                None,
+            )
+        },
+    );
+    let (relay_off, relay_on) = (ui.status == SyncStatus::Locked, ui.relay);
+    let relay_desc = if relay_on {
+        format!("On: phones see what this {DEVICE} syncs.")
+    } else {
+        "Off: only devices on your sync folder sync.".to_owned()
+    };
+    vec![
+        section_header(roles, "Your devices", None),
+        devices_group,
+        section_header(
+            roles,
+            "Phones",
+            Some(
+                "Phones sync through Bay’s relay, which holds the same encrypted files and can’t read them.",
+            ),
+        ),
+        group(
+            roles,
+            vec![
+                icon_row(
+                    roles,
+                    symbol("iphone", roles),
+                    "Add a phone",
+                    Some("With the code your iPhone or Android phone shows."),
+                    Some(show_button(
                         "sync-add-phone",
                         "Add a Phone…",
                         Kind::Normal,
                         !relay_off,
+                        "addPhone",
                         roles,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| show(view, "addPhone", cx)))
-                    .into_any_element(),
+                        cx,
+                    )),
                 ),
-            ),
-            switch_row(
-                roles,
-                "sync-relay",
-                "Sync through Bay’s relay",
-                Some(if relay_on {
-                    if cfg!(target_os = "macos") {
-                        "On: phones see what this Mac syncs."
-                    } else {
-                        "On: phones see what this device syncs."
-                    }
-                } else {
-                    "Off: only devices on your sync folder sync."
-                }),
-                relay_on,
-                !relay_off,
-                move |_, _, _| {
-                    if let Some(handle) = crate::sync::handle() {
-                        handle.set_relay(!relay_on);
-                    }
-                },
-            ),
-        ],
-    ));
-    out
+                switch_row(
+                    roles,
+                    "sync-relay",
+                    "Sync through Bay’s relay",
+                    Some(&relay_desc),
+                    relay_on,
+                    !relay_off,
+                    move |_, _, _| {
+                        if let Some(handle) = crate::sync::handle() {
+                            handle.set_relay(!relay_on);
+                        }
+                    },
+                ),
+            ],
+        ),
+    ]
 }
 
 // MARK: Sheets
 
 fn body(text: &str, roles: &Roles) -> AnyElement {
-    kit::note(text, roles.text_second)
-        .mt(px(space::LABEL))
-        .into_any_element()
+    sheet_note(roles, text, false, space::LABEL)
 }
 
-fn sheet_button(
-    id: &'static str,
-    title: &str,
-    kind: Kind,
-    enabled: bool,
-    roles: &Roles,
-    cx: &mut Context<SettingsWindow>,
-    pressed: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
-) -> AnyElement {
-    let press = cx.listener(move |view, _, _, cx| pressed(view, cx));
-    probe::track(
-        id,
-        kit::sheet_action(id, title, kind, enabled, roles, press),
-    )
+struct TrackedButtons<'a, 'b, 'c>(SheetActions<'a, 'b, 'c>);
+
+impl<'a, 'b, 'c> TrackedButtons<'a, 'b, 'c> {
+    fn new(roles: &'a Roles, cx: &'b mut Context<'c, SettingsWindow>) -> Self {
+        Self(SheetActions::new(roles, cx))
+    }
+
+    fn btn(
+        &mut self,
+        id: &'static str,
+        title: &str,
+        kind: Kind,
+        enabled: bool,
+        press: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
+    ) -> AnyElement {
+        probe::track(id, self.0.btn(id, title, kind, enabled, press))
+    }
+
+    fn cancel(&mut self, id: &'static str) -> AnyElement {
+        self.btn(id, "Cancel", Kind::Normal, true, close)
+    }
+
+    fn close(&mut self, id: &'static str, title: &str, kind: Kind) -> AnyElement {
+        self.btn(id, title, kind, true, close)
+    }
 }

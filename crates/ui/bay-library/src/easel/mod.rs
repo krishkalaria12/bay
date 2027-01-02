@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::artwork::{BACKGROUNDS, COLORS};
-use bay_runtime::easel::editor::{EaselEditor, EditKey, EditorEvent, Modifiers, Press, Tool};
+#[cfg(feature = "harness")]
+use bay_runtime::easel::editor::EditKey;
+use bay_runtime::easel::editor::{EaselEditor, EditorEvent, Modifiers, Press, Tool};
 use bay_runtime::easel::geometry::{Point, is_live, item_rect};
 use bay_runtime::easel::library::EaselPatch;
 use bay_runtime::library::doc::{Easel, easel_id_of, web_link};
@@ -157,6 +159,7 @@ pub struct EaselPage {
     live: live::Clips,
     handle: AnyWindowHandle,
     /// Where the keyboard was when the page last drew, for the dev harness: "field", "canvas" or "".
+    #[cfg(feature = "harness")]
     focused: &'static str,
 }
 
@@ -241,6 +244,7 @@ impl EaselPage {
             saved: 0,
             live: live::Clips::default(),
             handle: window.window_handle(),
+            #[cfg(feature = "harness")]
             focused: "",
         };
         page.reload(cx);
@@ -1322,13 +1326,16 @@ impl Render for EaselPage {
             field.set_metrics(TextRole::Title.line(), 0., cx);
             field.set_ink(ink(r.text).into(), color(&theme.selection).into(), cx);
         });
-        self.focused = if self.field.read(cx).focus_handle(cx).is_focused(window) {
-            "field"
-        } else if self.focus.is_focused(window) {
-            "canvas"
-        } else {
-            ""
-        };
+        #[cfg(feature = "harness")]
+        {
+            self.focused = if self.field.read(cx).focus_handle(cx).is_focused(window) {
+                "field"
+            } else if self.focus.is_focused(window) {
+                "canvas"
+            } else {
+                ""
+            };
+        }
         let private = self.private(cx);
         let error = crate::library::state(cx).is_some_and(|s| s.error.is_some());
         let shown = self
@@ -1375,6 +1382,7 @@ pub fn new_easel_in(b: &mut bay_state::Browser, window_id: &str, cx: &mut App) {
 /// harness can't answer: `"do"` is "state" (the default), "tool", "menu" (the Easel actions menu's id), "canvasMenu",
 /// "addLink" (`url`), "addImages" (`paths`), "paste" (`text`), "type" (`text` into the open field), "exportPng",
 /// "exportHtml", "sharePng", "drop" (`paths`, `urls`, `text`, at the pointer); `tab` picks the page (else the first open one). Commands run once the harness's update is over.
+#[cfg(feature = "harness")]
 pub fn dev(command: &serde_json::Value, cx: &mut App) -> serde_json::Value {
     let tab = command
         .get("tab")
@@ -1408,6 +1416,7 @@ pub fn dev(command: &serde_json::Value, cx: &mut App) -> serde_json::Value {
     state
 }
 
+#[cfg(feature = "harness")]
 fn run_dev(
     page: &mut EaselPage,
     command: &serde_json::Value,
@@ -1486,6 +1495,7 @@ fn run_dev(
     }
 }
 
+#[cfg(feature = "harness")]
 fn describe(editor: &EaselEditor) -> serde_json::Value {
     serde_json::json!({
         "id": editor.document.id,

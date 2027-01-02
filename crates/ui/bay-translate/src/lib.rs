@@ -53,7 +53,7 @@ struct State {
     woken: HashSet<String>,
     // Bounded cache of localized language display names (immutable for process locale).
     language_names: HashMap<String, String>,
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "harness"))]
     batches: u64,
 }
 
@@ -661,7 +661,7 @@ async fn drain(host: &Host, job: &mut Job, progress: bool, cx: &mut AsyncApp) ->
         }
         if !batch.passages.is_empty() {
             worked = true;
-            #[cfg(debug_assertions)]
+            #[cfg(all(debug_assertions, feature = "harness"))]
             STATE.with_borrow_mut(|s| s.batches += 1);
             let translated = if fake() {
                 batch
@@ -1065,6 +1065,7 @@ async fn run(
     }
 }
 
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, host: &Host, cx: &mut App) {
     let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
     let tab = text("tab");
@@ -1119,6 +1120,7 @@ pub fn dev(command: &Value, host: &Host, cx: &mut App) {
     }
 }
 
+#[cfg(feature = "harness")]
 pub fn describe(tab: &str) -> Value {
     let s = state(tab);
     let value = json!({ "source": s.source, "status": format!("{:?}", s.status), "target": s.target, "token": s.token });

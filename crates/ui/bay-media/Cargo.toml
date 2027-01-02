@@ -23,5 +23,8 @@ bay-widgets.workspace = true
 gpui.workspace = true
 serde_json.workspace = true
 
+[features]
+harness = []
+
 [lints]
 workspace = true

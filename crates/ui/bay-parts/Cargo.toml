@@ -26,5 +26,8 @@ gpui.workspace = true
 image.workspace = true
 serde_json.workspace = true
 
+[features]
+harness = []
+
 [lints]
 workspace = true

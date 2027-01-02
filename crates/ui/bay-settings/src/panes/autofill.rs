@@ -5,7 +5,10 @@ use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};
 use crate::SettingsWindow;
 use crate::artwork::card_badge;
-use crate::controls::{centered, empty_row, field_box, group, loading_row, row, row_with, text_in};
+use crate::controls::{
+    SheetActions, action_row, field_box, group, icon_box, loaded_list_group, row, row_with,
+    sheet_error, sheet_header, text_in,
+};
 use bay_engine_api::calls::{
     AutofillAddresses, AutofillCardNumber, AutofillCards, AutofillRemove, AutofillSaveAddress,
     AutofillSaveCard, PrefsGet, PrefsSet, SavedAddress, SavedCard,
@@ -15,42 +18,48 @@ use bay_runtime::settings_nav::Setting;
 use bay_runtime::settings_panes::SwitchPref;
 use bay_runtime::settings_panes::autofill as model;
 use bay_theme::design::{Roles, TextRole, space};
-use bay_widgets::Icon;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::ui::{Switch, ink};
+use bay_widgets::ui::Switch;
 use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
 use std::rc::Rc;
 
-/// Add Address, or a saved one edited (AddressSheet).
-pub struct AddressSheet {
+/// Shared identity, profile and error state for autofill edit sheets.
+struct SheetMeta {
     identity: Rc<()>,
     profile: String,
-    saved: Option<SavedAddress>,
     error: String,
+}
+
+impl SheetMeta {
+    fn new(profile: &str) -> Self {
+        Self {
+            identity: Rc::new(()),
+            profile: profile.to_owned(),
+            error: String::new(),
+        }
+    }
+}
+
+/// Add Address, or a saved one edited (AddressSheet).
+pub struct AddressSheet {
+    meta: SheetMeta,
+    saved: Option<SavedAddress>,
     fields: Vec<(&'static str, Entity<TextInput>)>,
 }
 
 /// Add Card, or a saved one (CardSheet): its number hidden until shown (None), or the field.
 pub struct CardSheet {
-    identity: Rc<()>,
-    profile: String,
+    meta: SheetMeta,
     saved: Option<SavedCard>,
     number: Option<Entity<TextInput>>,
     name: Entity<TextInput>,
     month: String,
     year: String,
-    error: String,
 }
 
 pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
     use gpui::Focusable;
-    match view.data.sheet.as_ref() {
-        Some(Sheet::Address(sheet)) => sheet
-            .fields
-            .iter()
-            .any(|(_, f)| f.focus_handle(cx).is_focused(window)),
-        _ => false,
-    }
+    matches!(view.data.sheet.as_ref(), Some(Sheet::Address(s)) if s.fields.iter().any(|(_, f)| f.focus_handle(cx).is_focused(window)))
 }
 
 fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
@@ -63,8 +72,9 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
             AutofillAddresses {},
             cx,
             move |this, a, cx| {
-                let addresses = a.ok().map(|a| a.addresses);
-                this.data.addresses.answer(&key, addresses);
+                this.data
+                    .addresses
+                    .answer(&key, a.ok().map(|a| a.addresses));
                 // The preferences follow the list, which starts the profile's request context.
                 if switches && this.data.autofill_on.is_for(&key) {
                     read_switches(this, &key, cx);
@@ -84,7 +94,6 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
     );
 }
 
-/// Chrome's preference behind a switch.
 fn switch_pref(cards: bool) -> &'static str {
     if cards {
         "autofill.credit_card_enabled"
@@ -103,10 +112,10 @@ fn read_switches(this: &SettingsWindow, profile: &str, cx: &mut Context<Settings
             return;
         }
         let addresses = SwitchPref::read(a);
-        let profile = key.clone();
-        ask(this, &profile, pref(true), cx, move |this, c, _| {
-            let cards = SwitchPref::read(c);
-            this.data.autofill_on.answer(&key, [addresses, cards]);
+        ask(this, &key.clone(), pref(true), cx, move |this, c, _| {
+            this.data
+                .autofill_on
+                .answer(&key, [addresses, SwitchPref::read(c)]);
         });
     });
 }
@@ -129,9 +138,7 @@ fn switch(
         )
         .into_any_element();
     };
-    let value = state.on;
-    let pref = switch_pref(cards);
-    let key = profile.to_owned();
+    let (value, pref, key) = (state.on, switch_pref(cards), profile.to_owned());
     let setting = if cards {
         Setting::SaveCreditCards
     } else {
@@ -183,6 +190,25 @@ fn retry(cards: bool, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyEle
     row(roles, title, None, Some(button))
 }
 
+fn add_action(
+    id: &'static str,
+    title: &'static str,
+    profile: &str,
+    roles: &Roles,
+    open: fn(&mut SettingsWindow, &str, &mut gpui::Window, &mut Context<SettingsWindow>),
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let profile = profile.to_owned();
+    kit::action(
+        id,
+        title,
+        Kind::Normal,
+        true,
+        roles,
+        cx.listener(move |t, _, w, cx| open(t, &profile, w, cx)),
+    )
+}
+
 pub(super) fn pane(
     view: &mut SettingsWindow,
     roles: &Roles,
@@ -191,10 +217,14 @@ pub(super) fn pane(
     let space = kit::shown_space(view, "autofill", cx);
     let profile = data::profile_of(view, &space, cx);
     load(view, &profile, cx);
-    let on = view.data.autofill_on.value;
-    let picker = kit::space_picker(view, "autofill", roles, cx);
-    let today = model::this_month();
-    let mut out = vec![
+    let (on, picker, today) = (
+        view.data.autofill_on.value,
+        kit::space_picker(view, "autofill", roles, cx),
+        model::this_month(),
+    );
+    let addresses = view.data.addresses.value.clone();
+    let cards = view.data.cards.value.clone();
+    vec![
         kit::header(
             roles,
             "Saving and filling",
@@ -221,101 +251,84 @@ pub(super) fn pane(
                 ),
             ],
         ),
-    ];
-    let add_address = {
-        let p = profile.clone();
-        kit::action(
-            "add-address",
-            "Add Address…",
-            Kind::Normal,
-            true,
+        kit::header(
             roles,
-            cx.listener(move |this, _, window, cx| open_address(this, &p, None, window, cx)),
-        )
-    };
-    out.push(kit::header(roles, "Addresses", None, Some(add_address)));
-    let addresses = view.data.addresses.value.clone();
-    out.push(group(
-        roles,
-        match addresses {
-            Some(None) => vec![retry(false, roles, cx)],
-            Some(Some(list)) if list.is_empty() => vec![empty_row(
+            "Addresses",
+            None,
+            Some(add_action(
+                "add-address",
+                "Add Address…",
+                &profile,
                 roles,
+                |t, p, w, cx| open_address(t, p, None, w, cx),
+                cx,
+            )),
+        ),
+        loaded_list_group(
+            roles,
+            addresses,
+            (
                 "No saved addresses yet",
                 Some("Bay offers to save the ones you enter in forms."),
-            )],
-            None => vec![loading_row(roles)],
-            Some(Some(list)) => list
-                .into_iter()
-                .map(|a| {
-                    let p = profile.clone();
-                    let icon = centered()
-                        .size(px(22.))
-                        .flex_none()
-                        .child(
-                            Icon::new("person.crop.circle")
-                                .size(15.)
-                                .color(ink(roles.icon)),
-                        )
-                        .into_any_element();
-                    let id = SharedString::from(format!("address-{}", a.id));
-                    row_with(roles, model::address_title(&a), |row| {
-                        let summary = model::address_summary(&a);
-                        row.icon(icon).detail(summary).opens().on_click(
+            ),
+            cx,
+            |cx| retry(false, roles, cx),
+            |a, cx| {
+                let p = profile.clone();
+                let icon = icon_box(22., 22., "person.crop.circle", 15., roles.icon);
+                let id = SharedString::from(format!("address-{}", a.id));
+                row_with(roles, model::address_title(&a), |row| {
+                    row.icon(icon)
+                        .detail(model::address_summary(&a))
+                        .opens()
+                        .on_click(
                             id,
-                            cx.listener(move |this, _, window, cx| {
-                                open_address(this, &p, Some(a.clone()), window, cx)
+                            cx.listener(move |this, _, w, cx| {
+                                open_address(this, &p, Some(a.clone()), w, cx)
                             }),
                         )
-                    })
                 })
-                .collect(),
-        },
-    ));
-    let add_card = {
-        let p = profile.clone();
-        kit::action(
-            "add-card",
-            "Add Card…",
-            Kind::Normal,
-            true,
+            },
+        ),
+        kit::header(
             roles,
-            cx.listener(move |this, _, window, cx| open_card(this, &p, None, window, cx)),
-        )
-    };
-    out.push(kit::header(roles, "Credit cards", None, Some(add_card)));
-    let cards = view.data.cards.value.clone();
-    out.push(group(
-        roles,
-        match cards {
-            Some(None) => vec![retry(true, roles, cx)],
-            Some(Some(list)) if list.is_empty() => vec![empty_row(
+            "Credit cards",
+            None,
+            Some(add_action(
+                "add-card",
+                "Add Card…",
+                &profile,
                 roles,
+                |t, p, w, cx| open_card(t, p, None, w, cx),
+                cx,
+            )),
+        ),
+        loaded_list_group(
+            roles,
+            cards,
+            (
                 "No saved cards yet",
                 Some("Bay offers to save the ones you enter at checkout."),
-            )],
-            None => vec![loading_row(roles)],
-            Some(Some(list)) => list
-                .into_iter()
-                .map(|c| {
-                    let p = profile.clone();
-                    let id = SharedString::from(format!("card-{}", c.id));
-                    row_with(roles, model::card_title(&c), |row| {
-                        row.icon(card_badge(&c.network))
-                            .detail(model::card_summary(&c, today))
-                            .opens()
-                            .on_click(
-                                id,
-                                cx.listener(move |this, _, window, cx| {
-                                    open_card(this, &p, Some(c.clone()), window, cx)
-                                }),
-                            )
-                    })
+            ),
+            cx,
+            |cx| retry(true, roles, cx),
+            |c, cx| {
+                let p = profile.clone();
+                let id = SharedString::from(format!("card-{}", c.id));
+                row_with(roles, model::card_title(&c), |row| {
+                    row.icon(card_badge(&c.network))
+                        .detail(model::card_summary(&c, today))
+                        .opens()
+                        .on_click(
+                            id,
+                            cx.listener(move |this, _, w, cx| {
+                                open_card(this, &p, Some(c.clone()), w, cx)
+                            }),
+                        )
                 })
-                .collect(),
-        },
-    ));
-    out
+            },
+        ),
+    ]
 }
 
 fn open_address(
@@ -325,8 +338,7 @@ fn open_address(
     window: &mut gpui::Window,
     cx: &mut Context<SettingsWindow>,
 ) {
-    let values = model::address_fields(&saved.clone().unwrap_or_default());
-    let fields: Vec<_> = values
+    let fields: Vec<_> = model::address_fields(&saved.clone().unwrap_or_default())
         .iter()
         .map(|(key, value)| (*key, kit::text_field("", value, cx)))
         .collect();
@@ -336,11 +348,9 @@ fn open_address(
         gpui::Focusable::focus_handle(first.read(cx), cx).focus(window, cx);
     }
     this.data.sheet = Some(Sheet::Address(AddressSheet {
-        identity: Rc::new(()),
-        profile: profile.to_owned(),
+        meta: SheetMeta::new(profile),
         saved,
         fields,
-        error: String::new(),
     }));
     cx.notify();
 }
@@ -358,7 +368,7 @@ fn number_field(text: &str, cx: &mut Context<SettingsWindow>) -> Entity<TextInpu
             });
         }
         if let Some(Sheet::Card(sheet)) = this.data.sheet.as_mut() {
-            sheet.error.clear();
+            sheet.meta.error.clear();
         }
     })
     .detach();
@@ -381,56 +391,60 @@ fn open_card(
         saved.as_ref().and_then(|c| c.name.as_deref()).unwrap_or(""),
         cx,
     );
+    let to_str = |v: Option<i64>| v.map(|n| n.to_string()).unwrap_or_default();
     this.data.sheet = Some(Sheet::Card(CardSheet {
-        identity: Rc::new(()),
-        profile: profile.to_owned(),
-        month: saved
-            .as_ref()
-            .and_then(|c| c.exp_month)
-            .map(|m| m.to_string())
-            .unwrap_or_default(),
-        year: saved
-            .as_ref()
-            .and_then(|c| c.exp_year)
-            .map(|y| y.to_string())
-            .unwrap_or_default(),
+        meta: SheetMeta::new(profile),
+        month: to_str(saved.as_ref().and_then(|c| c.exp_month).map(i64::from)),
+        year: to_str(saved.as_ref().and_then(|c| c.exp_year).map(i64::from)),
         saved,
         number,
         name,
-        error: String::new(),
     }));
     cx.notify();
 }
 
-fn changed(this: &mut SettingsWindow, identity: &Rc<()>) {
-    this.data.addresses.reset();
-    this.data.cards.reset();
-    // The switches are read again with the list.
-    this.data.autofill_on.reset();
-    let current = match this.data.sheet.as_ref() {
-        Some(Sheet::Address(sheet)) => Some(&sheet.identity),
-        Some(Sheet::Card(sheet)) => Some(&sheet.identity),
-        _ => None,
-    };
-    if current.is_some_and(|current| Rc::ptr_eq(current, identity)) {
-        this.data.sheet = None;
-    }
-}
-
-fn failed(this: &mut SettingsWindow, identity: &Rc<()>, message: &str) {
-    let error = match this.data.sheet.as_mut() {
-        Some(Sheet::Address(sheet)) if Rc::ptr_eq(&sheet.identity, identity) => &mut sheet.error,
-        Some(Sheet::Card(sheet)) if Rc::ptr_eq(&sheet.identity, identity) => &mut sheet.error,
-        _ => return,
-    };
-    message.clone_into(error);
+fn mutate<C: bay_engine_api::Service + 'static>(
+    this: &SettingsWindow,
+    profile: &str,
+    call: C,
+    identity: Rc<()>,
+    error_message: &'static str,
+    cx: &mut Context<SettingsWindow>,
+) {
+    ask(this, profile, call, cx, move |this, answer, _| {
+        if answer.is_ok() {
+            this.data.addresses.reset();
+            this.data.cards.reset();
+            // The switches are read again with the list.
+            this.data.autofill_on.reset();
+            let same = match this.data.sheet.as_ref() {
+                Some(Sheet::Address(s)) => Rc::ptr_eq(&s.meta.identity, &identity),
+                Some(Sheet::Card(s)) => Rc::ptr_eq(&s.meta.identity, &identity),
+                _ => false,
+            };
+            if same {
+                this.data.sheet = None;
+            }
+        } else {
+            let meta = match this.data.sheet.as_mut() {
+                Some(Sheet::Address(s)) => Some(&mut s.meta),
+                Some(Sheet::Card(s)) => Some(&mut s.meta),
+                _ => None,
+            };
+            if let Some(meta) = meta
+                && Rc::ptr_eq(&meta.identity, &identity)
+            {
+                error_message.clone_into(&mut meta.error);
+            }
+        }
+    });
 }
 
 pub(super) fn save_address(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Address(sheet)) = this.data.sheet.as_ref() else {
         return;
     };
-    let values: Vec<(&str, String)> = sheet
+    let values: Vec<_> = sheet
         .fields
         .iter()
         .map(|(k, f)| (*k, f.read(cx).text().to_owned()))
@@ -440,16 +454,15 @@ pub(super) fn save_address(this: &mut SettingsWindow, cx: &mut Context<SettingsW
     else {
         return;
     };
-    let profile = sheet.profile.clone();
-    let identity = sheet.identity.clone();
-    let save = AutofillSaveAddress { address };
-    ask(this, &profile, save, cx, move |this, saved, _| {
-        if saved.is_ok() {
-            changed(this, &identity)
-        } else {
-            failed(this, &identity, "Couldn’t save this address.")
-        }
-    });
+    let (profile, identity) = (sheet.meta.profile.clone(), sheet.meta.identity.clone());
+    mutate(
+        this,
+        &profile,
+        AutofillSaveAddress { address },
+        identity,
+        "Couldn’t save this address.",
+        cx,
+    );
 }
 
 fn delete_entry(
@@ -458,38 +471,29 @@ fn delete_entry(
     message: &str,
     cx: &mut Context<SettingsWindow>,
 ) {
-    let (profile, id, identity) = match this.data.sheet.as_ref() {
-        Some(Sheet::Address(AddressSheet {
-            profile,
-            saved: Some(a),
-            identity,
-            ..
-        })) => (profile.clone(), a.id.clone(), identity.clone()),
-        Some(Sheet::Card(CardSheet {
-            profile,
-            saved: Some(c),
-            identity,
-            ..
-        })) => (profile.clone(), c.id.clone(), identity.clone()),
+    let (meta, id) = match this.data.sheet.as_ref() {
+        Some(Sheet::Address(s)) => (&s.meta, s.saved.as_ref().map(|a| a.id.clone())),
+        Some(Sheet::Card(s)) => (&s.meta, s.saved.as_ref().map(|c| c.id.clone())),
         _ => return,
     };
+    let Some(id) = id else { return };
+    let (profile, identity) = (meta.profile.clone(), meta.identity.clone());
     let options = ConfirmOptions::new(title, message, "Delete").destructive();
     this.host.confirm_in(options, cx, move |this, cx| {
-        let remove = AutofillRemove { id };
-        ask(this, &profile, remove, cx, move |this, removed, _| {
-            if removed.is_ok() {
-                changed(this, &identity)
-            } else {
-                failed(this, &identity, "Couldn’t delete this entry.")
-            }
-        });
+        mutate(
+            this,
+            &profile,
+            AutofillRemove { id },
+            identity,
+            "Couldn’t delete this entry.",
+            cx,
+        );
     });
 }
 
 fn card_digits(sheet: &CardSheet, cx: &gpui::App) -> Option<usize> {
-    sheet.number.as_ref().map(|number| {
-        number
-            .read(cx)
+    sheet.number.as_ref().map(|n| {
+        n.read(cx)
             .text()
             .chars()
             .filter(char::is_ascii_digit)
@@ -510,17 +514,19 @@ pub(super) fn save_card(this: &mut SettingsWindow, cx: &mut Context<SettingsWind
         &sheet.month,
         &sheet.year,
     );
-    let number = (sheet.number.as_ref()).map(|n| n.read(cx).text().replace(' ', "").into());
-    let profile = sheet.profile.clone();
-    let identity = sheet.identity.clone();
-    let save = AutofillSaveCard { card, number };
-    ask(this, &profile, save, cx, move |this, saved, _| {
-        if saved.is_ok() {
-            changed(this, &identity)
-        } else {
-            failed(this, &identity, "That isn’t a valid card number.")
-        }
-    });
+    let number = sheet
+        .number
+        .as_ref()
+        .map(|n| n.read(cx).text().replace(' ', "").into());
+    let (profile, identity) = (sheet.meta.profile.clone(), sheet.meta.identity.clone());
+    mutate(
+        this,
+        &profile,
+        AutofillSaveCard { card, number },
+        identity,
+        "That isn’t a valid card number.",
+        cx,
+    );
 }
 
 fn sheet_buttons(
@@ -531,30 +537,25 @@ fn sheet_buttons(
     on_save: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let left = if can_delete {
-        vec![kit::sheet_action(
-            "autofill-delete",
-            "Delete",
-            Kind::Destructive,
-            true,
-            roles,
-            cx.listener(move |this, _, _, cx| on_delete(this, cx)),
-        )]
-    } else {
-        Vec::new()
-    };
+    let mut actions = SheetActions::new(roles, cx);
+    let left = can_delete
+        .then(|| {
+            actions.btn(
+                "autofill-delete",
+                "Delete",
+                Kind::Destructive,
+                true,
+                on_delete,
+            )
+        })
+        .into_iter()
+        .collect();
+    let save = actions.btn("autofill-save", "Save", Kind::Main, save_enabled, on_save);
     kit::buttons(
         left,
         vec![
             kit::close_button("autofill-cancel", "Cancel", Kind::Normal, roles, cx),
-            kit::sheet_action(
-                "autofill-save",
-                "Save",
-                Kind::Main,
-                save_enabled,
-                roles,
-                cx.listener(move |this, _, _, cx| on_save(this, cx)),
-            ),
+            save,
         ],
     )
 }
@@ -589,8 +590,8 @@ pub(super) fn address_sheet(
         div()
             .mt(px(space::ROW))
             .child(group(roles, rows))
-            .when(!sheet.error.is_empty(), |d| {
-                d.child(kit::note(&sheet.error, roles.problem))
+            .when(!sheet.meta.error.is_empty(), |d| {
+                d.child(kit::note(&sheet.meta.error, roles.problem))
             })
             .into_any_element(),
         sheet_buttons(
@@ -612,6 +613,35 @@ pub(super) fn address_sheet(
     kit::sheet_frame("address", 460., roles, body, cx)
 }
 
+fn expiry_popup(
+    id: &'static str,
+    name: &'static str,
+    options: Vec<(String, String)>,
+    current: &str,
+    roles: &Roles,
+    set: fn(&mut CardSheet, String),
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let this = cx.entity().downgrade();
+    kit::pop_up_control(
+        id,
+        name,
+        kit::choices(options),
+        current,
+        roles,
+        move |v, cx| {
+            let v = v.to_owned();
+            let _ = this.update(cx, |this, cx| {
+                if let Some(Sheet::Card(s)) = this.data.sheet.as_mut() {
+                    set(s, v);
+                }
+                cx.notify();
+            });
+        },
+    )
+    .into_any_element()
+}
+
 pub(super) fn card_sheet(
     sheet: &CardSheet,
     roles: &Roles,
@@ -620,6 +650,37 @@ pub(super) fn card_sheet(
     let number_control = match (&sheet.number, &sheet.saved) {
         (None, saved) => {
             let last4 = saved.as_ref().map(|c| c.last4.clone()).unwrap_or_default();
+            let reveal = kit::icon_button("card-reveal", "eye", "Show Card Number", false, roles)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let Some(Sheet::Card(CardSheet {
+                        meta,
+                        saved: Some(card),
+                        ..
+                    })) = this.data.sheet.as_ref()
+                    else {
+                        return;
+                    };
+                    let (profile, id, identity) =
+                        (meta.profile.clone(), card.id.clone(), meta.identity.clone());
+                    ask(
+                        this,
+                        &profile,
+                        AutofillCardNumber { id },
+                        cx,
+                        move |this, answer, cx| {
+                            let Some(Sheet::Card(sheet)) = this.data.sheet.as_mut() else {
+                                return;
+                            };
+                            if Rc::ptr_eq(&sheet.meta.identity, &identity)
+                                && let Some(full) =
+                                    answer.ok().and_then(|a| a.number).filter(|n| !n.is_empty())
+                            {
+                                sheet.number =
+                                    Some(number_field(&model::format_card_number(&full), cx));
+                            }
+                        },
+                    );
+                }));
             div()
                 .flex()
                 .items_center()
@@ -628,36 +689,7 @@ pub(super) fn card_sheet(
                     text_in(TextRole::Body, roles.text)
                         .child(SharedString::from(format!("•••• •••• •••• {last4}"))),
                 )
-                .child(
-                    kit::icon_button("card-reveal", "eye", "Show Card Number", false, roles)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let Some(Sheet::Card(CardSheet {
-                                profile,
-                                saved: Some(card),
-                                identity,
-                                ..
-                            })) = this.data.sheet.as_ref()
-                            else {
-                                return;
-                            };
-                            let (profile, id, identity) =
-                                (profile.clone(), card.id.clone(), identity.clone());
-                            let show = AutofillCardNumber { id };
-                            ask(this, &profile, show, cx, move |this, answer, cx| {
-                                let Some(Sheet::Card(sheet)) = this.data.sheet.as_mut() else {
-                                    return;
-                                };
-                                if !Rc::ptr_eq(&sheet.identity, &identity) {
-                                    return;
-                                }
-                                let number = answer.ok().and_then(|answer| answer.number);
-                                if let Some(full) = number.filter(|n| !n.is_empty()) {
-                                    let grouped = model::format_card_number(&full);
-                                    sheet.number = Some(number_field(&grouped, cx));
-                                }
-                            });
-                        })),
-                )
+                .child(reveal)
                 .into_any_element()
         }
         (Some(field), saved) => {
@@ -686,63 +718,39 @@ pub(super) fn card_sheet(
                 .into_any_element()
         }
     };
-    let month = {
-        let this = cx.entity().downgrade();
-        kit::pop_up_control(
-            "card-month",
-            "Expiry month",
-            kit::choices(model::month_options()),
-            &sheet.month,
-            roles,
-            move |m, cx| {
-                let m = m.to_owned();
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(Sheet::Card(s)) = this.data.sheet.as_mut() {
-                        s.month = m;
-                    }
-                    cx.notify();
-                });
-            },
-        )
-        .into_any_element()
-    };
-    let year = {
-        let this = cx.entity().downgrade();
-        let options = model::year_options(
-            model::this_month().0,
-            sheet.saved.as_ref().and_then(|c| c.exp_year),
-        );
-        kit::pop_up_control(
-            "card-year",
-            "Expiry year",
-            kit::choices(options),
-            &sheet.year,
-            roles,
-            move |y, cx| {
-                let y = y.to_owned();
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(Sheet::Card(s)) = this.data.sheet.as_mut() {
-                        s.year = y;
-                    }
-                    cx.notify();
-                });
-            },
-        )
-        .into_any_element()
-    };
+    let month = expiry_popup(
+        "card-month",
+        "Expiry month",
+        model::month_options(),
+        &sheet.month,
+        roles,
+        |s, v| s.month = v,
+        cx,
+    );
+    let year_opts = model::year_options(
+        model::this_month().0,
+        sheet.saved.as_ref().and_then(|c| c.exp_year),
+    );
+    let year = expiry_popup(
+        "card-year",
+        "Expiry year",
+        year_opts,
+        &sheet.year,
+        roles,
+        |s, v| s.year = v,
+        cx,
+    );
     let digits = card_digits(sheet, cx);
-    let title = match &sheet.saved {
-        Some(c) => model::card_title(c),
-        None => "Add card".to_owned(),
-    };
-    let body = vec![
-        div()
-            .flex()
-            .items_center()
-            .gap(px(space::ITEM))
-            .when_some(sheet.saved.as_ref(), |d, c| d.child(card_badge(&c.network)))
-            .child(kit::sheet_title(title))
-            .into_any_element(),
+    let title = sheet
+        .saved
+        .as_ref()
+        .map_or_else(|| "Add card".to_owned(), model::card_title);
+    let mut body = vec![
+        sheet_header(
+            title,
+            sheet.saved.as_ref().map(|c| card_badge(&c.network)),
+            None,
+        ),
         div()
             .mt(px(space::ROW))
             .child(group(
@@ -759,38 +767,27 @@ pub(super) fn card_sheet(
                         roles,
                         "Expiration date",
                         None,
-                        Some(
-                            div()
-                                .flex()
-                                .gap(px(space::SMALL))
-                                .child(month)
-                                .child(year)
-                                .into_any_element(),
-                        ),
+                        Some(action_row(vec![month, year])),
                     ),
                 ],
             ))
             .into_any_element(),
-        div()
-            .when(!sheet.error.is_empty(), |d| {
-                d.child(kit::note(&sheet.error, roles.problem).mt(px(space::ITEM)))
-            })
-            .into_any_element(),
-        sheet_buttons(
-            sheet.saved.is_some(),
-            digits.is_none_or(|d| d >= 12),
-            roles,
-            |this, cx| {
-                delete_entry(
-                    this,
-                    "Delete this card?",
-                    "Its saved number will also be deleted.",
-                    cx,
-                )
-            },
-            save_card,
-            cx,
-        ),
     ];
+    body.extend(sheet_error(roles, Some(&sheet.meta.error), space::ITEM));
+    body.push(sheet_buttons(
+        sheet.saved.is_some(),
+        digits.is_none_or(|d| d >= 12),
+        roles,
+        |this, cx| {
+            delete_entry(
+                this,
+                "Delete this card?",
+                "Its saved number will also be deleted.",
+                cx,
+            )
+        },
+        save_card,
+        cx,
+    ));
     kit::sheet_frame("card", 460., roles, body, cx)
 }

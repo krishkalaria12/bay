@@ -13,7 +13,9 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     img, prelude::FluentBuilder, px,
 };
-use serde_json::{Value, json};
+#[cfg(feature = "harness")]
+use serde_json::Value;
+use serde_json::json;
 
 use super::{OnboardingView, artwork, tracked};
 
@@ -48,6 +50,7 @@ impl Intro {
         }
     }
 
+    #[cfg(feature = "harness")]
     pub fn describe(&self) -> Value {
         json!({"muted":self.muted,"skipping":self.skip.is_some(),"frame":timing::frame(bay_widgets::clock::now() - self.at, self.skip)})
     }

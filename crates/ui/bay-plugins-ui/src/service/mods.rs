@@ -13,6 +13,7 @@ use bay_runtime::plugin_install::{self, Prepared, ReviewDecision};
 use bay_state::Browser;
 use bay_theme::WindowStyle;
 use gpui::App;
+#[cfg(feature = "harness")]
 use serde_json::{Value, json};
 
 use super::{Entry, HALTED, MODEL, Status, add, approvals, data_dir, recovery, reload, root};
@@ -652,6 +653,7 @@ pub(super) fn forget(id: &str) {
 
 // MARK: Harness
 
+#[cfg(feature = "harness")]
 pub(super) fn describe() -> Value {
     let choices = |resolved: &Resolved| -> Value {
         resolved
@@ -699,6 +701,7 @@ pub(super) fn describe() -> Value {
 
 /// `{"app": "plugins", "do": "mod", "step": "choose" | "show" | "apply" | "cancel" | "up" | "down" | "undo" | "reset" |
 /// "halt", …}`.
+#[cfg(feature = "harness")]
 pub(super) fn dev(request: &Value, id: &str, cx: &mut App) {
     let on = request["on"].as_bool().unwrap_or(true);
     match request["step"].as_str().unwrap_or_default() {

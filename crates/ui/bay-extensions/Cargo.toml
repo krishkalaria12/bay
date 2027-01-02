@@ -23,5 +23,8 @@ futures = "0.3"
 gpui.workspace = true
 serde_json.workspace = true
 
+[features]
+harness = []
+
 [lints]
 workspace = true

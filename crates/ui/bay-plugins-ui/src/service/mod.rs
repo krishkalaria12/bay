@@ -1234,6 +1234,7 @@ pub async fn decide_link(link: Value, cx: &mut AsyncApp) -> Option<LinkDecision>
 // MARK: Harness
 
 /// What the service holds, for the harness: `{"app": "plugins"}`.
+#[cfg(feature = "harness")]
 pub fn describe() -> Value {
     let (tab_menu, bar) = (tab_menu_items().len(), bar_commands(true));
     let mods = mods::describe();
@@ -1268,6 +1269,7 @@ pub fn describe() -> Value {
 
 /// The harness's steps: `{"app": "plugins", "do": "reload" | "add" | "enable" | "remove" | "setting" | "secret" |
 /// "command" | "button" | "select" | "closePanel" | "source", …}`; the last writes its answer to the log.
+#[cfg(feature = "harness")]
 pub fn dev(request: &Value, cx: &mut App) {
     let text = |k: &str| {
         request

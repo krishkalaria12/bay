@@ -13,12 +13,16 @@ use gpui::{AnyElement, App, Context, Role, SharedString, div, prelude::*, px};
 
 use super::plugins::{PluginsPane, close_sheet, open_sheet};
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{empty_row, group, loading_row, next_group, row, status_row};
+use crate::settings::controls::{
+    SheetActions, action_row, empty_row, group, loading_row, next_group, row, sheet_error,
+    sheet_header, sheet_note, status_row,
+};
 use crate::settings::kit;
 
 const SHEET: f32 = 460.;
 /// A color a mod names.
 const DOT: f32 = 12.;
+const NO_CODE: &str = "It runs no code, and can’t see your pages or tabs.";
 
 /// A sheet over Settings, called `name` by a screen reader.
 fn sheet(
@@ -124,45 +128,37 @@ fn mod_row(
         )
         .on_click(move |_, _, cx| mods::shift(&id, up, cx))
     };
-    let details = kit::button(
+    let entry = listed.entry.clone();
+    let details = kit::action(
         SharedString::from(format!("mod-details-{id}")),
         "Details…",
         kit::Kind::Normal,
         true,
         roles,
-    )
-    .on_click(cx.listener({
-        let entry = listed.entry.clone();
-        move |this, _, window, cx| {
-            open_sheet(this, &entry, window, cx);
-        }
-    }));
+        cx.listener(move |this, _, window, cx| open_sheet(this, &entry, window, cx)),
+    );
     let said = about(listed);
-    let switch = {
+    let switch = Switch::new(
+        SharedString::from(format!("mod-on-{id}")),
+        manifest.name.clone(),
+        on,
+        roles,
+    )
+    .about(Some(SharedString::from(said.clone())))
+    .on_click({
         let id = id.clone();
-        Switch::new(
-            SharedString::from(format!("mod-on-{id}")),
-            manifest.name.clone(),
-            on,
-            roles,
-        )
-        .about(Some(SharedString::from(said.clone())))
-        .on_click(move |_, _, cx| plugins::set_enabled(&id, !on, cx))
-    };
-    let controls = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(space::SMALL))
-        .child(
-            div()
-                .flex()
-                .child(step(true, first))
-                .child(step(false, last)),
-        )
-        .child(details)
-        .child(switch)
-        .into_any_element();
+        move |_, _, cx| plugins::set_enabled(&id, !on, cx)
+    })
+    .into_any_element();
+    let controls = action_row(vec![
+        div()
+            .flex()
+            .child(step(true, first))
+            .child(step(false, last))
+            .into_any_element(),
+        details,
+        switch,
+    ]);
     row(
         roles,
         format!("{} {}", manifest.name, manifest.version),
@@ -288,9 +284,7 @@ pub fn pane(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> 
 }
 
 fn line(text: &str, roles: &Roles) -> AnyElement {
-    kit::note(text, roles.text_second)
-        .mt(px(space::HAIR))
-        .into_any_element()
+    sheet_note(roles, text, false, space::HAIR)
 }
 
 fn heading(title: &'static str, roles: &Roles) -> AnyElement {
@@ -370,29 +364,9 @@ pub fn details(
     );
     let by = manifest.author.iter().map(|a| format!("By {a}"));
     let described = Some(manifest.description.clone()).filter(|d| !d.is_empty());
-    let mut body = vec![
-        div()
-            .flex()
-            .items_center()
-            .gap(px(space::SMALL))
-            .child(div().flex_1().min_w_0().child(kit::sheet_title(format!(
-                "{} {}",
-                manifest.name, manifest.version
-            ))))
-            .child(switch)
-            .into_any_element(),
-        kit::note(&join(described.into_iter().chain(by)), roles.text_second)
-            .mt(px(space::TIGHT))
-            .into_any_element(),
-    ];
-    let mut shown = Vec::new();
-    if let Some(error) = &entry.error {
-        shown.push(
-            kit::note(error, roles.problem)
-                .mt(px(space::LABEL))
-                .into_any_element(),
-        );
-    }
+    let mut shown: Vec<AnyElement> = sheet_error(roles, entry.error.as_deref(), space::LABEL)
+        .into_iter()
+        .collect();
     let rows = mods::styles(manifest)
         .into_iter()
         .map(|(property, value)| {
@@ -421,32 +395,35 @@ pub fn details(
     if let Some(reason) = hidden_reason(view, manifest, cx).filter(|_| entry.error.is_none()) {
         shown.push(line(reason, roles));
     }
-    shown.push(line(
-        "It runs no code, and can’t see your pages or tabs.",
-        roles,
-    ));
-    body.push(kit::scrolling("mod-details", shown));
-    let (this, id) = (cx.entity().downgrade(), manifest.id.clone());
-    let remove = kit::sheet_action(
+    shown.push(line(NO_CODE, roles));
+    let id = manifest.id.clone();
+    let mut btns = SheetActions::new(roles, cx);
+    let remove = btns.btn(
         "mod-remove",
         "Remove Mod",
         kit::Kind::Destructive,
         true,
-        roles,
-        move |_, _, cx| {
-            let _ = this.update(cx, close_sheet);
+        move |this, cx| {
+            close_sheet(this, cx);
             plugins::delete(&id, cx);
         },
     );
-    let done = kit::sheet_action(
-        "mod-done",
-        "Done",
-        kit::Kind::Main,
-        true,
-        roles,
-        cx.listener(|this, _, _, cx| close_sheet(this, cx)),
-    );
-    body.push(kit::buttons(vec![remove], vec![done]));
+    let done = btns.btn("mod-done", "Done", kit::Kind::Main, true, close_sheet);
+    let body = vec![
+        sheet_header(
+            format!("{} {}", manifest.name, manifest.version),
+            None,
+            Some(switch),
+        ),
+        sheet_note(
+            roles,
+            &join(described.into_iter().chain(by)),
+            false,
+            space::TIGHT,
+        ),
+        kit::scrolling("mod-details", shown),
+        kit::buttons(vec![remove], vec![done]),
+    ];
     sheet(
         "mod-sheet",
         manifest.name.clone(),
@@ -483,31 +460,6 @@ pub fn preview_sheet(
     } else {
         format!("Add “{}”?", manifest.name)
     };
-    let mut body = vec![
-        kit::sheet_title(title.clone()),
-        kit::note(
-            &join(
-                std::iter::once(version)
-                    .chain(by)
-                    .chain([preview.source.clone()]),
-            ),
-            roles.text_second,
-        )
-        .mt(px(space::TIGHT))
-        .into_any_element(),
-        div()
-            .mt(px(space::ROW))
-            .flex()
-            .child(look)
-            .into_any_element(),
-    ];
-    if let Some(reason) = preview.hidden {
-        body.push(
-            kit::note(reason, roles.text_second)
-                .mt(px(space::SMALL))
-                .into_any_element(),
-        );
-    }
     let mut changes = vec![heading("What it changes", roles)];
     for (property, value, winner) in &preview.styles {
         let words = format!("• {}", described(*property, value, cx));
@@ -536,28 +488,50 @@ pub fn preview_sheet(
             )
         }));
     }
-    changes.push(line(
-        "It runs no code, and can’t see your pages or tabs.",
-        roles,
-    ));
+    changes.push(line(NO_CODE, roles));
+    let mut body = vec![
+        kit::sheet_title(title.clone()),
+        sheet_note(
+            roles,
+            &join(
+                std::iter::once(version)
+                    .chain(by)
+                    .chain([preview.source.clone()]),
+            ),
+            false,
+            space::TIGHT,
+        ),
+        div()
+            .mt(px(space::ROW))
+            .flex()
+            .child(look)
+            .into_any_element(),
+    ];
+    if let Some(reason) = preview.hidden {
+        body.push(sheet_note(roles, reason, false, space::SMALL));
+    }
     body.push(kit::scrolling("mod-changes", changes));
-    let cancel = kit::sheet_action(
-        "mod-cancel",
-        "Cancel",
-        kit::Kind::Normal,
-        true,
-        roles,
-        |_, _, cx| mods::cancel(cx),
-    );
-    let apply = kit::sheet_action(
-        "mod-apply",
-        "Apply",
-        kit::Kind::Main,
-        true,
-        roles,
-        |_, _, cx| mods::apply(cx),
-    );
-    body.push(kit::buttons(Vec::new(), vec![cancel, apply]));
+    body.push(kit::buttons(
+        Vec::new(),
+        vec![
+            kit::sheet_action(
+                "mod-cancel",
+                "Cancel",
+                kit::Kind::Normal,
+                true,
+                roles,
+                |_, _, cx| mods::cancel(cx),
+            ),
+            kit::sheet_action(
+                "mod-apply",
+                "Apply",
+                kit::Kind::Main,
+                true,
+                roles,
+                |_, _, cx| mods::apply(cx),
+            ),
+        ],
+    ));
     Some(sheet(
         "mod-preview",
         title,

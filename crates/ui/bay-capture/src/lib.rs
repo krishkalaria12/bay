@@ -7,8 +7,11 @@
 //! app's queue as a `Reply`, and one that comes back after the capture moved on does nothing.
 
 mod host;
+#[cfg_attr(not(feature = "harness"), allow(dead_code))]
 mod layer;
+#[cfg_attr(not(feature = "harness"), allow(dead_code))]
 mod markup;
+#[cfg_attr(not(feature = "harness"), allow(dead_code))]
 mod probe;
 mod quote;
 
@@ -946,6 +949,7 @@ fn apply_markup(tab_id: &str, marks: &str, pixels_per_point: f64, cx: &mut App) 
 }
 
 /// What the dev harness reads: each tab's capture and each window's toast.
+#[cfg(feature = "harness")]
 pub fn describe(cx: &App) -> Value {
     let s = cx.try_global::<CaptureState>();
     let sessions: serde_json::Map<String, Value> = s
@@ -981,6 +985,7 @@ pub fn describe(cx: &App) -> Value {
 /// "quote" | "share" | "screenshot": tab}`, or `{"quoteCard": {text, title, url, colors, dark}}` (rendered only, its file
 /// in the log). Steps that copy run only while `BAY_DEV_CLIPBOARD` keeps copies off the clipboard; a test instance only
 /// notes what it would share.
+#[cfg(feature = "harness")]
 pub fn dev(pages: &dyn CapturePages, dev: &Value, host: Host, cx: &mut App) {
     if let Some(on) = dev["motionTrace"].as_bool() {
         bay_widgets::motion_probe::enable(on);

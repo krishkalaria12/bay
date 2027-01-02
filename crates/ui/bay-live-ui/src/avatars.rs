@@ -145,6 +145,7 @@ pub fn image(uri: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
 }
 
 /// The fixture harness can distinguish an image decoded from one still showing initials.
+#[cfg(feature = "harness")]
 pub fn describe() -> Value {
     CACHE.with_borrow(|cache| {
         json!(

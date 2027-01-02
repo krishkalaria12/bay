@@ -3,6 +3,7 @@
 //! the side panels, and the engine's reports that change them. The decisions are bay-runtime's (extensions); the
 //! toolbar (toolbar.rs), the dialogs over the window (overlays.rs) and the side panel (side_panel.rs) draw them.
 
+#[cfg(feature = "harness")]
 mod dev;
 mod install;
 mod menus;
@@ -62,6 +63,7 @@ pub trait ExtensionsWindow: Sized + 'static {
 
 type Host = Rc<dyn ExtensionsHost>;
 
+#[cfg(feature = "harness")]
 pub use dev::{describe, dev};
 pub use install::{
     SETTINGS_WINDOW, add_from_web_store, cancel_install, confirm_install, load_unpacked,
@@ -207,6 +209,7 @@ thread_local! {
     /// Icons decoded from their data: addresses.
     static IMAGES: RefCell<HashMap<String, Option<Arc<Image>>>> = RefCell::new(HashMap::new());
     /// Whether the clock polled the actions when it last slept, for the checks.
+    #[cfg(feature = "harness")]
     static POLLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -390,6 +393,7 @@ fn next_wait(cx: &App) -> Option<Duration> {
         && model::action_windows(&s.lists, b, popup_ids(s), true)
             .next()
             .is_some();
+    #[cfg(feature = "harness")]
     POLLING.set(panels || actions);
     let at = model::service::next_wake(s.service.next_due(), panels, s.last_panel_poll)
         .into_iter()
