@@ -95,6 +95,59 @@ impl OpOutcome {
     }
 }
 
+fn window_json(b: &Browser, id: &str) -> Value {
+    b.windows
+        .get(id)
+        .map(|w| serialize_window(b, w))
+        .unwrap_or(Value::Null)
+}
+
+fn space_json(b: &Browser, id: &str) -> Value {
+    b.spaces
+        .get(id)
+        .map(|s| serialize_space(b, s))
+        .unwrap_or(Value::Null)
+}
+
+fn tab_json(b: &Browser, facts: &HashMap<String, TabRuntimeFacts>, id: &str) -> Value {
+    b.tabs
+        .get(id)
+        .map(|t| serialize_tab(b, t, facts.get(id)))
+        .unwrap_or(Value::Null)
+}
+
+fn group_json(b: &Browser, id: &str) -> Value {
+    b.groups.get(id).map(serialize_group).unwrap_or(Value::Null)
+}
+
+fn folder_json(b: &Browser, id: &str) -> Value {
+    b.pinned_folders
+        .get(id)
+        .map(|f| serialize_folder(b, f))
+        .unwrap_or(Value::Null)
+}
+
+fn split_json(b: &Browser, id: &str) -> Value {
+    b.splits.get(id).map(serialize_split).unwrap_or(Value::Null)
+}
+
+fn tab_outcome(b: &Browser, facts: &HashMap<String, TabRuntimeFacts>, id: String) -> OpOutcome {
+    let tab = tab_json(b, facts, &id);
+    OpOutcome::ok(json!({ "tab": tab })).with_tabs([id])
+}
+
+fn group_outcome(b: &Browser, id: &str) -> OpOutcome {
+    OpOutcome::ok(json!({ "group": group_json(b, id) })).with_group(b, id)
+}
+
+fn folder_outcome(b: &Browser, id: &str) -> OpOutcome {
+    OpOutcome::ok(json!({ "folder": folder_json(b, id) }))
+}
+
+fn split_outcome(b: &Browser, id: &str) -> OpOutcome {
+    OpOutcome::ok(json!({ "split": split_json(b, id) })).with_split(b, id)
+}
+
 /// Executes any pure `bay_state::Browser` read or write method.
 /// Returns `Ok(None)` when the method must be handled asynchronously by `bay-app` (engine calls,
 /// confirmation dialogs, plugins, media, boosts, easels, live folders, sync, commands).
@@ -104,242 +157,182 @@ pub fn dispatch_store_method(
     params: &Value,
     facts: &HashMap<String, TabRuntimeFacts>,
 ) -> Result<Option<OpOutcome>, ControlError> {
+    // Requires a live renderer/engine callback in bay-app.
+    if matches!(method, "workspace.cleanUp" | "history.clear") {
+        return Ok(None);
+    }
     let mut out = match method {
         // Workspace
-        "workspace.get" => Some(OpOutcome::ok(workspace_snapshot(b, facts, None))),
+        "workspace.get" => OpOutcome::ok(workspace_snapshot(b, facts, None)),
         "workspace.tidy" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             let grouped = b.tidy_tabs(&wid, None);
-            Some(OpOutcome::ok(
-                json!({ "grouped": grouped, "windowId": wid }),
-            ))
+            OpOutcome::ok(json!({ "grouped": grouped, "windowId": wid }))
         }
-        // Requires a live renderer check and a coordinated session flush in bay-app.
-        "workspace.cleanUp" => None,
         "workspace.undoSidebar" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             let undone = b.undo_sidebar_edit(&wid).is_some();
-            Some(OpOutcome::ok(json!({ "undone": undone, "windowId": wid })))
+            OpOutcome::ok(json!({ "undone": undone, "windowId": wid }))
         }
         // Windows
-        "windows.list" => Some(OpOutcome::ok(windows_list(b))),
-        "windows.create" => Some(op_windows_create(b, params)?),
-        "windows.close" => Some(op_windows_close(b, params)?),
-        "windows.focus" => Some(op_windows_focus(b, params)?),
-        "windows.setFrame" => Some(op_windows_set_frame(b, params)?),
-        "windows.setLayout" => Some(op_windows_set_layout(b, params)?),
+        "windows.list" => OpOutcome::ok(windows_list(b)),
+        "windows.create" => op_windows_create(b, params)?,
+        "windows.close" => {
+            let wid = req_public_window(b, params)?;
+            b.close_window(&wid);
+            OpOutcome::ok(json!({ "closed": true, "windowId": wid }))
+        }
+        "windows.focus" => {
+            let wid = req_public_window(b, params)?;
+            b.set_focused_window(&wid);
+            OpOutcome::with_effect(
+                json!({ "focused": true, "windowId": wid }),
+                ControlPostEffect::FocusWindow { window_id: wid },
+            )
+        }
+        "windows.setFrame" => op_windows_set_frame(b, params)?,
+        "windows.setLayout" => op_windows_set_layout(b, params)?,
         "windows.toggleSidebar" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             b.toggle_sidebar(&wid);
-            let win = b
-                .windows
-                .get(&wid)
-                .map(|w| serialize_window(b, w))
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "window": win })))
+            OpOutcome::ok(json!({ "window": window_json(b, &wid) }))
         }
-        "windows.switchSpace" => Some(op_windows_switch_space(b, params)?),
+        "windows.switchSpace" => {
+            let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
+            let sid = req_public_space(b, params)?;
+            OpOutcome::ok(json!({ "window": switch_space(b, &wid, &sid) }))
+        }
         "windows.mergeAll" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             b.merge_all_windows(&wid);
             let remaining = b.windows.values().filter(|w| !w.incognito).count();
-            Some(OpOutcome::ok(json!({
-                "windowId": wid,
-                "remainingWindows": remaining,
-            })))
+            OpOutcome::ok(json!({ "windowId": wid, "remainingWindows": remaining }))
         }
         // Spaces
-        "spaces.list" => Some(OpOutcome::ok(spaces_list(b))),
-        "spaces.create" => Some(op_spaces_create(b, params)?),
-        "spaces.update" => Some(op_spaces_update(b, params)?),
-        "spaces.reorder" => Some(op_spaces_reorder(b, params)?),
-        "spaces.switch" => Some(op_spaces_switch(b, params)?),
+        "spaces.list" => OpOutcome::ok(spaces_list(b)),
+        "spaces.create" => op_spaces_create(b, params)?,
+        "spaces.update" => op_spaces_update(b, params)?,
+        "spaces.reorder" => op_spaces_reorder(b, params)?,
+        "spaces.switch" => {
+            let sid = req_public_space(b, params)?;
+            let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
+            let window = switch_space(b, &wid, &sid);
+            OpOutcome::ok(json!({ "window": window, "space": space_json(b, &sid) }))
+        }
         "spaces.setDefault" => {
-            let sid = resolve_public_space(b, Some(req_str(params, "spaceId")?))?;
+            let sid = req_public_space(b, params)?;
             b.set_default_space(&sid);
-            Some(OpOutcome::ok(
-                json!({ "defaultSpaceId": b.settings.default_space_id() }),
-            ))
+            OpOutcome::ok(json!({ "defaultSpaceId": b.settings.default_space_id() }))
         }
         // Tabs
-        "tabs.list" => {
-            let value = tabs_list(
-                b,
-                str_opt(params, "windowId"),
-                str_opt(params, "spaceId"),
-                params.get("pinned").and_then(Value::as_bool),
-                facts,
-                None,
-            )?;
-            Some(OpOutcome::ok(value))
-        }
-        "tabs.pinned" => Some(OpOutcome::ok(pinned_list(b, str_opt(params, "spaceId"))?)),
-        "tabs.open" => Some(op_tabs_open(b, params, facts)?),
-        "tabs.close" => Some(op_tabs_close(b, params)?),
-        "tabs.activate" => Some(op_tabs_activate(b, params, facts)?),
-        "tabs.navigate" => Some(op_tabs_navigate(b, params, facts)?),
-        "tabs.reload" => {
-            let tab_id = req_public_tab(b, params, "tabId")?;
-            let ignore_cache = params
-                .get("ignoreCache")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let cmd = if ignore_cache {
-                "reloadIgnoringCache"
+        "tabs.list" => OpOutcome::ok(tabs_list(
+            b,
+            str_opt(params, "windowId"),
+            str_opt(params, "spaceId"),
+            bool_opt(params, "pinned"),
+            facts,
+            None,
+        )?),
+        "tabs.pinned" => OpOutcome::ok(pinned_list(b, str_opt(params, "spaceId"))?),
+        "tabs.open" => op_tabs_open(b, params, facts)?,
+        "tabs.close" => {
+            let ids = req_public_tab_or_list(b, params)?;
+            if ids.len() == 1 {
+                b.close_tab(&ids[0]);
             } else {
-                "reload"
+                b.close_tabs(&ids);
+            }
+            OpOutcome::ok(json!({ "closed": ids }))
+        }
+        "tabs.activate" => {
+            let tab_id = req_public_tab(b, params, "tabId")?;
+            let window_id = opt_public_window(b, params)?;
+            b.activate(&tab_id, window_id.as_deref());
+            tab_outcome(b, facts, tab_id)
+        }
+        "tabs.navigate" => {
+            let tab_id = req_public_tab(b, params, "tabId")?;
+            b.navigate(&tab_id, req_str(params, "url")?, true);
+            tab_outcome(b, facts, tab_id)
+        }
+        "tabs.reload" | "tabs.stop" => {
+            let tab_id = req_public_tab(b, params, "tabId")?;
+            let command = match method {
+                "tabs.stop" => "stop",
+                _ if bool_opt(params, "ignoreCache").unwrap_or(false) => "reloadIgnoringCache",
+                _ => "reload",
             };
-            Some(OpOutcome::with_effect(
+            OpOutcome::with_effect(
                 json!({ "ok": true, "tabId": tab_id }),
                 ControlPostEffect::TabCommand {
                     tab_id,
-                    command: cmd.to_owned(),
+                    command: command.to_owned(),
                 },
-            ))
+            )
         }
-        "tabs.back" => {
+        "tabs.back" | "tabs.forward" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
-            Some(OpOutcome::with_effect(
-                json!({ "ok": true, "tabId": tab_id }),
-                ControlPostEffect::GoHistory { tab_id, back: true },
-            ))
-        }
-        "tabs.forward" => {
-            let tab_id = req_public_tab(b, params, "tabId")?;
-            Some(OpOutcome::with_effect(
+            OpOutcome::with_effect(
                 json!({ "ok": true, "tabId": tab_id }),
                 ControlPostEffect::GoHistory {
                     tab_id,
-                    back: false,
+                    back: method == "tabs.back",
                 },
-            ))
-        }
-        "tabs.stop" => {
-            let tab_id = req_public_tab(b, params, "tabId")?;
-            Some(OpOutcome::with_effect(
-                json!({ "ok": true, "tabId": tab_id }),
-                ControlPostEffect::TabCommand {
-                    tab_id,
-                    command: "stop".to_owned(),
-                },
-            ))
+            )
         }
         "tabs.duplicate" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
             let new_id = b
                 .duplicate_tab(&tab_id)
                 .ok_or_else(|| ControlError::failed("Couldn't duplicate tab."))?;
-            let tab = b
-                .tabs
-                .get(&new_id)
-                .map(|t| serialize_tab(b, t, facts.get(&new_id)))
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id, new_id]))
+            let tab = tab_json(b, facts, &new_id);
+            OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id, new_id])
         }
         "tabs.move" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
-            let index = req_usize(params, "index")?;
-            b.move_tab(&tab_id, index);
-            let tab = b
-                .tabs
-                .get(&tab_id)
-                .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
+            b.move_tab(&tab_id, req_usize(params, "index")?);
+            tab_outcome(b, facts, tab_id)
         }
         "tabs.moveToSpace" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
-            let space_id = resolve_public_space(b, Some(req_str(params, "spaceId")?))?;
-            let window_id = match str_opt(params, "windowId") {
-                Some(w) => Some(resolve_public_window(b, Some(w))?),
-                None => None,
-            };
+            let space_id = req_public_space(b, params)?;
+            let window_id = opt_public_window(b, params)?;
             b.move_tab_to_space(&tab_id, &space_id, window_id.as_deref());
-            let tab = b
-                .tabs
-                .get(&tab_id)
-                .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
+            tab_outcome(b, facts, tab_id)
         }
         "tabs.moveToWindow" => {
             let ids = req_public_tab_ids(b, params, "tabIds")?;
-            let target = match str_opt(params, "windowId") {
-                Some(w) => Some(resolve_public_window(b, Some(w))?),
-                None => None,
-            };
+            let target = opt_public_window(b, params)?;
             let dest = b
                 .move_tabs_to_window(&ids, target.as_deref())
                 .ok_or_else(|| ControlError::failed("Couldn't move tabs to window."))?;
-            Some(OpOutcome::ok(json!({ "windowId": dest, "tabIds": ids })).with_tabs(ids))
+            OpOutcome::ok(json!({ "windowId": dest, "tabIds": ids })).with_tabs(ids)
         }
         "tabs.pin" => {
             let ids = req_public_tab_or_list(b, params)?;
             let pinned = req_bool(params, "pinned")?;
             b.pin_tabs(&ids, pinned);
-            Some(OpOutcome::ok(json!({ "tabIds": ids, "pinned": pinned })).with_tabs(ids))
+            OpOutcome::ok(json!({ "tabIds": ids, "pinned": pinned })).with_tabs(ids)
         }
-        "tabs.pinRow" => {
-            let ids = req_public_tab_or_list(b, params)?;
-            let pinned = req_bool(params, "pinned")?;
-            let folder_id = str_opt(params, "folderId").map(str::to_owned);
-            if let Some(ref fid) = folder_id {
-                if !b.pinned_folders.contains_key(fid) {
-                    return Err(ControlError::bad_request(format!(
-                        "No pinned folder '{fid}' exists."
-                    )));
-                }
-                b.place_tabs(
-                    &ids,
-                    TabPlacement {
-                        pinned: false,
-                        row: Some(pinned),
-                        before_id: None,
-                        group_id: None,
-                        folder_id: if pinned { Some(fid.clone()) } else { None },
-                    },
-                );
-            } else {
-                b.pin_rows(&ids, pinned);
-            }
-            Some(
-                OpOutcome::ok(json!({
-                    "tabIds": ids,
-                    "pinned": pinned,
-                    "folderId": folder_id,
-                }))
-                .with_tabs(ids),
-            )
-        }
+        "tabs.pinRow" => op_tabs_pin_row(b, params)?,
         "tabs.returnToPinnedUrl" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
             b.return_to_pinned_url(&tab_id);
-            let tab = b
-                .tabs
-                .get(&tab_id)
-                .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
+            tab_outcome(b, facts, tab_id)
         }
         "tabs.mute" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
-            let muted = req_bool(params, "muted")?;
-            b.set_muted(std::slice::from_ref(&tab_id), muted);
-            let tab = b
-                .tabs
-                .get(&tab_id)
-                .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
+            b.set_muted(std::slice::from_ref(&tab_id), req_bool(params, "muted")?);
+            tab_outcome(b, facts, tab_id)
         }
         "tabs.sleep" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
             // The host checks visibility and unsaved input before discarding the page.
             let tab = serialize_tab(b, &b.tabs[&tab_id], facts.get(&tab_id));
-            Some(OpOutcome::with_effect(
+            OpOutcome::with_effect(
                 json!({ "tab": tab }),
                 ControlPostEffect::SleepTab { tab_id },
-            ))
+            )
         }
         "tabs.wake" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
@@ -347,124 +340,83 @@ pub fn dispatch_store_method(
             b.tabs[&tab_id].unloaded = None;
             let tab = serialize_tab(b, &b.tabs[&tab_id], facts.get(&tab_id));
             // Even an awake tab can have a pending sleep probe on the host.
-            Some(OpOutcome::with_effect(
-                json!({ "tab": tab }),
-                ControlPostEffect::WakeTab { tab_id },
-            ))
+            OpOutcome::with_effect(json!({ "tab": tab }), ControlPostEffect::WakeTab { tab_id })
         }
-        "tabs.update" => Some(op_tabs_update(b, params, facts)?),
+        "tabs.update" => op_tabs_update(b, params, facts)?,
         // Groups, Folders & Local Files
-        "groups.list" => Some(OpOutcome::ok(groups_list(b, str_opt(params, "spaceId"))?)),
-        "groups.create" => Some(op_groups_create(b, params)?),
-        "groups.update" => Some(op_groups_update(b, params)?),
+        "groups.list" => OpOutcome::ok(groups_list(b, str_opt(params, "spaceId"))?),
+        "groups.create" => op_groups_create(b, params)?,
+        "groups.update" => op_groups_update(b, params)?,
         "groups.addTabs" => {
             let gid = req_public_group(b, params, "groupId")?;
             let ids = req_public_tab_ids(b, params, "tabIds")?;
             b.add_tabs_to_group(&gid, &ids);
-            let group = b
-                .groups
-                .get(&gid)
-                .map(serialize_group)
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "group": group })).with_group(b, &gid))
+            group_outcome(b, &gid)
         }
         "groups.removeTabs" => {
             let ids = req_public_tab_ids(b, params, "tabIds")?;
             b.remove_tabs_from_group(&ids);
-            Some(OpOutcome::ok(json!({ "removed": ids })).with_tabs(ids))
+            OpOutcome::ok(json!({ "removed": ids })).with_tabs(ids)
         }
         "groups.ungroup" => {
             let gid = req_public_group(b, params, "groupId")?;
             let out =
                 OpOutcome::ok(json!({ "ungrouped": true, "groupId": gid })).with_group(b, &gid);
             b.ungroup(&gid);
-            Some(out)
+            out
         }
         "groups.close" => {
             let gid = req_public_group(b, params, "groupId")?;
             b.close_group(&gid);
-            Some(OpOutcome::ok(json!({ "closed": true, "groupId": gid })))
+            OpOutcome::ok(json!({ "closed": true, "groupId": gid }))
         }
-        "groups.move" => {
-            let gid = req_public_group(b, params, "groupId")?;
-            let current_pinned = b.groups.get(&gid).is_some_and(|g| g.pinned);
-            let pinned = params
-                .get("pinned")
-                .and_then(Value::as_bool)
-                .unwrap_or(current_pinned);
-            let before_id = if let Some(bid) = str_opt(params, "beforeId") {
-                Some(req_public_tab_id(b, bid)?)
-            } else if let Some(index) = params.get("index").and_then(Value::as_u64) {
-                let space_id = b.groups.get(&gid).map(|g| g.space_id.clone());
-                space_id.and_then(|sid| b.space_tab_ids(&sid).get(index as usize).cloned())
-            } else {
-                None
-            };
-            b.move_group(&gid, GroupPlacement { pinned, before_id });
-            let group = b
-                .groups
-                .get(&gid)
-                .map(serialize_group)
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "group": group })).with_group(b, &gid))
+        "groups.move" => op_groups_move(b, params)?,
+        "folders.list" => OpOutcome::ok(folders_list(b, str_opt(params, "spaceId"))?),
+        "folders.create" => op_folders_create(b, params)?,
+        "folders.update" => {
+            let fid = req_public_folder(b, params, "folderId")?;
+            b.update_pinned_folder(
+                &fid,
+                opt_str_owned(params, "name"),
+                opt_nullable_str(params, "icon")?,
+                bool_opt(params, "collapsed"),
+            );
+            folder_outcome(b, &fid)
         }
-        "folders.list" => Some(OpOutcome::ok(folders_list(b, str_opt(params, "spaceId"))?)),
-        "folders.create" => Some(op_folders_create(b, params)?),
-        "folders.update" => Some(op_folders_update(b, params)?),
-        "folders.move" => Some(op_folders_move(b, params)?),
+        "folders.move" => op_folders_move(b, params)?,
         "folders.delete" => {
             let fid = req_public_folder(b, params, "folderId")?;
             b.delete_pinned_folder(&fid);
-            Some(OpOutcome::ok(json!({ "deleted": true, "folderId": fid })))
+            OpOutcome::ok(json!({ "deleted": true, "folderId": fid }))
         }
-        "localFiles.list" => Some(OpOutcome::ok(local_files_list(
-            b,
-            str_opt(params, "spaceId"),
-        )?)),
-        "localFiles.pin" => Some(op_local_files_pin(b, params)?),
+        "localFiles.list" => OpOutcome::ok(local_files_list(b, str_opt(params, "spaceId"))?),
+        "localFiles.pin" => op_local_files_pin(b, params)?,
         "localFiles.rename" => {
             let id = req_str(params, "id")?;
             let name = req_str(params, "name")?;
-            if !b.local_files.contains_key(id) {
-                return Err(ControlError::bad_request(format!(
-                    "No local file pin '{id}' exists."
-                )));
-            }
+            check_local_file(b, id)?;
             b.rename_local_file(id, name);
-            Some(OpOutcome::ok(json!({ "ok": true, "id": id })))
+            OpOutcome::ok(json!({ "ok": true, "id": id }))
         }
         "localFiles.remove" => {
             let id = req_str(params, "id")?;
-            if !b.local_files.contains_key(id) {
-                return Err(ControlError::bad_request(format!(
-                    "No local file pin '{id}' exists."
-                )));
-            }
+            check_local_file(b, id)?;
             b.remove_local_file(id);
-            Some(OpOutcome::ok(json!({ "removed": true, "id": id })))
+            OpOutcome::ok(json!({ "removed": true, "id": id }))
         }
         // Splits & Peeks
-        "splits.list" => Some(OpOutcome::ok(splits_list(b, str_opt(params, "spaceId"))?)),
-        "splits.create" => Some(op_splits_create(b, params)?),
-        "splits.openPane" => Some(op_splits_open_pane(b, params)?),
-        "splits.resize" => Some(op_splits_resize(b, params)?),
+        "splits.list" => OpOutcome::ok(splits_list(b, str_opt(params, "spaceId"))?),
+        "splits.create" => op_splits_create(b, params)?,
+        "splits.openPane" => op_splits_open_pane(b, params)?,
+        "splits.resize" => op_splits_resize(b, params)?,
         "splits.flip" => {
             let sid = req_public_split(b, params, "splitId")?;
-            if params
-                .get("toggleOrientation")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
+            if bool_opt(params, "toggleOrientation").unwrap_or(false) {
                 b.toggle_split_orientation(&sid);
             } else {
                 b.flip_split(&sid);
             }
-            let split = b
-                .splits
-                .get(&sid)
-                .map(serialize_split)
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "split": split })).with_split(b, &sid))
+            split_outcome(b, &sid)
         }
         "splits.separate" => {
             let mut out = OpOutcome::ok(json!({ "separated": true }));
@@ -480,140 +432,112 @@ pub fn dispatch_store_method(
                     }
                 }
             }
-            Some(out)
+            out
         }
-        "peeks.list" => Some(OpOutcome::ok(peeks_list(b))),
+        "peeks.list" => OpOutcome::ok(peeks_list(b)),
         "peeks.open" => {
             let from_id = req_public_tab(b, params, "fromTabId")?;
-            let url = req_str(params, "url")?;
             let tab_id = b
-                .open_peek(&from_id, url, None, None)
+                .open_peek(&from_id, req_str(params, "url")?, None, None)
                 .ok_or_else(|| ControlError::failed("Couldn't open Peek overlay."))?;
-            Some(
-                OpOutcome::ok(json!({
-                    "tabId": tab_id,
-                    "fromTabId": from_id,
-                }))
-                .with_tabs([from_id, tab_id]),
-            )
+            OpOutcome::ok(json!({ "tabId": tab_id, "fromTabId": from_id }))
+                .with_tabs([from_id, tab_id])
         }
         "peeks.close" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             b.close_peek(&wid);
-            Some(OpOutcome::ok(json!({ "closed": true, "windowId": wid })))
+            OpOutcome::ok(json!({ "closed": true, "windowId": wid }))
         }
         "peeks.keep" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             let tab_id = b.keep_peek(&wid);
-            Some(OpOutcome::ok(json!({ "tabId": tab_id, "windowId": wid })).with_tabs(tab_id))
+            OpOutcome::ok(json!({ "tabId": tab_id, "windowId": wid })).with_tabs(tab_id)
         }
         "peeks.split" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             b.split_peek(&wid);
-            Some(OpOutcome::ok(json!({ "split": true, "windowId": wid })))
+            OpOutcome::ok(json!({ "split": true, "windowId": wid }))
         }
         // Bookmarks
-        "bookmarks.list" => Some(OpOutcome::ok(bookmarks_list(
+        "bookmarks.list" => OpOutcome::ok(bookmarks_list(
             b,
             str_opt(params, "spaceId"),
             str_opt(params, "query"),
-            params
-                .get("limit")
-                .and_then(Value::as_u64)
-                .map(|n| n as usize),
-        )?)),
+            usize_opt(params, "limit"),
+        )?),
         "bookmarks.add" => {
             let sid = resolve_public_space(b, str_opt(params, "spaceId"))?;
-            let url = req_str(params, "url")?;
-            let title = req_str(params, "title")?;
-            let parent_id = str_opt(params, "parentId");
-            let index = params
-                .get("index")
-                .and_then(Value::as_u64)
-                .map(|n| n as usize);
-            let id = b.add_bookmark(&sid, url, title, None, parent_id, index);
-            Some(OpOutcome::ok(json!({ "id": id, "spaceId": sid })))
+            let id = b.add_bookmark(
+                &sid,
+                req_str(params, "url")?,
+                req_str(params, "title")?,
+                None,
+                str_opt(params, "parentId"),
+                usize_opt(params, "index"),
+            );
+            OpOutcome::ok(json!({ "id": id, "spaceId": sid }))
         }
         "bookmarks.addFolder" => {
             let sid = resolve_public_space(b, str_opt(params, "spaceId"))?;
-            let title = req_str(params, "title")?;
-            let parent_id = str_opt(params, "parentId");
-            let index = params
-                .get("index")
-                .and_then(Value::as_u64)
-                .map(|n| n as usize);
-            let id = b.add_bookmark_folder(&sid, title, parent_id, index);
-            Some(OpOutcome::ok(json!({ "id": id, "spaceId": sid })))
+            let id = b.add_bookmark_folder(
+                &sid,
+                req_str(params, "title")?,
+                str_opt(params, "parentId"),
+                usize_opt(params, "index"),
+            );
+            OpOutcome::ok(json!({ "id": id, "spaceId": sid }))
         }
         "bookmarks.update" => {
-            let id = req_str(params, "id")?;
-            if !b.bookmarks.nodes.contains_key(id) {
-                return Err(ControlError::bad_request(format!(
-                    "No bookmark '{id}' exists."
-                )));
-            }
-            let title = str_opt(params, "title").map(str::to_owned);
-            let url = str_opt(params, "url").map(str::to_owned);
-            b.update_bookmark(id, title, url, None);
-            Some(OpOutcome::ok(json!({ "ok": true, "id": id })))
+            let id = req_bookmark(b, params)?;
+            b.update_bookmark(
+                id,
+                opt_str_owned(params, "title"),
+                opt_str_owned(params, "url"),
+                None,
+            );
+            OpOutcome::ok(json!({ "ok": true, "id": id }))
         }
         "bookmarks.move" => {
             let id = req_str(params, "id")?;
-            let parent_id = req_str(params, "parentId")?;
-            let index = params
-                .get("index")
-                .and_then(Value::as_u64)
-                .map(|n| n as usize);
-            if !b.move_bookmark(id, parent_id, index) {
+            if !b.move_bookmark(id, req_str(params, "parentId")?, usize_opt(params, "index")) {
                 return Err(ControlError::bad_request(
                     "Cannot move this bookmark into that folder.",
                 ));
             }
-            Some(OpOutcome::ok(json!({ "ok": true, "id": id })))
+            OpOutcome::ok(json!({ "ok": true, "id": id }))
         }
         "bookmarks.remove" => {
-            let id = req_str(params, "id")?;
-            if !b.bookmarks.nodes.contains_key(id) {
-                return Err(ControlError::bad_request(format!(
-                    "No bookmark '{id}' exists."
-                )));
-            }
+            let id = req_bookmark(b, params)?;
             b.remove_bookmark(id);
-            Some(OpOutcome::ok(json!({ "removed": true, "id": id })))
+            OpOutcome::ok(json!({ "removed": true, "id": id }))
         }
         // History mutations (read is async live nn_history_query in bay-app)
         "history.remove" => {
             let sid = resolve_public_space(b, str_opt(params, "spaceId"))?;
             let urls = req_string_array(params, "urls")?;
-            let count = urls.len();
             b.remove_history(&sid, &urls);
-            Some(OpOutcome::ok(json!({ "removed": count, "spaceId": sid })))
+            OpOutcome::ok(json!({ "removed": urls.len(), "spaceId": sid }))
         }
-        // Only the desktop engine callback can confirm a history clear.
-        "history.clear" => None,
         // Downloads (read & clear are store-based; pause/resume/cancel/reveal handled in bay-app)
-        "downloads.list" => {
-            let state = str_opt(params, "state");
-            let limit = params
-                .get("limit")
-                .and_then(Value::as_u64)
-                .map(|n| n as usize);
-            Some(OpOutcome::ok(downloads_list(b, state, limit)))
-        }
+        "downloads.list" => OpOutcome::ok(downloads_list(
+            b,
+            str_opt(params, "state"),
+            usize_opt(params, "limit"),
+        )),
         "downloads.clear" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             b.clear_downloads(&wid, |_| true);
-            Some(OpOutcome::ok(json!({ "cleared": true })))
+            OpOutcome::ok(json!({ "cleared": true }))
         }
         // Closed
-        "closed.list" => Some(OpOutcome::ok(closed_list(b, str_opt(params, "kind"))?)),
-        "closed.restore" => Some(op_closed_restore(b, params)?),
+        "closed.list" => OpOutcome::ok(closed_list(b, str_opt(params, "kind"))?),
+        "closed.restore" => op_closed_restore(b, params)?,
         // Settings & Search
-        "settings.get" => Some(OpOutcome::ok(settings_get(b, str_opt(params, "key"))?)),
-        "settings.schema" => Some(OpOutcome::ok(settings_schema())),
-        "settings.set" => Some(op_settings_set(b, params)?),
-        "settings.reset" => Some(op_settings_reset(b, params)?),
-        "search.list" => Some(OpOutcome::ok(search_list(b))),
+        "settings.get" => OpOutcome::ok(settings_get(b, str_opt(params, "key"))?),
+        "settings.schema" => OpOutcome::ok(settings_schema()),
+        "settings.set" => op_settings_set(b, params)?,
+        "settings.reset" => op_settings_reset(b, params)?,
+        "search.list" => OpOutcome::ok(search_list(b)),
         "search.setDefault" => {
             let id = req_str(params, "id")?;
             if !b.settings.search_engines().iter().any(|e| e.id == id) {
@@ -622,31 +546,19 @@ pub fn dispatch_store_method(
                 )));
             }
             b.set_search_engine(id);
-            Some(OpOutcome::ok(
-                json!({ "defaultId": b.settings.search_engine().id }),
-            ))
+            OpOutcome::ok(json!({ "defaultId": b.settings.search_engine().id }))
         }
         "search.add" => {
-            let input = EngineInput {
-                name: req_str(params, "name")?.to_owned(),
-                keyword: req_str(params, "keyword")?.to_owned(),
-                url: req_str(params, "url")?.to_owned(),
-            };
             let id = b
-                .add_custom_engine(&input)
+                .add_custom_engine(&req_engine_input(params)?)
                 .map_err(ControlError::bad_request)?;
-            Some(OpOutcome::ok(json!({ "id": id })))
+            OpOutcome::ok(json!({ "id": id }))
         }
         "search.update" => {
             let id = req_str(params, "id")?;
-            let input = EngineInput {
-                name: req_str(params, "name")?.to_owned(),
-                keyword: req_str(params, "keyword")?.to_owned(),
-                url: req_str(params, "url")?.to_owned(),
-            };
-            b.update_custom_engine(id, &input)
+            b.update_custom_engine(id, &req_engine_input(params)?)
                 .map_err(ControlError::bad_request)?;
-            Some(OpOutcome::ok(json!({ "ok": true, "id": id })))
+            OpOutcome::ok(json!({ "ok": true, "id": id }))
         }
         "search.remove" => {
             let id = req_str(params, "id")?;
@@ -659,112 +571,66 @@ pub fn dispatch_store_method(
                 return Err(ControlError::bad_request("No such custom search engine."));
             }
             b.remove_custom_engine(id);
-            Some(OpOutcome::ok(json!({ "removed": true, "id": id })))
+            OpOutcome::ok(json!({ "removed": true, "id": id }))
         }
         // Adaptive Dark Mode
-        "adaptiveDark.status" => Some(OpOutcome::ok(adaptive_dark_status(b))),
+        "adaptiveDark.status" => OpOutcome::ok(adaptive_dark_status(b)),
         "adaptiveDark.setGlobal" => {
             let enabled = req_bool(params, "enabled")?;
             b.update_settings([("adaptiveDarkMode".to_owned(), json!(enabled))]);
-            Some(OpOutcome::ok(json!({ "enabled": enabled })))
+            OpOutcome::ok(json!({ "enabled": enabled }))
         }
         "adaptiveDark.toggleSite" => {
             let url = req_str(params, "url")?;
             let enabled = b.toggle_adaptive_dark_site(url).map_err(|_| {
                 ControlError::bad_request("Invalid site URL for Adaptive Dark Mode.")
             })?;
-            Some(OpOutcome::ok(json!({ "enabled": enabled, "url": url })))
+            OpOutcome::ok(json!({ "enabled": enabled, "url": url }))
         }
-        _ => None,
+        _ => return Ok(None),
     };
-    if let Some(outcome) = &mut out {
-        outcome
-            .controlled_tabs
-            .retain(|id| b.tabs.get(id).is_some_and(|tab| is_public_tab(b, tab)));
-    }
-    Ok(out)
+    out.controlled_tabs
+        .retain(|id| b.tabs.get(id).is_some_and(|tab| is_public_tab(b, tab)));
+    Ok(Some(out))
 }
 
 fn op_windows_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
-    if params.get("incognito").and_then(Value::as_bool) == Some(true) {
+    if bool_opt(params, "incognito") == Some(true) {
         return Err(ControlError::refused(
             "Private windows cannot be opened or controlled over the control socket.",
         ));
     }
-    let space_id = match str_opt(params, "spaceId") {
-        Some(s) => Some(resolve_public_space(b, Some(s))?),
-        None => None,
-    };
-    let small = params
-        .get("small")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let background = params
-        .get("background")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let url = str_opt(params, "url").map(str::to_owned);
-    let frame = parse_frame_opt(params.get("frame"))?;
-    let size = parse_size_opt(params.get("size"))?;
-    let tab_ids = match params.get("tabIds") {
-        Some(_) => req_public_tab_ids(b, params, "tabIds")?,
-        None => Vec::new(),
-    };
+    let space_id = opt_public_space(b, params, "spaceId")?;
+    let tab_ids = opt_public_tab_ids(b, params)?;
     let id = b.create_window(CreateWindow {
         space_id,
         incognito: false,
         private_context: None,
-        url,
+        url: opt_str_owned(params, "url"),
         adopt_id: None,
-        frame,
-        size,
+        frame: parse_frame_opt(params.get("frame"))?,
+        size: parse_size_opt(params.get("size"))?,
         maximized: None,
-        small,
-        background,
+        small: bool_opt(params, "small").unwrap_or(false),
+        background: bool_opt(params, "background").unwrap_or(false),
         tab_ids: tab_ids.clone(),
     });
     let active_tab = b.active_tab_id(&id, None);
-    let window = b
-        .windows
-        .get(&id)
-        .map(|w| serialize_window(b, w))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({
-        "id": id,
-        "window": window,
-        "activeTabId": active_tab,
-    }))
-    .with_tabs(active_tab.into_iter().chain(tab_ids)))
-}
-
-fn op_windows_close(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
-    let wid = resolve_public_window(b, Some(req_str(params, "windowId")?))?;
-    b.close_window(&wid);
-    Ok(OpOutcome::ok(json!({ "closed": true, "windowId": wid })))
-}
-
-fn op_windows_focus(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
-    let wid = resolve_public_window(b, Some(req_str(params, "windowId")?))?;
-    b.set_focused_window(&wid);
-    Ok(OpOutcome::with_effect(
-        json!({ "focused": true, "windowId": wid }),
-        ControlPostEffect::FocusWindow { window_id: wid },
-    ))
+    let window = window_json(b, &id);
+    Ok(
+        OpOutcome::ok(json!({ "id": id, "window": window, "activeTabId": active_tab }))
+            .with_tabs(active_tab.into_iter().chain(tab_ids)),
+    )
 }
 
 fn op_windows_set_frame(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
     let frame = parse_frame_opt(params.get("frame"))?
-        .ok_or_else(|| ControlError::bad_request("frame must be [x, y, width, height]."))?;
-    let frame = frame.map(|n| n.0);
+        .ok_or_else(|| ControlError::bad_request("frame must be [x, y, width, height]."))?
+        .map(|n| n.0);
     b.set_window_frame(&wid, frame);
-    let window = b
-        .windows
-        .get(&wid)
-        .map(|w| serialize_window(b, w))
-        .unwrap_or(Value::Null);
     Ok(OpOutcome::with_effect(
-        json!({ "window": window }),
+        json!({ "window": window_json(b, &wid) }),
         ControlPostEffect::SetWindowFrame {
             window_id: wid,
             frame,
@@ -784,18 +650,12 @@ fn op_windows_set_layout(b: &mut Browser, params: &Value) -> Result<OpOutcome, C
             w.tab_layout = Some(layout.to_owned());
         }
     }
-    if let Some(open) = params.get("sidebarOpen").and_then(Value::as_bool)
-        && let Some(w) = b.windows.get(&wid)
-        && w.sidebar_open != open
+    if let Some(open) = bool_opt(params, "sidebarOpen")
+        && b.windows.get(&wid).is_some_and(|w| w.sidebar_open != open)
     {
         b.toggle_sidebar(&wid);
     }
-    let window = b
-        .windows
-        .get(&wid)
-        .map(|w| serialize_window(b, w))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "window": window })))
+    Ok(OpOutcome::ok(json!({ "window": window_json(b, &wid) })))
 }
 
 /// Shows the space in the window, giving back the window that shows it now.
@@ -806,76 +666,63 @@ fn switch_space(b: &mut Browser, wid: &str, sid: &str) -> Value {
         b.switch_space(wid, sid);
     }
     let wid = b.window_showing(wid, sid);
-    b.windows
-        .get(&wid)
-        .map(|w| serialize_window(b, w))
-        .unwrap_or(Value::Null)
-}
-
-fn op_windows_switch_space(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
-    let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-    let sid = resolve_public_space(b, Some(req_str(params, "spaceId")?))?;
-    let window = switch_space(b, &wid, &sid);
-    Ok(OpOutcome::ok(json!({ "window": window })))
+    window_json(b, &wid)
 }
 
 fn op_spaces_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let name = req_str(params, "name")?;
-    let color = str_opt(params, "color");
-    let icon = str_opt(params, "icon");
-    let share_with = match str_opt(params, "shareWith") {
-        Some(other) => Some(resolve_public_space(b, Some(other))?),
-        None => None,
-    };
+    let share_with = opt_public_space(b, params, "shareWith")?;
     let theme = parse_space_theme_param(params.get("theme"))?;
-    let id = b.create_space(name, color, theme, icon, share_with.as_deref());
-    let space = b
-        .spaces
-        .get(&id)
-        .map(|s| serialize_space(b, s))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "id": id, "space": space })))
+    let id = b.create_space(
+        name,
+        str_opt(params, "color"),
+        theme,
+        str_opt(params, "icon"),
+        share_with.as_deref(),
+    );
+    Ok(OpOutcome::ok(
+        json!({ "id": id, "space": space_json(b, &id) }),
+    ))
 }
 
 fn op_spaces_update(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
-    let sid = resolve_public_space(b, Some(req_str(params, "spaceId")?))?;
-    let patch = SpacePatch {
-        name: str_opt(params, "name").map(str::to_owned),
-        color: str_opt(params, "color").map(str::to_owned),
-        icon: str_opt(params, "icon").map(str::to_owned),
-        theme: parse_space_theme_param(params.get("theme"))?,
-        follow_site: params.get("followSite").and_then(Value::as_bool),
-        clean_up_after_hours: match (params.get("cleanUpPolicy"), params.get("cleanUpAfterHours")) {
-            (None, None) => None,
-            (Some(_), Some(_)) => {
-                return Err(ControlError::bad_request(
-                    "Specify only one cleanup policy.",
-                ));
-            }
-            (Some(policy), None) => Some(
-                serde_json::from_value(policy.clone())
-                    .map_err(|_| ControlError::bad_request("Invalid cleanUpPolicy."))?,
-            ),
-            (None, Some(Value::Null)) => Some(bay_state::store::CleanupPolicy::Never),
-            (None, Some(v)) => Some(
-                v.as_f64()
-                    .and_then(|h| bay_state::store::CleanupPolicy::after_hours(h).ok())
-                    .ok_or_else(|| {
-                        ControlError::bad_request(
-                            "cleanUpAfterHours must be a positive number or null.",
-                        )
-                    })?,
-            ),
-        },
-        folded: params.get("folded").and_then(Value::as_bool),
+    let sid = req_public_space(b, params)?;
+    let clean_up_after_hours = match (params.get("cleanUpPolicy"), params.get("cleanUpAfterHours"))
+    {
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err(ControlError::bad_request(
+                "Specify only one cleanup policy.",
+            ));
+        }
+        (Some(policy), None) => Some(
+            serde_json::from_value(policy.clone())
+                .map_err(|_| ControlError::bad_request("Invalid cleanUpPolicy."))?,
+        ),
+        (None, Some(Value::Null)) => Some(bay_state::store::CleanupPolicy::Never),
+        (None, Some(v)) => Some(
+            v.as_f64()
+                .and_then(|h| bay_state::store::CleanupPolicy::after_hours(h).ok())
+                .ok_or_else(|| {
+                    ControlError::bad_request(
+                        "cleanUpAfterHours must be a positive number or null.",
+                    )
+                })?,
+        ),
     };
-    b.update_space(&sid, patch);
-    let space = b
-        .spaces
-        .get(&sid)
-        .map(|s| serialize_space(b, s))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "space": space })))
+    b.update_space(
+        &sid,
+        SpacePatch {
+            name: opt_str_owned(params, "name"),
+            color: opt_str_owned(params, "color"),
+            icon: opt_str_owned(params, "icon"),
+            theme: parse_space_theme_param(params.get("theme"))?,
+            follow_site: bool_opt(params, "followSite"),
+            clean_up_after_hours,
+            folded: bool_opt(params, "folded"),
+        },
+    );
+    Ok(OpOutcome::ok(json!({ "space": space_json(b, &sid) })))
 }
 
 fn op_spaces_reorder(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -895,103 +742,63 @@ fn op_spaces_reorder(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
     Ok(OpOutcome::ok(json!({ "spaceOrder": b.space_order })))
 }
 
-fn op_spaces_switch(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
-    let sid = resolve_public_space(b, Some(req_str(params, "spaceId")?))?;
-    let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-    let window = switch_space(b, &wid, &sid);
-    let space = b
-        .spaces
-        .get(&sid)
-        .map(|s| serialize_space(b, s))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "window": window, "space": space })))
-}
-
 fn op_tabs_open(
     b: &mut Browser,
     params: &Value,
     facts: &HashMap<String, TabRuntimeFacts>,
 ) -> Result<OpOutcome, ControlError> {
     let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-    let space_id = match str_opt(params, "spaceId") {
-        Some(s) => Some(resolve_public_space(b, Some(s))?),
-        None => None,
-    };
-    let opener_id = match str_opt(params, "openerId") {
-        Some(id) => Some(req_public_tab_id(b, id)?),
-        None => None,
-    };
-    let options = NewTab {
-        url: str_opt(params, "url").map(str::to_owned),
-        background: params
-            .get("background")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        adopt_id: None,
-        opener_id,
-        space_id,
-        pinned: params.get("pinned").and_then(Value::as_bool),
-        snapshot: None,
-        index: params
-            .get("index")
-            .and_then(Value::as_u64)
-            .map(|n| n as usize),
-        wake_adopt_id: None,
-    };
+    let space_id = opt_public_space(b, params, "spaceId")?;
+    let opener_id = opt_public_tab(b, params, "openerId")?;
     let id = b
-        .new_tab(&wid, options)
+        .new_tab(
+            &wid,
+            NewTab {
+                url: opt_str_owned(params, "url"),
+                background: bool_opt(params, "background").unwrap_or(false),
+                adopt_id: None,
+                opener_id,
+                space_id,
+                pinned: bool_opt(params, "pinned"),
+                snapshot: None,
+                index: usize_opt(params, "index"),
+                wake_adopt_id: None,
+            },
+        )
         .ok_or_else(|| ControlError::failed("Couldn't open tab."))?;
-    let tab = b
-        .tabs
-        .get(&id)
-        .map(|t| serialize_tab(b, t, facts.get(&id)))
-        .unwrap_or(Value::Null);
+    let tab = tab_json(b, facts, &id);
     Ok(OpOutcome::ok(json!({ "id": id, "tab": tab })).with_tabs([id]))
 }
 
-fn op_tabs_close(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
+fn op_tabs_pin_row(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let ids = req_public_tab_or_list(b, params)?;
-    if ids.len() == 1 {
-        b.close_tab(&ids[0]);
+    let pinned = req_bool(params, "pinned")?;
+    let folder_id = opt_str_owned(params, "folderId");
+    if let Some(ref fid) = folder_id {
+        if !b.pinned_folders.contains_key(fid) {
+            return Err(ControlError::bad_request(format!(
+                "No pinned folder '{fid}' exists."
+            )));
+        }
+        b.place_tabs(
+            &ids,
+            TabPlacement {
+                pinned: false,
+                row: Some(pinned),
+                before_id: None,
+                group_id: None,
+                folder_id: pinned.then(|| fid.clone()),
+            },
+        );
     } else {
-        b.close_tabs(&ids);
+        b.pin_rows(&ids, pinned);
     }
-    Ok(OpOutcome::ok(json!({ "closed": ids })))
-}
-
-fn op_tabs_activate(
-    b: &mut Browser,
-    params: &Value,
-    facts: &HashMap<String, TabRuntimeFacts>,
-) -> Result<OpOutcome, ControlError> {
-    let tab_id = req_public_tab(b, params, "tabId")?;
-    let window_id = match str_opt(params, "windowId") {
-        Some(w) => Some(resolve_public_window(b, Some(w))?),
-        None => None,
-    };
-    b.activate(&tab_id, window_id.as_deref());
-    let tab = b
-        .tabs
-        .get(&tab_id)
-        .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
-}
-
-fn op_tabs_navigate(
-    b: &mut Browser,
-    params: &Value,
-    facts: &HashMap<String, TabRuntimeFacts>,
-) -> Result<OpOutcome, ControlError> {
-    let tab_id = req_public_tab(b, params, "tabId")?;
-    let url = req_str(params, "url")?;
-    b.navigate(&tab_id, url, true);
-    let tab = b
-        .tabs
-        .get(&tab_id)
-        .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
+    Ok(OpOutcome::ok(json!({
+        "tabIds": ids,
+        "pinned": pinned,
+        "folderId": folder_id,
+    }))
+    .with_tabs(ids))
 }
 
 fn op_tabs_update(
@@ -1000,32 +807,28 @@ fn op_tabs_update(
     facts: &HashMap<String, TabRuntimeFacts>,
 ) -> Result<OpOutcome, ControlError> {
     let tab_id = req_public_tab(b, params, "tabId")?;
-    let zoom = match params.get("zoom") {
-        None => None,
-        Some(v) => {
-            let z = v
-                .as_f64()
-                .filter(|z| z.is_finite() && *z >= 0.25 && *z <= 5.0)
+    let zoom = params
+        .get("zoom")
+        .map(|v| {
+            v.as_f64()
+                .filter(|z| z.is_finite() && (0.25..=5.0).contains(z))
                 .ok_or_else(|| {
                     ControlError::bad_request("zoom must be a number between 0.25 and 5.0.")
-                })?;
-            Some(z)
-        }
-    };
-    let patch = TabPatch {
-        custom_title: opt_nullable_str(params, "customTitle")?,
-        custom_icon: opt_nullable_str(params, "customIcon")?,
-        pinned_url: opt_nullable_str(params, "pinnedUrl")?,
-        zoom,
-        ..TabPatch::default()
-    };
-    b.update_tab(&tab_id, patch, None);
-    let tab = b
-        .tabs
-        .get(&tab_id)
-        .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-        .unwrap_or(Value::Null);
-    let value = json!({ "tab": tab });
+                })
+        })
+        .transpose()?;
+    b.update_tab(
+        &tab_id,
+        TabPatch {
+            custom_title: opt_nullable_str(params, "customTitle")?,
+            custom_icon: opt_nullable_str(params, "customIcon")?,
+            pinned_url: opt_nullable_str(params, "pinnedUrl")?,
+            zoom,
+            ..TabPatch::default()
+        },
+        None,
+    );
+    let value = json!({ "tab": tab_json(b, facts, &tab_id) });
     Ok(match zoom {
         Some(zoom) => OpOutcome::with_effect(value, ControlPostEffect::SetTabZoom { tab_id, zoom }),
         None => OpOutcome::ok(value).with_tabs([tab_id]),
@@ -1034,14 +837,15 @@ fn op_tabs_update(
 
 fn op_groups_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let tab_ids = req_public_tab_ids(b, params, "tabIds")?;
-    let name = str_opt(params, "name");
-    let icon = str_opt(params, "icon").map(str::to_owned);
-    let color = str_opt(params, "color").map(str::to_owned);
-    let pinned = params.get("pinned").and_then(Value::as_bool);
     let id = b
-        .create_group(&tab_ids, name, icon, color)
+        .create_group(
+            &tab_ids,
+            str_opt(params, "name"),
+            opt_str_owned(params, "icon"),
+            opt_str_owned(params, "color"),
+        )
         .ok_or_else(|| ControlError::bad_request("Couldn't create group from those tabs."))?;
-    if let Some(pinned) = pinned {
+    if let Some(pinned) = bool_opt(params, "pinned") {
         b.update_group(
             &id,
             GroupPatch {
@@ -1050,48 +854,48 @@ fn op_groups_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
             },
         );
     }
-    let group = b
-        .groups
-        .get(&id)
-        .map(serialize_group)
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "id": id, "group": group })).with_group(b, &id))
+    Ok(OpOutcome::ok(json!({ "id": id, "group": group_json(b, &id) })).with_group(b, &id))
 }
 
 fn op_groups_update(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let gid = req_public_group(b, params, "groupId")?;
-    let patch = GroupPatch {
-        name: str_opt(params, "name").map(str::to_owned),
-        icon: opt_nullable_str(params, "icon")?,
-        color: opt_nullable_str(params, "color")?,
-        collapsed: params.get("collapsed").and_then(Value::as_bool),
-        pinned: params.get("pinned").and_then(Value::as_bool),
+    b.update_group(
+        &gid,
+        GroupPatch {
+            name: opt_str_owned(params, "name"),
+            icon: opt_nullable_str(params, "icon")?,
+            color: opt_nullable_str(params, "color")?,
+            collapsed: bool_opt(params, "collapsed"),
+            pinned: bool_opt(params, "pinned"),
+        },
+    );
+    Ok(group_outcome(b, &gid))
+}
+
+fn op_groups_move(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
+    let gid = req_public_group(b, params, "groupId")?;
+    let pinned =
+        bool_opt(params, "pinned").unwrap_or_else(|| b.groups.get(&gid).is_some_and(|g| g.pinned));
+    let before_id = if let Some(bid) = str_opt(params, "beforeId") {
+        Some(req_public_tab_id(b, bid)?)
+    } else if let Some(index) = usize_opt(params, "index") {
+        b.groups
+            .get(&gid)
+            .map(|g| g.space_id.clone())
+            .and_then(|sid| b.space_tab_ids(&sid).get(index).cloned())
+    } else {
+        None
     };
-    b.update_group(&gid, patch);
-    let group = b
-        .groups
-        .get(&gid)
-        .map(serialize_group)
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "group": group })).with_group(b, &gid))
+    b.move_group(&gid, GroupPlacement { pinned, before_id });
+    Ok(group_outcome(b, &gid))
 }
 
 fn op_folders_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let name = req_str(params, "name")?;
     let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-    let space_id = match str_opt(params, "spaceId") {
-        Some(s) => Some(resolve_public_space(b, Some(s))?),
-        None => None,
-    };
-    let parent_id = match str_opt(params, "parentId") {
-        Some(p) => Some(req_public_folder_id(b, p)?),
-        None => None,
-    };
-    let before_id = str_opt(params, "beforeId");
-    let tab_ids = match params.get("tabIds") {
-        Some(_) => req_public_tab_ids(b, params, "tabIds")?,
-        None => Vec::new(),
-    };
+    let space_id = opt_public_space(b, params, "spaceId")?;
+    let parent_id = opt_public_folder(b, params, "parentId")?;
+    let tab_ids = opt_public_tab_ids(b, params)?;
     let id = b
         .new_pinned_folder(
             &wid,
@@ -1099,77 +903,53 @@ fn op_folders_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
             name,
             parent_id.as_deref(),
             space_id.as_deref(),
-            before_id,
+            str_opt(params, "beforeId"),
         )
         .ok_or_else(|| ControlError::bad_request("Couldn't create pinned folder."))?;
-    let folder = b
-        .pinned_folders
-        .get(&id)
-        .map(|f| serialize_folder(b, f))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "id": id, "folder": folder })).with_tabs(tab_ids))
-}
-
-fn op_folders_update(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
-    let fid = req_public_folder(b, params, "folderId")?;
-    let name = str_opt(params, "name").map(str::to_owned);
-    let icon = opt_nullable_str(params, "icon")?;
-    let collapsed = params.get("collapsed").and_then(Value::as_bool);
-    b.update_pinned_folder(&fid, name, icon, collapsed);
-    let folder = b
-        .pinned_folders
-        .get(&fid)
-        .map(|f| serialize_folder(b, f))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "folder": folder })))
+    Ok(OpOutcome::ok(json!({ "id": id, "folder": folder_json(b, &id) })).with_tabs(tab_ids))
 }
 
 fn op_folders_move(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let fid = req_public_folder(b, params, "folderId")?;
-    let before_id = str_opt(params, "beforeId");
     let parent_id = match params.get("parentId") {
         None => None,
         Some(Value::Null) => Some(None),
-        Some(Value::String(s)) => {
-            let pid = req_public_folder_id(b, s)?;
-            Some(Some(pid))
-        }
+        Some(Value::String(s)) => Some(Some(req_public_folder_id(b, s)?)),
         Some(_) => {
             return Err(ControlError::bad_request(
                 "parentId must be a string or null.",
             ));
         }
     };
-    b.move_pinned_folder(&fid, before_id, parent_id.as_ref().map(|o| o.as_deref()));
-    let folder = b
-        .pinned_folders
-        .get(&fid)
-        .map(|f| serialize_folder(b, f))
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "folder": folder })))
+    b.move_pinned_folder(
+        &fid,
+        str_opt(params, "beforeId"),
+        parent_id.as_ref().map(|o| o.as_deref()),
+    );
+    Ok(folder_outcome(b, &fid))
 }
 
 fn op_local_files_pin(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-    let sid = match str_opt(params, "spaceId") {
-        Some(s) => Some(resolve_public_space(b, Some(s))?),
-        None => None,
-    };
-    let Some(arr) = params.get("files").and_then(Value::as_array) else {
-        return Err(ControlError::bad_request("files must be an array."));
-    };
-    let mut files = Vec::with_capacity(arr.len());
-    for item in arr {
-        let path = req_str(item, "path")?.to_owned();
-        let name = req_str(item, "name")?.to_owned();
-        let kind = str_opt(item, "kind").unwrap_or("file").to_owned();
-        if kind != "file" && kind != "folder" {
-            return Err(ControlError::bad_request(
-                "file kind must be 'file' or 'folder'.",
-            ));
-        }
-        files.push(FileDescriptor { path, name, kind });
-    }
+    let sid = opt_public_space(b, params, "spaceId")?;
+    let arr = params
+        .get("files")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ControlError::bad_request("files must be an array."))?;
+    let files = arr
+        .iter()
+        .map(|item| {
+            let path = req_str(item, "path")?.to_owned();
+            let name = req_str(item, "name")?.to_owned();
+            let kind = str_opt(item, "kind").unwrap_or("file").to_owned();
+            if kind != "file" && kind != "folder" {
+                return Err(ControlError::bad_request(
+                    "file kind must be 'file' or 'folder'.",
+                ));
+            }
+            Ok(FileDescriptor { path, name, kind })
+        })
+        .collect::<Result<Vec<_>, ControlError>>()?;
     let ids = b.pin_local_files(&wid, &files, sid.as_deref());
     Ok(OpOutcome::ok(json!({ "ids": ids })))
 }
@@ -1187,50 +967,31 @@ fn op_splits_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
             "splits.create requires 2 to {MAX_SPLIT_PANES} non-private tabs in the same space."
         ))
     })?;
-    let split = b
-        .splits
-        .get(&id)
-        .map(serialize_split)
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "id": id, "split": split })).with_split(b, &id))
+    Ok(OpOutcome::ok(json!({ "id": id, "split": split_json(b, &id) })).with_split(b, &id))
 }
 
 fn op_splits_open_pane(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-    let anchor_tab_id = match str_opt(params, "anchorTabId") {
-        Some(id) => Some(req_public_tab_id(b, id)?),
-        None => None,
-    };
-    let tab_id = match str_opt(params, "tabId") {
-        Some(id) => Some(req_public_tab_id(b, id)?),
-        None => None,
-    };
+    let anchor_tab_id = opt_public_tab(b, params, "anchorTabId")?;
+    let tab_id = opt_public_tab(b, params, "tabId")?;
     let side = super::commands_policy::split_side(params.get("side"))?;
     let (new_tab_id, split_id) = b
         .open_split_pane(
             &wid,
             OpenPane {
                 tab_id,
-                url: str_opt(params, "url").map(str::to_owned),
+                url: opt_str_owned(params, "url"),
                 anchor_tab_id,
                 side,
-                background: params
-                    .get("background")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                background: bool_opt(params, "background").unwrap_or(false),
                 adopt_id: None,
             },
         )
         .map_err(super::commands_policy::pane_error)?;
-    let split = b
-        .splits
-        .get(&split_id)
-        .map(serialize_split)
-        .unwrap_or(Value::Null);
     Ok(OpOutcome::ok(json!({
         "id": split_id,
         "tabId": new_tab_id,
-        "split": split,
+        "split": split_json(b, &split_id),
     }))
     .with_split(b, &split_id))
 }
@@ -1254,33 +1015,23 @@ fn shares(params: &Value, name: &str) -> Result<Option<Vec<f64>>, ControlError> 
 fn op_splits_resize(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let sid = req_public_split(b, params, "splitId")?;
     let sizes = shares(params, "sizes")?;
-    let stack_sizes = shares(params, "stackSizes")?;
-    let stack_sizes = match stack_sizes {
-        None => None,
-        Some(sizes) => {
+    let stack_sizes = shares(params, "stackSizes")?
+        .map(|sizes| {
             let split = &b.splits[&sid];
             let stack = match params.get("stackIndex") {
                 None => split.stacks.first(),
                 Some(index) => index.as_u64().and_then(|i| split.stack_at(i as usize)),
             }
             .ok_or_else(|| ControlError::bad_request("The split has no such stack."))?;
-            Some((stack.index.0 as usize, sizes))
-        }
-    };
+            Ok((stack.index.0 as usize, sizes))
+        })
+        .transpose()?;
     b.update_split(&sid, sizes, stack_sizes);
-    let split = b
-        .splits
-        .get(&sid)
-        .map(serialize_split)
-        .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "split": split })).with_split(b, &sid))
+    Ok(split_outcome(b, &sid))
 }
 
 fn op_closed_restore(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
-    let wid = match str_opt(params, "windowId") {
-        Some(w) => Some(resolve_public_window(b, Some(w))?),
-        None => None,
-    };
+    let wid = opt_public_window(b, params)?;
     let kind = str_opt(params, "kind").unwrap_or("tab");
     let id = str_opt(params, "id");
     let missing = || ControlError::bad_request("Nothing to restore.");
@@ -1320,12 +1071,10 @@ fn op_settings_set(b: &mut Browser, params: &Value) -> Result<OpOutcome, Control
         patch.push((key.to_owned(), value));
     }
     if let Some(values) = params.get("values") {
-        let Some(map) = values.as_object() else {
-            return Err(ControlError::bad_request("values must be a JSON object."));
-        };
-        for (k, v) in map {
-            patch.push((k.clone(), v.clone()));
-        }
+        let map = values
+            .as_object()
+            .ok_or_else(|| ControlError::bad_request("values must be a JSON object."))?;
+        patch.extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
     if patch.is_empty() {
         return Err(ControlError::bad_request(
@@ -1374,11 +1123,10 @@ fn op_settings_reset(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
                 "Setting '{key}' cannot be reset over the control socket."
             )));
         }
-        let Some(default_val) = defaults.get(key).cloned() else {
-            return Err(ControlError::bad_request(format!(
-                "Unknown setting key '{key}'."
-            )));
-        };
+        let default_val = defaults
+            .get(key)
+            .cloned()
+            .ok_or_else(|| ControlError::bad_request(format!("Unknown setting key '{key}'.")))?;
         b.update_settings([(key.to_owned(), default_val)]);
         return Ok(OpOutcome::ok(json!({ "reset": [key] })));
     }
@@ -1398,24 +1146,32 @@ pub(super) fn str_opt<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
+fn opt_str_owned(v: &Value, key: &str) -> Option<String> {
+    str_opt(v, key).map(str::to_owned)
+}
+
+fn bool_opt(v: &Value, key: &str) -> Option<bool> {
+    v.get(key).and_then(Value::as_bool)
+}
+
+fn usize_opt(v: &Value, key: &str) -> Option<usize> {
+    v.get(key).and_then(Value::as_u64).map(|n| n as usize)
+}
+
 pub(super) fn req_str<'a>(v: &'a Value, key: &str) -> Result<&'a str, ControlError> {
     str_opt(v, key)
         .ok_or_else(|| ControlError::bad_request(format!("Parameter '{key}' is required.")))
 }
 
 fn req_bool(v: &Value, key: &str) -> Result<bool, ControlError> {
-    v.get(key)
-        .and_then(Value::as_bool)
+    bool_opt(v, key)
         .ok_or_else(|| ControlError::bad_request(format!("Parameter '{key}' must be a boolean.")))
 }
 
 fn req_usize(v: &Value, key: &str) -> Result<usize, ControlError> {
-    v.get(key)
-        .and_then(Value::as_u64)
-        .map(|n| n as usize)
-        .ok_or_else(|| {
-            ControlError::bad_request(format!("Parameter '{key}' must be a non-negative integer."))
-        })
+    usize_opt(v, key).ok_or_else(|| {
+        ControlError::bad_request(format!("Parameter '{key}' must be a non-negative integer."))
+    })
 }
 
 fn opt_nullable_str(v: &Value, key: &str) -> Result<Option<Option<String>>, ControlError> {
@@ -1430,21 +1186,41 @@ fn opt_nullable_str(v: &Value, key: &str) -> Result<Option<Option<String>>, Cont
 }
 
 fn req_string_array(v: &Value, key: &str) -> Result<Vec<String>, ControlError> {
-    let Some(arr) = v.get(key).and_then(Value::as_array) else {
-        return Err(ControlError::bad_request(format!(
-            "Parameter '{key}' must be an array of strings."
-        )));
-    };
-    let mut out = Vec::with_capacity(arr.len());
-    for item in arr {
-        let Some(s) = item.as_str().filter(|s| !s.is_empty()) else {
-            return Err(ControlError::bad_request(format!(
-                "Parameter '{key}' must contain non-empty strings."
-            )));
-        };
-        out.push(s.to_owned());
-    }
-    Ok(out)
+    let arr = v.get(key).and_then(Value::as_array).ok_or_else(|| {
+        ControlError::bad_request(format!("Parameter '{key}' must be an array of strings."))
+    })?;
+    arr.iter()
+        .map(|item| {
+            item.as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    ControlError::bad_request(format!(
+                        "Parameter '{key}' must contain non-empty strings."
+                    ))
+                })
+        })
+        .collect()
+}
+
+fn req_public_window(b: &Browser, v: &Value) -> Result<String, ControlError> {
+    resolve_public_window(b, Some(req_str(v, "windowId")?))
+}
+
+fn opt_public_window(b: &Browser, v: &Value) -> Result<Option<String>, ControlError> {
+    str_opt(v, "windowId")
+        .map(|w| resolve_public_window(b, Some(w)))
+        .transpose()
+}
+
+fn req_public_space(b: &Browser, v: &Value) -> Result<String, ControlError> {
+    resolve_public_space(b, Some(req_str(v, "spaceId")?))
+}
+
+fn opt_public_space(b: &Browser, v: &Value, key: &str) -> Result<Option<String>, ControlError> {
+    str_opt(v, key)
+        .map(|s| resolve_public_space(b, Some(s)))
+        .transpose()
 }
 
 fn req_public_tab_id(b: &Browser, id: &str) -> Result<String, ControlError> {
@@ -1458,8 +1234,13 @@ fn req_public_tab_id(b: &Browser, id: &str) -> Result<String, ControlError> {
 }
 
 fn req_public_tab(b: &Browser, v: &Value, key: &str) -> Result<String, ControlError> {
-    let id = req_str(v, key)?;
-    req_public_tab_id(b, id)
+    req_public_tab_id(b, req_str(v, key)?)
+}
+
+fn opt_public_tab(b: &Browser, v: &Value, key: &str) -> Result<Option<String>, ControlError> {
+    str_opt(v, key)
+        .map(|id| req_public_tab_id(b, id))
+        .transpose()
 }
 
 fn req_public_tab_ids(b: &Browser, v: &Value, key: &str) -> Result<Vec<String>, ControlError> {
@@ -1469,11 +1250,14 @@ fn req_public_tab_ids(b: &Browser, v: &Value, key: &str) -> Result<Vec<String>, 
             "Parameter '{key}' must not be empty."
         )));
     }
-    let mut out = Vec::with_capacity(raw.len());
-    for id in raw {
-        out.push(req_public_tab_id(b, &id)?);
+    raw.iter().map(|id| req_public_tab_id(b, id)).collect()
+}
+
+fn opt_public_tab_ids(b: &Browser, v: &Value) -> Result<Vec<String>, ControlError> {
+    match v.get("tabIds") {
+        Some(_) => req_public_tab_ids(b, v, "tabIds"),
+        None => Ok(Vec::new()),
     }
-    Ok(out)
 }
 
 fn req_public_tab_or_list(b: &Browser, v: &Value) -> Result<Vec<String>, ControlError> {
@@ -1512,8 +1296,37 @@ fn req_public_folder_id(b: &Browser, id: &str) -> Result<String, ControlError> {
 }
 
 fn req_public_folder(b: &Browser, v: &Value, key: &str) -> Result<String, ControlError> {
-    let id = req_str(v, key)?;
-    req_public_folder_id(b, id)
+    req_public_folder_id(b, req_str(v, key)?)
+}
+
+fn opt_public_folder(b: &Browser, v: &Value, key: &str) -> Result<Option<String>, ControlError> {
+    str_opt(v, key)
+        .map(|id| req_public_folder_id(b, id))
+        .transpose()
+}
+
+fn check_local_file(b: &Browser, id: &str) -> Result<(), ControlError> {
+    b.local_files
+        .contains_key(id)
+        .then_some(())
+        .ok_or_else(|| ControlError::bad_request(format!("No local file pin '{id}' exists.")))
+}
+
+fn req_bookmark<'a>(b: &Browser, v: &'a Value) -> Result<&'a str, ControlError> {
+    let id = req_str(v, "id")?;
+    b.bookmarks
+        .nodes
+        .contains_key(id)
+        .then_some(id)
+        .ok_or_else(|| ControlError::bad_request(format!("No bookmark '{id}' exists.")))
+}
+
+fn req_engine_input(params: &Value) -> Result<EngineInput, ControlError> {
+    Ok(EngineInput {
+        name: req_str(params, "name")?.to_owned(),
+        keyword: req_str(params, "keyword")?.to_owned(),
+        url: req_str(params, "url")?.to_owned(),
+    })
 }
 
 enum SplitTarget {
@@ -1532,7 +1345,8 @@ impl SplitTarget {
     }
 }
 
-fn req_public_split_id(b: &Browser, id: &str) -> Result<String, ControlError> {
+fn req_public_split(b: &Browser, v: &Value, key: &str) -> Result<String, ControlError> {
+    let id = req_str(v, key)?;
     let ok = b.splits.get(id).is_some_and(|s| {
         s.tab_ids
             .first()
@@ -1548,23 +1362,14 @@ fn req_public_split_id(b: &Browser, id: &str) -> Result<String, ControlError> {
     }
 }
 
-fn req_public_split(b: &Browser, v: &Value, key: &str) -> Result<String, ControlError> {
-    let id = req_str(v, key)?;
-    req_public_split_id(b, id)
-}
-
 fn parse_frame_opt(value: Option<&Value>) -> Result<Option<[JsNumber; 4]>, ControlError> {
-    let Some(value) = value else {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
         return Ok(None);
     };
-    if value.is_null() {
-        return Ok(None);
-    }
-    let Some(arr) = value.as_array().filter(|a| a.len() == 4) else {
-        return Err(ControlError::bad_request(
-            "frame must be [x, y, width, height].",
-        ));
-    };
+    let arr = value
+        .as_array()
+        .filter(|a| a.len() == 4)
+        .ok_or_else(|| ControlError::bad_request("frame must be [x, y, width, height]."))?;
     let mut nums = [JsNumber(0.0); 4];
     for (i, v) in arr.iter().enumerate() {
         let n = v
@@ -1582,24 +1387,22 @@ fn parse_frame_opt(value: Option<&Value>) -> Result<Option<[JsNumber; 4]>, Contr
 }
 
 fn parse_size_opt(value: Option<&Value>) -> Result<Option<[JsNumber; 2]>, ControlError> {
-    let Some(value) = value else {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
         return Ok(None);
     };
-    if value.is_null() {
-        return Ok(None);
-    }
-    let Some(arr) = value.as_array().filter(|a| a.len() == 2) else {
-        return Err(ControlError::bad_request("size must be [width, height]."));
+    let arr = value
+        .as_array()
+        .filter(|a| a.len() == 2)
+        .ok_or_else(|| ControlError::bad_request("size must be [width, height]."))?;
+    let pos = |v: &Value, name: &str| {
+        v.as_f64()
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .ok_or_else(|| ControlError::bad_request(format!("size {name} must be positive.")))
     };
-    let w = arr[0]
-        .as_f64()
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .ok_or_else(|| ControlError::bad_request("size width must be positive."))?;
-    let h = arr[1]
-        .as_f64()
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .ok_or_else(|| ControlError::bad_request("size height must be positive."))?;
-    Ok(Some([JsNumber(w), JsNumber(h)]))
+    Ok(Some([
+        JsNumber(pos(&arr[0], "width")?),
+        JsNumber(pos(&arr[1], "height")?),
+    ]))
 }
 
 fn parse_space_theme_param(
@@ -1611,31 +1414,27 @@ fn parse_space_theme_param(
     if value.is_null() {
         return Ok(Some(None));
     }
-    let Some(obj) = value.as_object() else {
-        return Err(ControlError::bad_request(
-            "theme must be an object or null.",
-        ));
-    };
+    let obj = value
+        .as_object()
+        .ok_or_else(|| ControlError::bad_request("theme must be an object or null."))?;
     let colors = req_string_array(value, "colors")?;
     if colors.is_empty() || colors.len() > 3 {
         return Err(ControlError::bad_request(
             "theme.colors must have between 1 and 3 colors.",
         ));
     }
-    let intensity = obj
-        .get("intensity")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.5)
-        .clamp(0.0, 1.0);
-    let grain = obj
-        .get("grain")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.3)
-        .clamp(0.0, 1.0);
+    let unit = |key: &str, default: f64| {
+        JsNumber(
+            obj.get(key)
+                .and_then(Value::as_f64)
+                .unwrap_or(default)
+                .clamp(0.0, 1.0),
+        )
+    };
     Ok(Some(Some(SpaceTheme {
         colors,
-        intensity: JsNumber(intensity),
-        grain: JsNumber(grain),
+        intensity: unit("intensity", 0.5),
+        grain: unit("grain", 0.3),
         extra: Default::default(),
     })))
 }

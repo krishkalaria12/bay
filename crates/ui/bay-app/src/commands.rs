@@ -14,139 +14,37 @@ use serde_json::json;
 use crate::app::{Shell, SpaceEdit};
 use crate::prompts::PromptOptions;
 
+macro_rules! str_list {
+    ($($s:literal)*) => { &[$($s),*] };
+}
+
 /// The commands this build runs.
-const RUNS: &[&str] = &[
-    "newTab",
-    "newWindow",
-    "newIncognitoWindow",
-    "reopenClosedTab",
-    "reopenClosedWindow",
-    "restoreClosed",
-    "focusCommandBar",
-    "closeTab",
-    "closeWindow",
-    "stop",
-    "reload",
-    "forceReload",
-    "back",
-    "forward",
-    "nextTab",
-    "previousTab",
-    "tabBack",
-    "tabForward",
-    "selectTab",
-    "focusPin",
-    "selectLastTab",
-    "moveTabDown",
-    "moveTabUp",
-    "togglePin",
-    "togglePinRow",
-    "duplicateTab",
-    "toggleSidebar",
-    "toggleTabLayout",
-    "toggleSidebarPosition",
-    "toggleAddressBar",
-    "toggleFullUrl",
-    "toggleAdaptiveDarkMode",
-    "toggleAdaptiveDarkModeForSite",
-    "zoomIn",
-    "zoomOut",
-    "zoomReset",
-    "devTools",
-    "toggleDevTools",
-    "viewSource",
-    "print",
-    "mergeAllWindows",
-    "switchSpace",
-    "nextSpace",
-    "previousSpace",
-    "moveTabToSpace",
-    "moveTabToWindow",
-    "findInPage",
-    "findAndReplace",
-    "findNext",
-    "findPrevious",
-    "useSelectionForFind",
-    "jumpToSelection",
-    "copyUrl",
-    "copyUrlAsMarkdown",
-    "emailPageLocation",
-    "printWithSystemDialog",
-    "savePage",
-    "caretBrowsing",
-    "inspectElements",
-    "javaScriptConsole",
-    "openSplitPane",
-    "splitActions",
-    "focusNextPane",
-    "focusPreviousPane",
-    "removeFromSplit",
-    "toggleMute",
-    "closeOtherTabs",
-    "closeAllTabs",
-    "cleanUpTabs",
-    "tidyTabs",
-    "askPage",
-    "keepTab",
-    "newTabInGroup",
-    "newGroupWithTabs",
-    "closeTabGroup",
-    "returnToPinnedUrl",
-    "toggleKeepOnTop",
-    "setAppearance",
-    "setBookmarksBar",
-    "toggleBookmarksBar",
-    "toggleOpenLinksInLittleBay",
-    "newLittleBay",
-    "undoPinnedFolderMove",
-    "focusSidebar",
-    "renameTab",
-    "newSpace",
-    "quit",
-    "searchTabs",
-    "tabSwitcher",
-    "openSpaceMenu",
-    "showSpaceOverview",
-    "changeTabIcon",
-    "openFile",
-    "editMarkdownFile",
-    "markdownToEasel",
-    "showHistory",
-    "manageBookmarks",
-    "bookmarkPage",
-    "downloads",
-    "clearBrowsingData",
-    "openSettings",
-    "keyboardShortcuts",
-    "openBookmark",
-    "addBookmarkToFolder",
-    "bookmarkAllTabs",
-    "openLibrary",
-    "newEasel",
-    "importBrowserData",
-    "showOnboarding",
-    "joinMeeting",
-    "capture",
-    "captureFullPage",
-    "capturePortrait",
-    "copyScreenshot",
-    "openExtension",
-    "addExtension",
-    "manageExtensions",
-    "pinExtensions",
-    "cast",
-    "share",
-    "clearCookiesAndCache",
-    "siteControls",
-    "toolTour",
-    "sendFeedback",
-    "changelog",
-    "copyLastFreeze",
-    "toggleDeveloperMode",
-    "autofill",
-    "reopenInEngine",
-    "alwaysOpenSiteIn",
-];
+const RUNS: &[&str] = str_list! {
+    "newTab" "newWindow" "newIncognitoWindow" "reopenClosedTab" "reopenClosedWindow"
+    "restoreClosed" "focusCommandBar" "closeTab" "closeWindow" "stop" "reload" "forceReload"
+    "back" "forward" "nextTab" "previousTab" "tabBack" "tabForward" "selectTab" "focusPin"
+    "selectLastTab" "moveTabDown" "moveTabUp" "togglePin" "togglePinRow" "duplicateTab"
+    "toggleSidebar" "toggleTabLayout" "toggleSidebarPosition" "toggleAddressBar" "toggleFullUrl"
+    "toggleAdaptiveDarkMode" "toggleAdaptiveDarkModeForSite" "zoomIn" "zoomOut" "zoomReset"
+    "devTools" "toggleDevTools" "viewSource" "print" "mergeAllWindows" "switchSpace" "nextSpace"
+    "previousSpace" "moveTabToSpace" "moveTabToWindow" "findInPage" "findAndReplace" "findNext"
+    "findPrevious" "useSelectionForFind" "jumpToSelection" "copyUrl" "copyUrlAsMarkdown"
+    "emailPageLocation" "printWithSystemDialog" "savePage" "caretBrowsing" "inspectElements"
+    "javaScriptConsole" "openSplitPane" "splitActions" "focusNextPane" "focusPreviousPane"
+    "removeFromSplit" "toggleMute" "closeOtherTabs" "closeAllTabs" "cleanUpTabs" "tidyTabs"
+    "askPage" "keepTab" "newTabInGroup" "newGroupWithTabs" "closeTabGroup" "returnToPinnedUrl"
+    "toggleKeepOnTop" "setAppearance" "setBookmarksBar" "toggleBookmarksBar"
+    "toggleOpenLinksInLittleBay" "newLittleBay" "undoPinnedFolderMove" "focusSidebar" "renameTab"
+    "newSpace" "quit" "searchTabs" "tabSwitcher" "openSpaceMenu" "showSpaceOverview"
+    "changeTabIcon" "openFile" "editMarkdownFile" "markdownToEasel" "showHistory"
+    "manageBookmarks" "bookmarkPage" "downloads" "clearBrowsingData" "openSettings"
+    "keyboardShortcuts" "openBookmark" "addBookmarkToFolder" "bookmarkAllTabs" "openLibrary"
+    "newEasel" "importBrowserData" "showOnboarding" "joinMeeting" "capture" "captureFullPage"
+    "capturePortrait" "copyScreenshot" "openExtension" "addExtension" "manageExtensions"
+    "pinExtensions" "cast" "share" "clearCookiesAndCache" "siteControls" "toolTour"
+    "sendFeedback" "changelog" "copyLastFreeze" "toggleDeveloperMode" "autofill"
+    "reopenInEngine" "alwaysOpenSiteIn"
+};
 
 fn split(id: &str) -> (&str, Option<&str>) {
     match id.split_once('|') {
@@ -171,7 +69,6 @@ fn changelog_url() -> Option<String> {
     })
 }
 
-/// The focused window, else the frontmost one (store/model.ts resolveWindowId).
 /// The window a command acts in: the Little Bay in front, else the frontmost main window (resolveWindowId skips
 /// Little Bays; the Mac app's menus name the key window).
 fn window_of(b: &Browser) -> Option<String> {
@@ -228,6 +125,23 @@ fn open_split(
     .map_err(bay_runtime::control::commands_policy::pane_error)
 }
 
+fn toggle_str_setting(b: &mut Browser, key: &str, on: &str, off: &str) {
+    let next = if b.settings.str(key) == Some(on) {
+        off
+    } else {
+        on
+    };
+    b.update_settings([(key.to_owned(), json!(next))]);
+}
+
+fn tab_title(t: &bay_state::model::Tab) -> &str {
+    [t.custom_title.as_deref(), Some(t.title.as_str())]
+        .into_iter()
+        .flatten()
+        .find(|s| !s.is_empty())
+        .unwrap_or(&t.url)
+}
+
 /// `owner` None is the focused-window path the Mac bar and keys use, unchanged.
 fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<Shell>) {
     let target = owner.map(str::to_owned).or_else(|| window_of(&shell.store));
@@ -261,107 +175,107 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
         crate::diagnostics::command(command);
     }
     // The harness's trace hears which command a key or menu ran (the shortcut sweep reads it).
-    crate::sidebar::dev::record(|| serde_json::json!({ "kind": "command", "id": id }));
-    if command == "toolTour" {
-        return crate::onboarding::start_tour(shell.store.resolve_window_id(None), cx);
-    }
-    if command == "quit" {
-        return match owner {
-            Some(_) => shell.quit_asking_in(owner, cx),
-            None => shell.quit_asking(cx),
-        };
-    }
-    // The app's own queued work, not menu items.
-    if command == "reloadTab" {
-        if let Some(tab) = arg {
-            shell.tab_command(tab, "reload");
-        }
-        return;
-    }
-    if command == "openSettings" || command == "keyboardShortcuts" {
-        let pane = if command == "keyboardShortcuts" {
-            Some("shortcuts")
-        } else {
-            arg
-        };
-        return shell.open_settings(pane, cx);
-    }
-    if command == "manageExtensions" {
-        return shell.open_settings(Some("extensions"), cx);
-    }
-    if command == "importBrowserData" {
-        return crate::import::open(arg.map(str::to_owned), cx);
-    }
-    if command == "cast" {
-        return shell.with_media(|media| crate::media::toggle_cast(media, owner));
-    }
-    if command == "toggleAdaptiveDarkModeForSite" {
-        let tab = target
+    crate::sidebar::dev::record(|| json!({ "kind": "command", "id": id }));
+
+    // Early app-level, setting, and dialog commands that do not route through Little Bay.
+    let active_in_target = |sh: &Shell| {
+        target
             .as_ref()
-            .and_then(|w| shell.store.active_tab_id(w, None));
-        if let Some(tab) = tab {
-            crate::adaptive_dark::toggle_site(shell, &tab, cx);
+            .and_then(|w| sh.store.active_tab_id(w, None))
+    };
+    match command {
+        "toolTour" => {
+            return crate::onboarding::start_tour(shell.store.resolve_window_id(None), cx);
         }
-        return;
-    }
-    // Reopen in <the other engine>, and Always Open <site> in <engine> (pageEngines.ts).
-    if command == "reopenInEngine" || command == "alwaysOpenSiteIn" {
-        let tab = target
-            .as_ref()
-            .and_then(|w| shell.store.active_tab_id(w, None));
-        if let Some(tab) = tab
-            && let Some(switch) = shell.store.engine_switch_for(&tab)
-        {
-            match command {
-                "reopenInEngine" => crate::page_engines::reopen_in(&tab, &switch.other),
-                _ => crate::page_engines::always_open_in(&tab, arg.unwrap_or(&switch.other)),
+        "showOnboarding" => {
+            return crate::onboarding::start(shell.store.resolve_window_id(None), cx);
+        }
+        "quit" => {
+            return if owner.is_some() {
+                shell.quit_asking_in(owner, cx)
+            } else {
+                shell.quit_asking(cx)
+            };
+        }
+        // The app's own queued work, not menu items.
+        "reloadTab" => {
+            if let Some(tab) = arg {
+                shell.tab_command(tab, "reload");
             }
+            return;
         }
-        return;
-    }
-    if command == "autofill" {
-        return match owner {
-            Some(_) => crate::prompts::request_autofill_in(shell, owner, arg, cx),
-            None => crate::prompts::request_autofill(shell, arg, cx),
-        };
-    }
-    if command == "joinMeeting" {
-        match owner {
-            Some(w) => crate::calendar::join_now_in(&mut shell.store, Some(w.to_owned()), cx),
-            None => crate::calendar::join_now(&mut shell.store, cx),
-        };
-        return;
-    }
-    if command == "newEasel" {
-        if let Some(w) = shell.store.resolve_window_id(owner) {
-            crate::easel::new_easel_in(&mut shell.store, &w, cx);
+        "openSettings" | "keyboardShortcuts" | "manageExtensions" => {
+            let pane = match command {
+                "keyboardShortcuts" => Some("shortcuts"),
+                "manageExtensions" => Some("extensions"),
+                _ => arg,
+            };
+            return shell.open_settings(pane, cx);
         }
-        return;
-    }
-    if command == "showOnboarding" {
-        return crate::onboarding::start(shell.store.resolve_window_id(None), cx);
-    }
-    // Clear Browsing Data…: History, with its dialog.
-    if command == "clearBrowsingData" {
-        if let Some(w) = shell.store.resolve_window_id(owner) {
-            open_internal_page(&mut shell.store, &w, "history");
-            shell.requests.ask(&w, WindowRequest::ClearBrowsingData);
+        "importBrowserData" => return crate::import::open(arg.map(str::to_owned), cx),
+        "cast" => return shell.with_media(|media| crate::media::toggle_cast(media, owner)),
+        "toggleAdaptiveDarkModeForSite" => {
+            if let Some(tab) = active_in_target(shell) {
+                crate::adaptive_dark::toggle_site(shell, &tab, cx);
+            }
+            return;
         }
-        return;
-    }
-    // The bookmark dialogs: ⌘D's panel (the page bookmarked first), Bookmark All Tabs…'s.
-    if command == "bookmarkPage" || command == "bookmarkAllTabs" {
-        let b = &mut shell.store;
-        let request = if command == "bookmarkPage" {
-            bay_runtime::bookmark_dialog::bookmark_tab(b, owner)
-        } else {
-            bay_runtime::bookmark_dialog::bookmark_all_tabs(b, owner)
-        };
-        if request.is_some() {
-            shell.sheets.bookmark = request;
+        // Reopen in <the other engine>, and Always Open <site> in <engine> (pageEngines.ts).
+        "reopenInEngine" | "alwaysOpenSiteIn" => {
+            if let Some(tab) = active_in_target(shell)
+                && let Some(switch) = shell.store.engine_switch_for(&tab)
+            {
+                match command {
+                    "reopenInEngine" => crate::page_engines::reopen_in(&tab, &switch.other),
+                    _ => crate::page_engines::always_open_in(&tab, arg.unwrap_or(&switch.other)),
+                }
+            }
+            return;
         }
-        return;
+        "autofill" => {
+            return if owner.is_some() {
+                crate::prompts::request_autofill_in(shell, owner, arg, cx)
+            } else {
+                crate::prompts::request_autofill(shell, arg, cx)
+            };
+        }
+        "joinMeeting" => {
+            match owner {
+                Some(w) => crate::calendar::join_now_in(&mut shell.store, Some(w.to_owned()), cx),
+                None => crate::calendar::join_now(&mut shell.store, cx),
+            };
+            return;
+        }
+        "newEasel" => {
+            if let Some(w) = shell.store.resolve_window_id(owner) {
+                crate::easel::new_easel_in(&mut shell.store, &w, cx);
+            }
+            return;
+        }
+        // Clear Browsing Data…: History, with its dialog.
+        "clearBrowsingData" => {
+            if let Some(w) = shell.store.resolve_window_id(owner) {
+                open_internal_page(&mut shell.store, &w, "history");
+                shell.requests.ask(&w, WindowRequest::ClearBrowsingData);
+            }
+            return;
+        }
+        // The bookmark dialogs: ⌘D's panel (the page bookmarked first), Bookmark All Tabs…'s.
+        "bookmarkPage" | "bookmarkAllTabs" => {
+            let b = &mut shell.store;
+            let request = if command == "bookmarkPage" {
+                bay_runtime::bookmark_dialog::bookmark_tab(b, owner)
+            } else {
+                bay_runtime::bookmark_dialog::bookmark_all_tabs(b, owner)
+            };
+            if request.is_some() {
+                shell.sheets.bookmark = request;
+            }
+            return;
+        }
+        _ => {}
     }
+
     let b = &mut shell.store;
     // The commands that need no window.
     match command {
@@ -388,19 +302,9 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
             return;
         }
         "toggleSidebarPosition" => {
-            let right = b.settings.str("sidebarPosition") == Some("right");
-            return b.update_settings([(
-                "sidebarPosition".to_owned(),
-                json!(if right { "left" } else { "right" }),
-            )]);
+            return toggle_str_setting(b, "sidebarPosition", "right", "left");
         }
-        "toggleAddressBar" => {
-            let sidebar = b.settings.str("addressBar") == Some("sidebar");
-            return b.update_settings([(
-                "addressBar".to_owned(),
-                json!(if sidebar { "toolbar" } else { "sidebar" }),
-            )]);
-        }
+        "toggleAddressBar" => return toggle_str_setting(b, "addressBar", "sidebar", "toolbar"),
         "setAppearance" => {
             if let Some(mode) = arg.filter(|a| ["auto", "light", "dark"].contains(a)) {
                 b.update_settings([("appearance".to_owned(), json!(mode))]);
@@ -426,6 +330,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
         }
         _ => {}
     }
+
     // A Little Bay in front answers ⌘W, ⌘L and ⌘O itself and runs its page's commands; the rest go to the main window.
     let window = match target {
         Some(w) if b.windows.get(&w).is_some_and(|w| w.is_small()) => {
@@ -461,6 +366,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
         }
         return;
     };
+
     let tab_id = if matches!(
         command,
         "findInPage"
@@ -477,6 +383,12 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
     let b = &mut shell.store;
     let tab = tab_id.as_ref().and_then(|id| b.tabs.get(id)).cloned();
     let page = tab.as_ref().filter(|t| !t.url.is_empty());
+    let tab_group = |b: &Browser| {
+        tab.as_ref()
+            .and_then(|t| b.groups.values().find(|g| g.tab_ids.contains(&t.id)))
+            .map(|g| g.id.clone())
+    };
+
     match command {
         "newTab" => b.open_new_tab_panel(&window_id, None),
         "reopenClosedTab" => {
@@ -505,17 +417,16 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
                     .placeholder("Folder name")
                     .within(&window_id);
                 crate::prompts::prompt(options, cx, move |name, cx| {
-                    if name.is_empty() {
-                        return;
+                    if !name.is_empty() {
+                        crate::prompts::change_store(cx, move |b| {
+                            bay_runtime::bookmark_dialog::add_to_folder(
+                                b,
+                                Some(&window_id),
+                                None,
+                                Some(&name),
+                            );
+                        });
                     }
-                    crate::prompts::change_store(cx, move |b| {
-                        bay_runtime::bookmark_dialog::add_to_folder(
-                            b,
-                            Some(&window_id),
-                            None,
-                            Some(&name),
-                        );
-                    })
                 });
             } else if let Some(folder) = arg {
                 bay_runtime::bookmark_dialog::add_to_folder(
@@ -526,10 +437,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
                 );
             }
         }
-        "focusCommandBar" => {
-            let url = page.map(|t| t.url.clone()).unwrap_or_default();
-            b.open_panel(&window_id, &url);
-        }
+        "focusCommandBar" => b.open_panel(&window_id, page.map_or("", |t| t.url.as_str())),
         "closeTab" => {
             if b.window_ui.get(&window_id).is_some_and(|ui| ui.panel.open) {
                 b.close_panel(&window_id);
@@ -539,29 +447,46 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
                 shell.finish_find(&id);
             } else if let Some(peek) = shell.store.shown_peek(&window_id) {
                 crate::peek::dismiss(&window_id, &peek.tab_id, cx);
-            } else if let Some(id) = tab_id.clone() {
+            } else if let Some(id) = tab_id {
                 shell.close_tab(&id, cx);
             }
         }
         "closeWindow" => shell.close_window(&window_id, cx),
-        "stop" => shell.page_command(&window_id, "stop"),
-        "reload" => shell.page_command(&window_id, "reload"),
-        "forceReload" => shell.page_command(&window_id, "reloadIgnoringCache"),
+        "stop" | "reload" | "forceReload" | "print" | "devTools" | "toggleDevTools" => {
+            let cmd = match command {
+                "forceReload" => "reloadIgnoringCache",
+                "toggleDevTools" => "devTools",
+                other => other,
+            };
+            shell.page_command(&window_id, cmd);
+        }
+        "printWithSystemDialog" | "savePage" | "caretBrowsing" => {
+            let cmd = if command == "printWithSystemDialog" {
+                "systemPrint"
+            } else {
+                command
+            };
+            shell.page_run(&window_id, cmd);
+        }
+        "inspectElements" => shell.page_dev_tools(&window_id, Some("inspect")),
+        "javaScriptConsole" => shell.page_dev_tools(&window_id, Some("console")),
         "back" | "forward" => {
             if let Some(tab) = shell.store.active_tab_id(&window_id, None) {
                 shell.go(&tab, command == "back");
             }
         }
-        "print" => shell.page_command(&window_id, "print"),
-        "devTools" | "toggleDevTools" => shell.page_command(&window_id, "devTools"),
-        "zoomIn" if page.is_some() => shell.page_zoom(&window_id, 1),
-        "zoomOut" if page.is_some() => shell.page_zoom(&window_id, -1),
-        "zoomReset" if page.is_some() => shell.page_zoom(&window_id, 0),
+        "zoomIn" | "zoomOut" | "zoomReset" if page.is_some() => {
+            let delta = match command {
+                "zoomIn" => 1,
+                "zoomOut" => -1,
+                _ => 0,
+            };
+            shell.page_zoom(&window_id, delta);
+        }
         "tabBack" | "tabForward" => {
             b.jump_tab(&window_id, command == "tabForward");
         }
-        "nextTab" => b.cycle(&window_id, 1),
-        "previousTab" => b.cycle(&window_id, -1),
+        "nextTab" | "previousTab" => b.cycle(&window_id, if command == "nextTab" { 1 } else { -1 }),
         "selectTab" | "selectLastTab" => {
             let rows = b.numbered_tabs(&window_id);
             let at = if command == "selectLastTab" {
@@ -667,9 +592,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
         }
         "useSelectionForFind" => {
             if let (Some(t), Some(live)) = (page, page.and_then(|t| shell.live(&t.id))) {
-                let tab = t.id.clone();
-                let stamp = live.document_stamp();
-                let to = shell.queue();
+                let (tab, stamp, to) = (t.id.clone(), live.document_stamp(), shell.queue());
                 live.page().evaluate("post('result', JSON.stringify(String(getSelection() || '').trim().slice(0, 500)))", move |answer| {
                     let query: String = answer.and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default();
                     if !query.is_empty() {
@@ -693,12 +616,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
         }
         "copyUrlAsMarkdown" => {
             if let Some(t) = page {
-                let title = [t.custom_title.as_deref(), Some(t.title.as_str())]
-                    .into_iter()
-                    .flatten()
-                    .find(|s| !s.is_empty())
-                    .unwrap_or(&t.url);
-                let text = bay_runtime::command_bar::markdown_link(title, &t.url);
+                let text = bay_runtime::command_bar::markdown_link(tab_title(t), &t.url);
                 crate::site::copy_text(&text, cx);
             }
         }
@@ -706,24 +624,13 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
             if let Some(t) =
                 page.filter(|t| t.url.starts_with("http:") || t.url.starts_with("https:"))
             {
-                let subject = [t.custom_title.as_deref(), Some(t.title.as_str())]
-                    .into_iter()
-                    .flatten()
-                    .find(|s| !s.is_empty())
-                    .unwrap_or(&t.url)
-                    .to_owned();
                 cx.open_url(&format!(
                     "mailto:?subject={}&body={}",
-                    bay_url::encode_component(&subject),
+                    bay_url::encode_component(tab_title(t)),
                     bay_url::encode_component(&t.url)
                 ));
             }
         }
-        "printWithSystemDialog" => shell.page_run(&window_id, "systemPrint"),
-        "savePage" => shell.page_run(&window_id, "savePage"),
-        "caretBrowsing" => shell.page_run(&window_id, "caretBrowsing"),
-        "inspectElements" => shell.page_dev_tools(&window_id, Some("inspect")),
-        "javaScriptConsole" => shell.page_dev_tools(&window_id, Some("console")),
         "splitActions" => {
             if let (Some(tab), Some(origin)) = (tab_id, shell.window_handle(&window_id)) {
                 crate::card::split_controls::open(origin, tab, cx);
@@ -736,8 +643,9 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
                 let _ = open_split(b, &window_id, side);
             }
         }
-        "focusNextPane" => b.focus_pane(&window_id, 1),
-        "focusPreviousPane" => b.focus_pane(&window_id, -1),
+        "focusNextPane" | "focusPreviousPane" => {
+            b.focus_pane(&window_id, if command == "focusNextPane" { 1 } else { -1 })
+        }
         "removeFromSplit" => {
             if let Some(t) = &tab {
                 b.remove_tab_from_split(&t.id);
@@ -791,10 +699,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
             }
         }
         "newTabInGroup" => {
-            let group = tab
-                .as_ref()
-                .and_then(|t| b.groups.values().find(|g| g.tab_ids.contains(&t.id)))
-                .map(|g| g.id.clone());
+            let group = tab_group(b);
             b.open_new_tab_panel(&window_id, group.as_deref());
         }
         "newGroupWithTabs" => {
@@ -808,11 +713,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
             }
         }
         "closeTabGroup" => {
-            if let Some(group) = tab
-                .as_ref()
-                .and_then(|t| b.groups.values().find(|g| g.tab_ids.contains(&t.id)))
-                .map(|g| g.id.clone())
-            {
+            if let Some(group) = tab_group(b) {
                 b.close_group(&group);
             }
         }
@@ -834,8 +735,9 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
         }
         "renameTab" => {
             if let Some(t) = &tab {
-                let key = format!("t:{}", t.id);
-                shell.requests.ask(&window_id, WindowRequest::Rename(key));
+                shell
+                    .requests
+                    .ask(&window_id, WindowRequest::Rename(format!("t:{}", t.id)));
             }
         }
         "newSpace" => shell.sheets.space = Some(SpaceEdit::new_space(window_id)),
@@ -846,12 +748,12 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut Context<She
                 .ask(&window_id, WindowRequest::ExpandTabSearch);
         }
         "searchTabs" => b.open_search_tabs(&window_id),
-        "tabSwitcher" => {
-            let backward = arg == Some("backward");
-            shell
-                .requests
-                .ask(&window_id, WindowRequest::SwitchTabs { backward });
-        }
+        "tabSwitcher" => shell.requests.ask(
+            &window_id,
+            WindowRequest::SwitchTabs {
+                backward: arg == Some("backward"),
+            },
+        ),
         "openSpaceMenu" => space_menu(shell, &window_id),
         "showSpaceOverview" => shell.requests.ask(&window_id, WindowRequest::Overview),
         "changeTabIcon" => {
@@ -1005,20 +907,15 @@ fn states_in(
     ids: &[String],
     window: Option<String>,
 ) -> Vec<MenuState> {
+    let win = window.as_ref().and_then(|w| b.windows.get(w));
     let tab = window
         .as_ref()
         .and_then(|w| b.active_tab_id(w, None))
         .and_then(|id| b.tabs.get(&id));
     let live = tab.and_then(|t| b.live.get(&t.id));
     let page = tab.is_some_and(|t| !t.url.is_empty());
-    let main = window
-        .as_ref()
-        .and_then(|w| b.windows.get(w))
-        .is_some_and(|w| !w.incognito && !w.is_small());
-    let small = window
-        .as_ref()
-        .and_then(|w| b.windows.get(w))
-        .is_some_and(|w| w.is_small());
+    let main = win.is_some_and(|w| !w.incognito && !w.is_small());
+    let small = win.is_some_and(|w| w.is_small());
     // Join Meeting names the meeting it joins (shellBridge.ts).
     let joining = crate::calendar::meeting_to_join(b.now());
     let switch = tab.and_then(|t| b.engine_switch_for(&t.id));
@@ -1027,12 +924,8 @@ fn states_in(
         let enabled = runs(command)
             && !(small && bay_runtime::little_bay::DISABLED_COMMANDS.contains(&command))
             && match command {
-                "cleanUpTabs" => window
-                    .as_ref()
-                    .and_then(|w| b.windows.get(w))
-                    .is_some_and(|w| b.clean_up_hours(&w.space_id).is_some()),
+                "cleanUpTabs" => win.is_some_and(|w| b.clean_up_hours(&w.space_id).is_some()),
                 "markdownToEasel" => main && tab.is_some_and(|t| (app.markdown)(&t.id)),
-                "editMarkdownFile" => window.is_some(),
                 "splitActions" => tab.is_some() && !small,
                 "focusNextPane" | "focusPreviousPane" | "removeFromSplit" => {
                     tab.is_some_and(|t| b.split_of(&t.id).is_some())
@@ -1044,21 +937,30 @@ fn states_in(
                     .as_ref()
                     .is_some_and(|w| b.can_jump_tab(w, command == "tabForward")),
                 "stop" => live.is_some_and(|l| l.is_loading),
-                "reload" | "forceReload" | "zoomIn" | "zoomOut" | "zoomReset" | "print"
-                | "viewSource" | "capture" | "captureFullPage" | "capturePortrait"
-                | "copyScreenshot" => page,
+                "reload"
+                | "forceReload"
+                | "zoomIn"
+                | "zoomOut"
+                | "zoomReset"
+                | "print"
+                | "viewSource"
+                | "capture"
+                | "captureFullPage"
+                | "capturePortrait"
+                | "copyScreenshot"
+                | "bookmarkPage"
+                | "addBookmarkToFolder" => page,
                 "closeTab" | "togglePin" | "togglePinRow" | "duplicateTab" | "moveTabDown"
-                | "moveTabUp" | "moveTabToWindow" => tab.is_some(),
+                | "moveTabUp" | "moveTabToWindow" | "openBookmark" => tab.is_some(),
                 "moveTabToSpace" => tab.is_some() && main,
-                "focusPin" => main,
-                "nextSpace" | "previousSpace" | "switchSpace" | "showSpaceOverview" => main,
+                "focusPin" | "nextSpace" | "previousSpace" | "switchSpace"
+                | "showSpaceOverview" => main,
                 "closeWindow" | "toggleSidebar" | "nextTab" | "previousTab" | "selectTab"
                 | "selectLastTab" | "mergeAllWindows" | "toggleTabLayout" | "focusCommandBar"
-                | "devTools" | "toggleDevTools" => window.is_some(),
+                | "devTools" | "toggleDevTools" | "editMarkdownFile" | "bookmarkAllTabs" => {
+                    window.is_some()
+                }
                 "reopenClosedWindow" => !b.closed_windows.is_empty(),
-                "bookmarkPage" | "addBookmarkToFolder" => page,
-                "openBookmark" => tab.is_some(),
-                "bookmarkAllTabs" => window.is_some(),
                 "joinMeeting" => joining.is_some(),
                 "reopenInEngine" | "alwaysOpenSiteIn" => switch.is_some(),
                 "askPage" => tab.is_some_and(|t| crate::ask::can_ask(b, &t.id)),
@@ -1072,31 +974,30 @@ fn states_in(
         } else {
             checked(b, window.as_deref(), id)
         };
-        let title = (command == "joinMeeting").then(|| match &joining {
-            Some(e) => format!(
-                "Join \u{201c}{}\u{201d}",
-                crate::calendar::preview::title_of(e)
-            ),
-            None => "Join Meeting".to_owned(),
-        });
-        let title = title.or_else(|| {
-            let w = window.as_deref().filter(|_| command == "cleanUpTabs")?;
-            Some(bay_runtime::cleanup::inactive_label(b, w))
-        });
-        let title = title.or_else(|| {
-            (command == "openFile").then(|| {
+        let title = match command {
+            "joinMeeting" => Some(match &joining {
+                Some(e) => format!(
+                    "Join \u{201c}{}\u{201d}",
+                    crate::calendar::preview::title_of(e)
+                ),
+                None => "Join Meeting".to_owned(),
+            }),
+            "cleanUpTabs" => window
+                .as_deref()
+                .map(|w| bay_runtime::cleanup::inactive_label(b, w)),
+            "openFile" => Some(
                 if window.as_deref().and_then(|w| b.shown_peek(w)).is_some() {
                     "Keep as tab".to_owned()
                 } else {
                     "Open File…".to_owned()
-                }
-            })
-        });
-        // Reopen in names the engine it reopens in (shellBridge.ts).
-        let title = title.or_else(|| {
-            let switch = switch.as_ref().filter(|_| command == "reopenInEngine")?;
-            Some(crate::page_engines::reopen_title(&switch.other))
-        });
+                },
+            ),
+            // Reopen in names the engine it reopens in (shellBridge.ts).
+            "reopenInEngine" => switch
+                .as_ref()
+                .map(|s| crate::page_engines::reopen_title(&s.other)),
+            _ => None,
+        };
         MenuState {
             enabled: Some(enabled),
             checked,
@@ -1128,6 +1029,11 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
     let (command, arg) = split(id);
     let flag = |key: &str| b.settings.flag(key).unwrap_or(false);
     let w = window.and_then(|w| b.windows.get(w));
+    let active_tab = || {
+        window
+            .and_then(|w| b.active_tab_id(w, None))
+            .and_then(|id| b.tabs.get(&id))
+    };
     let tab_layout = w
         .and_then(|w| w.tab_layout.as_deref())
         .or(b.settings.str("tabLayout"))
@@ -1150,14 +1056,8 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
             bay_runtime::little_bay::default_destination(b)
                 != bay_state::store::LinkDestination::LittleBay
         }
-        "keepTab" => window
-            .and_then(|w| b.active_tab_id(w, None))
-            .and_then(|id| b.tabs.get(&id))
-            .is_some_and(|t| t.kept == Some(true)),
-        "toggleMute" => window
-            .and_then(|w| b.active_tab_id(w, None))
-            .and_then(|id| b.tabs.get(&id))
-            .is_some_and(|t| t.muted),
+        "keepTab" => active_tab().is_some_and(|t| t.kept == Some(true)),
+        "toggleMute" => active_tab().is_some_and(|t| t.muted),
         _ => return None,
     })
 }
@@ -1191,43 +1091,26 @@ fn space_menu(shell: &mut Shell, window_id: &str) {
             MenuItem::action(format!("space:{}", s.id), s.name.clone()).checked(s.id == current)
         })
         .collect();
-    items.push(MenuItem::separator());
-    items.push(MenuItem::action("overview", "All Spaces…").symbol("square.grid.2x2"));
-    items.push(MenuItem::action("new", "New Space").symbol("plus"));
-    items.push(
+    items.extend([
+        MenuItem::separator(),
+        MenuItem::action("overview", "All Spaces…").symbol("square.grid.2x2"),
+        MenuItem::action("new", "New Space").symbol("plus"),
         MenuItem::action("theme", "Edit Theme…")
             .symbol("paintpalette")
             .enabled(b.spaces.contains_key(&current)),
-    );
+    ]);
     queue_popup(shell, window_id, items, PopupAction::Space { current });
 }
 
 /// Change Icon… (sidebar/IconPicker.tsx, as a menu): an emoji or a symbol for the tab, or its page's own back.
 fn icon_menu(shell: &mut Shell, window_id: &str, tab_id: &str) {
     use bay_widgets::MenuItem;
-    const SYMBOLS: [&str; 16] = [
-        "star",
-        "heart",
-        "bolt",
-        "flame",
-        "leaf",
-        "house",
-        "briefcase",
-        "book",
-        "envelope",
-        "calendar",
-        "cart",
-        "music.note",
-        "gamecontroller",
-        "paintbrush",
-        "terminal",
-        "globe",
-    ];
-    let has_icon = shell
-        .store
-        .tabs
-        .get(tab_id)
-        .is_some_and(|t| t.custom_icon.is_some());
+    const SYMBOLS: &[&str] = str_list! {
+        "star" "heart" "bolt" "flame" "leaf" "house" "briefcase" "book"
+        "envelope" "calendar" "cart" "music.note" "gamecontroller" "paintbrush" "terminal" "globe"
+    };
+    let tab = shell.store.tabs.get(tab_id);
+    let has_icon = tab.is_some_and(|t| t.custom_icon.is_some());
     let emoji: Vec<MenuItem> = bay_state::store::SPACE_EMOJI
         .iter()
         .map(|e| MenuItem::action(format!("icon:{e}"), *e))
@@ -1250,12 +1133,7 @@ fn icon_menu(shell: &mut Shell, window_id: &str, tab_id: &str) {
         items,
         PopupAction::Icon {
             tab: tab_id.to_owned(),
-            space: shell
-                .store
-                .tabs
-                .get(tab_id)
-                .map(|t| t.space_id.clone())
-                .unwrap_or_default(),
+            space: tab.map(|t| t.space_id.clone()).unwrap_or_default(),
         },
     );
 }
@@ -1293,10 +1171,8 @@ fn queue_popup(
     items: Vec<bay_widgets::MenuItem>,
     action: PopupAction,
 ) {
-    let Some(parent) = shell.menu_parent(window) else {
-        return;
-    };
-    let Some(origin) = shell.window_handle(window) else {
+    let (Some(parent), Some(origin)) = (shell.menu_parent(window), shell.window_handle(window))
+    else {
         return;
     };
     let _ = shell
