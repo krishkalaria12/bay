@@ -283,11 +283,6 @@ NNCORE_EXPORT
 + (void)cancelDeviceChooser:(int)chooserId;
 + (void)refreshDeviceChooser:(int)chooserId;
 + (void)openDeviceChooserSettings:(int)chooserId;  // Bluetooth's system settings
-// Chrome's tracing (chrome://tracing's default categories). end: keep writes
-// "Bay Trace <date>.json" to Downloads and answers its path; else nil (discarded).
-+ (void)beginTracing:(void (^)(BOOL started))completion;
-+ (void)endTracing:(BOOL)keep completion:(void (^)(NSString* _Nullable path))completion;
-@property(class, readonly) BOOL isTracing;
 // Deletes a profile as Chrome's profile settings do (its Browsers close, its directory goes).
 // YES: scheduled (a page's beforeunload can still keep its window, and the profile, open).
 // NO for the user-data-dir's initial profile ("Default") or an incognito one. The last-used
@@ -342,26 +337,11 @@ NNCORE_EXPORT
 @property(readonly) BOOL destroyed;
 // Reports this profile's Cast routes to engine:castRoutes:profile: (now and on change).
 - (void)watchCastRoutes;
-// chrome.management-style install of an unpacked extension (MV3 fine).
-- (void)loadUnpackedExtension:(NSString*)path
-                   completion:(void (^)(NSString* _Nullable extensionId,
-                                        NSString* _Nullable error))completion;
-// {id, name, version, enabled, actionPopupURL}
-@property(readonly) NSArray<NSDictionary<NSString*, id>*>* extensions;
-// Stage 2. Profile prefs the host owns: credentials_enable_service, autofill.profile_enabled,
-// autofill.credit_card_enabled, download_bubble.partial_view_enabled (nil: not one of those).
-// NNCore sets session.restore_on_startup = 5 (new tab) and turns the download bubble's
-// partial view off on every profile it loads, as CEF did.
-- (nullable NSNumber*)boolPreference:(NSString*)name;
-- (void)setBoolPreference:(NSString*)name value:(BOOL)value;
 // Chrome's BrowsingDataRemover: types "history" | "siteData" | "cache" | "downloads", from
 // `since` (nil: all time) to now. `completion` gets the types that couldn't be cleared.
 - (void)clearBrowsingData:(NSArray<NSString*>*)types
                     since:(nullable NSDate*)since
                  whenDone:(void (^)(NSArray<NSString*>* failed))completion;
-// Chrome's password store, for checks: [{origin, username, passwordLength, blocked (a site
-// set to never save), federation}]
-- (void)fetchSavedLogins:(void (^)(NSArray<NSDictionary<NSString*, id>*>* logins))completion;
 @end
 
 @interface NNCoreProfile (Icons)
@@ -402,7 +382,7 @@ NNCORE_EXPORT
     didChangeFullscreen:(BOOL)fullscreen;
 // Chrome's password bubble would open (a password to save or update, or one just saved): JS
 // PasswordPrompt {state: "save" | "update" | "saved", origin, username, passwordLength,
-// federation, usernames}, the same as -[NNCoreTab passwordPrompt]. The host shows its own UI
+// federation, usernames}. The host shows its own UI
 // and answers with -[NNCoreTab resolvePasswordPrompt:username:password:]. Preferred over
 // the older passwordSavePromptForTab:, which only reports "save".
 - (void)window:(NNCoreWindow*)window
@@ -411,7 +391,7 @@ NNCORE_EXPORT
 // Chrome offers to save or update an address or a card after the page sent a form (its
 // address and card bubbles), or takes an offer back: {id, kind: "saveAddress" | "updateAddress"
 // | "saveCard", origin, title, message, accept, decline, footer, lines, changes, newLabel,
-// oldLabel} (Chrome's strings; -[NNCoreTab autofillPrompt]), then {id, closed: YES} once it is
+// oldLabel} (Chrome's strings), then {id, closed: YES} once it is
 // answered or Chrome closes it (another tab shown, the page gone, a newer offer). The host shows
 // its own UI on the tab's page and answers with -[NNCoreTab resolveAutofillPrompt:action:].
 - (void)window:(NNCoreWindow*)window
@@ -637,31 +617,20 @@ NNCORE_EXPORT
 - (void)stop;
 - (void)close;  // beforeunload first (the page may keep the tab)
 - (void)showDevTools;  // docked in the tab's window
-- (void)closeDevTools;
 @property(readonly, nullable) NSView* devToolsView;  // while docked
 // Chrome's split for docked DevTools in an area of `size` (top-left origin rects).
 - (void)devToolsLayoutForSize:(NSSize)size
                      devTools:(NSRect*)devToolsFrame
                          page:(NSRect*)pageFrame;
-// Answers a passwordSavePromptForTab: callback.
-- (void)savePendingPassword;
-- (void)dismissPendingPassword;
-// What Chrome's password bubble would show now (window:passwordPrompt:forTab:), or nil.
-@property(readonly, nullable) NSDictionary<NSString*, id>* passwordPrompt;
-// Answers it, as Chrome's bubble: "save" or "update" (username/password: the host's edits;
+// Answers window:passwordPrompt:forTab:, as Chrome's bubble: "save" or "update" (username/password: the host's edits;
 // nil or empty keeps Chrome's), "never" (never for this site), "nope" (keep the old
 // password), "dismiss".
 - (void)resolvePasswordPrompt:(NSString*)action
                      username:(nullable NSString*)username
                      password:(nullable NSString*)password;
-// The pending offer to save or update an address or card (window:autofillPrompt:forTab:), or nil.
-@property(readonly, nullable) NSDictionary<NSString*, id>* autofillPrompt;
 // Answers offer `promptId` as Chrome's bubble: "accept" (save or update), "decline" ("No
 // thanks"), "dismiss" (closed without a decision). A stale id is ignored.
 - (void)resolveAutofillPrompt:(NSInteger)promptId action:(NSString*)action;
-// Opens the extension's action popup (Chrome's ExtensionViewHost) in a panel attached to
-// the tab's window, under `anchor` (window coordinates). Returns NO if it has no popup.
-- (BOOL)openActionPopupForExtension:(NSString*)extensionId anchor:(NSRect)anchor;
 
 @property(readonly, nullable) NSString* faviconURL;  // the favicon's own URL
 @property(readonly, nullable) NSString* themeColor;  // #rrggbb from <meta name=theme-color>
@@ -711,7 +680,6 @@ NNCORE_EXPORT
 @property(nonatomic) double zoomFactor;
 // Chrome's preset zoom levels: > 0 in, < 0 out, 0 reset.
 - (void)zoomStep:(int)direction;
-@property(readonly) double pinchScale;  // the page's pinch-zoom scale (1 = none)
 // One of Chrome's commands (chrome/app/chrome_command_ids.h) on this tab, as its menu item
 // would run it: IDC_PRINT, IDC_BASIC_PRINT, IDC_SAVE_PAGE, IDC_CARET_BROWSING_TOGGLE… A
 // background tab runs the page's own commands without being made active. NO if it can't run
@@ -733,7 +701,7 @@ NNCORE_EXPORT
 // The page's base background (before it paints its own), e.g. the app's theme; nil: Chrome's.
 @property(nonatomic, nullable) NSColor* pageBackgroundColor;
 // Extensions. Runs the extension's action as a click on its toolbar button would (grants
-// activeTab): "none", "popup" (show it: -openActionPopupForExtension:anchor:) or "sidePanel".
+// activeTab): "none", "popup" or "sidePanel".
 - (NSString*)executeExtensionAction:(NSString*)extensionId;
 // {extensionId: JS ActionState {title, badgeText, badgeColor, badgeTextColor, popup, enabled,
 // icon (a PNG data: URL)}} for this tab.

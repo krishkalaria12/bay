@@ -17,8 +17,6 @@ NS_ASSUME_NONNULL_BEGIN
 // $BAY_DATA_DIR/Chromium: Chrome's user data dir (profiles are "Default" and "Profile <id>").
 @property(class, readonly) NSString *dataDirectory;
 @property(class, readonly) NSDictionary<NSString *, id> *engineInfo;
-// The app windows' state (JS ChromeWindowState), for diagnostics and tests.
-@property(class, readonly) NSArray<NSDictionary<NSString *, id> *> *chromeWindows;
 // The BayCEF module's events that don't belong to one view ("permission", "permissionDismissed"…).
 @property(class, nonatomic, copy, nullable) void (^eventHandler)(NSString *name, NSDictionary<NSString *, id> *payload);
 // Screens and other apps' windows the app's screen-share picker offers (as packages/cefPatches's).
@@ -49,9 +47,6 @@ NS_ASSUME_NONNULL_BEGIN
     NS_SWIFT_NAME(resolveExtensionInstallPrompt(_:accepted:));
 // The BayExtensions module's events ("installPrompt").
 @property(class, nonatomic, copy, nullable) void (^extensionsEventHandler)(NSString *name, NSDictionary<NSString *, id> *payload);
-+ (void)beginTracing:(void (^)(BOOL started))completion;
-+ (void)endTracing:(BOOL)keep completion:(void (^)(NSString *_Nullable path))completion NS_SWIFT_NAME(endTracing(keep:completion:));
-@property(class, readonly) BOOL isTracing;
 // Deletes a profile's data through Chrome (its Browsers close, its folder goes): the kinds left, none when it all went.
 + (void)deleteProfileData:(NSString *)profile completion:(void (^)(NSArray<NSString *> *remaining))completion
     NS_SWIFT_NAME(deleteProfileData(_:completion:));

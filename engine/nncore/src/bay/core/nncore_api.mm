@@ -20,9 +20,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/types/expected.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/bay/nn_scripts_policy.h"  // nogncheck
 #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "base/metrics/user_metrics.h"
@@ -48,13 +46,9 @@
 #include "chrome/browser/printing/print_preview_dialog_controller.h"
 #endif
 #include "chrome/browser/extensions/extension_util.h"
-#include "chrome/browser/extensions/extension_view.h"
-#include "chrome/browser/extensions/extension_view_host.h"
-#include "chrome/browser/extensions/extension_view_host_factory.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "components/keep_alive_registry/keep_alive_registry.h"
-#include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
@@ -74,13 +68,8 @@
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
-#include "chrome/browser/ui/passwords/passwords_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/favicon/content/content_favicon_driver.h"
-#include "components/keyed_service/core/service_access_type.h"
-#include "components/password_manager/core/browser/password_form.h"
-#include "components/password_manager/core/browser/password_store/password_store_consumer.h"
-#include "components/password_manager/core/browser/password_store/password_store_interface.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/navigation_controller.h"
@@ -92,10 +81,7 @@
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registry.h"
-#include "extensions/browser/extension_registrar.h"
-#include "extensions/browser/uninstall_reason.h"
 #include "extensions/browser/extension_util.h"
-#include "extensions/browser/unpacked_installer.h"
 #include "extensions/common/extension.h"
 #include "bay/core/nn_autofill_prompt.h"
 #include "bay/core/nn_browser.h"
@@ -128,19 +114,16 @@
 #include "bay/core/nn_preview_media.h"
 #include "bay/core/nn_picture_in_picture.h"
 #include "bay/core/nn_autofill_trigger.h"
-#include "base/trace_event/trace_config.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
 #include "content/public/browser/render_process_host.h"
-#include "content/public/browser/tracing_controller.h"
 #include "content/public/browser/web_contents_media_capture_id.h"
 #include "extensions/browser/install_prompt_data.h"
 #include "chrome/browser/profiles/delete_profile_helper.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_metrics.h"
-#include "extensions/common/manifest.h"
 #include "bay/core/nn_external_apps.h"
 #include "base/base64.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
@@ -195,45 +178,6 @@ std::map<Profile*, NNCoreProfile*>& ProfileWrappers() {
   static base::NoDestructor<std::map<Profile*, NNCoreProfile*>> wrappers;
   return *wrappers;
 }
-
-// Collects a profile's logins once and deletes itself.
-class LoginsFetcher : public password_manager::PasswordStoreConsumer {
- public:
-  explicit LoginsFetcher(
-      void (^completion)(NSArray<NSDictionary<NSString*, id>*>*))
-      : completion_(completion) {}
-
-  void OnGetPasswordStoreResultsOrErrorFrom(
-      password_manager::PasswordStoreInterface* store,
-      base::expected<std::vector<password_manager::StoredCredential>,
-                     password_manager::PasswordStoreBackendError>
-          results_or_error) override {
-    NSMutableArray* logins = [NSMutableArray array];
-    if (results_or_error) {
-      for (const auto& login : *results_or_error) {
-        [logins addObject:@{
-          @"origin" : NS(login.signon_realm),
-          @"username" : NS(login.username_value),
-          @"passwordLength" : @(login.password_value.size()),
-          @"blocked" : @(login.blocked_by_user),
-          @"federation" : login.federation_origin.IsValid()
-              ? NS(login.federation_origin.Serialize())
-              : @"",
-        }];
-      }
-    }
-    completion_(logins);
-    delete this;
-  }
-
-  base::WeakPtr<PasswordStoreConsumer> GetWeakPtr() {
-    return weak_factory_.GetWeakPtr();
-  }
-
- private:
-  void (^completion_)(NSArray<NSDictionary<NSString*, id>*>*);
-  base::WeakPtrFactory<LoginsFetcher> weak_factory_{this};
-};
 
 // Tells a profile's wrapper when its Profile goes.
 class ProfileGoneObserver : public ProfileObserver {
@@ -321,14 +265,6 @@ void StartApplyingProfilePrefs() {
   static base::NoDestructor<ProfilePrefsApplier> applier(manager);
 }
 
-// The prefs the host may read and write (NNCoreProfile boolPreference:).
-bool IsHostPreference(const std::string& name) {
-  static const char* const kAllowed[] = {
-      "credentials_enable_service", "autofill.profile_enabled",
-      "autofill.credit_card_enabled", "download_bubble.partial_view_enabled"};
-  return std::ranges::contains(kAllowed, name);
-}
-
 // The categories of Chrome's "Delete browsing data" dialog (as CEF's ClearBrowsingData).
 uint64_t BrowsingDataMask(NSString* type) {
   if ([type isEqualToString:@"history"]) {
@@ -373,93 +309,6 @@ class BrowsingDataDone : public content::BrowsingDataRemover::Observer {
                           content::BrowsingDataRemover::Observer>
       observation_{this};
 };
-
-class ActionPopup;
-std::unique_ptr<ActionPopup>& CurrentPopup();
-
-// An extension's action popup: Chrome's ExtensionViewHost (the popup page, its
-// extension process and APIs) shown in a panel attached to our window, as Dia shows
-// its own. Chrome's ExtensionPopup is a bubble anchored to its toolbar, which we lack.
-class ActionPopup : public extensions::ExtensionView {
- public:
-  ActionPopup(std::unique_ptr<extensions::ExtensionViewHost> host,
-              NSWindow* parent,
-              NSRect anchor)
-      : host_(std::move(host)), parent_(parent), anchor_(anchor) {
-    host_->set_view(this);
-    NSView* view = host_->host_contents()->GetNativeView().GetNativeNSView();
-    panel_ = [[NSPanel alloc]
-        initWithContentRect:NSMakeRect(0, 0, 200, 100)
-                  styleMask:NSWindowStyleMaskBorderless |
-                            NSWindowStyleMaskNonactivatingPanel
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
-    panel_.releasedWhenClosed = NO;
-    panel_.hasShadow = YES;
-    panel_.contentView = view;
-    // window.close() in the popup (and Chrome closing it) ends it, as Chrome's popup.
-    host_->SetCloseHandler(base::BindOnce([](extensions::ExtensionHost*) {
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce([] { CurrentPopup().reset(); }));
-    }));
-    host_->CreateRendererSoon();
-  }
-
-  ~ActionPopup() override {
-    [parent_ removeChildWindow:panel_];
-    [panel_ orderOut:nil];
-  }
-
-  NSPanel* panel() const { return panel_; }
-  extensions::ExtensionViewHost* host() const { return host_.get(); }
-
-  // extensions::ExtensionView:
-  gfx::NativeView GetNativeView() override {
-    return host_->host_contents()->GetNativeView();
-  }
-  void ResizeDueToAutoResize(content::WebContents* web_contents,
-                             const gfx::Size& new_size) override {
-    size_ = NSMakeSize(new_size.width(), new_size.height());
-    Place();
-  }
-  void RenderFrameCreated(content::RenderFrameHost* render_frame_host) override {
-    // As Chrome's popup: the page sizes the panel, within these limits.
-    if (auto* rwhv = host_->host_contents()->GetRenderWidgetHostView()) {
-      rwhv->EnableAutoResize(gfx::Size(25, 25), gfx::Size(800, 600));
-    }
-  }
-  bool HandleKeyboardEvent(content::WebContents* source,
-                           const input::NativeWebKeyboardEvent& event) override {
-    return false;
-  }
-  void OnLoaded() override {
-    shown_ = true;
-    Place();
-    [parent_ addChildWindow:panel_ ordered:NSWindowAbove];
-  }
-
- private:
-  void Place() {
-    // Under the anchor, right-aligned to it (window coordinates, bottom-left origin).
-    NSRect anchor = [parent_ convertRectToScreen:anchor_];
-    NSRect frame = NSMakeRect(NSMaxX(anchor) - size_.width,
-                              NSMinY(anchor) - size_.height, size_.width,
-                              size_.height);
-    [panel_ setFrame:frame display:shown_];
-  }
-
-  std::unique_ptr<extensions::ExtensionViewHost> host_;
-  NSWindow* __strong parent_;
-  NSRect anchor_;
-  NSSize size_ = NSMakeSize(200, 100);
-  NSPanel* __strong panel_;
-  bool shown_ = false;
-};
-
-std::unique_ptr<ActionPopup>& CurrentPopup() {
-  static base::NoDestructor<std::unique_ptr<ActionPopup>> popup;
-  return *popup;
-}
 
 }  // namespace
 
@@ -796,9 +645,6 @@ extern "C" __attribute__((visibility("default"))) int NNCoreMain(
         [g_delegate engineDidStart];
       }),
       .shutting_down = base::BindOnce([] {
-        // Before Chrome tears profiles down: a popup's host keeps its extension's
-        // renderer alive.
-        CurrentPopup().reset();
         nncore::CloseAllExtensionViews();
         if ([g_delegate respondsToSelector:@selector(engineWillShutDown)]) {
           [g_delegate engineWillShutDown];
@@ -881,151 +727,6 @@ extern "C" __attribute__((visibility("default"))) int NNCoreMain(
                  remember:(BOOL)remember {
   nncore::ResolvePermission(base::SysNSStringToUTF8(requestId),
                             base::SysNSStringToUTF8(result), remember);
-}
-
-static bool g_tracing = false;
-
-namespace {
-
-// One beginTracing: answered once. Chrome calls back only when tracing started; when the
-// tracing service fails first (TracingControllerImpl::OnTracingFailed), it drops the
-// session and keeps the callback, so the start is watched until one or the other.
-// `session` is g_tracing_session at its start: endTracing or a later start supersedes it,
-// and a superseded start never touches the newer session.
-struct TracingStart {
-  void (^completion)(BOOL);
-  bool answered = false;
-  int session = 0;
-};
-
-int g_tracing_session = 0;
-std::weak_ptr<TracingStart>& PendingTracingStart() {
-  static base::NoDestructor<std::weak_ptr<TracingStart>> pending;
-  return *pending;
-}
-
-constexpr int kTracingStartChecks = 100;  // every 100 ms: 10 s
-
-bool IsCurrent(const TracingStart& start) {
-  return start.session == g_tracing_session;
-}
-
-void AnswerTracingStart(const std::shared_ptr<TracingStart>& start, bool started) {
-  if (start->answered) {
-    return;
-  }
-  start->answered = true;
-  if (!started && IsCurrent(*start)) {
-    g_tracing = false;
-  }
-  start->completion(started);
-}
-
-void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
-  if (start->answered) {
-    return;
-  }
-  if (!IsCurrent(*start)) {
-    AnswerTracingStart(start, false);
-    return;
-  }
-  content::TracingController* tracing = content::TracingController::GetInstance();
-  if (!tracing->IsTracing()) {
-    AnswerTracingStart(start, false);
-    return;
-  }
-  if (checks_left == 0) {
-    // Never started: given up, and stopped so a later start can't leave it running.
-    AnswerTracingStart(start, false);
-    tracing->StopTracing(nullptr);
-    return;
-  }
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, base::BindOnce(&WatchTracingStart, std::move(start), checks_left - 1),
-      base::Milliseconds(100));
-}
-
-}  // namespace
-
-+ (void)beginTracing:(void (^)(BOOL started))completion {
-  if (g_tracing) {
-    completion(NO);
-    return;
-  }
-  auto start = std::make_shared<TracingStart>();
-  start->completion = completion;
-  start->session = ++g_tracing_session;
-  PendingTracingStart() = start;
-  // Chrome's default categories, as CEF's CefBeginTracing("").
-  g_tracing = content::TracingController::GetInstance()->StartTracing(
-      base::trace_event::TraceConfig(),
-      base::BindOnce(
-          [](std::shared_ptr<TracingStart> start) {
-            if (start->answered) {
-              // Started after it was given up on (answered NO): not ours any more.
-              if (IsCurrent(*start) && !g_tracing) {
-                content::TracingController::GetInstance()->StopTracing(nullptr);
-              }
-              return;
-            }
-            AnswerTracingStart(start, true);
-          },
-          start));
-  if (!g_tracing) {
-    AnswerTracingStart(start, false);
-    return;
-  }
-  WatchTracingStart(start, kTracingStartChecks);
-}
-
-+ (void)endTracing:(BOOL)keep completion:(void (^)(NSString* _Nullable path))completion {
-  if (!g_tracing) {
-    completion(nil);
-    return;
-  }
-  g_tracing = false;
-  // A start not answered yet never started: NO, and its watcher stands down.
-  ++g_tracing_session;
-  if (std::shared_ptr<TracingStart> pending = PendingTracingStart().lock()) {
-    AnswerTracingStart(pending, false);
-  }
-  // keep: "Bay Trace <date>.json" in Downloads (as CEF's NNDiagnostics); else a
-  // temporary file, deleted once written.
-  NSDateFormatter* format = [[NSDateFormatter alloc] init];
-  format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-  format.dateFormat = @"yyyy-MM-dd 'at' HH.mm.ss.SSS";
-  NSString* folder =
-      keep ? [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory
-                                                  inDomains:NSUserDomainMask]
-                 .firstObject.path
-           : NSTemporaryDirectory();
-  [NSFileManager.defaultManager createDirectoryAtPath:folder
-                          withIntermediateDirectories:YES
-                                           attributes:nil
-                                                error:nil];
-  NSString* path = [folder
-      stringByAppendingPathComponent:[NSString stringWithFormat:@"Bay Trace %@.json",
-                                                                [format stringFromDate:NSDate.date]]];
-  const bool stopped = content::TracingController::GetInstance()->StopTracing(
-      content::TracingController::CreateFileEndpoint(
-          base::FilePath(base::SysNSStringToUTF8(path)),
-          base::BindOnce(
-              [](NSString* path, BOOL keep, void (^completion)(NSString*)) {
-                if (keep) {
-                  completion(path);
-                } else {
-                  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
-                  completion(nil);
-                }
-              },
-              path, keep, completion)));
-  if (!stopped) {
-    completion(nil);
-  }
-}
-
-+ (BOOL)isTracing {
-  return g_tracing;
 }
 
 + (void)startCasting:(int)dialogId sink:(NSString*)sinkId mode:(int)castMode {
@@ -1332,68 +1033,6 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   return _path;
 }
 
-- (void)loadUnpackedExtension:(NSString*)path
-                   completion:(void (^)(NSString*, NSString*))completion {
-  if (!_profile) {
-    completion(nil, @"profile destroyed");
-    return;
-  }
-  base::FilePath load_path(base::SysNSStringToUTF8(path));
-  const bool scripts = bay::NamesScriptsFolder(load_path);
-  base::ScopedClosureRunner scripts_install;
-  if (scripts) {
-    if (std::optional<std::string> problem = bay::ScriptsFolderInstallProblem(load_path)) {
-      completion(nil, NS(*problem));
-      return;
-    }
-    load_path = bay::ScriptsFolder();
-    scripts_install = bay::BeginScriptsInstall();
-  }
-  // Chrome keeps unpacked extensions disabled unless the profile is in developer mode.
-  extensions::util::SetDeveloperModeForProfile(_profile.get(), true);
-  scoped_refptr<extensions::UnpackedInstaller> installer =
-      extensions::UnpackedInstaller::Create(_profile.get());
-  installer->set_be_noisy_on_failure(false);
-  installer->set_completion_callback(base::BindOnce(
-      [](base::WeakPtr<Profile> profile, bool scripts,
-         base::ScopedClosureRunner scripts_install,
-         void (^completion)(NSString*, NSString*),
-         const extensions::Extension* extension, const base::FilePath&,
-         const std::u16string& error) {
-        scripts_install.RunAndReset();
-        if (scripts && extension && extension->path() != bay::ScriptsFolder()) {
-          if (profile) {
-            std::u16string ignored;
-            extensions::ExtensionRegistrar::Get(profile.get())->UninstallExtension(
-                extension->id(), extensions::UNINSTALL_REASON_INTERNAL_MANAGEMENT, &ignored);
-          }
-          completion(nil, @"Bay Scripts: Scripts/extension changed while installing");
-          return;
-        }
-        completion(extension ? NS(extension->id()) : nil,
-                   error.empty() ? nil : NS(error));
-      },
-      _profile->GetWeakPtr(), scripts, std::move(scripts_install), completion));
-  installer->Load(load_path);
-}
-
-- (NSNumber*)boolPreference:(NSString*)name {
-  const std::string key = base::SysNSStringToUTF8(name);
-  if (!_profile || !IsHostPreference(key)) {
-    return nil;
-  }
-  const PrefService::Preference* pref = _profile->GetPrefs()->FindPreference(key);
-  return pref && pref->GetValue()->is_bool() ? @(pref->GetValue()->GetBool()) : nil;
-}
-
-- (void)setBoolPreference:(NSString*)name value:(BOOL)value {
-  const std::string key = base::SysNSStringToUTF8(name);
-  if (_profile && IsHostPreference(key) &&
-      _profile->GetPrefs()->FindPreference(key)) {
-    _profile->GetPrefs()->SetBoolean(key, value);
-  }
-}
-
 - (void)clearBrowsingData:(NSArray<NSString*>*)types
                     since:(NSDate*)since
                  whenDone:(void (^)(NSArray<NSString*>*))completion {
@@ -1416,51 +1055,6 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
 
 - (void)watchCastRoutes {
   nncore::WatchCastRoutes(_profile.get());
-}
-
-- (NSArray<NSDictionary<NSString*, id>*>*)extensions {
-  NSMutableArray* list = [NSMutableArray array];
-  if (!_profile) {
-    return list;
-  }
-  auto* registry = extensions::ExtensionRegistry::Get(_profile.get());
-  auto* actions = extensions::ExtensionActionManager::Get(_profile.get());
-  for (const auto& extension : registry->enabled_extensions()) {
-    // The user's extensions: not Chrome's built-ins or the host's component ones.
-    if (extensions::Manifest::IsComponentLocation(extension->location())) {
-      continue;
-    }
-    extensions::ExtensionAction* action =
-        actions->GetExtensionAction(*extension);
-    [list addObject:@{
-      @"id" : NS(extension->id()),
-      @"name" : NS(extension->name()),
-      @"version" : NS(extension->VersionString()),
-      @"enabled" : @YES,
-      @"actionPopupURL" :
-          action ? NS(action->GetPopupUrl(extensions::ExtensionAction::kDefaultTabId)
-                          .spec())
-                 : @"",
-    }];
-  }
-  return list;
-}
-
-- (void)fetchSavedLogins:
-    (void (^)(NSArray<NSDictionary<NSString*, id>*>*))completion {
-  if (!_profile) {
-    completion(@[]);
-    return;
-  }
-  scoped_refptr<password_manager::PasswordStoreInterface> store =
-      ProfilePasswordStoreFactory::GetForProfile(
-          _profile.get(), ServiceAccessType::EXPLICIT_ACCESS);
-  if (!store) {
-    completion(@[]);
-    return;
-  }
-  auto* fetcher = new LoginsFetcher(completion);
-  store->GetAllLogins(fetcher->GetWeakPtr());
 }
 
 @end
@@ -2008,10 +1602,6 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
                                     : direction < 0 ? content::PAGE_ZOOM_OUT
                                                     : content::PAGE_ZOOM_RESET);
   }
-}
-
-- (double)pinchScale {
-  return _contents ? nncore::TabBridge::GetOrCreate(_contents)->pinch_scale() : 1;
 }
 
 - (BOOL)discard {
@@ -2721,16 +2311,6 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
   }
 }
 
-- (void)closeDevTools {
-  if (!_contents) {
-    return;
-  }
-  if (content::WebContents* devtools =
-          DevToolsWindow::GetInTabWebContents(_contents, nullptr)) {
-    devtools->ClosePage();
-  }
-}
-
 - (NSView*)devToolsView {
   if (!_contents) {
     return nil;
@@ -2760,80 +2340,14 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
   }
 }
 
-- (void)savePendingPassword {
-  if (!_contents) {
-    return;
-  }
-  base::WeakPtr<PasswordsModelDelegate> model =
-      PasswordsModelDelegateFromWebContents(_contents);
-  if (model &&
-      model->GetState() == password_manager::ui::PENDING_PASSWORD_STATE) {
-    const password_manager::PasswordForm& form = model->GetPendingPassword();
-    model->SavePassword(form.username_value, form.password_value);
-  }
-}
-
-- (void)dismissPendingPassword {
-  if (!_contents) {
-    return;
-  }
-  base::WeakPtr<PasswordsModelDelegate> model =
-      PasswordsModelDelegateFromWebContents(_contents);
-  if (model) {
-    model->OnBubbleHidden();
-  }
-}
-
-- (NSDictionary<NSString*, id>*)passwordPrompt {
-  return nncore::PasswordPrompt(_contents);
-}
-
 - (void)resolvePasswordPrompt:(NSString*)action
                      username:(NSString*)username
                      password:(NSString*)password {
   nncore::ResolvePasswordPrompt(_contents, action, username, password);
 }
 
-- (NSDictionary<NSString*, id>*)autofillPrompt {
-  return nncore::AutofillPrompt(_contents);
-}
-
 - (void)resolveAutofillPrompt:(NSInteger)promptId action:(NSString*)action {
   nncore::ResolveAutofillPrompt(_contents, promptId, action);
-}
-
-- (BOOL)openActionPopupForExtension:(NSString*)extensionId anchor:(NSRect)anchor {
-  if (!_contents) {
-    return NO;
-  }
-  BrowserWindowInterface* browser =
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(_contents);
-  Profile* profile = Profile::FromBrowserContext(_contents->GetBrowserContext());
-  const extensions::Extension* extension =
-      extensions::ExtensionRegistry::Get(profile)->enabled_extensions().GetByID(
-          base::SysNSStringToUTF8(extensionId));
-  if (!browser || !extension) {
-    return NO;
-  }
-  extensions::ExtensionAction* action =
-      extensions::ExtensionActionManager::Get(profile)->GetExtensionAction(
-          *extension);
-  if (!action) {
-    return NO;
-  }
-  GURL popup_url = action->GetPopupUrl(self.tabId);
-  if (popup_url.is_empty()) {
-    return NO;
-  }
-  std::unique_ptr<extensions::ExtensionViewHost> host =
-      extensions::ExtensionViewHostFactory::CreatePopupHost(*extension,
-                                                            popup_url, browser);
-  if (!host) {
-    return NO;
-  }
-  NSWindow* parent = _contents->GetTopLevelNativeWindow().GetNativeNSWindow();
-  CurrentPopup() = std::make_unique<ActionPopup>(std::move(host), parent, anchor);
-  return YES;
 }
 
 @end

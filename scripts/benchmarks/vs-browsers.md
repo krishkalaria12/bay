@@ -268,6 +268,6 @@ pnpm bench:browsers report     # bench.json, results.md, report.html in ~/bay-br
   with `--browsers bay`. The other browsers' samples are kept.
 - **Stopping a run.** In these runs `xbench.mjs` didn't stop on SIGTERM or SIGINT while an item was running. Quit the
   browser under test (the item fails and is retried on the next run), then kill `xbench.mjs`. A run killed outright
-  leaves its perflab lock held for 30 minutes (`scripts/benchmarks/agent/locked perflab --release <holder>` frees it)
+  leaves its perflab lock held for 30 minutes (`scripts/agent/locked perflab --release <holder>` frees it)
   and may leave a browser running on port 9461; quit that browser before the next run. If Dia was running, check its
   defaults domain was restored.

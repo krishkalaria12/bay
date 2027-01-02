@@ -33,7 +33,6 @@ import bay.core.SyncType
 import bay.core.SyncView
 import bay.core.TabClose
 import bay.core.TabEdit
-import bay.core.resolveLink
 import bay.engine.Engine
 import bay.engine.MediaControl
 import java.io.File
@@ -100,10 +99,6 @@ class AppModel(context: Context, barTitle: String) {
     var preferences by mutableStateOf<BrowserPreferences>(store.preferences())
         private set
     var syncView by mutableStateOf<SyncView>(sync.view())
-        private set
-
-    /** Where the link check's link ended, while the stand-in screens prove the HTTP client. */
-    var resolved by mutableStateOf<String?>(null)
         private set
 
     /** Downloads, newest first. */
@@ -183,11 +178,6 @@ class AppModel(context: Context, barTitle: String) {
     private var cycles: Job? = null
     private var kick: Job? = null
     private var pairing: Job? = null
-
-    /** Follows a link's redirects without opening it, as the link menu will. */
-    fun resolve(url: String) {
-        scope.launch { resolved = resolveLink(linkProbe, url) ?: "no answer" }
-    }
 
     init {
         // Reuse the decoded bitmap for the entire session, even when switching back from a built-in.

@@ -432,20 +432,6 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
     [NNCoreEngine resolveExtensionInstallPrompt:requestId accepted:accepted];
 }
 
-+ (void)beginTracing:(void (^)(BOOL))completion {
-  if (![NNCoreEngine respondsToSelector:@selector(beginTracing:)]) return completion(NO);
-  [NNCoreEngine beginTracing:completion];
-}
-
-+ (void)endTracing:(BOOL)keep completion:(void (^)(NSString *))completion {
-  if (![NNCoreEngine respondsToSelector:@selector(endTracing:completion:)]) return completion(nil);
-  [NNCoreEngine endTracing:keep completion:completion];
-}
-
-+ (BOOL)isTracing {
-  return [NNCoreEngine respondsToSelector:@selector(isTracing)] && NNCoreEngine.isTracing;
-}
-
 + (void)deleteProfileData:(NSString *)profile completion:(void (^)(NSArray<NSString *> *))completion {
   // The default profile can't go (it backs private windows): its data is reported as left behind.
   if (nncore_host::IsIncognito(profile)) return completion(@[]);
@@ -660,40 +646,6 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
     // Chrome's last-used profile (what tab sharing and Chrome-made windows follow), by directory.
     @"lastUsedProfile" : engine.defaultProfile.name ?: @"",
   };
-}
-
-+ (NSArray<NSDictionary<NSString *, id> *> *)chromeWindows {
-  NSMutableArray *list = [NSMutableArray array];
-  for (NNCoreWindowController *c in NNCoreWindowController.all) {
-    NSWindow *w = c.coreWindow.window;
-    if (!w) continue;
-    NNCoreProfile *active = c.coreWindow.activeProfile;
-    [list addObject:@{
-      @"profile" : nncore_host::ProfileName(active),
-      @"window" : @(w.windowNumber),
-      @"frame" : NSStringFromRect(w.frame),
-      @"alpha" : @(w.alphaValue),
-      @"key" : @(w.isKeyWindow),
-      @"canBecomeKey" : @(w.canBecomeKeyWindow),
-      @"visible" : @(w.isVisible),
-      // How Chrome sees it: macOS's occlusion state, and Chrome's own occlusion checker (pages of an occluded
-      // window are hidden).
-      @"occlusionVisible" : @((w.occlusionState & NSWindowOcclusionStateVisible) != 0),
-      @"chromeOccluded" : [w respondsToSelector:NSSelectorFromString(@"isOccluded")] ? [w valueForKey:@"occluded"] : NSNull.null,
-      @"parentWindow" : @(w.parentWindow.windowNumber),
-      @"chromeWindows" : @1,
-      @"anchorBrowserId" : @0,
-      @"anyTabBrowserId" : @0,
-      @"ready" : @YES,
-      @"active" : @(w.isMainWindow),
-      @"pageInsets" : @[ @0, @0, @0, @0 ],
-      @"hosting" : @(c.root != nil),
-      @"group" : @"",
-      @"hasRoot" : @(c.root != nil),
-      @"translucent" : @(!w.opaque),
-    }];
-  }
-  return list;
 }
 
 @end

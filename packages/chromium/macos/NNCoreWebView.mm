@@ -431,8 +431,6 @@ const char kPageReportsKey = 0;
   NSString *_transferredURL;
   BOOL _muted;
   NSString *_boostStyle;
-  NSInteger _tabIndex;
-  BOOL _pinned;
   NSView *_devtoolsView;
   BOOL _navigationQueued;
   NSString *_pageTheme;
@@ -517,7 +515,6 @@ const char kPageReportsKey = 0;
     _profile = @"";
     _visible = YES;
     _seenByUser = YES;
-    _tabIndex = -1;
     self.wantsLayer = YES;
   }
   return self;
@@ -744,7 +741,6 @@ const char kPageReportsKey = 0;
   source.hostChanges--;
   controller.hostChanges--;
   _moving = NO;
-  if (_tabIndex >= 0) [self placeTab];
 }
 
 - (void)attach:(NNCoreTab *)tab {
@@ -793,7 +789,6 @@ const char kPageReportsKey = 0;
   // A moved tab's app state starts from nothing (moveTabsInto): what plays is sent again.
   if (_mediaFrames.count) [self emitMedia];
   [self tabDidChangeFavicon:tab];
-  if (_tabIndex >= 0) [self placeTab];
   // The strip names the tab by this view's key from now on (re-sent as Chrome's report, cmd null).
   if (NNCoreWindowController *controller = self.controller)
     [NNCoreTabStrip changedInWindow:controller profile:tab.profile cause:NSNull.null];
@@ -896,14 +891,6 @@ const char kPageReportsKey = 0;
   [[NNCoreWindowController holding:tab] noteClosing:tab];
   [self detach];
   CloseTabLater(tab);
-}
-
-- (void)placeTab {
-  NNCoreWindowController *controller = self.controller;
-  if (!_tab || !controller || ![controller.coreWindow respondsToSelector:@selector(placeTab:index:pinned:)]) return;
-  controller.hostChanges++;
-  [controller.coreWindow placeTab:_tab index:(int)_tabIndex pinned:_pinned];
-  controller.hostChanges--;
 }
 
 // MARK: From the window
@@ -1069,9 +1056,9 @@ const char kPageReportsKey = 0;
   if (chromes) [self prepareForImmediateActivation];
   [self emit:@"tabStrip"
       payload:@{
-        @"index" : @(MAX(_tabIndex, 0)),
+        @"index" : @0,
         @"active" : @YES,
-        @"pinned" : @(_pinned),
+        @"pinned" : @NO,
         @"activated" : @YES,
         @"byApp" : @(!chromes),
       }];
@@ -2040,10 +2027,6 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
   completion([_tab respondsToSelector:@selector(navigationEntries)] ? _tab.navigationEntries : @[]);
 }
 
-- (void)downloadFavicon:(NSString *)url name:(NSString *)name completion:(void (^)(NSDictionary<NSString *, id> *))completion {
-  [NNCoreFavicons fetch:url profile:_profile name:name completion:completion];
-}
-
 - (void)downloadImage:(NSString *)url maxPixels:(NSInteger)maxPixels completion:(void (^)(NSDictionary<NSString *, id> *))completion {
   [NNCoreFavicons fetch:url profile:_profile name:nil completion:completion];
 }
@@ -2455,13 +2438,6 @@ static NSString *const kCoverPlayer = @R"JS(
 
 - (void)resolveAutofillPrompt:(NSInteger)promptId action:(NSString *)action {
   if ([_tab respondsToSelector:@selector(resolveAutofillPrompt:action:)]) [_tab resolveAutofillPrompt:promptId action:action];
-}
-
-- (void)setTabStripIndex:(NSInteger)index pinned:(BOOL)pinned {
-  _tabIndex = index;
-  _pinned = pinned;
-  if (_tab) [NNCoreTabStrip setPinned:pinned tab:_tab];
-  [self placeTab];
 }
 
 - (NSString *)executeExtensionAction:(NSString *)extensionId {
