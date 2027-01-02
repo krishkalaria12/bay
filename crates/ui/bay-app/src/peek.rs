@@ -278,7 +278,7 @@ pub fn layer(
         rect.height,
         at,
     );
-    // Page layers and the openings drawn for them reach the screen a frame or two apart, so a moving page would bare
+    // Page layers and the openings drawn for them can reach the screen a frame or two apart, so a moving page could bare
     // the undimmed opener under it. The card moves alone; its page stays attached, loading, and shows once it rests.
     let page_opacity = if entry.motion.moving(now, reduced) {
         0.

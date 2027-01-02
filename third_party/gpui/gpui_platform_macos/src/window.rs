@@ -647,6 +647,18 @@ enum FrameSource {
     DisplayLink(Option<WindowFrameSource>),
 }
 
+/// Native views move with a Core Animation commit. A display link's frame is
+/// queued behind it and shows a refresh later.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NativeViewSync {
+    /// Nothing moves that has to match the frame.
+    None,
+    /// The views wait for the display link's next update.
+    Queue,
+    /// The frame is presented in the transaction that moves the views.
+    Transaction,
+}
+
 struct MacWindowState {
     handle: AnyWindowHandle,
     foreground_executor: ForegroundExecutor,
@@ -714,6 +726,8 @@ struct MacWindowState {
     // The parent window if this window is a sheet (Dialog kind)
     sheet_parent: Option<*mut AnyObject>,
     native_views: native_views::NativeViews,
+    /// Where a frame still on its way to the display puts the native views.
+    queued_layout: Option<native_views::Layout>,
     backdrop: Option<backdrop::Backdrop>,
     backdrop_spec: Option<BackdropLayerSpec>,
     backdrop_gradients: gpui::BackdropGradients,
@@ -952,6 +966,23 @@ impl MacWindowState {
                     .start(display_id)
                     .log_err();
             }
+        }
+    }
+
+    /// How this frame's native views and what GPUI draws around them reach the
+    /// display in the same refresh.
+    fn native_view_sync(&self, moves_view: bool) -> NativeViewSync {
+        let FrameSource::Metal(metal_frames) = &self.frame_source else {
+            return NativeViewSync::None;
+        };
+        if metal_frames.is_attached() && (moves_view || metal_frames.prefers_steady_frames()) {
+            NativeViewSync::Queue
+        } else if metal_frames.is_for_single_input()
+            || (metal_frames.is_in_gesture_mode() && moves_view)
+        {
+            NativeViewSync::Transaction
+        } else {
+            NativeViewSync::None
         }
     }
 
@@ -1317,6 +1348,7 @@ impl MacWindow {
                 accesskit_adapter: None,
                 sheet_parent: None,
                 native_views: native_views::NativeViews::default(),
+                queued_layout: None,
                 backdrop: None,
                 backdrop_spec: None,
                 backdrop_gradients: gpui::BackdropGradients::default(),
@@ -2470,6 +2502,16 @@ impl PlatformWindow for MacWindow {
         let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
+        let moves_view = native_view_layout.moves_shown_view(&this);
+        if moves_view && let Some(metal_frames) = &self.2 {
+            // A divider's drag, say. The view's move doesn't wait for the GPU,
+            // so the next frame has to start early enough to be done with it.
+            metal_frames.prefer_steady_frames();
+        }
+        let sync = this.native_view_sync(moves_view);
+        if sync == NativeViewSync::Transaction {
+            this.renderer.set_presents_with_transaction(true);
+        }
         match drawable {
             frame_drawable::FrameDrawable::Acquired(drawable)
                 if !this.renderer.is_display_link_attached() =>
@@ -2481,8 +2523,25 @@ impl PlatformWindow for MacWindow {
             }
             _ => this.renderer.draw(scene),
         }
-        drop(this);
-        native_views::apply_layout(&self.0, native_view_layout);
+        match sync {
+            NativeViewSync::Queue => {
+                this.queued_layout = Some(native_view_layout);
+                drop(this);
+                // The next update applies it, even with nothing to draw.
+                if let Some(metal_frames) = &self.2 {
+                    metal_frames.wake();
+                }
+            }
+            NativeViewSync::None | NativeViewSync::Transaction => {
+                // Planned from where the views are now, so it covers a queued one.
+                this.queued_layout = None;
+                drop(this);
+                native_views::apply_layout(&self.0, native_view_layout);
+                if sync == NativeViewSync::Transaction {
+                    self.0.lock().renderer.set_presents_with_transaction(false);
+                }
+            }
+        }
         schedule_idle_drawable_parking(&self.0);
     }
 
@@ -4353,6 +4412,11 @@ fn metal_frame(
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
+    if let Some(layout) = lock.queued_layout.take() {
+        drop(lock);
+        native_views::apply_layout(window_state, layout);
+        lock = window_state.lock();
+    }
     metal_frames.watch_presentation(update);
     lock.renderer.set_frame_drawable(Some(update.drawable()));
     drop(lock);
