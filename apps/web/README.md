@@ -20,6 +20,10 @@ assets into `dist/`. Only `/easel/*` and `/api/easels/*` run `worker/index.ts` f
 the existing asset handling, redirects and 404 page. The Worker also falls back to the `ASSETS` binding.
 `public/_headers` caches Astro's fingerprinted `/_astro/*` files for a year.
 
+Cloudflare deploys `main` after a push that changes `apps/web`. The release notes pages are built from
+`release-notes/` at the repository root, and a push that only changes those doesn't deploy. After a Mac
+release, check the version is at `baybrowser.in/mac/release-notes/`.
+
 ## Shared Easels
 
 Implemented but disabled by default until R2 is provisioned. `BAY_EASEL_WEB_SHARING` must be the exact
