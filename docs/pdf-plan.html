@@ -1,0 +1,1501 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PDF tools for Bay: plan</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f5f5f5;
+        --sf: #fff;
+        --ink: #18181b;
+        --mut: #52525c;
+        --line: #dedee0;
+        --fill: #ececee;
+        --acc: #0068d8;
+        --dan: #b81f27;
+        --ok: #17713f;
+        --desk: #d9d9dd;
+        --mark: #ffe27a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #060607;
+          --sf: #131316;
+          --ink: #fcfcfc;
+          --mut: #a4a4ae;
+          --line: #2b2b30;
+          --fill: #1d1d21;
+          --acc: #6bb0ff;
+          --dan: #ff8184;
+          --ok: #63cf90;
+          --desk: #26262b;
+          --mark: #f2cf52;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+        -webkit-text-size-adjust: 100%;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.55 Inter,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+        letter-spacing: -0.006em;
+      }
+      main {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 56px 28px 96px;
+      }
+      h1 {
+        font-size: clamp(32px, 5vw, 46px);
+        line-height: 1.08;
+        letter-spacing: -0.035em;
+        margin: 0 0 16px;
+        text-wrap: balance;
+      }
+      h2 {
+        font-size: 28px;
+        line-height: 1.2;
+        letter-spacing: -0.028em;
+        margin: 0 0 14px;
+        text-wrap: balance;
+      }
+      h3 {
+        font-size: 19px;
+        line-height: 1.3;
+        letter-spacing: -0.015em;
+        margin: 34px 0 8px;
+      }
+      section {
+        margin-top: 76px;
+        scroll-margin-top: 20px;
+      }
+      p,
+      main ul,
+      main ol {
+        max-width: 70ch;
+      }
+      p {
+        margin: 0 0 14px;
+      }
+      main ul,
+      main ol {
+        margin: 0 0 14px;
+        padding-left: 22px;
+      }
+      main li {
+        margin: 5px 0;
+      }
+      .lead {
+        font-size: 20px;
+        line-height: 1.5;
+        max-width: 62ch;
+      }
+      .mut {
+        color: var(--mut);
+      }
+      a {
+        color: var(--acc);
+      }
+      a:focus-visible {
+        outline: 2px solid var(--acc);
+        outline-offset: 3px;
+        border-radius: 3px;
+      }
+      code {
+        font:
+          13.5px/1.4 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: var(--fill);
+        padding: 1px 5px;
+        border-radius: 5px;
+        overflow-wrap: anywhere;
+      }
+      nav {
+        margin-top: 28px;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        padding: 14px 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 20px;
+        font-size: 15px;
+      }
+      nav a {
+        padding: 5px 0;
+        text-decoration: none;
+      }
+      nav a:hover {
+        text-decoration: underline;
+      }
+      .tb {
+        margin: 18px 0 22px;
+        overflow-x: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 15px;
+        line-height: 1.45;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 10px 18px 10px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      thead th {
+        color: var(--mut);
+        font-weight: 500;
+        font-size: 14px;
+      }
+      tbody th {
+        font-weight: 600;
+      }
+      .grp th {
+        padding-top: 26px;
+        font-size: 16px;
+      }
+      .round {
+        display: grid;
+        grid-template-columns: 250px minmax(0, 1fr);
+        gap: 8px 40px;
+        border-top: 1px solid var(--line);
+        padding: 30px 0 22px;
+      }
+      .round > div:first-child h3 {
+        margin: 0 0 8px;
+        font-size: 21px;
+      }
+      .round > div:first-child p {
+        color: var(--mut);
+        font-size: 15px;
+      }
+      .round h4 {
+        margin: 20px 0 4px;
+        font-size: 16px;
+      }
+      .round > div:last-child > h4:first-child {
+        margin-top: 2px;
+      }
+      .done {
+        list-style: none;
+        padding-left: 0 !important;
+      }
+      .done li {
+        padding-left: 24px;
+        position: relative;
+      }
+      .done li::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 6px;
+        width: 12px;
+        height: 12px;
+        border: 1.5px solid var(--mut);
+        border-radius: 3px;
+      }
+      .dec {
+        border-top: 1px solid var(--line);
+        padding: 22px 0 10px;
+      }
+      .dec h3 {
+        margin: 0 0 8px;
+      }
+      .dec p {
+        margin-bottom: 8px;
+      }
+      figure {
+        margin: 26px 0 34px;
+      }
+      figcaption {
+        margin-top: 12px;
+        color: var(--mut);
+        font-size: 15px;
+        max-width: 70ch;
+      }
+
+      /* How a tool runs */
+      .flow {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 0;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--sf);
+        overflow: hidden;
+      }
+      .flow > div {
+        padding: 20px 22px 22px;
+      }
+      .flow > div + div {
+        border-left: 1px solid var(--line);
+      }
+      .flow strong {
+        display: block;
+        font-size: 17px;
+        letter-spacing: -0.015em;
+      }
+      .flow .who {
+        color: var(--mut);
+        font-size: 14px;
+        margin-bottom: 12px;
+        display: block;
+      }
+      .flow ol,
+      .flow ul {
+        margin: 0;
+        padding-left: 18px;
+        font-size: 15px;
+      }
+      .flow .box {
+        background: var(--fill);
+      }
+
+      /* Pictures of the viewer */
+      .win {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+        background: var(--desk);
+        font-size: 13px;
+        line-height: 1.35;
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        background: var(--sf);
+        border-bottom: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      .bar .sp {
+        flex: 1;
+      }
+      .pill {
+        padding: 5px 11px;
+        border-radius: 8px;
+        background: var(--fill);
+        white-space: nowrap;
+      }
+      .pill.on {
+        background: var(--acc);
+        color: var(--sf);
+      }
+      .stage {
+        position: relative;
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr) 210px;
+        gap: 22px;
+        padding: 14px;
+        min-height: 400px;
+      }
+      .menu {
+        background: var(--sf);
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        padding: 6px;
+        align-self: start;
+        box-shadow: 0 10px 30px rgb(0 0 0 / 0.14);
+      }
+      .menu div {
+        padding: 6px 9px;
+        border-radius: 6px;
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .menu .hi {
+        background: var(--fill);
+      }
+      .menu hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+        margin: 5px 9px;
+      }
+      .menu span {
+        color: var(--mut);
+      }
+      .sheet {
+        background: #fff;
+        color: #24242a;
+        padding: 34px 36px;
+        box-shadow: 0 1px 6px rgb(0 0 0 / 0.16);
+        position: relative;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      .sheet b {
+        font-size: 18px;
+      }
+      .sheet p {
+        margin: 0 0 10px;
+      }
+      .sheet mark {
+        background: #ffe27a;
+        color: inherit;
+      }
+      .sheet u {
+        text-decoration-color: #b81f27;
+        text-underline-offset: 3px;
+      }
+      .tip {
+        display: inline-flex;
+        gap: 2px;
+        background: #1d1d21;
+        color: #fcfcfc;
+        border-radius: 8px;
+        padding: 3px;
+        font:
+          12.5px/1 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        margin: 2px 0 10px;
+        flex-wrap: wrap;
+      }
+      .tip span {
+        padding: 6px 8px;
+      }
+      .sig {
+        display: block;
+        width: 150px;
+        margin-top: 12px;
+        border-bottom: 1px solid #24242a;
+      }
+      .notes {
+        background: var(--sf);
+        border-radius: 11px;
+        padding: 12px;
+        align-self: start;
+        border: 1px solid var(--line);
+      }
+      .notes p {
+        margin: 8px 0 0;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+        gap: 20px 18px;
+        padding: 22px 20px 26px;
+      }
+      .pg {
+        text-align: center;
+        color: var(--ink);
+      }
+      .pg i {
+        display: block;
+        aspect-ratio: 1/1.35;
+        background:
+          linear-gradient(#c9c9d0 0 0) 14px 16px/50% 4px no-repeat,
+          repeating-linear-gradient(#e3e3e8 0 2px, transparent 2px 9px) 14px 30px / calc(100% - 28px) 62% no-repeat,
+          #fff;
+        box-shadow: 0 1px 4px rgb(0 0 0 / 0.16);
+        margin-bottom: 7px;
+      }
+      .pg.sel i {
+        outline: 3px solid var(--acc);
+        outline-offset: 2px;
+      }
+      .pg.turn i {
+        transform: rotate(90deg) scale(0.74);
+      }
+      .pg.in i {
+        background-color: #e9f3ff;
+      }
+      .red span {
+        background: #000;
+        color: #000;
+      }
+      .red em {
+        font-style: normal;
+        outline: 1.5px solid #b81f27;
+        background: #ffe4e5;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+        padding: 18px;
+      }
+      .two small {
+        display: block;
+        color: var(--ink);
+        margin-bottom: 7px;
+        font-size: 13px;
+      }
+
+      @media (max-width: 860px) {
+        .round {
+          grid-template-columns: 1fr;
+        }
+        .flow {
+          grid-template-columns: 1fr;
+        }
+        .flow > div + div {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+        .stage {
+          grid-template-columns: 1fr;
+          padding-bottom: 14px;
+        }
+      }
+      @media (max-width: 680px) {
+        main {
+          padding: 32px 18px 64px;
+        }
+        section {
+          margin-top: 56px;
+        }
+        .tb table,
+        .tb tbody,
+        .tb tr,
+        .tb td,
+        .tb tbody th {
+          display: block;
+        }
+        .tb thead {
+          position: absolute;
+          clip-path: inset(50%);
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+        }
+        .tb tr {
+          border-bottom: 1px solid var(--line);
+          padding: 12px 0;
+        }
+        .tb td,
+        .tb tbody th {
+          border: 0;
+          padding: 2px 0;
+        }
+        .tb td[data-l]::before {
+          content: attr(data-l) ": ";
+          color: var(--mut);
+        }
+        .two {
+          grid-template-columns: 1fr;
+        }
+        .sheet {
+          padding: 24px 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>PDF tools for Bay</h1>
+        <p class="lead">
+          Sign, mark up, reorganise, protect and search PDFs without leaving the browser or sending the file anywhere. Chromium keeps showing the document. The
+          open source Darkline engine does the heavier work in a separate, locked-down process.
+        </p>
+        <p class="mut">Written 2 January 2027 against <code>main</code> at e10a554c8 and Darkline 1.11.0. Nothing here is built yet.</p>
+        <nav aria-label="Contents">
+          <a href="#how">How it works</a>
+          <a href="#today">What Bay has now</a>
+          <a href="#settled">Settled</a>
+          <a href="#look">What people see</a>
+          <a href="#order">Order of work</a>
+          <a href="#all">Every feature</a>
+          <a href="#helper">The helper</a>
+          <a href="#darkline">Using Darkline</a>
+          <a href="#safety">Safety</a>
+          <a href="#phones">Phones</a>
+          <a href="#tests">Tests</a>
+          <a href="#decisions">Decisions</a>
+          <a href="#checked">What was checked</a>
+        </nav>
+      </header>
+
+      <section id="how">
+        <h2>How it works</h2>
+        <p>
+          Two engines, each doing what it is good at. PDFium, inside Chromium, already opens and draws PDFs quickly and is updated with every Chromium release.
+          It also writes simple changes: notes, highlights, shapes, page order. Darkline covers what PDFium can't do: shrinking, passwords, true redaction,
+          reading scans, Word and Excel export, comparing and editing text.
+        </p>
+        <figure>
+          <div class="flow">
+            <div>
+              <strong>The PDF tab</strong><span class="who">Chromium and PDFium, as now</span>
+              <ul>
+                <li>Opens, draws, scrolls, finds, prints</li>
+                <li>Signatures, markup, notes, shapes</li>
+                <li>Page order, rotation, dark pages</li>
+                <li>Hands over the document with its unsaved changes when a tool needs it</li>
+              </ul>
+            </div>
+            <div>
+              <strong>Bay</strong><span class="who">Starts the job and checks the answer</span>
+              <ul>
+                <li>Shows the tool's options and progress</li>
+                <li>Starts the helper and can stop it</li>
+                <li>Checks the result before showing it</li>
+                <li>Opens the result as an unsaved document</li>
+              </ul>
+            </div>
+            <div class="box">
+              <strong>bay-pdf</strong><span class="who">Darkline, in its own process</span>
+              <ul>
+                <li>Runs only while a tool is working</li>
+                <li>Gets the file through a pipe</li>
+                <li>No network and no access to other files</li>
+                <li>Returns a new document, never edits the original</li>
+              </ul>
+            </div>
+          </div>
+          <figcaption>
+            Someone who never uses a tool never starts the helper, so reading a PDF costs the same as today. The
+            <code>bay pdf</code> command and agents use the same helper.
+          </figcaption>
+        </figure>
+      </section>
+
+      <section id="today">
+        <h2>What Bay has now</h2>
+        <p>
+          Bay's viewer is Chromium's with Bay's own controls: a menu on the document's name, a floating drawing panel, a zoom menu, page ticks and a sidebar
+          (<code>engine/patches/chromium-pdf-viewer-ui.patch</code>).
+        </p>
+        <div class="tb">
+          <table>
+            <thead>
+              <tr>
+                <th>Area</th>
+                <th>Works today</th>
+                <th>Missing</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Drawing</th>
+                <td data-l="Works">Pen, eraser, a highlighter that follows text, text boxes, undo and redo</td>
+                <td data-l="Missing">Underline, strikethrough, notes, shapes, arrows</td>
+              </tr>
+              <tr>
+                <th>Highlights</th>
+                <td data-l="Works">Saved in the file and printed</td>
+                <td data-l="Missing">They are painted into the page as strokes, so other apps don't see them as highlights and can't list or remove them</td>
+              </tr>
+              <tr>
+                <th>Signing</th>
+                <td data-l="Works">Draw one by hand each time</td>
+                <td data-l="Missing">
+                  Saved signatures. Chromium has unfinished screens for this, switched off: the Create and Clear buttons do nothing and the side panel is empty
+                </td>
+              </tr>
+              <tr>
+                <th>Forms</th>
+                <td data-l="Works">Filling and saving</td>
+                <td data-l="Missing">Nothing planned here</td>
+              </tr>
+              <tr>
+                <th>Pages</th>
+                <td data-l="Works">Thumbnails, two-page view, rotating the view</td>
+                <td data-l="Missing">Moving, deleting, adding or saving rotated pages</td>
+              </tr>
+              <tr>
+                <th>Text</th>
+                <td data-l="Works">Find, select, copy</td>
+                <td data-l="Missing">
+                  Ask on Page reads <code>document.body.innerText</code>, which a PDF tab almost certainly leaves empty. Scans have no text at all
+                </td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td data-l="Works">Save with changes, open in Preview or the default app</td>
+                <td data-l="Missing">Merge, split, shrink, passwords, redaction, export</td>
+              </tr>
+              <tr>
+                <th>Phones</th>
+                <td data-l="Works">iPhone pages can show a PDF. Android's engine has no viewer</td>
+                <td data-l="Missing">Any PDF tool</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="settled">
+        <h2>Settled</h2>
+        <ul>
+          <li>Chromium's viewer stays for reading. Bay won't draw PDFs with a second engine.</li>
+          <li>Darkline is the engine for the tools, taken from its own project (<a href="https://github.com/anomalyco/darkline">anomalyco/darkline</a>).</li>
+          <li>The work goes in the five steps below. The first two don't need Darkline.</li>
+          <li>Everything runs on the person's device.</li>
+          <li>3D models, video and sound inside PDFs, scripts in forms and PDF/A conversion are left out.</li>
+        </ul>
+      </section>
+
+      <section id="look">
+        <h2>What people see</h2>
+        <p>
+          The viewer keeps its shape. Reading controls stay in the bar, tools go in one menu, and marks appear beside the text they belong to. These pictures
+          show the arrangement, not finished design.
+        </p>
+        <figure>
+          <div
+            class="win"
+            role="img"
+            aria-label="The PDF viewer with the Tools menu open on the left, a page with a highlighted sentence, an underlined phrase and a signature in the middle, and a list of notes on the right."
+          >
+            <div class="bar" aria-hidden="true">
+              <span class="pill">Lease 2027.pdf</span><span class="pill on">Tools</span><span class="sp"></span> <span class="pill">110%</span
+              ><span class="pill">Draw</span><span class="pill">Undo</span><span class="pill">Save</span>
+            </div>
+            <div class="stage" aria-hidden="true">
+              <div class="menu">
+                <div>Sign…</div>
+                <div>Organise pages…</div>
+                <div>Dark pages</div>
+                <div>Reading mode</div>
+                <hr />
+                <div>Merge with…</div>
+                <div>Split…</div>
+                <div class="hi">Shrink… <span>18.4 MB</span></div>
+                <div>Password…</div>
+                <div>Redact…</div>
+                <hr />
+                <div>Make searchable</div>
+                <div>Export as…</div>
+                <div>Compare with…</div>
+              </div>
+              <div class="sheet">
+                <p><b>Tenancy agreement</b></p>
+                <p>The term begins on 1 February 2027 and runs for twelve months. <mark>Either party may end it with two months' notice in writing.</mark></p>
+                <div class="tip"><span>Highlight</span><span>Underline</span><span>Strike</span><span>Note</span><span>Copy</span></div>
+                <p>The deposit is <u>held in an approved scheme</u> and returned within ten days of the end of the term.</p>
+                <p>Signed by the tenant</p>
+                <svg class="sig" viewBox="0 0 150 44">
+                  <path
+                    d="M6 32C18 6 26 4 24 20S14 40 24 32 40 14 42 22s-4 12 4 8 10-14 14-10-4 14 4 10 12-16 18-14-6 16 2 14 14-10 20-12 14 2 24-4"
+                    fill="none"
+                    stroke="#1b3fa0"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </div>
+              <div class="notes">
+                <strong>Notes</strong>
+                <p><mark style="background: var(--mark); color: #24242a">Two months' notice</mark><br />Ask if this can be one.</p>
+                <p class="mut">Page 1</p>
+                <p><strong style="font-weight: 600">Approved scheme</strong><br />Which one?</p>
+                <p class="mut">Page 1</p>
+              </div>
+            </div>
+          </div>
+          <figcaption>
+            Selecting text brings up the small bar. Notes gets its own tab in the viewer's sidebar. A tool that isn't built yet isn't shown.
+          </figcaption>
+        </figure>
+        <figure>
+          <div
+            class="win"
+            role="img"
+            aria-label="Organise pages: a grid of seven pages. Page three is selected, page four is turned sideways and a page from another file has been inserted."
+          >
+            <div class="bar" aria-hidden="true">
+              <span class="pill">Cancel</span><span class="sp"></span><span class="pill">Turn</span><span class="pill">Delete</span
+              ><span class="pill">Save pages as…</span><span class="pill">Add pages…</span><span class="sp"></span><span class="pill on">Done</span>
+            </div>
+            <div class="grid" aria-hidden="true">
+              <div class="pg"><i></i>1</div>
+              <div class="pg"><i></i>2</div>
+              <div class="pg sel"><i></i>3</div>
+              <div class="pg turn"><i></i>4, turned</div>
+              <div class="pg in"><i></i>5, from Annex.pdf</div>
+              <div class="pg"><i></i>6</div>
+              <div class="pg"><i></i>7</div>
+            </div>
+          </div>
+          <figcaption>Organise pages takes over the page area. Pages move by dragging or with the keyboard, and Done is one undo step.</figcaption>
+        </figure>
+        <figure>
+          <div class="win" role="img" aria-label="Redaction in two stages: text marked in red boxes for review, then the finished copy with solid black boxes.">
+            <div class="two" aria-hidden="true">
+              <div>
+                <small>Review: 2 matches for “4471 0098”</small>
+                <div class="sheet red">
+                  <p>Account <em>4471 0098</em> was opened on 3 March. Payments to <em>4471 0098</em> stopped in June.</p>
+                </div>
+              </div>
+              <div>
+                <small>Saved copy: text removed and checked</small>
+                <div class="sheet red">
+                  <p>Account <span>4471 0098</span> was opened on 3 March. Payments to <span>4471 0098</span> stopped in June.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption>
+            Redaction always shows what will go, then removes the text itself and searches the new file to prove it's gone. The result is always a new file.
+          </figcaption>
+        </figure>
+      </section>
+
+      <section id="order">
+        <h2>Order of work</h2>
+        <p>
+          Each step ships on its own. Steps 1 and 2 change the viewer inside Chromium, so each needs an engine build on every desktop. Step 3 adds the helper,
+          and steps 4 and 5 build on it. Sizes compare items with each other: S, M or L.
+        </p>
+
+        <div class="round" id="s1">
+          <div>
+            <h3>1. Sign, mark up, and read the text</h3>
+            <p>No new engine. Signatures, text markup, notes, and PDF text for Ask on Page.</p>
+          </div>
+          <div>
+            <h4>PDF text for Ask on Page (S)</h4>
+            <ul>
+              <li>
+                Add one engine call, declared in <code>bay-engine-api/src/calls.rs</code>, that returns a PDF tab's text page by page. Chromium already has
+                <code>GetPageText</code> and <code>HasMeaningfulText</code>.
+              </li>
+              <li>Ask on Page uses it for PDF tabs. For a scan it says there is no text to read, and later offers Make searchable.</li>
+              <li>Give the same text to <code>bay</code> and agents that read a page. Private tabs stay out, as now.</li>
+            </ul>
+            <h4>Highlight, underline, strikethrough and squiggle (M)</h4>
+            <ul>
+              <li>Selecting text shows the small bar. The choice is saved as a real PDF annotation, so Preview and Acrobat list it as a highlight.</li>
+              <li>Click a mark to change its colour, add a note or remove it, including marks made in other apps.</li>
+              <li>Keep the freehand highlighter for drawing. Highlights already painted into old files stay as they are.</li>
+            </ul>
+            <h4>Notes (M)</h4>
+            <ul>
+              <li>A note on selected text or on a spot on the page.</li>
+              <li>A Notes tab in the sidebar lists every mark and note by page, and can be searched.</li>
+            </ul>
+            <h4>Signatures (M)</h4>
+            <ul>
+              <li>Draw, type or choose a picture. Save several, reuse them, and place, move and resize them on the page.</li>
+              <li>Saved signatures are encrypted with a key in the system's keychain, and stay on this device.</li>
+              <li>Bay supplies the screens. Chromium's unfinished dialog is a starting point for placing and undoing only.</li>
+              <li>Call it “your signature”. It is a picture, not a certificate that proves who signed.</li>
+            </ul>
+            <h4>Done when</h4>
+            <ul class="done">
+              <li>A question about a 50-page text PDF is answered from its text.</li>
+              <li>Marks and notes made in Bay can be edited in Preview and Acrobat, and the other way round.</li>
+              <li>A saved signature survives a restart, can be placed twice, and its picture can't be read from the profile folder.</li>
+              <li>Undo and redo cover every new action, and everything works from the keyboard and with a screen reader.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="round" id="s2">
+          <div>
+            <h3>2. Organise pages, shapes and dark pages</h3>
+            <p>Still no new engine. PDFium can move, turn, delete, create and import pages.</p>
+          </div>
+          <div>
+            <h4>Organise pages (L)</h4>
+            <ul>
+              <li>Move, turn, delete and duplicate pages. Add blank pages or pages from another PDF, and save chosen pages as a new file.</li>
+              <li>Keep links and the outline pointing at the right page. Remove entries whose page was deleted.</li>
+              <li>Warn before changing a file that carries a certificate signature, because any change breaks it.</li>
+            </ul>
+            <h4>Shapes (M)</h4>
+            <ul>
+              <li>Rectangle, oval, line and arrow, with colour, thickness and fill.</li>
+              <li>
+                PDFium can create rectangle and oval annotations, but not line ones. Save lines and arrows as drawn strokes until step 3. Darkline can write
+                real ones.
+              </li>
+            </ul>
+            <h4>Dark pages (S)</h4>
+            <ul>
+              <li>Dark background and light text, with pictures kept natural. It changes the view only: saving and printing use the real colours.</li>
+              <li>Off, On or Match Bay, remembered for all PDFs.</li>
+            </ul>
+            <h4>Done when</h4>
+            <ul class="done">
+              <li>A 500-page file can be reorganised without the grid stalling.</li>
+              <li>Reordered files open in Preview, Acrobat and Chrome with working links, outline and form fields.</li>
+              <li>Printing or saving from dark pages gives a normal document.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="round" id="s3">
+          <div>
+            <h3>3. The helper and the file tools</h3>
+            <p>Brings in Darkline. Start with merge, split, shrink, passwords and redaction.</p>
+          </div>
+          <div>
+            <h4>The helper (L)</h4>
+            <ul>
+              <li>
+                Build <code>bay-pdf</code>, its sandbox on all three desktops, its limits and the checks on its results. <a href="#helper">Details below</a>.
+              </li>
+              <li>Ship merge through it first, as the smallest complete path from menu to saved file.</li>
+            </ul>
+            <h4>Merge and split (S)</h4>
+            <ul>
+              <li>Merge open tabs, downloads or chosen files, in an order the person sets.</li>
+              <li>Split by page ranges, every so many pages, or by chapter.</li>
+            </ul>
+            <h4>Shrink (S)</h4>
+            <ul>
+              <li>
+                Repack the file without touching pictures, or also lower picture quality. Show the size before and after, and keep the original if the result
+                isn't smaller.
+              </li>
+            </ul>
+            <h4>Passwords (S)</h4>
+            <ul>
+              <li>Add one with AES-256, change it, or remove it when the person knows it. Offer to keep it in Bay's passwords.</li>
+            </ul>
+            <h4>Redaction (M)</h4>
+            <ul>
+              <li>Mark an area, selected text, every match of a search, or all emails, phone numbers, card numbers and bank accounts.</li>
+              <li>Review every match, then remove the text, picture pixels, notes, form values and hidden data underneath.</li>
+              <li>Search the new file for what was removed. If anything is found, don't offer the file.</li>
+            </ul>
+            <h4>Done when</h4>
+            <ul class="done">
+              <li>Each tool works from the menu and from <code>bay pdf</code>, with the same result.</li>
+              <li>The helper can't read a file it wasn't given or open a connection. Tests prove both on each desktop.</li>
+              <li>A damaged or hostile file ends in a clear message. Bay and the original file are untouched.</li>
+              <li>Redacted text can't be found by search, by copying, or by looking inside the file, including older versions stored in it.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="round" id="s4">
+          <div>
+            <h3>4. Searchable scans and export</h3>
+            <p>Needs the helper from step 3.</p>
+          </div>
+          <div>
+            <h4>Make searchable (L)</h4>
+            <ul>
+              <li>Recognise the text in scanned pages and add it, invisibly, behind the picture. Find, copy, Ask on Page and redaction then work.</li>
+              <li>
+                Mac: Apple's recogniser. Windows: the one built into Windows. Linux: a downloaded model, from 6 MB for the small version to 31 MB for the better
+                one. Arabic adds 8 MB.
+              </li>
+              <li>
+                The system recognisers may not run inside the helper's sandbox. Plan for the helper to draw each page, Bay to recognise it, and the helper to
+                write the text back.
+              </li>
+              <li>Keep the original quality. Show progress by page, and let people stop and keep what is done.</li>
+            </ul>
+            <h4>Export (M)</h4>
+            <ul>
+              <li>Word, Excel (tables only), Markdown, plain text and page pictures.</li>
+              <li>Say plainly that layout is approximate. Offer a preview of the first page before a long export.</li>
+            </ul>
+            <h4>Done when</h4>
+            <ul class="done">
+              <li>A phone scan of a letter can be searched and copied on all three desktops, without a connection once any model is installed.</li>
+              <li>A report with headings, lists and two tables opens in Word and Excel in the right order with its tables intact.</li>
+              <li>Stopping halfway leaves no files behind.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="round" id="s5">
+          <div>
+            <h3>5. Reading mode, compare and text editing</h3>
+            <p>The hardest to make good. Text editing comes last.</p>
+          </div>
+          <div>
+            <h4>Reading mode (M)</h4>
+            <ul>
+              <li>
+                Show the document as one flowing column with a chosen size and font. Share its look with the web reading view (<a
+                  href="https://github.com/krishkalaria12/bay/issues/330"
+                  >#330</a
+                >).
+              </li>
+              <li>Keep the place when switching back, and link each paragraph to its page.</li>
+            </ul>
+            <h4>Compare (M)</h4>
+            <ul>
+              <li>Two versions side by side in a split, scrolling together, with added and removed words marked and a list of changes.</li>
+              <li>For scans and drawings, lay one over the other.</li>
+            </ul>
+            <h4>Edit text (L)</h4>
+            <ul>
+              <li>Click a paragraph, change it, and see it laid out again in the same box. The rest of the page doesn't move.</li>
+              <li>Use the document's font when it has the letters needed. Otherwise show the substitute first.</li>
+              <li>Try it on 50 varied documents before building the screens. If more than a few come out visibly wrong, ship replace-a-word only.</li>
+            </ul>
+            <h4>Done when</h4>
+            <ul class="done">
+              <li>A two-column paper reads in the right order.</li>
+              <li>Comparing two contract drafts finds every wording change and no false ones from line breaks.</li>
+              <li>An edited paragraph looks the same in Bay, Preview and Acrobat.</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3>Alongside</h3>
+        <ul>
+          <li>
+            <strong>Small extras</strong>, any time after step 3: watermarks, page numbers, crop, booklets and repairing a damaged file. Each is S and uses the
+            helper as it is.
+          </li>
+          <li>
+            <strong>Phones</strong>: the iPhone version of steps 1 and 2 can start once step 1's behaviour is settled. <a href="#phones">Details below</a>.
+          </li>
+        </ul>
+      </section>
+
+      <section id="all">
+        <h2>Every feature</h2>
+        <p>Where each one is built, and in which step.</p>
+        <div class="tb">
+          <table>
+            <thead>
+              <tr>
+                <th>Feature</th>
+                <th>Built with</th>
+                <th>Step</th>
+                <th>Size</th>
+                <th>The hard part</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>PDF text for Ask on Page</th>
+                <td data-l="Built with">PDFium</td>
+                <td data-l="Step">1</td>
+                <td data-l="Size">S</td>
+                <td data-l="Hard part">Long files: send the pages in parts</td>
+              </tr>
+              <tr>
+                <th>Highlight, underline, strike, squiggle</th>
+                <td data-l="Built with">PDFium</td>
+                <td data-l="Step">1</td>
+                <td data-l="Size">M</td>
+                <td data-l="Hard part">Joining the viewer's undo, which only knows drawing and text boxes</td>
+              </tr>
+              <tr>
+                <th>Notes</th>
+                <td data-l="Built with">PDFium</td>
+                <td data-l="Step">1</td>
+                <td data-l="Size">M</td>
+                <td data-l="Hard part">Showing notes from other apps correctly</td>
+              </tr>
+              <tr>
+                <th>Saved signatures</th>
+                <td data-l="Built with">PDFium</td>
+                <td data-l="Step">1</td>
+                <td data-l="Size">M</td>
+                <td data-l="Hard part">Storing them safely outside the viewer</td>
+              </tr>
+              <tr>
+                <th>Organise pages</th>
+                <td data-l="Built with">PDFium</td>
+                <td data-l="Step">2</td>
+                <td data-l="Size">L</td>
+                <td data-l="Hard part">Links, outline and form fields after a move</td>
+              </tr>
+              <tr>
+                <th>Shapes</th>
+                <td data-l="Built with">PDFium</td>
+                <td data-l="Step">2</td>
+                <td data-l="Size">M</td>
+                <td data-l="Hard part">No real lines or arrows in PDFium</td>
+              </tr>
+              <tr>
+                <th>Dark pages</th>
+                <td data-l="Built with">Viewer</td>
+                <td data-l="Step">2</td>
+                <td data-l="Size">S</td>
+                <td data-l="Hard part">Keeping photos natural</td>
+              </tr>
+              <tr>
+                <th>Merge, split</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">3</td>
+                <td data-l="Size">S</td>
+                <td data-l="Hard part">Files with different passwords</td>
+              </tr>
+              <tr>
+                <th>Shrink</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">3</td>
+                <td data-l="Size">S</td>
+                <td data-l="Hard part">Choosing a quality people won't regret</td>
+              </tr>
+              <tr>
+                <th>Passwords</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">3</td>
+                <td data-l="Size">S</td>
+                <td data-l="Hard part">Never logging or leaking one</td>
+              </tr>
+              <tr>
+                <th>Redaction</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">3</td>
+                <td data-l="Size">M</td>
+                <td data-l="Hard part">Proving nothing is left</td>
+              </tr>
+              <tr>
+                <th>Searchable scans</th>
+                <td data-l="Built with">Darkline and the system</td>
+                <td data-l="Step">4</td>
+                <td data-l="Size">L</td>
+                <td data-l="Hard part">A different recogniser on each desktop</td>
+              </tr>
+              <tr>
+                <th>Export</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">4</td>
+                <td data-l="Size">M</td>
+                <td data-l="Hard part">Tables without visible lines</td>
+              </tr>
+              <tr>
+                <th>Reading mode</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">5</td>
+                <td data-l="Size">M</td>
+                <td data-l="Hard part">Columns, captions and footnotes in order</td>
+              </tr>
+              <tr>
+                <th>Compare</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">5</td>
+                <td data-l="Size">M</td>
+                <td data-l="Hard part">Ignoring changes that only move text</td>
+              </tr>
+              <tr>
+                <th>Edit text</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">5</td>
+                <td data-l="Size">L</td>
+                <td data-l="Hard part">Fonts that hold only some letters</td>
+              </tr>
+              <tr>
+                <th>Watermarks, page numbers, crop, booklets, repair</th>
+                <td data-l="Built with">Darkline</td>
+                <td data-l="Step">After 3</td>
+                <td data-l="Size">S each</td>
+                <td data-l="Hard part">Keeping the Tools menu short</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="helper">
+        <h2>The helper</h2>
+        <p>
+          <code>bay-pdf</code> is a small program that takes one job, does it and exits. Bay already bundles a helper this way for plugin networking, and
+          already runs plugin scripts in a sandboxed process on all three desktops (<code>crates/app/bay-script-engine/src/host</code>).
+        </p>
+        <h3>One job, start to finish</h3>
+        <ol>
+          <li>The viewer hands Bay the document, including unsaved changes. Open in Preview already does this.</li>
+          <li>Bay starts the helper and sends the job's options, any password and the file through its input pipe.</li>
+          <li>The helper locks itself down before reading the file. After that it can't open files or connections.</li>
+          <li>It reports progress, then sends back the new document or one of a fixed list of errors.</li>
+          <li>Bay starts a second helper to check the result: it opens, has the expected pages, and for redaction contains none of the removed text.</li>
+          <li>Bay opens the result as an unsaved document. The original changes only if the person saves over it.</li>
+        </ol>
+        <h3>Limits</h3>
+        <div class="tb">
+          <table>
+            <thead>
+              <tr>
+                <th>Limit</th>
+                <th>Starting value, to tune</th>
+                <th>When it's reached</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Time without progress</th>
+                <td data-l="Start with">60 seconds</td>
+                <td data-l="Then">Stop the helper and say the file couldn't be processed</td>
+              </tr>
+              <tr>
+                <th>Memory</th>
+                <td data-l="Start with">2 GB, or a quarter of the computer's memory if that is less</td>
+                <td data-l="Then">Stop it. Windows and Linux enforce this. On the Mac, Bay has to watch and stop it</td>
+              </tr>
+              <tr>
+                <th>File size</th>
+                <td data-l="Start with">500 MB</td>
+                <td data-l="Then">Say so before starting</td>
+              </tr>
+              <tr>
+                <th>Jobs at once</th>
+                <td data-l="Start with">2</td>
+                <td data-l="Then">The next one waits</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Where the code goes</h3>
+        <div class="tb">
+          <table>
+            <thead>
+              <tr>
+                <th>Part</th>
+                <th>Place</th>
+                <th>Why there</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Jobs, options, errors, limits</th>
+                <td data-l="Place"><code>crates/core/bay-pdf-jobs</code></td>
+                <td data-l="Why">Shared by the app, the command and the helper. No files, no network</td>
+              </tr>
+              <tr>
+                <th>Starting, watching and checking a job</th>
+                <td data-l="Place"><code>crates/app/bay-runtime</code></td>
+                <td data-l="Why">Beside the plugin processes it resembles</td>
+              </tr>
+              <tr>
+                <th>The helper and Darkline</th>
+                <td data-l="Place"><code>helpers/bay-pdf</code>, a Cargo workspace of its own</td>
+                <td data-l="Why">
+                  Darkline replaces 13 public crates with patched copies. In Bay's workspace that would also change the JPEG decoder Bay uses
+                </td>
+              </tr>
+              <tr>
+                <th>Tools menu and dialogs</th>
+                <td data-l="Place">Viewer patch for the menu, <code>crates/ui</code> for dialogs</td>
+                <td data-l="Why">Keeps the engine patch small, since it is carried through every Chromium update</td>
+              </tr>
+              <tr>
+                <th>The command</th>
+                <td data-l="Place"><code>crates/tools/bay-cli</code></td>
+                <td data-l="Why"><code>bay pdf merge a.pdf b.pdf -o all.pdf</code>, and the same for the other tools</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The folder names are proposals. <code>ARCHITECTURE.md</code>, the layer check, the three packaging scripts, Mac signing and <code>NOTICE</code> all
+          need an entry for the helper.
+        </p>
+      </section>
+
+      <section id="darkline">
+        <h2>Using Darkline</h2>
+        <p>
+          Darkline is Rust, licensed MIT or Apache 2.0, and works on macOS, Windows, Linux, iOS and Android. A small test helper was built from it for this
+          plan, with Bay's compiler, and run on a Mac inside the same sandbox Bay uses for plugins.
+        </p>
+        <div class="tb">
+          <table>
+            <thead>
+              <tr>
+                <th>Measured</th>
+                <th>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Helper with merge, split, shrink, passwords and redaction</th>
+                <td data-l="Result">17.9 MB, or 6.7 MB compressed</td>
+              </tr>
+              <tr>
+                <th>The same with export and text recognition</th>
+                <td data-l="Result">21.1 MB, or 7.5 MB compressed</td>
+              </tr>
+              <tr>
+                <th>Merging, splitting, shrinking, locking or redacting a 20-page text file</th>
+                <td data-l="Result">1 to 3 milliseconds each</td>
+              </tr>
+              <tr>
+                <th>Exporting three of its pages to Word, Excel or Markdown</th>
+                <td data-l="Result">23 to 42 milliseconds each</td>
+              </tr>
+              <tr>
+                <th>Most memory used</th>
+                <td data-l="Result">14 MB for the tools, 38 MB with export</td>
+              </tr>
+              <tr>
+                <th>Inside the sandbox</th>
+                <td data-l="Result">Every tool worked, and reading another file was refused</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The test file was small and plain, so the sizes are useful but the speeds are a best case. The 32 redacted lines were gone when a different program
+          read the text back, and the other 1,168 were still there.
+        </p>
+        <h3>What to take</h3>
+        <ul>
+          <li><strong>Use</strong> <code>core</code> and <code>ops</code> from step 3, <code>export</code> and <code>ocr</code> from step 4.</li>
+          <li><strong>Leave out</strong> its apps, plugins, 3D, form scripts, camera scanning, updater and agent server.</li>
+          <li>
+            <strong>Turn off</strong> <code>http-submit</code>, which lets a form send data over the network. Turn on <code>system-fonts</code> only when text
+            editing needs it, because the sandbox blocks font folders.
+          </li>
+        </ul>
+        <h3>How to keep it current</h3>
+        <ul>
+          <li>Pin an exact commit from a copy of the repository that Bay controls, so a deleted or rewritten upstream can't break a build.</li>
+          <li>Move the pin on purpose, about once a month and at once for a security fix. Run the full PDF tests each time.</li>
+          <li>Send fixes upstream. Carry a change in Bay's copy only until it lands there.</li>
+          <li>Watch its releases and the advisories for the crates it patches, as Bay already does for Chromium and its own crates.</li>
+        </ul>
+        <h3>Risks</h3>
+        <div class="tb">
+          <table>
+            <thead>
+              <tr>
+                <th>Risk</th>
+                <th>What we know</th>
+                <th>What to do</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>It is very new</th>
+                <td data-l="Known">Created on 2 December 2026, with 86 versions since</td>
+                <td data-l="Do">Pin it, test each move, and ship tools one at a time</td>
+              </tr>
+              <tr>
+                <th>One main author</th>
+                <td data-l="Known">About 2,400 commits from one person. The next has 15</td>
+                <td data-l="Do">Keep Bay's own copy. The viewer doesn't depend on it, so Bay could drop a tool without losing PDFs</td>
+              </tr>
+              <tr>
+                <th>Redaction is marked experimental</th>
+                <td data-l="Known">Darkline's own command warns people to check the result</td>
+                <td data-l="Do">Bay's separate check is required. Hold redaction back if the tests find any leak</td>
+              </tr>
+              <tr>
+                <th>Hostile files</th>
+                <td data-l="Known">It has fuzz tests, and past cases that used too much memory or never finished</td>
+                <td data-l="Do">The sandbox and limits are required, not optional. Add its known bad files to Bay's tests</td>
+              </tr>
+              <tr>
+                <th>Patched copies of other libraries</th>
+                <td data-l="Known">About 140,000 lines. Its JPEG decoder copy is 0.5.15, and the public one is at 0.5.19</td>
+                <td data-l="Do">Check at each pin move whether a fix was missed</td>
+              </tr>
+              <tr>
+                <th>A newer compiler</th>
+                <td data-l="Known">It pins Rust 1.99.1 and built here with Bay's 1.100.0</td>
+                <td data-l="Do">Build it with Bay's, and keep Darkline's as a fallback</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="safety">
+        <h2>Safety and privacy</h2>
+        <ul>
+          <li>No document, name, page count or search term leaves the device or goes into a report. This plan adds no usage measurements.</li>
+          <li>The original is never changed by a tool. Every result is a new, unsaved document until the person saves it.</li>
+          <li>
+            Results wait in a private folder, readable only by this user, and are deleted when the tab closes. Bay clears anything left at the next launch.
+            Results from private windows are never offered again.
+          </li>
+          <li>
+            Passwords travel through the pipe only, never as a command-line argument, and are wiped after use. <code>bay pdf</code> asks for one or reads it
+            from a file.
+          </li>
+          <li>Redaction never appends to the old file, because the old text would still be inside. It writes the whole file again.</li>
+          <li>Agents can use the tools only in Spaces they already have access to, and can't use saved signatures.</li>
+          <li>If a file's owner has forbidden changes, ask for the owner password. Don't bypass it.</li>
+        </ul>
+      </section>
+
+      <section id="phones">
+        <h2>Phones</h2>
+        <div class="tb">
+          <table>
+            <thead>
+              <tr>
+                <th></th>
+                <th>iPhone</th>
+                <th>Android</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Viewing</th>
+                <td data-l="iPhone">A Bay viewer on Apple's PDFKit, replacing the web view's</td>
+                <td data-l="Android">Needs a viewer first. Bay's Chromium for Android is built without one</td>
+              </tr>
+              <tr>
+                <th>Steps 1 and 2</th>
+                <td data-l="iPhone">PDFKit provides markup, notes and page changes. Apple Pencil works for signing</td>
+                <td data-l="Android">Depends on the viewer chosen</td>
+              </tr>
+              <tr>
+                <th>File tools</th>
+                <td data-l="Both" colspan="2">
+                  Apps can't start helper programs the way a desktop can. Darkline would run inside the app, so bring over merge, shrink and passwords only
+                  after the desktop versions have proved steady
+                </td>
+              </tr>
+              <tr>
+                <th>Scanning with the camera</th>
+                <td data-l="Both" colspan="2">Possible later with the system's document scanner. Not part of this plan</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Start with iPhone. For Android, first compare Google's Jetpack PDF viewer with turning PDFium on in Bay's own engine, by app size, annotation support
+          and the oldest Android version each allows.
+        </p>
+      </section>
+
+      <section id="tests">
+        <h2>Tests</h2>
+        <h3>A shared set of files</h3>
+        <p>
+          Around 60 small files that Bay may redistribute: text, scans, forms, two columns, right-to-left and Asian scripts, password-protected, signed,
+          damaged, very long, and the known bad files from Darkline's fuzz tests. Every step uses them.
+        </p>
+        <div class="tb">
+          <table>
+            <thead>
+              <tr>
+                <th>Check</th>
+                <th>How</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Results are valid</th>
+                <td data-l="How">Open each result with PDFium and with a second, unrelated reader. Compare the pages as pictures with the original</td>
+              </tr>
+              <tr>
+                <th>Redaction</th>
+                <td data-l="How">
+                  Search the extracted text, the unpacked file and its older versions for the removed words. Use a different library from the one that did the
+                  removing
+                </td>
+              </tr>
+              <tr>
+                <th>The sandbox</th>
+                <td data-l="How">A test job tries to read a file, connect and start a program. All three must fail on each desktop</td>
+              </tr>
+              <tr>
+                <th>Limits</th>
+                <td data-l="How">Files that never finish, grow without end or crash the helper. Bay stays responsive and shows the right message</td>
+              </tr>
+              <tr>
+                <th>The viewer</th>
+                <td data-l="How">The existing desktop test harness: mark, undo, save, reopen. Repeat after every Chromium update</td>
+              </tr>
+              <tr>
+                <th>Other apps</th>
+                <td data-l="How">By hand before each step ships: Preview, Acrobat, Chrome, Word and Excel</td>
+              </tr>
+              <tr>
+                <th>Reading stays fast</th>
+                <td data-l="How">Opening time and memory for a 5-page and a 1,000-page file, before and after each step</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="decisions">
+        <h2>Decisions</h2>
+        <p>All six were settled on 2 January 2027, as recommended.</p>
+        <div class="dec">
+          <h3>1. Should saved signatures sync between devices?</h3>
+          <p><strong>No, at first.</strong> A signature is sensitive and quick to make again. Syncing can come later as a choice.</p>
+        </div>
+        <div class="dec">
+          <h3>2. Where do the tools live?</h3>
+          <p>
+            <strong>In a Tools button in the viewer's bar</strong>, as drawn above, with the same tools in the command bar. Adding them to the document's menu
+            would make that menu about 25 items long.
+          </p>
+        </div>
+        <div class="dec">
+          <h3>3. Does a result replace the tab or open a new one?</h3>
+          <p>
+            <strong>It replaces the same tab</strong> for shrink, password, redaction and searchable text, with Back to original. Merge opens a new tab. Split
+            and export ask where to save.
+          </p>
+        </div>
+        <div class="dec">
+          <h3>4. Is the helper part of every download?</h3>
+          <p>
+            <strong>Yes.</strong> It adds about 7.5 MB to a download, before signing. Downloading it on first use would save that, but adds a download, a
+            signature check and a failure to handle.
+          </p>
+        </div>
+        <div class="dec">
+          <h3>5. Does redaction ship while Darkline calls it experimental?</h3>
+          <p>
+            <strong>Only in nightly</strong> until Bay's own tests pass on the whole file set, then in the main release. Merge, split, shrink and passwords
+            don't wait for it.
+          </p>
+        </div>
+        <div class="dec">
+          <h3>6. Certificate signatures</h3>
+          <p>
+            <strong>Not in this plan.</strong> Darkline can make and check them, but they need certificates, trust lists and legal wording. Revisit if people
+            ask.
+          </p>
+        </div>
+      </section>
+
+      <section id="checked">
+        <h2>What was checked</h2>
+        <h3>Confirmed</h3>
+        <ul>
+          <li>Bay's viewer patches, Ask on Page, helper packaging and sandbox code were read on <code>main</code>.</li>
+          <li>
+            The PDFium and viewer code in Bay's Chromium 159 source was read, including the signature screens, page text calls and the annotation types it can
+            create.
+          </li>
+          <li>Darkline 1.11.0's crates, options, fuzz cases and release history were read.</li>
+          <li>The test helper was built and run. It is a sketch, not the start of the real one.</li>
+        </ul>
+        <h3>Not checked yet</h3>
+        <ul>
+          <li>Ask on Page was not tried on a PDF. That it gets no text comes from reading the code.</li>
+          <li>
+            The test helper ran on an Apple silicon Mac only. Windows and Linux sandboxes, and Intel, are untested. Darkline starts threads, which Bay's Linux
+            sandbox for plugins may forbid.
+          </li>
+          <li>Whether Apple's and Windows' text recognisers work inside a sandboxed helper.</li>
+          <li>The quality of Darkline's shrink, export, compare and text editing on real documents. Redaction had one simple test.</li>
+          <li>How PDFs that open in a WebKit tab on the Mac would get these tools.</li>
+          <li>The Android viewer options.</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
