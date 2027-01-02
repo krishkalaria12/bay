@@ -980,6 +980,7 @@ pub fn undo(kind: &str, data: &Value, cx: &mut App) {
 // MARK: The dev harness
 
 /// The harness's reads (`{"app": "live", "get": "state"}`): the state as saved, with its run-only parts.
+#[cfg(feature = "harness")]
 pub fn dev_read(command: &Value) -> Value {
     if command.get("get").and_then(Value::as_str) == Some("avatars") {
         return avatars::describe();
@@ -1008,6 +1009,7 @@ pub fn dev_read(command: &Value) -> Value {
 
 /// The harness's actions (`{"app": "live", "run": …}`): create, refresh, open, menu choices, connect and disconnect
 /// (against the mock in tests), the connect sheet, the completed footer.
+#[cfg(feature = "harness")]
 pub fn dev(command: Value, host: &Host, cx: &mut App) {
     let s = |k: &str| {
         command

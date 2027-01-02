@@ -86,6 +86,7 @@ pub enum Reply {
 const ARTWORK_ENTRIES: usize = 24;
 const ARTWORK_MAX_PIXELS: i32 = 256;
 /// What the dev harness reads of what was sent, at most.
+#[cfg(feature = "harness")]
 const SENT_KEPT: usize = 50;
 
 #[derive(Default)]
@@ -97,6 +98,7 @@ pub struct Media {
     artwork: HashMap<(String, String), Option<Arc<Image>>>,
     artwork_order: Vec<(String, String)>,
     /// What media sent the engine and pages, for the dev harness.
+    #[cfg(feature = "harness")]
     sent: Vec<Value>,
     started: bool,
     /// The automatic Picture in Picture last given to Chrome, and to each page.
@@ -111,13 +113,19 @@ pub struct Media {
 
 impl Media {
     fn record(&mut self, entry: Value) {
-        if self.sent.len() >= SENT_KEPT {
-            self.sent.remove(0);
+        #[cfg(feature = "harness")]
+        {
+            if self.sent.len() >= SENT_KEPT {
+                self.sent.remove(0);
+            }
+            self.sent.push(entry);
         }
-        self.sent.push(entry);
+        #[cfg(not(feature = "harness"))]
+        let _ = entry;
     }
 
     /// Media's state and what it sent, for the dev harness.
+    #[cfg(feature = "harness")]
     pub fn describe(&self) -> Value {
         let mut state = self.state.describe();
         state["sent"] = json!(self.sent);
@@ -982,6 +990,7 @@ fn cast_to(host: &mut MediaContext, tab_id: &str, sink_id: &str, stop: bool) {
 /// "seek" | "pip" | "share" | "shareInstead" | "stopSharing" | "dismissShare" | "cast" | "castTo" | "castSource" |
 /// "sessionList" | "pauseAll" | "mute" | "dismiss" | "selectSource"`, with "tab", "window", "seconds", "progress",
 /// "choice", "sink"…).
+#[cfg(feature = "harness")]
 pub fn dev(host: &mut MediaContext, command: &Value, cx: &mut App) {
     let text = |k: &str| command.get(k).and_then(Value::as_str).map(str::to_owned);
     let tab = text("tab").unwrap_or_default();

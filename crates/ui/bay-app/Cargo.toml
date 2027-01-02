@@ -70,7 +70,18 @@ bay-script-engine.workspace = true
 [features]
 # The dev harness: scripts drive the app through files in BAY_DATA_DIR. Off in every shipped build;
 # scripts/gpui/build-app.sh turns it on for development and --release bundles.
-harness = ["dep:bay-dev"]
+harness = [
+  "dep:bay-dev",
+  "bay-capture/harness",
+  "bay-extensions/harness",
+  "bay-library/harness",
+  "bay-live-ui/harness",
+  "bay-media/harness",
+  "bay-onboarding/harness",
+  "bay-parts/harness",
+  "bay-plugins-ui/harness",
+  "bay-translate/harness",
+]
 chromium-host-tests = ["bay-engine/chromium-host-tests", "bay-platform/chromium-host-tests"]
 
 [lints]

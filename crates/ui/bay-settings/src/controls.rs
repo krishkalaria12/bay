@@ -8,18 +8,18 @@ use std::rc::Rc;
 use bay_runtime::settings_nav::{Page, Setting};
 use bay_theme::Rgba;
 use bay_theme::design::{Roles, TextRole, space};
-use bay_widgets::MenuItem;
 use bay_widgets::text_input::TextInput;
 use bay_widgets::ui::{
     self, ButtonSize, IconButton, IconButtonSize, LongRows, Row, Select, Switch, ink,
 };
+use bay_widgets::{Icon, MenuItem};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
     Pixels, SharedString, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::Value;
 
-use crate::{Host, SettingsWindow};
+use crate::{Host, SettingsWindow, kit};
 
 thread_local! {
     /// The setting a search led to, and where its row was last drawn.
@@ -305,6 +305,142 @@ pub fn empty_row(roles: &Roles, words: &str, detail: Option<&str>) -> AnyElement
 /// What a group says until what it lists has been read.
 pub fn loading_row(roles: &Roles) -> AnyElement {
     empty_row(roles, "Loading…", None)
+}
+
+/// A group of rows, or its empty state when `items` is empty.
+pub fn list_group<T>(
+    roles: &Roles,
+    items: Vec<T>,
+    empty: (&str, Option<&str>),
+    row: impl FnMut(T) -> AnyElement,
+) -> AnyElement {
+    let rows = if items.is_empty() {
+        vec![empty_row(roles, empty.0, empty.1)]
+    } else {
+        items.into_iter().map(row).collect()
+    };
+    group(roles, rows)
+}
+
+/// A group backed by an async load: loading, retry on failure, empty state, or rows.
+pub fn loaded_list_group<T>(
+    roles: &Roles,
+    loaded: Option<Option<Vec<T>>>,
+    empty: (&str, Option<&str>),
+    cx: &mut Context<SettingsWindow>,
+    retry: impl FnOnce(&mut Context<SettingsWindow>) -> AnyElement,
+    mut row: impl FnMut(T, &mut Context<SettingsWindow>) -> AnyElement,
+) -> AnyElement {
+    match loaded {
+        None => group(roles, vec![loading_row(roles)]),
+        Some(None) => group(roles, vec![retry(cx)]),
+        Some(Some(items)) => list_group(roles, items, empty, |item| row(item, cx)),
+    }
+}
+
+/// Controls laid side by side with the standard small gap.
+pub fn action_row(children: Vec<AnyElement>) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(space::SMALL))
+        .children(children)
+        .into_any_element()
+}
+
+/// A symbol centered in a fixed box so row titles align.
+pub fn icon_box(width: f32, height: f32, name: &str, size: f32, color: Rgba) -> AnyElement {
+    centered()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
+        .child(Icon::new(name).size(size).color(ink(color)))
+        .into_any_element()
+}
+
+/// A sheet's title, optionally preceded by an icon or followed by an action.
+pub fn sheet_header(
+    title: impl Into<SharedString>,
+    leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
+) -> AnyElement {
+    let title = kit::sheet_title(title);
+    if leading.is_none() && trailing.is_none() {
+        return title;
+    }
+    let gap = if trailing.is_some() {
+        space::SMALL
+    } else {
+        space::ITEM
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(gap))
+        .children(leading)
+        .child(if trailing.is_some() {
+            div().flex_1().min_w_0().child(title).into_any_element()
+        } else {
+            title
+        })
+        .children(trailing)
+        .into_any_element()
+}
+
+/// A support or problem note in a sheet, spaced `top` below what's above it.
+pub fn sheet_note(roles: &Roles, text: &str, problem: bool, top: f32) -> AnyElement {
+    let color = if problem {
+        roles.problem
+    } else {
+        roles.text_second
+    };
+    kit::note(text, color).mt(px(top)).into_any_element()
+}
+
+/// A problem note when `error` is present and non-empty.
+pub fn sheet_error(roles: &Roles, error: Option<&str>, top: f32) -> Option<AnyElement> {
+    error
+        .filter(|e| !e.is_empty())
+        .map(|e| sheet_note(roles, e, true, top))
+}
+
+/// Builds sheet footer buttons bound to `roles` and `cx`.
+pub struct SheetActions<'a, 'b, 'c> {
+    pub roles: &'a Roles,
+    pub cx: &'b mut Context<'c, SettingsWindow>,
+}
+
+impl<'a, 'b, 'c> SheetActions<'a, 'b, 'c> {
+    pub fn new(roles: &'a Roles, cx: &'b mut Context<'c, SettingsWindow>) -> Self {
+        Self { roles, cx }
+    }
+
+    pub fn btn(
+        &mut self,
+        id: &'static str,
+        title: &str,
+        kind: kit::Kind,
+        enabled: bool,
+        press: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
+    ) -> AnyElement {
+        let on_click = self.cx.listener(move |v, _, _, cx| press(v, cx));
+        kit::sheet_action(id, title, kind, enabled, self.roles, on_click)
+    }
+}
+
+/// Shows a native menu and delivers the chosen item ID back to SettingsWindow.
+pub fn menu_in_view(
+    window: &Window,
+    items: Vec<MenuItem>,
+    cx: &mut Context<SettingsWindow>,
+    chosen: impl FnOnce(&mut SettingsWindow, &str, &mut Context<SettingsWindow>) + 'static,
+) {
+    let this = cx.weak_entity();
+    bay_platform::menus::show(window, items, cx, move |answer, cx| {
+        if let Ok(Some(choice)) = answer {
+            let _ = this.update(cx, |view, cx| chosen(view, &choice, cx));
+        }
+    });
 }
 
 /// A row that opens one of Settings' pages, named as the page is: what it's for, and how it's set at its end.

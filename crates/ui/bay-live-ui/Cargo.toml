@@ -27,5 +27,8 @@ gpui.workspace = true
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde_json.workspace = true
 
+[features]
+harness = []
+
 [lints]
 workspace = true

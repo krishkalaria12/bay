@@ -131,6 +131,7 @@ pub fn owns_window(window: &str) -> bool {
     UI.with_borrow(|ui| ui.roots.contains_key(window))
 }
 
+#[cfg(feature = "harness")]
 pub(super) fn describe() -> Value {
     UI.with_borrow(|ui| {
         Value::Array(

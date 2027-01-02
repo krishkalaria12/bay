@@ -14,7 +14,7 @@ use bay_widgets::ui::{
 };
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
+    AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
     prelude::FluentBuilder, px, relative,
 };
 use serde_json::Value;
@@ -47,15 +47,14 @@ pub struct StepState {
 
 impl StepState {
     pub fn new(b: &Browser, state: &logic::Onboarding, share: bool) -> Self {
-        let system = if state.step == Step::DefaultBrowser {
+        let on_default = state.step == Step::DefaultBrowser;
+        let system = if on_default {
+            bay_platform::desktop::forget_status();
             services::ask(Verb::OnboardingSystem, &serde_json::json!({}))
         } else {
             Value::Null
         };
-        if state.step == Step::DefaultBrowser {
-            bay_platform::desktop::forget_status();
-        }
-        let login = state.step == Step::DefaultBrowser
+        let login = on_default
             && bay_platform::may_focus()
             && bay_platform::desktop::login_item() == bay_platform::desktop::LoginItem::On;
         Self {
@@ -72,8 +71,7 @@ impl StepState {
                 .to_owned(),
             sites: logic::preselected_sites(&logic::history_of(b, &state.window_id)),
             share,
-            is_default: state.step == Step::DefaultBrowser
-                && bay_platform::desktop::is_default_browser(),
+            is_default: on_default && bay_platform::desktop::is_default_browser(),
             set_default: false,
             check_in: false,
             login,
@@ -193,14 +191,14 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
 }
 
 /// The dev harness's choices on a step: `{"pick": "color", "value": "green"}` and the like.
+#[cfg(feature = "harness")]
 pub fn dev(view: &mut OnboardingView, command: &Value, cx: &mut Cx) {
     let value = command
         .get("value")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    let w = view.state.window_id.clone();
-    let host = view.host.clone();
+    let (w, host) = (view.state.window_id.clone(), view.host.clone());
     match command.get("pick").and_then(Value::as_str).unwrap_or("") {
         "color" => pick_color(view, (value != "bay").then_some(value.as_str()), cx),
         "layout" => host.edit(cx, |b| logic::pick_layout(b, &w, &value)),
@@ -219,8 +217,7 @@ pub fn dev(view: &mut OnboardingView, command: &Value, cx: &mut Cx) {
 }
 
 fn pick_color(view: &OnboardingView, color: Option<&str>, cx: &mut Cx) {
-    let w = view.state.window_id.clone();
-    let color = color.map(str::to_owned);
+    let (w, color) = (view.state.window_id.clone(), color.map(str::to_owned));
     view.host.edit(cx, |b| {
         if let Some(space) = b.windows.get(&w).map(|w| w.space_id.clone()) {
             logic::pick_color(b, &space, color.as_deref());
@@ -279,7 +276,7 @@ pub fn render(
 }
 
 /// Rows in two groups side by side, going down the first and then the second.
-fn two_groups(roles: &Roles, mut rows: Vec<AnyElement>) -> gpui::Div {
+fn two_groups(roles: &Roles, mut rows: Vec<AnyElement>) -> Div {
     let second = rows.split_off(rows.len().div_ceil(2));
     div().flex().items_start().gap(px(space::SMALL)).children(
         [rows, second]
@@ -290,32 +287,29 @@ fn two_groups(roles: &Roles, mut rows: Vec<AnyElement>) -> gpui::Div {
 }
 
 /// The title of some of a step's choices, in line with the step's own.
-fn section_title(roles: &Roles, title: &'static str) -> gpui::Div {
+fn section_title(roles: &Roles, title: &'static str) -> Div {
     section_header(roles, title, None, None).px_0()
 }
 
-/// A choice that's on or off, and what it does.
-struct Choice {
-    id: &'static str,
-    icon: &'static str,
-    title: &'static str,
-    detail: &'static str,
-    on: bool,
-    /// There's nothing left to choose.
-    settled: bool,
-}
-
-fn check_row(roles: &Roles, choice: Choice, toggle: fn(&mut StepState), cx: &mut Cx) -> AnyElement {
-    let toggled = cx.listener(move |this, _, _, cx| {
-        toggle(&mut this.steps);
-        cx.notify();
-    });
-    Row::new(choice.title, roles)
-        .icon(icon_tile(roles, choice.icon))
-        .detail(choice.detail)
-        .check(choice.on)
-        .disabled(choice.settled)
-        .on_click(choice.id, toggled)
+fn check_row(
+    roles: &Roles,
+    copy: (&'static str, &'static str, &'static str, &'static str),
+    (on, settled): (bool, bool),
+    toggle: fn(&mut StepState),
+    cx: &mut Cx,
+) -> AnyElement {
+    Row::new(copy.2, roles)
+        .icon(icon_tile(roles, copy.1))
+        .detail(copy.3)
+        .check(on)
+        .disabled(settled)
+        .on_click(
+            copy.0,
+            cx.listener(move |this, _, _, cx| {
+                toggle(&mut this.steps);
+                cx.notify();
+            }),
+        )
         .into_any_element()
 }
 
@@ -338,12 +332,17 @@ fn personalize(
         )
     };
     let theme = space.as_ref().and_then(|s| s.theme.clone().flatten());
-    let bay = logic::is_bay_theme(theme.as_ref());
     let mut dots: Vec<ColorDot> = Vec::new();
     if !incognito {
         dots.push(
-            ColorDot::new("color-bay", "Bay", BAY_THEME, bay, roles)
-                .on_click(cx.listener(|this, _, _, cx| pick_color(this, None, cx))),
+            ColorDot::new(
+                "color-bay",
+                "Bay",
+                BAY_THEME,
+                logic::is_bay_theme(theme.as_ref()),
+                roles,
+            )
+            .on_click(cx.listener(|this, _, _, cx| pick_color(this, None, cx))),
         );
         for (id, name, swatch) in THEME_COLORS {
             let chosen = theme.is_none() && space.as_ref().is_some_and(|s| s.color == id);
@@ -353,16 +352,15 @@ fn personalize(
             );
         }
     }
-    let layouts = {
-        let setup = cx.entity().downgrade();
-        layout_picker(&layout, roles, move |layout, _, cx| {
-            let _ = setup.update(cx, |this, cx| {
-                let w = this.state.window_id.clone();
-                this.host.edit(cx, |b| logic::pick_layout(b, &w, layout));
-            });
-        })
-    };
+    let setup = cx.entity().downgrade();
+    let layouts = layout_picker(&layout, roles, move |layout, _, cx| {
+        let _ = setup.update(cx, |this, cx| {
+            let w = this.state.window_id.clone();
+            this.host.edit(cx, |b| logic::pick_layout(b, &w, layout));
+        });
+    });
     let system_dark = super::is_dark(window, cx);
+    let setup = cx.entity().downgrade();
     let appearances = Segmented::new(
         "appearance",
         "Appearance",
@@ -375,18 +373,15 @@ fn personalize(
         ),
         APPEARANCES
             .iter()
-            .position(|(value, ..)| *value == appearance)
+            .position(|(v, ..)| *v == appearance)
             .unwrap_or(0),
         roles,
     )
-    .on_pick({
-        let setup = cx.entity().downgrade();
-        move |index, _, cx| {
-            let (value, ..) = APPEARANCES[index];
-            let _ = setup.update(cx, |this, cx| {
-                this.host.edit(cx, |b| logic::pick_appearance(b, value));
-            });
-        }
+    .on_pick(move |index, _, cx| {
+        let _ = setup.update(cx, |this, cx| {
+            this.host
+                .edit(cx, |b| logic::pick_appearance(b, APPEARANCES[index].0));
+        });
     });
     let choices = div()
         .flex()
@@ -409,7 +404,7 @@ fn personalize(
 
 /// A dashed line, dashes and gaps three widths long as AppKit draws them. GPUI fills a rotated quad's border as a solid
 /// path, so the postcard's and receipt's dashes are separate fills.
-fn dashes(vertical: bool, width: f32, color: gpui::Rgba) -> gpui::Div {
+fn dashes(vertical: bool, width: f32, color: gpui::Rgba) -> Div {
     let dash = width * 3.;
     div()
         .flex()
@@ -428,17 +423,16 @@ fn dashes(vertical: bool, width: f32, color: gpui::Rgba) -> gpui::Div {
 }
 
 /// A square's dashed border, laid over it.
-fn dashed_frame(size: f32, width: f32, color: gpui::Rgba) -> gpui::Div {
-    let side = |d: gpui::Div| d.absolute();
+fn dashed_frame(size: f32, width: f32, color: gpui::Rgba) -> Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size(px(size))
-        .child(side(dashes(false, width, color)).top_0().left_0())
-        .child(side(dashes(false, width, color)).bottom_0().left_0())
-        .child(side(dashes(true, width, color)).top_0().left_0())
-        .child(side(dashes(true, width, color)).top_0().right_0())
+        .child(dashes(false, width, color).absolute().top_0().left_0())
+        .child(dashes(false, width, color).absolute().bottom_0().left_0())
+        .child(dashes(true, width, color).absolute().top_0().left_0())
+        .child(dashes(true, width, color).absolute().top_0().right_0())
 }
 
 // MARK: Search
@@ -446,32 +440,35 @@ fn dashed_frame(size: f32, width: f32, color: gpui::Rgba) -> gpui::Div {
 fn search(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let all = view.host.store(cx).settings.search_engines();
     let ids: Vec<String> = all.iter().map(|e| e.id.clone()).collect();
-    let offered = logic::offered_engines(&ids, &view.steps.engine);
     let engine_url = |url: &str| format!("https://{}", bay_core::input::engines::engine_host(url));
     let current = all.iter().find(|e| e.id == view.steps.engine);
-    let mut engines = Vec::new();
-    for id in &offered {
-        let Some(e) = all.iter().find(|e| e.id == *id) else {
-            continue;
-        };
-        let url = engine_url(&e.url);
-        let picture = favicon(view, roles, (&e.name, &url), space::BLOCK, cx);
-        let chosen = *id == view.steps.engine;
-        let id = id.clone();
-        engines.push(
-            Row::new(e.name.clone(), roles)
-                .icon(picture)
-                .choice(chosen)
-                .on_click(
-                    format!("engine-{id}"),
-                    cx.listener(move |this, _, _, cx| {
-                        this.steps.engine = id.clone();
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-        );
-    }
+    let engines: Vec<AnyElement> = logic::offered_engines(&ids, &view.steps.engine)
+        .into_iter()
+        .filter_map(|id| {
+            let e = all.iter().find(|e| e.id == id)?;
+            let picture = favicon(
+                view,
+                roles,
+                (&e.name, &engine_url(&e.url)),
+                space::BLOCK,
+                cx,
+            );
+            let chosen = id == view.steps.engine;
+            Some(
+                Row::new(e.name.clone(), roles)
+                    .icon(picture)
+                    .choice(chosen)
+                    .on_click(
+                        format!("engine-{id}"),
+                        cx.listener(move |this, _, _, cx| {
+                            this.steps.engine = id.clone();
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+            )
+        })
+        .collect();
     let typed = TYPED.map(|(value, title, detail, _)| {
         RadioCard::new(
             format!("typed-{value}"),
@@ -604,29 +601,30 @@ fn result_row(
 
 fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let picked = view.steps.sites.clone();
-    let mut sites = Vec::new();
-    for (id, title, url) in PINNABLE_SITES {
-        let icon = favicon(view, roles, (title, url), space::BLOCK, cx);
-        let toggled = cx.listener(move |this, _, _, cx| {
-            toggle(&mut this.steps.sites, id);
-            cx.notify();
-        });
-        sites.push(
+    let sites = PINNABLE_SITES
+        .into_iter()
+        .map(|(id, title, url)| {
+            let icon = favicon(view, roles, (title, url), space::BLOCK, cx);
             Row::new(title, roles)
                 .icon(icon)
                 .check(picked.iter().any(|s| s == id))
-                .on_click(SharedString::from(format!("site-{id}")), toggled)
-                .into_any_element(),
-        );
-    }
+                .on_click(
+                    SharedString::from(format!("site-{id}")),
+                    cx.listener(move |this, _, _, cx| {
+                        toggle(&mut this.steps.sites, id);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element()
+        })
+        .collect();
     let chosen: Vec<(&str, &str)> = PINNABLE_SITES
         .iter()
         .filter(|(id, ..)| picked.iter().any(|s| s == id))
         .map(|(_, title, url)| (*title, *url))
         .collect();
     let slots = 6.max(chosen.len().div_ceil(3) * 3);
-    let mut cells = Vec::new();
-    for i in 0..slots {
+    let cells = (0..slots).map(|i| {
         let cell = div()
             .w(px(64.))
             .h(px(40.))
@@ -634,7 +632,7 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
             .flex()
             .items_center()
             .justify_center();
-        cells.push(match chosen.get(i) {
+        match chosen.get(i) {
             Some(site) => cell
                 .bg(ink(roles.control))
                 .child(favicon(view, roles, *site, 18., cx)),
@@ -642,8 +640,8 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
                 .border(px(1.))
                 .border_dashed()
                 .border_color(ink(roles.group_edge)),
-        });
-    }
+        }
+    });
     let bar = PictureInks::new(roles).bar;
     let picture = div()
         .w(px(236.))
@@ -667,7 +665,6 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
                 .child(div().size(px(12.)).rounded(px(corner::MARK)).bg(bar))
                 .child(line(relative(w), bar))
         }));
-    let title = logic::pinned_titles(picked.len()).0;
     StepParts {
         title: step_title(
             roles,
@@ -675,7 +672,13 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
             "Pinned apps are there whenever you open Bay.",
         ),
         choices: two_groups(roles, sites).into_any_element(),
-        actions: actions(roles, view.state.step, title, true, cx),
+        actions: actions(
+            roles,
+            view.state.step,
+            logic::pinned_titles(picked.len()).0,
+            true,
+            cx,
+        ),
         picture: picture.into_any_element(),
     }
 }
@@ -686,14 +689,13 @@ fn privacy(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let on = view.steps.share;
     let share = check_row(
         roles,
-        Choice {
-            id: "share",
-            icon: "stethoscope",
-            title: logic::SHARING_TOGGLE,
-            detail: logic::SHARING_ROW,
-            on,
-            settled: false,
-        },
+        (
+            "share",
+            "stethoscope",
+            logic::SHARING_TOGGLE,
+            logic::SHARING_ROW,
+        ),
+        (on, false),
         |s| s.share = !s.share,
         cx,
     );
@@ -730,7 +732,13 @@ fn receipt(roles: &Roles, on: bool) -> AnyElement {
             .font_family(bay_widgets::tokens::mono_font())
             .text_size(px(size))
     };
-    let line = |label: &str, mark: &str, dim: bool| {
+    let bold = |label: &'static str| {
+        mono(11.)
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(ink(roles.text))
+            .child(label)
+    };
+    let row_line = |label: &str, mark: &str, dim: bool| {
         div()
             .flex()
             .items_center()
@@ -797,8 +805,8 @@ fn receipt(roles: &Roles, on: bool) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(line("Daily count", "SENT", false))
-                .children(SENT.map(|l| line(l, if on { "SENT" } else { "—" }, !on))),
+                .child(row_line("Daily count", "SENT", false))
+                .children(SENT.map(|l| row_line(l, if on { "SENT" } else { "—" }, !on))),
         )
         .child(rule())
         .child(
@@ -806,25 +814,15 @@ fn receipt(roles: &Roles, on: bool) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .children(NEVER.map(|l| line(l, "NEVER", false))),
+                .children(NEVER.map(|l| row_line(l, "NEVER", false))),
         )
         .child(rule())
         .child(
             div()
                 .flex()
                 .justify_between()
-                .child(
-                    mono(11.)
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(ink(roles.text))
-                        .child("PERSONAL DATA"),
-                )
-                .child(
-                    mono(11.)
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(ink(roles.text))
-                        .child("0.00"),
-                ),
+                .child(bold("PERSONAL DATA"))
+                .child(bold("0.00")),
         )
         .child(
             div().mt(px(14.)).flex().justify_center().child(
@@ -854,32 +852,30 @@ fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> Ste
     let default_on = s.is_default || s.set_default;
     let mut recommended = vec![check_row(
         roles,
-        Choice {
-            id: "set-default",
-            icon: "globe",
-            title: "Set Bay as default browser",
-            detail: if s.is_default {
+        (
+            "set-default",
+            "globe",
+            "Set Bay as default browser",
+            if s.is_default {
                 "Bay is already your default browser"
             } else {
                 "Open links and web pages in Bay by default"
             },
-            on: default_on,
-            settled: s.is_default,
-        },
+        ),
+        (default_on, s.is_default),
         |s| s.set_default = !s.set_default,
         cx,
     )];
     if bay_platform::capabilities::CURRENT.mac_integration && !s.in_dock {
         recommended.push(check_row(
             roles,
-            Choice {
-                id: "dock",
-                icon: "dock.rectangle",
-                title: "Add Bay to the Dock",
-                detail: "Quick access to Bay whenever you need it",
-                on: s.dock,
-                settled: false,
-            },
+            (
+                "dock",
+                "dock.rectangle",
+                "Add Bay to the Dock",
+                "Quick access to Bay whenever you need it",
+            ),
+            (s.dock, false),
             |s| s.dock = !s.dock,
             cx,
         ));
@@ -888,28 +884,26 @@ fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> Ste
     if !s.is_default && s.set_default {
         optional.push(check_row(
             roles,
-            Choice {
-                id: "trial",
-                icon: "calendar",
-                title: "Check in after 7 days",
-                detail: "New Tab asks how you’re liking Bay",
-                on: s.check_in,
-                settled: false,
-            },
+            (
+                "trial",
+                "calendar",
+                "Check in after 7 days",
+                "New Tab asks how you’re liking Bay",
+            ),
+            (s.check_in, false),
             |s| s.check_in = !s.check_in,
             cx,
         ));
     }
     optional.push(check_row(
         roles,
-        Choice {
-            id: "login",
-            icon: "power",
-            title: "Open Bay at login",
-            detail: "Automatically open Bay when you sign in",
-            on: s.login,
-            settled: false,
-        },
+        (
+            "login",
+            "power",
+            "Open Bay at login",
+            "Automatically open Bay when you sign in",
+        ),
+        (s.login, false),
         |s| s.login = !s.login,
         cx,
     ));
@@ -981,22 +975,20 @@ fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> Ste
 
 fn outro(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let lines = view.state.postcard_lines();
+    let count = if view.steps.look.tab_layout == "sidebar" {
+        3
+    } else {
+        2
+    };
     let keys = div().flex().flex_col().gap(px(space::ITEM)).children(
-        SHORTCUTS
-            .into_iter()
-            .take(if view.steps.look.tab_layout == "sidebar" {
-                3
-            } else {
-                2
-            })
-            .map(|(keys, label)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(space::ROW))
-                    .child(div().min_w(px(38.)).flex().child(key_hint(roles, keys)))
-                    .child(text(TextRole::Body, roles.text_second, label))
-            }),
+        SHORTCUTS.into_iter().take(count).map(|(keys, label)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::ROW))
+                .child(div().min_w(px(38.)).flex().child(key_hint(roles, keys)))
+                .child(text(TextRole::Body, roles.text_second, label))
+        }),
     );
     let mut actions = actions(roles, view.state.step, "Get Started", false, cx);
     if view

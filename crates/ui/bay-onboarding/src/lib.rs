@@ -212,6 +212,7 @@ fn keep_import(
 
 /// The dev harness's `{"app": "onboarding", …}`: `"do": "start"` starts it; `"go": "<step>"` shows a step; the rest
 /// reach the shown step (OnboardingView::dev).
+#[cfg(feature = "harness")]
 pub fn dev(command: serde_json::Value, cx: &mut App) {
     let arg = |k: &str| command.get(k).and_then(|v| v.as_str());
     let g = cx.default_global::<Onboard>();
@@ -245,6 +246,7 @@ pub fn dev(command: serde_json::Value, cx: &mut App) {
 }
 
 /// Where onboarding is, for the dev harness.
+#[cfg(feature = "harness")]
 pub fn describe(cx: &App) -> serde_json::Value {
     let Some(view) = cx.try_global::<Onboard>().and_then(|g| g.view.clone()) else {
         return cx.try_global::<Onboard>().and_then(|g| g.tour.clone()).map_or(serde_json::Value::Null, |v| serde_json::json!({"step":"tour", "window": v.read(cx).window, "index": v.read(cx).index}));
@@ -480,6 +482,7 @@ impl OnboardingView {
         .detach();
     }
 
+    #[cfg(feature = "harness")]
     fn dev(&mut self, command: &serde_json::Value, cx: &mut Context<Self>) {
         let arg = |k: &str| command.get(k).and_then(|v| v.as_str()).unwrap_or("");
         if arg("do") == "skipIntro" {

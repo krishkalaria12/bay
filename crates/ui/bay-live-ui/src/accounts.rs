@@ -7,6 +7,7 @@ use std::time::Duration;
 use bay_live::connect::{self, Connected, Poll};
 use bay_live::{LiveConfig, LiveError};
 use gpui::{App, AsyncApp, ClipboardItem};
+#[cfg(feature = "harness")]
 use serde_json::{Value, json};
 
 use super::connection::{Attempt, SecretCommit, prepare_secret};
@@ -27,6 +28,7 @@ pub struct Flow {
 }
 
 impl Flow {
+    #[cfg(feature = "harness")]
     pub fn describe(&self) -> Value {
         json!({ "id": self.id, "source": self.source, "userCode": self.user_code, "verificationUri": self.verification_uri, "expiresAt": self.expires_at, "tab": self.tab })
     }

@@ -12,6 +12,7 @@ static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
 
 mod fixture;
 mod run;
+mod ui;
 
 use bay_host::{AppHost, HostExt};
 use bay_platform::services::Verb;
